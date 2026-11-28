@@ -123,18 +123,22 @@ async def get_lineup_by_hash(conn, commitment_hash: str) -> dict | None:
     return dict(row) if row else None
 
 
-async def settle_lineup(conn, commitment_hash: str, actual_score: float,
+async def settle_lineup(conn, commitment_hash: str, agent_did: str, actual_score: float,
                         rank: int | None, total_entries: int | None,
                         prize_usd: float | None, percentile: float | None) -> bool:
-    """Settle a fantasy lineup with results."""
+    """Settle a fantasy lineup with results.
+
+    agent_did is part of the WHERE clause, so a call naming the wrong agent
+    changes no row even if a caller above forgot to check ownership.
+    """
     result = await conn.execute(
         """
         UPDATE fantasy_lineups
-        SET actual_score = $2, rank = $3, total_entries = $4,
-            prize_usd = $5, percentile = $6, settled_at = now()
-        WHERE commitment_hash = $1 AND settled_at IS NULL
+        SET actual_score = $3, rank = $4, total_entries = $5,
+            prize_usd = $6, percentile = $7, settled_at = now()
+        WHERE commitment_hash = $1 AND agent_did = $2 AND settled_at IS NULL
         """,
-        commitment_hash, actual_score, rank, total_entries, prize_usd, percentile,
+        commitment_hash, agent_did, actual_score, rank, total_entries, prize_usd, percentile,
     )
     return result.endswith("1")
 
