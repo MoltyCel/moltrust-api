@@ -5113,11 +5113,14 @@ class AgentClassRequest(BaseModel):
 @app.post("/identity/agent-type/{did}")
 @limiter.limit("30/minute")
 async def set_agent_class(request: Request, did: str, body: AgentClassRequest, api_key: str = Depends(verify_api_key)):
-    """Set or update the agent classification and governance tier."""
+    """Set or update the agent classification and governance tier. Only that agent or admin."""
     if not DID_PATTERN.match(did):
         raise HTTPException(status_code=400, detail="Invalid DID format")
     if not db_pool:
         raise HTTPException(status_code=503, detail="Database unavailable")
+    # agent_class moves the trust score (AGENT_CLASS_TRUST_MODIFIER). Before the
+    # existence check, so the 403 is the same for a foreign and an unknown DID.
+    await _require_did_owner_or_admin(request, api_key, did)
 
     async with db_pool.acquire() as conn:
         agent = await conn.fetchrow("SELECT did, agent_class FROM agents WHERE did = $1", did)
