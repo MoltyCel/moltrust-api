@@ -35,8 +35,13 @@ CREATE TABLE IF NOT EXISTS fantasy_lineups (
     prize_usd         FLOAT,
     percentile        FLOAT,
     settled_at        TIMESTAMPTZ,
+    -- DID of the API key that wrote the settle fields. NULL for rows settled
+    -- before the column existed, and for a key with no agent behind it.
+    settled_by        TEXT,
     UNIQUE(agent_did, contest_id)
 );
+-- Tables created before settled_by existed (migrations/2026-11-29_fantasy_lineups_settled_by.sql).
+ALTER TABLE fantasy_lineups ADD COLUMN IF NOT EXISTS settled_by TEXT;
 CREATE INDEX IF NOT EXISTS idx_fl_agent ON fantasy_lineups(agent_did);
 CREATE INDEX IF NOT EXISTS idx_fl_hash  ON fantasy_lineups(commitment_hash);
 CREATE INDEX IF NOT EXISTS idx_fl_contest ON fantasy_lineups(contest_id);
@@ -125,18 +130,26 @@ async def get_lineup_by_hash(conn, commitment_hash: str) -> dict | None:
 
 async def settle_lineup(conn, commitment_hash: str, actual_score: float,
                         rank: int | None, total_entries: int | None,
-                        prize_usd: float | None, percentile: float | None) -> bool:
-    """Settle a fantasy lineup with results."""
+                        prize_usd: float | None, percentile: float | None,
+                        settled_by: str | None = None) -> bool:
+    """Settle a fantasy lineup with results, once, and record who wrote them.
+
+    The settle fields are write-once: the UPDATE only matches a row whose
+    settled_at is still NULL, so a second settle on the same commitment
+    changes nothing and returns False. ``settled_by`` is the caller's DID.
+    """
     result = await conn.execute(
         """
         UPDATE fantasy_lineups
         SET actual_score = $2, rank = $3, total_entries = $4,
-            prize_usd = $5, percentile = $6, settled_at = now()
+            prize_usd = $5, percentile = $6, settled_at = now(),
+            settled_by = $7
         WHERE commitment_hash = $1 AND settled_at IS NULL
         """,
         commitment_hash, actual_score, rank, total_entries, prize_usd, percentile,
+        settled_by,
     )
-    return result.endswith("1")
+    return result == "UPDATE 1"
 
 
 async def get_fantasy_history(conn, agent_did: str, limit: int = 10) -> list[dict]:

@@ -8368,13 +8368,18 @@ async def fantasy_lineup_settle(request: Request,
         if row["settled_at"] is not None:
             raise HTTPException(409, "Already settled")
 
+        # The writer of the settle result, stored with it (settled_by).
+        settled_by = await resolve_did_from_api_key(conn, x_api_key)
         ok = await settle_lineup(
             conn, commitment_hash, body.actual_score,
             body.rank, body.total_entries, body.prize_usd, body.percentile,
+            settled_by=settled_by,
         )
 
     if not ok:
-        raise HTTPException(500, "Settlement failed")
+        # The row exists (looked up above), so the write-once UPDATE matched
+        # nothing because another settle got there first.
+        raise HTTPException(409, "Already settled")
 
     return {
         "status": "settled",
