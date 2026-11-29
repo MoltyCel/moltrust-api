@@ -8353,7 +8353,7 @@ async def fantasy_lineup_settle(request: Request,
                                  commitment_hash: str = Path(max_length=64),
                                  body: FantasySettleRequest = None,
                                  x_api_key: str = Depends(verify_api_key)):
-    """Admin: settle a fantasy lineup with results."""
+    """Settle a fantasy lineup with results. Only the lineup's own agent or admin."""
     if not re.match(r"^[a-f0-9]{64}$", commitment_hash):
         raise HTTPException(400, "Invalid hash format")
 
@@ -8364,11 +8364,14 @@ async def fantasy_lineup_settle(request: Request,
         row = await get_lineup_by_hash(conn, commitment_hash)
         if not row:
             raise HTTPException(404, "Lineup commitment not found")
+        # The lineup itself is public through /sports/fantasy/lineups/verify,
+        # so 404 before 403 tells a caller nothing new.
+        await _require_did_owner_or_admin(request, x_api_key, row["agent_did"])
         if row["settled_at"] is not None:
             raise HTTPException(409, "Already settled")
 
         ok = await settle_lineup(
-            conn, commitment_hash, body.actual_score,
+            conn, commitment_hash, row["agent_did"], body.actual_score,
             body.rank, body.total_entries, body.prize_usd, body.percentile,
         )
 
@@ -8389,11 +8392,15 @@ async def fantasy_lineup_settle(request: Request,
 @limiter.limit("30/minute")
 async def fantasy_history(request: Request, did: str = Path(max_length=64),
                            x_api_key: str = Depends(verify_api_key)):
-    """Get fantasy lineup history and ROI stats for an agent."""
+    """Get fantasy lineup history and ROI stats for an agent. Only that agent or admin."""
     did = validate_did_lookup(did)
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
+
+    # Before the existence check: the 403 is the same for a foreign and an
+    # unknown DID, so the route is no registry oracle.
+    await _require_did_owner_or_admin(request, x_api_key, did)
 
     async with db_pool.acquire() as conn:
         if not await _sp_agent_exists(conn, did):
