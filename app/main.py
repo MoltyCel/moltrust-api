@@ -82,6 +82,7 @@ from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
 from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key
 from app.did_derivation import derive_did
+from app import authz as _authz
 from app import key_rotation as _key_rotation
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
 from app.provenance.anchor import anchor_batch, anchor_single_calldata
@@ -8849,12 +8850,38 @@ class SpecRevokeRequest(RevokeRequest):
     did: str = Field(max_length=128)
 
 
+def _check_revoke_did(did) -> None:
+    if not isinstance(did, str) or not DID_PATTERN.match(did):
+        raise HTTPException(status_code=400, detail="Invalid DID format")
+
+
+def _check_spec_revoke_did(did) -> None:
+    # The body model answers a missing, non-string or overlong DID with 422;
+    # the owner dependency runs before the body is validated, so it gives the
+    # same answer for the same input.
+    if not isinstance(did, str) or len(did) > 128:
+        raise RequestValidationError([{
+            "type": "missing" if did is None else "string_type",
+            "loc": ("body", "did"), "msg": "Invalid did", "input": did}])
+    _check_revoke_did(did)
+
+
+_REVOKE_FORBIDDEN = "Not authorized to revoke this agent"
+_owner_of_revoke_path_did = _authz.subject_owner(
+    verify_api_key, lambda: db_pool, path_param="did",
+    check_subject=_check_revoke_did, detail=_REVOKE_FORBIDDEN)
+_owner_of_revoke_body_did = _authz.subject_owner(
+    verify_api_key, lambda: db_pool, body_field="did",
+    check_subject=_check_spec_revoke_did, detail=_REVOKE_FORBIDDEN)
+
+
 @app.post("/identity/revoke")
 @limiter.limit("10/minute")
 async def revoke_agent_spec(
     request: Request,
     body: SpecRevokeRequest,
     api_key: str = Depends(verify_api_key),
+    _owner: str = Depends(_owner_of_revoke_body_did),
 ):
     """Deactivate an agent, as section 4.4 of the method specification writes it.
 
@@ -8872,6 +8899,7 @@ async def revoke_agent(
     did: str,
     body: RevokeRequest,
     api_key: str = Depends(verify_api_key),
+    _owner: str = Depends(_owner_of_revoke_path_did),
 ):
     """
     Revoke an agent. With cascade=true, all downstream delegated agents
@@ -8881,24 +8909,14 @@ async def revoke_agent(
 
 
 async def _revoke(request: Request, did: str, body: RevokeRequest, api_key: str):
+    # Caller is admin or agent owner: checked by the route's owner dependency
+    # (app/authz.py) before this runs.
     if not DID_PATTERN.match(did):
         raise HTTPException(status_code=400, detail="Invalid DID format")
     if not db_pool:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     async with db_pool.acquire() as conn:
-        # Verify caller is admin or agent owner
-        caller_did = await resolve_did_from_api_key(conn, api_key)
-        admin_key = request.headers.get("x-admin-key", "")
-        expected_admin = os.environ.get("ADMIN_KEY", "")
-        is_admin = bool(
-            expected_admin and admin_key
-            and secrets.compare_digest(admin_key, expected_admin)
-        )
-
-        if caller_did != did and not is_admin:
-            raise HTTPException(403, "Not authorized to revoke this agent")
-
         agent = await conn.fetchrow(
             "SELECT did, display_name, revoked_at FROM agents WHERE did = $1", did
         )
@@ -9474,9 +9492,21 @@ async def spiffe_list(request: Request, api_key: str = Depends(verify_api_key)):
     }
 
 
+def _check_delegation_did(did) -> None:
+    if not isinstance(did, str) or not did or not DID_PATTERN.match(did):
+        raise HTTPException(400, "Invalid DID")
+
+
+_owner_of_delegation_did = _authz.subject_owner(
+    verify_api_key, lambda: db_pool, body_field="did",
+    check_subject=_check_delegation_did,
+    detail="Not authorized to configure delegation for this DID")
+
+
 @app.post("/delegation/configure")
 @limiter.limit("10/minute")
-async def configure_delegation(request: Request, api_key: str = Depends(verify_api_key)):
+async def configure_delegation(request: Request, api_key: str = Depends(verify_api_key),
+                               _owner: str = Depends(_owner_of_delegation_did)):
     """Configure delegation permissions for an agent. Admin or agent owner."""
     body = await request.json()
     did = body.get("did", "")
@@ -9500,14 +9530,7 @@ async def configure_delegation(request: Request, api_key: str = Depends(verify_a
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        caller_did = await resolve_did_from_api_key(conn, api_key)
-        if caller_did != did:
-            # Check admin
-            admin_key = request.headers.get("x-admin-key", "")
-            expected = os.environ.get("ADMIN_KEY", "")
-            if not expected or not admin_key or not secrets.compare_digest(admin_key, expected):
-                raise HTTPException(403, "Not authorized to configure delegation for this DID")
-
+        # Caller is admin or owner of `did`: checked by _owner_of_delegation_did.
         await conn.execute("""
             INSERT INTO agent_delegation_config (did, delegation_permitted, max_depth, constraint_mode, updated_at)
             VALUES ($1, $2, $3, $4, NOW())
