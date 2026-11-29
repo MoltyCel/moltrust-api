@@ -155,3 +155,7 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS registratio
 # /a2a/agent-card and /identity/spiffe select them; without them neither route
 # can be asked in a test (tests/test_revoked_did_every_route.py).
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_class TEXT, ADD COLUMN IF NOT EXISTS agent_framework TEXT;"
+# agents.agent_version / publisher / agent_class_updated_at, which live has and
+# no migration adds. POST /identity/agent-type/{did} writes them
+# (tests/test_agent_class_ownership.py).
+q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_version TEXT, ADD COLUMN IF NOT EXISTS publisher TEXT, ADD COLUMN IF NOT EXISTS agent_class_updated_at TIMESTAMP;"
