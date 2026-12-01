@@ -139,6 +139,12 @@ if [ -z "$PAYMENTS_12H" ] || [ -z "$PAYMENTS_INT_TOTAL_USDC" ]; then
     exit 1
 fi
 
+# x402 conversion without uptime monitors, crawlers and indexers (ops X402-FIX,
+# Lars 01.12.2026). Paying wallets over the callers left after those are taken
+# out, 7 days; the script defines both sides. A failed read says so.
+X402_CONV=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/x402_conversion.py" 2>/dev/null)
+[ -n "$X402_CONV" ] || X402_CONV="x402 conversion: not available"
+
 # --- Moltbook ---
 MB_POSTS="n/a"
 MB_UPVOTED="n/a"
@@ -203,6 +209,7 @@ Payments (12h, external):
   Count: $PAYMENTS_12H | USDC: $PAYMENTS_USDC_12H
   Total USDC all-time: $PAYMENTS_TOTAL_USDC
   Intern/Test (12h, own wallets): $PAYMENTS_INT_12H Tx | USDC: $PAYMENTS_INT_USDC_12H | all-time: $PAYMENTS_INT_TOTAL_USDC
+  $X402_CONV
 
 MCP Traffic (12h):
   Total: $MCP_TOTAL ($MCP_AUTH auth / $MCP_UNAUTH unauth)
