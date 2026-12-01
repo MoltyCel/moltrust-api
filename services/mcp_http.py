@@ -9,9 +9,14 @@ Includes MoltGuard integrity tools (7 additional tools).
 
 import os
 import sys
+from importlib.metadata import version as _package_version
 
 # Use local REST API to avoid round-tripping through nginx
 os.environ.setdefault("MOLTRUST_API_URL", "http://127.0.0.1:8000")
+# moltrust-mcp-server >= 1.3.0 registers a DID for a local installation on its
+# first tool call. It already skips the HTTP transport; this process serves many
+# callers and is no installation, so it is switched off here too.
+os.environ.setdefault("MOLTRUST_NO_AUTO_REGISTER", "1")
 
 from moltrust_mcp_server import server as _package  # noqa: E402
 from moltrust_mcp_server.server import mcp  # noqa: E402
@@ -50,6 +55,12 @@ from canary_mcp_tools import register_canary_tools  # noqa: E402
 register_canary_tools(mcp)
 
 # Override settings for HTTP deployment behind nginx
+# serverInfo.version in the initialize answer (ops REGISTRY-MCP, 01.12.2026).
+# FastMCP leaves it unset, and the low-level server then reports the version of
+# the mcp library (1.30.0). The server card and the MCP Registry carry the
+# package version, so the initialize answer does too.
+mcp._mcp_server.version = _package_version("moltrust-mcp-server")
+
 mcp.settings.host = "127.0.0.1"
 mcp.settings.port = 8002
 mcp.settings.streamable_http_path = "/mcp"
