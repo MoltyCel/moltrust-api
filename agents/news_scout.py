@@ -105,8 +105,13 @@ TOPICS = [
 # host, so a new entry is one lowercase string.
 
 NO_EDITORIAL_SOURCES = {"howl.link"}
-SECONDARY_SOURCES = {"tokenpost"}
+# Outlets that rewrite or repost what others published: TokenPost and KuCoin
+# news rewrite company updates, Phys.org reposts university press releases
+# (the HKU "Know Your Agent" report of 30.11.2026 came in both ways; the
+# primary source is the report itself, hkuweb3.com/KYA/report).
+SECONDARY_SOURCES = {"tokenpost", "kucoin", "phys.org"}
 REGULATION_TOPIC = "Regulation"
+RESEARCH_TOPIC = "Research"
 
 _AI_TERMS = re.compile(
     r"\b(?:ai|a\.i\.|artificial intelligence|agents?|agentic|llms?|"
@@ -119,6 +124,32 @@ _REGULATION_TERMS = re.compile(
     r"ministry|parliament|congress|senate|commission|consultation|mandatory|"
     r"liability|accountability|enforcement|ban|bans|banned)\b"
 )
+# "Research" (ops NEWS-SCOUT, Lars 01.12.2026) carries only work on agent
+# identity, authorization or payments. The arXiv cs.AI/cs.CR feeds otherwise
+# bring every paper that mentions an agent: on 30.11. a Kochen-Specker bound
+# and a video-game player. Title and abstract are read, since arXiv titles
+# rarely name the topic. Bare "identity", "trust" and "certificate" do not
+# count: the video-game abstract tracks objects "with persistent identity",
+# the Kochen-Specker abstract asks whether to "trust" a result and checks
+# "certificates". Bare "delegate" does not count either: "developers delegate
+# bug fixing to agents" is no authorization topic.
+_RESEARCH_AGENT_TERMS = re.compile(
+    r"\b(?:agents?|agentic|llms?|multi-agent|autonomous systems?)\b"
+)
+_RESEARCH_TOPIC_TERMS = re.compile(
+    r"\b(?:"
+    r"(?:agent|digital|decentrali[sz]ed|self-sovereign|machine|workload|non-human)"
+    r"[ -]identit(?:y|ies)|identity (?:verification|management|provider|binding|layer)|"
+    r"know your agent|kya|decentrali[sz]ed identifiers?|verifiable credentials?|"
+    r"authori[sz]\w*|authenticat\w*|access control|permissions?|privileges?|"
+    r"delegation chains?|delegated (?:authority|access|credentials?|permissions?)|"
+    r"(?:authority|permission|access|credential) delegation|delegation of (?:authority|access)|"
+    r"confused deputy|mandates?|least privilege|capabilit(?:y|ies) tokens?|"
+    r"payments?|x402|stablecoins?|wallets?|micropayments?|settlement"
+    r")\b"
+)
+_DID = re.compile(r"\bDIDs?\b")  # case-sensitive: "did" is an English verb
+
 _STOPWORDS = {
     "with", "from", "that", "this", "into", "over", "about", "after", "their",
     "what", "when", "will", "have", "says", "said", "news", "update", "launch",
@@ -176,6 +207,23 @@ def is_imda_story(item: dict) -> bool:
     return source_of(item) in {"imda", "imda.gov.sg"} or "imda" in headline(item).lower()
 
 
+def _research_text(item: dict) -> str:
+    """Headline plus abstract, without the arXiv "Announce Type" preamble."""
+    summary = strip_html(item.get("summary", ""))
+    summary = re.sub(r"^arXiv:\S+\s+Announce Type:\s*\S+\s*Abstract:\s*", "", summary)
+    return f"{headline(item)} {summary}"
+
+
+def research_relevant(item: dict) -> bool:
+    """True if the item is about agents and about identity, authorization or
+    payments."""
+    text = _research_text(item)
+    low = text.lower()
+    if not _RESEARCH_AGENT_TERMS.search(low):
+        return False
+    return bool(_RESEARCH_TOPIC_TERMS.search(low)) or bool(_DID.search(text))
+
+
 def _story_words(item: dict) -> set[str]:
     words = re.findall(r"[a-z0-9]+", headline(item).lower())
     return {w for w in words if len(w) > 3 and w not in _STOPWORDS}
@@ -206,6 +254,8 @@ def keep_item(item: dict, topic_name: str) -> bool:
     if is_imda_story(item):
         return False
     if topic_name == REGULATION_TOPIC and not regulation_relevant(item):
+        return False
+    if topic_name == RESEARCH_TOPIC and not research_relevant(item):
         return False
     return True
 
