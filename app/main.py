@@ -78,6 +78,7 @@ from app.enforcement.subject_binding import (
 )
 from app.enforcement.enforce_check import enforce_check
 from app.enforcement.ratify import ratify, RatifyError
+from app.enforcement import receipt as _receipt
 from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
 from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key
@@ -889,6 +890,12 @@ _VERBATIM_PATHS = frozenset({
     # The signed agent card, the same bytes nginx serves at
     # /.well-known/agent-card.json. Re-encoded it would differ from them.
     "/a2a/.well-known/agent-card.json",
+    # A signed AER receipt and its trust list (app/enforcement/receipt.py). The
+    # receipt echoes the caller's mandate, transaction and evidence and is signed
+    # over their JCS bytes; one `[REDACTED]` inside it breaks the signature and V1
+    # to V4 (same lesson as LC-1). No server secret enters either response.
+    "/enforce/check-with-evidence",
+    "/enforce/trust-list",
 })
 
 
@@ -10386,6 +10393,51 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
         "trace": result["trace"],
         "record": {"core": result["core"], "core_digest": result["core_digest"]},
     }
+
+
+@app.post("/enforce/check-with-evidence", tags=["AAE Enforcement"],
+          openapi_extra=_receipt.OPENAPI_EXTRA)
+@limiter.limit("60/minute")
+async def enforce_check_with_evidence_endpoint(request: Request,
+                                               auth: dict = Depends(verify_api_key_or_did)):
+    """Verdict plus an AER receipt that `moltrust-verify` recomputes offline (V1-V4).
+
+    The caller brings the evidence as DSSE envelopes signed by their sources; the
+    service fetches nothing, writes nothing and sets the decision timestamp from its
+    own clock. The receipt carries an issuer signature by the receipt key, published
+    at GET /enforce/trust-list. No receipt key: 503, never an unsigned receipt.
+    Logic: app/enforcement/receipt.py.
+    """
+    now = _receipt.decision_time()
+    raw = await request.body()
+    if len(raw) > _receipt.MAX_BODY_BYTES:
+        raise HTTPException(422, "request body too large")
+    try:
+        req = _receipt.parse_request(_json_intake.parse(raw))
+        signer = _receipt.get_signer()
+        response = _receipt.issue(req, signer, now)
+    except _json_intake.JsonIntakeError as e:
+        raise HTTPException(422, f"JSON intake refused the body: {e}")
+    except _receipt.ReceiptInputError as e:
+        raise HTTPException(422, str(e))
+    except _receipt.ReceiptKeyUnavailable as e:
+        return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
+                                                      "reason": str(e)})
+    if (refused := await _ads_boundary(auth, req["mandate"])) is not None:
+        return refused
+    return response
+
+
+@app.get("/enforce/trust-list", tags=["AAE Enforcement"])
+async def enforce_trust_list():
+    """Trust list for receipts from POST /enforce/check-with-evidence: MolTrust's source
+    in the form moltrust-verify loads, plus the receipt key. Add your own evidence
+    sources to your copy."""
+    try:
+        return _receipt.trust_list()
+    except (_receipt.ReceiptKeyUnavailable, RuntimeError) as e:
+        return JSONResponse(status_code=503, content={"error": "trust_list_unavailable",
+                                                      "reason": str(e)})
 
 
 @app.post("/enforce/ratify", tags=["AAE Enforcement"])
