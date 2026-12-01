@@ -91,6 +91,175 @@ TOPICS = [
     },
 ]
 
+# ── Source filters (ops NEWS-SCOUT, Lars 28.11.2026) ────────────────────────
+#
+# "Regulation" carries only items about regulating agents or AI. Before this,
+# the "IMDA" keyword filled the section with IMDA customer stories, a tablet
+# certification and revenue statistics, and the "AI agent framework" keyword
+# with a biology database tool.
+#
+# Sources without an editorial desk are dropped in every section. Items whose
+# only source is a secondary outlet (TokenPost rewriting a Visa update) stay in
+# the digest marked "unbelegt", unless another source in the same run carries
+# the same story. Both lists are matched against the normalised source name or
+# host, so a new entry is one lowercase string.
+
+NO_EDITORIAL_SOURCES = {"howl.link"}
+# Outlets that rewrite or repost what others published: TokenPost and KuCoin
+# news rewrite company updates, Phys.org reposts university press releases
+# (the HKU "Know Your Agent" report of 30.11.2026 came in both ways; the
+# primary source is the report itself, hkuweb3.com/KYA/report).
+SECONDARY_SOURCES = {"tokenpost", "kucoin", "phys.org"}
+REGULATION_TOPIC = "Regulation"
+RESEARCH_TOPIC = "Research"
+
+_AI_TERMS = re.compile(
+    r"\b(?:ai|a\.i\.|artificial intelligence|agents?|agentic|llms?|"
+    r"genai|generative ai|machine learning|algorithmic)\b"
+)
+_REGULATION_TERMS = re.compile(
+    r"\b(?:regulat\w*|legislat\w*|laws?|lawmakers?|ai act|bill|rules?|"
+    r"rulemaking|guidelines?|guidance|governance|complian\w*|supervis\w*|"
+    r"oversight|polic(?:y|ies)|policymakers?|regulators?|"
+    r"ministry|parliament|congress|senate|commission|consultation|mandatory|"
+    r"liability|accountability|enforcement|ban|bans|banned)\b"
+)
+# "Research" (ops NEWS-SCOUT, Lars 01.12.2026) carries only work on agent
+# identity, authorization or payments. The arXiv cs.AI/cs.CR feeds otherwise
+# bring every paper that mentions an agent: on 30.11. a Kochen-Specker bound
+# and a video-game player. Title and abstract are read, since arXiv titles
+# rarely name the topic. Bare "identity", "trust" and "certificate" do not
+# count: the video-game abstract tracks objects "with persistent identity",
+# the Kochen-Specker abstract asks whether to "trust" a result and checks
+# "certificates". Bare "delegate" does not count either: "developers delegate
+# bug fixing to agents" is no authorization topic.
+_RESEARCH_AGENT_TERMS = re.compile(
+    r"\b(?:agents?|agentic|llms?|multi-agent|autonomous systems?)\b"
+)
+_RESEARCH_TOPIC_TERMS = re.compile(
+    r"\b(?:"
+    r"(?:agent|digital|decentrali[sz]ed|self-sovereign|machine|workload|non-human)"
+    r"[ -]identit(?:y|ies)|identity (?:verification|management|provider|binding|layer)|"
+    r"know your agent|kya|decentrali[sz]ed identifiers?|verifiable credentials?|"
+    r"authori[sz]\w*|authenticat\w*|access control|permissions?|privileges?|"
+    r"delegation chains?|delegated (?:authority|access|credentials?|permissions?)|"
+    r"(?:authority|permission|access|credential) delegation|delegation of (?:authority|access)|"
+    r"confused deputy|mandates?|least privilege|capabilit(?:y|ies) tokens?|"
+    r"payments?|x402|stablecoins?|wallets?|micropayments?|settlement"
+    r")\b"
+)
+_DID = re.compile(r"\bDIDs?\b")  # case-sensitive: "did" is an English verb
+
+_STOPWORDS = {
+    "with", "from", "that", "this", "into", "over", "about", "after", "their",
+    "what", "when", "will", "have", "says", "said", "news", "update", "launch",
+    "launches", "new",
+}
+
+
+def normalise_source(name: str) -> str:
+    name = (name or "").strip().lower()
+    name = re.sub(r"^https?://", "", name)
+    name = re.sub(r"^www\.", "", name)
+    return name.split("/")[0].strip()
+
+
+def source_of(item: dict) -> str:
+    """Publisher of an item: the <source> element Google News sends, else the
+    host of the link (HN, TechCrunch, arXiv feeds)."""
+    return normalise_source(item.get("source") or item.get("link", ""))
+
+
+def _matches(source: str, names: set[str]) -> bool:
+    return any(source == n or source.startswith(n + ".") for n in names)
+
+
+def is_no_editorial(item: dict) -> bool:
+    return _matches(source_of(item), NO_EDITORIAL_SOURCES)
+
+
+def is_secondary(item: dict) -> bool:
+    return _matches(source_of(item), SECONDARY_SOURCES)
+
+
+def headline(item: dict) -> str:
+    """Title without the " - Publisher" suffix Google News appends."""
+    title = strip_html(item.get("title", ""))
+    src = (item.get("source") or "").strip().lower()
+    if src and " - " in title and title.rsplit(" - ", 1)[1].strip().lower() == src:
+        return title.rsplit(" - ", 1)[0].strip()
+    return title
+
+
+def regulation_relevant(item: dict) -> bool:
+    """True if the headline is about regulating agents or AI: it names AI or
+    agents and a regulatory term. The summary is not read; Google News repeats
+    the title there, and feed summaries mention "AI" in passing."""
+    text = headline(item).lower()
+    return bool(_AI_TERMS.search(text)) and bool(_REGULATION_TERMS.search(text))
+
+
+def is_imda_story(item: dict) -> bool:
+    """An IMDA page that is no regulation item: customer stories and
+    accreditation notes published by IMDA itself or reported about it."""
+    if regulation_relevant(item):
+        return False
+    return source_of(item) in {"imda", "imda.gov.sg"} or "imda" in headline(item).lower()
+
+
+def _research_text(item: dict) -> str:
+    """Headline plus abstract, without the arXiv "Announce Type" preamble."""
+    summary = strip_html(item.get("summary", ""))
+    summary = re.sub(r"^arXiv:\S+\s+Announce Type:\s*\S+\s*Abstract:\s*", "", summary)
+    return f"{headline(item)} {summary}"
+
+
+def research_relevant(item: dict) -> bool:
+    """True if the item is about agents and about identity, authorization or
+    payments."""
+    text = _research_text(item)
+    low = text.lower()
+    if not _RESEARCH_AGENT_TERMS.search(low):
+        return False
+    return bool(_RESEARCH_TOPIC_TERMS.search(low)) or bool(_DID.search(text))
+
+
+def _story_words(item: dict) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", headline(item).lower())
+    return {w for w in words if len(w) > 3 and w not in _STOPWORDS}
+
+
+def same_story(a: dict, b: dict) -> bool:
+    wa, wb = _story_words(a), _story_words(b)
+    if not wa or not wb:
+        return False
+    shared = wa & wb
+    return len(shared) >= 3 and len(shared) >= 0.5 * min(len(wa), len(wb))
+
+
+def mark_unbelegt(results: dict[str, list[dict]], pool: list[dict]) -> None:
+    """Set item["_unbelegt"] on secondary-source items that no other source in
+    the run corroborates. pool is every item fetched in the run."""
+    primaries = [p for p in pool if p.get("link") and not is_secondary(p)
+                 and not is_no_editorial(p)]
+    for items in results.values():
+        for item in items:
+            if is_secondary(item):
+                item["_unbelegt"] = not any(same_story(item, p) for p in primaries)
+
+
+def keep_item(item: dict, topic_name: str) -> bool:
+    if is_no_editorial(item):
+        return False
+    if is_imda_story(item):
+        return False
+    if topic_name == REGULATION_TOPIC and not regulation_relevant(item):
+        return False
+    if topic_name == RESEARCH_TOPIC and not research_relevant(item):
+        return False
+    return True
+
+
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
@@ -174,7 +343,9 @@ def fetch_rss(url: str, timeout: float = 15.0) -> list[dict]:
         link = (item.findtext("link") or "").strip()
         pub = item.findtext("pubDate") or item.findtext("dc:date") or ""
         desc = (item.findtext("description") or "").strip()
-        items.append({"title": title, "link": link, "published": pub, "summary": desc})
+        source = (item.findtext("source") or "").strip()
+        items.append({"title": title, "link": link, "published": pub, "summary": desc,
+                      "source": source})
 
     # Handle Atom
     ns = {"atom": "http://www.w3.org/2005/Atom"}
@@ -239,6 +410,7 @@ def scan_all() -> dict[str, list[dict]]:
     sent = load_cache()
     seen_urls = set()  # dedup within run
     results = {}
+    pool = []  # every item fetched, for the corroboration check
 
     for topic in TOPICS:
         topic_items = []
@@ -258,6 +430,8 @@ def scan_all() -> dict[str, list[dict]]:
             time.sleep(1.5)  # be gentle
 
         print(f"  Raw items: {len(feed_items)}")
+        pool.extend(feed_items)
+        dropped = 0
 
         # Filter + score
         for item in feed_items:
@@ -278,6 +452,10 @@ def scan_all() -> dict[str, list[dict]]:
             if score < 3:
                 continue
 
+            if not keep_item(item, topic["name"]):
+                dropped += 1
+                continue
+
             seen_urls.add(uk)
             item["_score"] = score
             item["_topic"] = topic["name"]
@@ -285,10 +463,11 @@ def scan_all() -> dict[str, list[dict]]:
 
         # Sort by score desc
         topic_items.sort(key=lambda x: x["_score"], reverse=True)
-        print(f"  Matched: {len(topic_items)}")
+        print(f"  Matched: {len(topic_items)} (filtered out: {dropped})")
         if topic_items:
             results[topic["name"]] = topic_items
 
+    mark_unbelegt(results, pool)
     return results
 
 
@@ -314,7 +493,8 @@ def format_telegram(results: dict[str, list[dict]]) -> str:
             title = strip_html(item.get("title", "Untitled"))[:120]
             summary = truncate(item.get("summary", ""), 90)
             link = item.get("link", "")
-            lines.append(f"• <a href=\"{link}\">{title}</a>")
+            mark = " <i>[unbelegt: nur Sekundärquelle]</i>" if item.get("_unbelegt") else ""
+            lines.append(f"• <a href=\"{link}\">{title}</a>{mark}")
             if summary:
                 lines.append(f"  {summary}")
             budget -= 1
