@@ -235,6 +235,17 @@ while IFS= read -r line; do
   $line"
 done <<< "$GROWTH"
 
+# ARI-1 re-submission (Lars 01.12.2026): on Mondays one line saying whether
+# one of the three thresholds for submitting ARI-1 again is met. The script
+# defines each threshold; a failed read prints "not available".
+if [ "$(date -u +%u)" = "1" ]; then
+    ARI1=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/ari1_resubmission.py" 2>/dev/null)
+    [ -n "$ARI1" ] || ARI1="ARI-1 re-submission: not available"
+    TG_MSG+="
+
+$ARI1"
+fi
+
 # Moltbook verification. An unverified post never reaches the feed, so this is
 # a reach number, not a health number. Reported as a share with its sample
 # size: a rate from three posts is not a rate.
