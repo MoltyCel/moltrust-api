@@ -6,10 +6,12 @@ posts, or it names moltrust, AAE or draft-kroehl outside the quoted text. The
 upgraded message goes out as a HANDELN message and stays in the filed report.
 The log line says whether the report was sent, filed or not delivered.
 """
+import functools
 import importlib
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -21,6 +23,9 @@ sys.path.insert(0, os.path.join(_REPO, "scripts"))
 from app import meldungsarten as ma  # noqa: E402
 
 LARS_ID = "CAFJihoo-lars-1@mail.gmail.com"
+# The run date is frozen: month_keys() would otherwise follow the wall clock,
+# and on 01.12.2026 the old month Nov started to serve the index too (CI-ROT-1201).
+NOW = datetime(2026, 11, 15, 8, 0, tzinfo=timezone.utc)
 W3C_IDX = "https://lists.w3.org/Archives/Public/public-agentprotocol/"
 
 
@@ -35,6 +40,7 @@ def lw(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "LISTS", [("public-agentprotocol", "w3c"), ("audit", "ietf")])
     monkeypatch.setattr(mod, "load_secrets_into_env", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mod, "month_keys", functools.partial(mod.month_keys, now=NOW))
     yield mod
     sys.modules.pop("w3c_listwatch", None)
 
@@ -63,7 +69,7 @@ def _archive(index_now, pages):
         if "mailarchive.ietf.org" in url:
             return 200, ""
         if url.startswith(W3C_IDX) and url.endswith("/"):
-            return (200, index_now) if url.endswith(("Nov/", "Dec/")) else (404, "")
+            return (200, index_now) if url.endswith(f"{NOW.year}{NOW:%b}/") else (404, "")
         name = url.rsplit("/", 1)[-1]
         return (200, pages[name]) if name in pages else (404, "")
     return fetch
