@@ -615,11 +615,12 @@ def mark_violations(text, violations):
     return "\n".join(lines)
 
 
-def produce_briefing(findings, facts, generate=None):
+def produce_briefing(findings, facts, generate=None, now=None):
     """Generate, check, regenerate once on a hit, mark what survives.
 
     Returns (briefing, status) with status one of "clean", "regenerated",
-    "marked", "failed".
+    "marked", "failed". `now` is the run date for the fact check (wall clock
+    when not given).
     """
     raw = generate or generate_briefing
 
@@ -632,14 +633,14 @@ def produce_briefing(findings, facts, generate=None):
     briefing = generate(findings, facts)
     if briefing.startswith("Briefing failed"):
         return briefing, "failed"
-    hits = fact_violations(briefing)
+    hits = fact_violations(briefing, now=now)
     if not hits:
         return briefing, "clean"
     print(f"Fact check: {len(hits)} hit(s), regenerating once")
     second = generate(findings, facts, feedback=hits)
     if second.startswith("Briefing failed"):
         return mark_violations(briefing, hits), "marked"
-    hits2 = fact_violations(second)
+    hits2 = fact_violations(second, now=now)
     if not hits2:
         return second, "regenerated"
     print(f"Fact check: {len(hits2)} hit(s) after regeneration, marking lines")

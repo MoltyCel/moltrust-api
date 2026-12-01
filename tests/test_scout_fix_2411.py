@@ -76,7 +76,7 @@ def test_covered_only_applies_to_action_items():
 
 def test_produce_briefing_removes_covered_items():
     raw = "## 1. TOP TRENDS\n- News (Org, 23.11.2026).\n\n" + ACTIONS_1124
-    briefing, status = scout.produce_briefing({}, "", generate=lambda *a, **kw: raw)
+    briefing, status = scout.produce_briefing({}, "", generate=lambda *a, **kw: raw, now=NOW)
     assert status == "clean"
     assert briefing.rstrip().endswith(scout.NO_NEW_ACTIONS)
 
