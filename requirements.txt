@@ -82,9 +82,11 @@ mcp>=1.30.0,<2  # pip-audit 2026-10-25; <2: mcp 2 renamed FastMCP (ops/lockdrift
 # services/mcp_http.py imports moltrust_mcp_server.server. Our own package
 # (MoltyCel/moltrust-mcp-server); 1.2.1 carries the request-scoped api_key fix,
 # 1.2.2 the mcp floor above, 1.2.7 the tool annotations and parameter
-# descriptions (ops MCP K6). Pinned: a change here is what makes deploy.sh
+# descriptions (ops MCP K6), 1.3.1 the version the MCP Registry lists (1.3.0
+# adds DID auto-registration for the local stdio package only; mcp_http.py
+# switches it off as well, ops REGISTRY-MCP). Pinned: a change here is what makes deploy.sh
 # restart moltrust-mcp-http, a hand install alone leaves the old code running.
-moltrust-mcp-server==1.2.7
+moltrust-mcp-server==1.3.1
 
 # --- Security floors (pip-audit, 2026-06-14): patched transitive deps;
 # floors keep a fresh rebuild from regressing below the fixed versions. ---

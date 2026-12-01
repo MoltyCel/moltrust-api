@@ -879,6 +879,7 @@ cryptography==50.0.2 \
     # via
     #   -r requirements.txt
     #   google-auth
+    #   moltrust-mcp-server
     #   pyjwt
 culsans==0.11.0 \
     --hash=sha256:0b43d0d05dce6106293d114c86e3fb4bfc63088cfe8ff08ed3fe36891447fe33 \
@@ -1581,9 +1582,9 @@ mcp==1.30.0 \
     # via
     #   -r requirements.txt
     #   moltrust-mcp-server
-moltrust-mcp-server==1.2.7 \
-    --hash=sha256:b23446e25ad6e495093f43ec5510269829b1b43d5bd3976d12e284c44437c7fe \
-    --hash=sha256:b2339b4516bbe32fda1f99edc4d6e8fe4386d0c09ececb364b01b0501329be83
+moltrust-mcp-server==1.3.1 \
+    --hash=sha256:5987ff66af8fd104ba8ceed62682326ad8cc3b9663c2d46a04b43732f88aae88 \
+    --hash=sha256:766240e572331a5818a1668aef21b02e82751919d758563648bb5c977b4a3f6e
     # via -r requirements.txt
 msgpack==1.2.4 \
     --hash=sha256:0221748c30ace75fde0dec8c470abe65fb5374cd4f37adb9db6aca7a3c362c0a \
