@@ -22,8 +22,10 @@ Genau **eine** Adresse ist von Punkt 2 ausgenommen:
 Die Console signiert und broadcastet daraus **selbständig**, ohne Rückfrage.
 
 - **Zweck:** ausschließlich Funnel-/x402-Tests und Bounty-Auszahlungen.
-- **Deckel:** kumuliert **16 USDC + 0,001 ETH** über alle Läufe zusammen, nicht
-  pro Lauf (angehoben von 11 USDC, Freigabe Lars 20.09.2026). Deckel erreicht =
+- **Deckel:** kumuliert **21,10 USDC + 0,001 ETH** über alle Läufe zusammen, nicht
+  pro Lauf (angehoben von 11 auf 16 USDC am 20.09.2026, auf 21 am 21.09.2026,
+  um 0,10 am 01.12.2026, jeweils Freigabe Lars). Maßgeblich ist
+  `BUDGETS["test/bounty-r1"]` in `scripts/wallet_reconcile.py`. Deckel erreicht =
   Ausnahme verbraucht, Weiterarbeit nur nach neuer Freigabe. Eine drohende
   Überschreitung ist einer der zwei Fälle, in denen trotzdem gefragt wird (der
   andere: Bruch mit Geldverlust-Risiko).
