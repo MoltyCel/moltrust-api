@@ -71,7 +71,7 @@ def test_each_budget_counts_only_its_own_spending():
     assert out[wr.DEFECT_BOUNTY_PREFIX]["spent"] == 3.0
     assert out["test/bounty-r1"]["spent"] == 0.5
     assert out[wr.DEFECT_BOUNTY_PREFIX]["remaining"] == 27.0
-    assert out["test/bounty-r1"]["remaining"] == 20.5
+    assert out["test/bounty-r1"]["remaining"] == 20.6
 
 
 def test_the_two_budgets_are_never_netted():
@@ -80,7 +80,7 @@ def test_the_two_budgets_are_never_netted():
     out = wr.split_by_budget([flow("0xa", 10.0)],
                              [booking("0xa", "defect-bounty 2026-10")], MONTH)
     assert out["test/bounty-r1"]["spent"] == 0.0
-    assert out["test/bounty-r1"]["remaining"] == 21.0
+    assert out["test/bounty-r1"]["remaining"] == 21.10
 
 
 def test_an_unbooked_outflow_is_charged_to_the_closed_budget():
@@ -132,7 +132,7 @@ def test_the_closed_budget_has_no_monthly_allowance():
 # ---------------------------------------------------------------------------
 
 def test_the_caps_are_what_lars_set():
-    assert wr.BUDGETS["test/bounty-r1"]["cap"] == 21.0
+    assert wr.BUDGETS["test/bounty-r1"]["cap"] == 21.10
     assert wr.BUDGETS[wr.DEFECT_BOUNTY_PREFIX]["cap"] == 30.0
     assert wr.BUDGETS[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 10.0
 

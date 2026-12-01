@@ -64,9 +64,11 @@ DEFECT_BOUNTY_PREFIX = "defect-bounty"
 BUDGETS = {
     # Cumulative ceiling, raised from 16 to 21 on 2026-09-21 (Freigabe Lars)
     # after the wallet was topped up by 5 USDC for the bounty payouts. Closed
-    # for bounties on 2026-09-21 with 0.75 left.
+    # for bounties on 2026-09-21 with 0.75 left. Raised by 0.10 to 21.10 on
+    # 2026-12-01 (Freigabe Lars, X402-FIX): 0.08 for the Bazaar self-payments
+    # and 0.01 for the refund of 07.11.2026; the rest stays under the cap.
     "test/bounty-r1": {
-        "cap": 21.0,
+        "cap": 21.10,
         "monthly": None,
         "note": "geschlossen fuer Bounties, Rest laeuft aus",
     },
