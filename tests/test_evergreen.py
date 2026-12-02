@@ -204,9 +204,24 @@ def test_every_run_hands_over_a_linkedin_draft(monkeypatch, tmp_path):
 
 def test_the_register_records_that_a_draft_was_handed_over(monkeypatch, tmp_path):
     _wire_a_successful_post(monkeypatch, tmp_path, "some words")
+    monkeypatch.setattr(sy, "deliver_linkedin", lambda *a, **k: True)
+    monkeypatch.setattr(sy, "record_linkedin_draft", lambda *a, **k: None)
     reg = {}
     sy.post_evergreen(item("https://moltrust.ch/blog/a.html"), reg)
     assert reg["https://moltrust.ch/blog/a.html"]["linkedin_drafted"] is True
+
+
+def test_a_refused_draft_is_not_booked_as_handed_over(monkeypatch, tmp_path):
+    """ops LI-UPLOAD criterion 4: deliver_linkedin returns False for a refused
+    draft; neither the register flag nor the draft ledger may say delivered."""
+    _wire_a_successful_post(monkeypatch, tmp_path, "some words")
+    booked = []
+    monkeypatch.setattr(sy, "deliver_linkedin", lambda *a, **k: False)
+    monkeypatch.setattr(sy, "record_linkedin_draft", lambda *a, **k: booked.append(a))
+    reg = {}
+    sy.post_evergreen(item("https://moltrust.ch/blog/a.html"), reg)
+    assert reg["https://moltrust.ch/blog/a.html"]["linkedin_drafted"] is False
+    assert booked == []
 
 
 def test_a_missing_linkedin_draft_does_not_fail_the_post(monkeypatch, tmp_path):

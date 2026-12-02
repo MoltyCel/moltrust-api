@@ -2551,8 +2551,28 @@ def handle_linkedin(cq: dict, data: str, dry_run: bool) -> None:
 
     # ops CN3: every share carries one of the two fixed images; a draft parked
     # before CN3 has no "image" and takes the text-post file.
-    posted = linkedin_post.post_share(
-        entry["text"], image=entry.get("image") or linkedin_post.IMAGE_TEXT)
+    try:
+        posted = linkedin_post.post_share(
+            entry["text"], image=entry.get("image") or linkedin_post.IMAGE_TEXT)
+    except Exception as e:
+        # ops LI-UPLOAD: a failed upload or share used to raise out of here, so
+        # the press ended as a log line and Lars saw nothing. Now the draft
+        # message says what failed and ALERTS gets a message. A failed upload
+        # posted nothing, so the draft stays open in the pending file; any other
+        # failure may have posted, so it closes the draft and a repeated
+        # callback cannot post twice.
+        reason = f"{type(e).__name__}: {str(e)[:200]}"
+        log.error(f"  linkedin {key}: Posten fehlgeschlagen — {reason}")
+        if not isinstance(e, linkedin_post.UploadError):
+            entry["result"] = f"fehler: {reason}"
+            pending[key] = entry
+            linkedin_post.save_pending(pending)
+        edit_message(chat_id, msg_id,
+                     f"\u26a0\ufe0f LinkedIn: nichts gepostet — {html.escape(reason)}")
+        notify.send_telegram(
+            f"\u26a0\ufe0f LinkedIn-Post fehlgeschlagen ({entry.get('title') or key})\n"
+            f"{html.escape(reason)}", channel=notify.ALERTS, art="pipeline-fehler")
+        return
     entry["result"] = "gepostet"
     entry["urn"] = posted["urn"]
     pending[key] = entry
