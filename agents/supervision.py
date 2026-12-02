@@ -182,7 +182,26 @@ def ledger_evidence(spec: dict, now: datetime.datetime) -> dict:
 
 
 def output_count(spec: dict, since: datetime.datetime) -> int | None:
-    """How many artefacts since `since`. None when the shape cannot count."""
+    """How many artefacts since `since`. None when the shape cannot count.
+
+    A pipeline whose register block sets `output_from_heartbeat: true` also
+    counts its healthy heartbeat as one artefact. Monthly jobs need this:
+    logrotate (daily, rotate 7, logs/*.log) empties their log a week after the
+    run, so the output marker is gone for the remaining three weeks and the
+    pipeline reads red although the run was fine (geo_db_refresh from
+    2026-11-08, finance_watch before its run on 2026-12-01; ops SUP-RED).
+    """
+    n = _log_output_count(spec, since)
+    if spec.get("evidence") == "heartbeat" and spec.get("output_from_heartbeat"):
+        hb = heartbeat_evidence(spec)
+        at = parse_ts(hb.get("last_output"))
+        if at and at >= since and hb.get("status") in (spec.get("ok_status") or ["ok"]):
+            return max(n or 0, 1)
+    return n
+
+
+def _log_output_count(spec: dict, since: datetime.datetime) -> int | None:
+    """The count read from the ledger or the log marker."""
     if spec.get("evidence") == "ledger":
         path = os.path.join(BASE, spec["ledger"])
         n = 0
