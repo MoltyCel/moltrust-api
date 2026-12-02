@@ -41,7 +41,14 @@ serviceRelationships OWNER/`urn:li:userGeneratedContent`), upload the binary to
 the returned `uploadUrl`, then the share with `shareMediaCategory: IMAGE` and
 `media: [{"status": "READY", "media": <asset>}]`. The guide's prose says POST
 for the binary, its sample is `curl --upload-file`, which sends PUT; the sample
-is what was run, so PUT is used here.
+is what was run, so PUT is used here. Checked again on 2026-12-02 against
+https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin
+(ms.date 2021-02-05): "send a POST request to the uploadUrl with your image or
+video included as a binary file", sample `curl -i --upload-file <file> --header
+"Authorization: Bearer redacted" '<uploadUrl>'`. The sample names one header,
+Authorization, and that is the only one sent to the uploadUrl. Whether LinkedIn
+accepts PUT is proven by the first real post with an image (ops LI-UPLOAD
+criterion 3), not by this text.
 
 **It is Lars's personal profile and his voice.** There is no schedule here, no
 retry that posts, and no path from a cron to this function. The only caller is
@@ -60,6 +67,10 @@ from app import linkedin_oauth as oauth
 from app import paths
 
 log = logging.getLogger("linkedin_post")
+
+
+class UploadError(RuntimeError):
+    """The image upload failed. Nothing has been posted, so a retry is safe."""
 
 UGC_POSTS = "https://api.linkedin.com/v2/ugcPosts"
 REGISTER_UPLOAD = "https://api.linkedin.com/v2/assets?action=registerUpload"
@@ -171,17 +182,17 @@ def upload_image(token: str, author: str, name: str) -> str:
                                       "identifier": "urn:li:userGeneratedContent"}],
         }})
     if r.status_code not in (200, 201):
-        raise RuntimeError(f"registerUpload HTTP {r.status_code}: {r.text[:300]}")
+        raise UploadError(f"registerUpload HTTP {r.status_code}: {r.text[:300]}")
     try:
         value = r.json()["value"]
         upload_url = value["uploadMechanism"][UPLOAD_MECHANISM]["uploadUrl"]
         asset = value["asset"]
     except (ValueError, KeyError, TypeError) as e:
-        raise RuntimeError(f"registerUpload ohne uploadUrl/asset: {type(e).__name__}")
+        raise UploadError(f"registerUpload ohne uploadUrl/asset: {type(e).__name__}")
     u = httpx.put(upload_url, content=data, timeout=90,
                   headers={"Authorization": f"Bearer {token}"})
     if not 200 <= u.status_code < 300:
-        raise RuntimeError(f"Bild-Upload HTTP {u.status_code}: {u.text[:300]}")
+        raise UploadError(f"Bild-Upload HTTP {u.status_code}: {u.text[:300]}")
     return asset
 
 

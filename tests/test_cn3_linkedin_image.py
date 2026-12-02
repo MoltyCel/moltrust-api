@@ -139,3 +139,40 @@ def test_the_button_posts_with_the_drafts_image(monkeypatch, tmp_path, entry_ima
     monkeypatch.setattr(rr, "edit_message", lambda *a, **k: None)
     rr.handle_linkedin({"message": {"chat": {"id": 1}, "message_id": 2}}, "li|post|k1", False)
     assert seen["image"] == expected
+
+
+# ── ops LI-UPLOAD: a failed upload reaches Lars ──
+
+def _press(monkeypatch, tmp_path, fail):
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path))
+    lp.save_pending({"k1": {"text": "t", "title": "T"}})
+    edits, alerts = [], []
+
+    def fake_share(text, author_urn=None, image=None):
+        raise fail
+
+    monkeypatch.setattr(lp, "post_share", fake_share)
+    monkeypatch.setattr(rr, "edit_message", lambda c, m, t: edits.append(t))
+    monkeypatch.setattr(rr.notify, "send_telegram",
+                        lambda text, **k: alerts.append((text, k.get("channel"))) or True)
+    rr.handle_linkedin({"message": {"chat": {"id": 1}, "message_id": 2}}, "li|post|k1", False)
+    return edits, alerts
+
+
+def test_a_failed_upload_is_reported_with_the_reason_and_leaves_the_draft_open(monkeypatch, tmp_path):
+    edits, alerts = _press(monkeypatch, tmp_path, lp.UploadError("Bild-Upload HTTP 500: x"))
+    assert len(edits) == 1 and "nichts gepostet" in edits[0] and "Bild-Upload HTTP 500" in edits[0]
+    assert alerts and alerts[0][1] == rr.notify.ALERTS and "Bild-Upload HTTP 500" in alerts[0][0]
+    assert not lp.load_pending()["k1"].get("result")
+
+
+def test_any_other_failure_closes_the_draft_so_a_second_press_cannot_post_twice(monkeypatch, tmp_path):
+    edits, alerts = _press(monkeypatch, tmp_path, RuntimeError("HTTP 201 ohne X-RestLi-Id"))
+    assert edits and alerts
+    assert lp.load_pending()["k1"]["result"].startswith("fehler:")
+
+
+def test_the_upload_errors_are_upload_errors(api, monkeypatch):
+    monkeypatch.setattr(lp.httpx, "put", lambda *a, **k: Resp(500))
+    with pytest.raises(lp.UploadError):
+        lp.post_share("Hello", image="moltrust-linkedin-1200x627.png")
