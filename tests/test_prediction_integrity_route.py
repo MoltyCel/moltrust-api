@@ -90,13 +90,43 @@ def test_database_error_is_503_not_an_empty_document(monkeypatch):
     assert r.status_code == 503
 
 
-def test_unknown_market_is_an_empty_document(monkeypatch):
+def test_unknown_market_is_404_with_a_reason_not_a_zero_document(monkeypatch):
     async def none(market_id):
         return []
 
     monkeypatch.setattr(pi, "fetch_rows", none)
-    doc = _client().get("/prediction/integrity/nope").json()
-    assert doc["trackedWallets"] == 0 and doc["topParticipants"] == []
+    r = _client().get("/prediction/integrity/nope")
+    assert r.status_code == 404
+    assert r.json() == {"detail": "No integrity data for this market"}
+    assert "trackedWallets" not in r.text
+
+
+def test_known_market_still_answers_200(rows):
+    # Schweigeprobe: the 404 is for no rows only.
+    assert _client().get("/prediction/integrity/m-1").status_code == 200
+
+
+def test_the_write_path_refuses_a_market_without_data(monkeypatch):
+    """PRED-NULL criterion 3: build_feedback fetches the evidence document, and
+    a 404 from it raises VerdictError, so no verdict is written for a market
+    without data."""
+    import httpx
+
+    async def none(market_id):
+        return []
+
+    monkeypatch.setattr(pi, "fetch_rows", none)
+    client = _client()
+
+    def fake_get(uri, **k):
+        r = client.get(uri.split("moltrust.ch", 1)[1])
+        resp = httpx.Response(r.status_code, content=r.content,
+                              request=httpx.Request("GET", uri))
+        return resp
+
+    monkeypatch.setattr(rep.httpx, "get", fake_get)
+    with pytest.raises(rep.VerdictError):
+        rep.build_feedback("prediction", "nope", 1, 100)
 
 
 def test_herding_needs_more_than_five_wallets_on_one_side():
