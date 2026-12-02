@@ -58,13 +58,15 @@ SUBMOLTS = ["general", "crypto", "technology", "business"]
 # ---------------------------------------------------------------------------
 
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+# File handler only. Every crontab line runs this script with
+# `>> logs/moltguard.log 2>&1`, i.e. stdout already lands in LOG_FILE, so a
+# StreamHandler wrote each line twice (ops MG-LOGDUP, seen since 2026-10-24).
 logging.basicConfig(
     level=logging.INFO,
     format="[%(asctime)s] %(levelname)s: %(message)s",
     datefmt="%Y-%m-%dT%H:%M:%S",
     handlers=[
         logging.FileHandler(LOG_FILE),
-        logging.StreamHandler(),
     ],
 )
 log = logging.getLogger("moltguard")
