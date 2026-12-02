@@ -69,7 +69,7 @@ CHALLENGE_MEMBERS = frozenset({"nonce", "aud", "iat", "aae_id"})
 # The resolution pattern, `ext_` included: a signer is an existing agent.
 # One definition in app/did_patterns.py, the reasoning sits there.
 _DID_MOLTRUST_RE = DID_RESOLVE_PATTERN
-_NONCE_RE = re.compile(r"^[a-f0-9]{32}\.[0-9]{1,12}\.[A-Za-z0-9_-]{43}$")
+_NONCE_RE = re.compile(r"^[a-f0-9]{32}\.[0-9]{1,12}\.[a-f0-9]{64}$")
 
 
 class SubjectBindingError(ValueError):
@@ -111,7 +111,10 @@ def _ephemeral_secret() -> bytes:
 def _tag(rand: str, exp: int, aud: str, aae_id: str) -> str:
     body = f"{rand}.{exp}.{aud}.{aae_id}".encode("utf-8")
     raw = hmac.new(_secret(), body, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+    # Hex, not base64url: the nonce is returned in JSON, and the outbound filter
+    # redacts a 40-character base64 run in about 1.7 % of 43-character tags
+    # (ops SCRUB-SWEEP).
+    return raw.hex()
 
 
 def nonce_hash(nonce: str) -> bytes:
