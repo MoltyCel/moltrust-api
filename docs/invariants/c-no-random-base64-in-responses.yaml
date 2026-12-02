@@ -1,0 +1,28 @@
+id: c-no-random-base64-in-responses
+titel: Keine neue Stelle, die zufaellige base64-Werte erzeugt, ohne dass jemand die Antwortfilter-Folge geprueft hat
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Zaehlt token_urlsafe-Aufrufe im Code (Kommentare mit dem Wort zaehlen
+    # nicht). Bekannt sind zwei, beide ohne Antwortkoerper-Wirkung: der PKCE
+    # Verifier in app/x_lars_oauth2.py (geht an den Token-Endpunkt) und der
+    # LinkedIn-State in app/linkedin_oauth.py (32 Zeichen, unter der 40er Schwelle).
+    cd /home/moltstack/moltstack && grep -rnE "^[^#]*token_urlsafe\(" app --include='*.py' | wc -l
+erwartung:
+  operator: eq
+  wert: 2
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  13.11.2026, SCRUB-SWEEP (Fund bei REG-CHALLENGE, moltrust-api#1051). Das
+  AWS-Muster in scrub_secrets() (40 base64-Zeichen zwischen zwei Nicht-
+  Alphanumerischen) traf zufaellige base64url-Werte in Antworten: etwa 1,7 %
+  der 43-Zeichen-Tags, 2,9 % der 86-Zeichen-Signaturen. Dritte Instanz nach
+  AR-1024 und den Session-Tokens. Der Sweep vom 02.12.2026 stellte den
+  GitHub-State und den Subject-Binding-Nonce auf Hex um und nahm
+  registry_signature in die Namensausnahme. Wer eine neue token_urlsafe-Stelle
+  einfuehrt, die in eine Antwort geht, bricht diese Pruefung und nimmt Hex oder
+  eine begruendete Ausnahme (tests/test_scrub_sweep.py).
