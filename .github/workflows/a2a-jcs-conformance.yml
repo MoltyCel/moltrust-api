@@ -144,7 +144,7 @@ jobs:
       - name: Replay the pinned a2a-jcs-v01 through the ${{ matrix.path }} path
         id: replay
         continue-on-error: ${{ matrix.control == true }}
-        uses: probityai/agent-evidence-vectors@13247ea551e470fb57413fdfab4f2738147613a1 # v0.36.3
+        uses: probityai/agent-evidence-vectors@87eae0bddf217e242c1d85c25c6271c5725f819f # v0.39.0
         env:
           A2A_JCS_TARGET: ${{ matrix.target }}
         with:
