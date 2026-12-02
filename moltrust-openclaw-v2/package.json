@@ -15,10 +15,11 @@
   "homepage": "https://moltrust.ch",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MoltyCel/moltrust-openclaw-plugin.git"
+    "url": "git+https://github.com/MoltyCel/moltrust-api.git",
+    "directory": "moltrust-openclaw-v2"
   },
   "bugs": {
-    "url": "https://github.com/MoltyCel/moltrust-openclaw-plugin/issues"
+    "url": "https://github.com/MoltyCel/moltrust-api/issues"
   },
   "author": "Lars Kroehl <kersten.kroehl@cryptokri.ch> (https://moltrust.ch)",
   "license": "MIT",
