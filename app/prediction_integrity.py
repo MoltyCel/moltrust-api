@@ -16,7 +16,9 @@ separators. Two fetches return the same bytes, and therefore the same SHA-256,
 for as long as the underlying rows do not change.
 
 Only Polymarket wallets are read, the platform the integrity document was
-built for.
+built for. A market with no tracked wallets answers 404, not a document of
+zeros: the adapter hashes whatever this route serves, and refuses to publish
+when the fetch fails.
 """
 from __future__ import annotations
 
@@ -107,6 +109,13 @@ async def prediction_integrity(market_id: str = Path(..., min_length=1, max_leng
         # An error must not be served as an empty document: its hash would look
         # like valid evidence of a market with no participants.
         raise HTTPException(503, "Prediction data unavailable")
+    if not rows:
+        # No rows is not a result: an unknown market and a known one without
+        # tracked wallets look the same here, and a 200 with zero counts would
+        # hand the ERC-8004 adapter a hash over "nothing" as if it were evidence
+        # (ops PRED-NULL, 13.11.2026; rule: no fallback value in the permitting
+        # direction, an empty list is not clean).
+        raise HTTPException(404, "No integrity data for this market")
     return Response(content=serialize(build_document(market_id, rows)),
                     media_type="application/json",
                     headers={"Cache-Control": "no-cache"})

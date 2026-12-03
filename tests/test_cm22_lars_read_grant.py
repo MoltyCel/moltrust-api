@@ -269,7 +269,10 @@ def test_a_stored_grant_with_a_write_scope_is_not_used(env, monkeypatch):
 
 
 def test_the_measurement_signs_with_the_oauth2_grant(env, monkeypatch):
-    _grant(env)
+    # lars_auth() reads the real clock. The default grant expired on
+    # 2026-12-02T06:05Z (T0 + 30 days) and the test then tried a live refresh.
+    # Expiry relative to the test run, so no fixed date can run out again.
+    _grant(env, expires=datetime.datetime.now(UTC) + datetime.timedelta(days=30))
     a = lrm.lars_auth()
     assert isinstance(a, grant.BearerAuth)
 

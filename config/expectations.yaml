@@ -27,6 +27,9 @@
 #   output_marker regex that proves the run produced its artefact
 #   max_silence   minutes without a run before it is a finding
 #   min_output    one or more {window_hours, count} the output has to meet
+#   output_from_heartbeat  heartbeat evidence only: a healthy heartbeat inside the
+#                 window counts as one artefact, for jobs whose log logrotate
+#                 empties before the next run (monthly jobs)
 #   silence_ok    reason -> regex; the run is quiet and allowed to be
 #   quellen       per source: its own expectation, because a dead leg inside a
 #                 living pipeline is the failure mode that hid twice
@@ -468,6 +471,9 @@ pipelines:
     cron:
       - "0 7 1 * *"
     evidence: heartbeat
+    # logrotate empties the log a week after a monthly run; the heartbeat keeps
+    # the proof for the whole month (ops SUP-RED).
+    output_from_heartbeat: true
     heartbeat: data/finance_watch_heartbeat.json
     ok_status: [ok, alert]
     log: logs/finance_watch.log
@@ -518,6 +524,9 @@ pipelines:
     cron:
       - "40 4 3 * *"
     evidence: heartbeat
+    # logrotate empties the log a week after a monthly run; the heartbeat keeps
+    # the proof for the whole month (ops SUP-RED).
+    output_from_heartbeat: true
     heartbeat: data/geo_db_refresh_heartbeat.json
     ok_status: [ok]
     log: logs/geo_db_refresh.log

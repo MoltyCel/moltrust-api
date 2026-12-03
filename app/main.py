@@ -543,6 +543,11 @@ _KNOWN_PUBLIC_CREDENTIAL_FIELDS = frozenset({
     # `protected`/`signature` above: a public credential that is scrubbed is
     # not a leak avoided, it is a feature that silently does not work.
     "gate_attestation",
+    # The detached Ed25519 signature of the trust-score response (86 base64url
+    # characters). About 2.9 % of them contain a 40-character run between two
+    # `-`/`_` that the AWS pattern redacts, and the verifier then rejects the
+    # score (ops SCRUB-SWEEP, 2026-12-02). Public like `signature` above.
+    "registry_signature",
 })
 
 # Signed envelopes that pass whole, recognised by their payloadType and not by a
@@ -6050,7 +6055,10 @@ async def github_auth_start(request: Request):
         raise HTTPException(503, "GitHub OAuth not yet configured")
     # MEDIUM-1: CSRF protection via state parameter
     import time as _time
-    state = secrets.token_urlsafe(32)
+    # Hex, not token_urlsafe: this state travels in the JSON body, where the
+    # 40-character pattern in SENSITIVE_PATTERNS redacted about 2.9 % of them
+    # (ops SCRUB-SWEEP).
+    state = secrets.token_hex(32)
     _oauth_states[state] = _time.time()
     # Purge expired states (>10min)
     cutoff = _time.time() - 600

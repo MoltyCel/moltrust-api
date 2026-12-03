@@ -1208,11 +1208,15 @@ def process_item(item: dict, state: dict, dry_run: bool = False) -> bool:
 
     linkedin = drafted.get("linkedin", "")
     if linkedin:
-        record["linkedin_drafted"] = True
-        deliver_linkedin(item, linkedin,
-                         extra=f"X thread: {thread_url}\n"
-                               f"Bluesky: {len(record['bluesky'])} posts")
-        record_linkedin_draft(item, "regular")
+        # Booked as delivered only when it was: a draft refused by the source,
+        # CN2 or gate rules (or whose send failed) returns False and was never
+        # shown to anyone (ops LI-UPLOAD criterion 4).
+        delivered = deliver_linkedin(item, linkedin,
+                                     extra=f"X thread: {thread_url}\n"
+                                           f"Bluesky: {len(record['bluesky'])} posts")
+        record["linkedin_drafted"] = bool(delivered)
+        if delivered:
+            record_linkedin_draft(item, "regular")
     else:
         send_telegram(f"✅ <b>Syndicate</b>\n{html.escape(item['title'])}\n"
                       f"{thread_url}\n(no LinkedIn draft returned)", art="pipeline-bericht")
@@ -1342,11 +1346,12 @@ def post_evergreen(item: dict, reg: dict, dry_run: bool = False) -> int:
     # write path here, so the draft goes where a person can paste it.
     linkedin = drafted.get("linkedin", "")
     if linkedin:
-        entry["linkedin_drafted"] = True
+        delivered = deliver_linkedin({**item, "_mode": "evergreen"}, linkedin,
+                                     extra=f"X thread: {url}\nBluesky: {bsky_url}")
+        entry["linkedin_drafted"] = bool(delivered)
         save_register(reg)
-        deliver_linkedin({**item, "_mode": "evergreen"}, linkedin,
-                         extra=f"X thread: {url}\nBluesky: {bsky_url}")
-        record_linkedin_draft(item, "evergreen")
+        if delivered:
+            record_linkedin_draft(item, "evergreen")
     else:
         log.warning("no LinkedIn draft returned")
     log.info(f"Posted: {url}  ·  bluesky {bsky_url}")
