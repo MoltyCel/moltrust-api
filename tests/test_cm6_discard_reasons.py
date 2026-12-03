@@ -271,11 +271,14 @@ def test_the_run_registers_each_draft_it_sends(files, monkeypatch, tmp_path):
     monkeypatch.setattr(rr, "gather", lambda *a, **k: [
         _candidate("1", "alice"), _candidate("2", "bob")])
     monkeypatch.setattr(rr, "load_kb", lambda: {})
+    # The third text is the one rewrite of the rejected second (CQ1/CQ2).
     texts = iter(["ERC-8004 keeps its registry on chain.",
-                  "The A2A agent card is served from .well-known."])
-    monkeypatch.setattr(rr, "draft_reply", lambda t, kb, avoid=None: (next(texts), []))
+                  "The A2A agent card is served from .well-known.",
+                  "The A2A agent card sits under /.well-known/."])
+    monkeypatch.setattr(rr, "draft_reply", lambda t, kb, avoid=None, **kw: (next(texts), []))
     monkeypatch.setattr(rr, "fetch_sources", lambda urls: {})
-    verdicts = iter([(True, [], {}), (False, ["gate 2 (f): no number"], {})])
+    verdicts = iter([(True, [], {}), (False, ["gate 2 (f): no number"], {}),
+                     (False, ["gate 2 (f): no number"], {})])
     monkeypatch.setattr(rr, "check", lambda t, s: next(verdicts))
     monkeypatch.setattr(rr.notify, "send_telegram", lambda *a, **k: True)
     monkeypatch.setattr(rr.notify, "chat_id_for", lambda ch: 7)

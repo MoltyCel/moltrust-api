@@ -118,7 +118,7 @@ def test_five_candidates_leave_the_run_with_three_drafts(monkeypatch, tmp_path):
              "An x402 receipt names the payer, not the wallet.",
              "A DID document can carry more than one verification method."]
 
-    def fake_draft(tweet, kb, avoid=None):
+    def fake_draft(tweet, kb, avoid=None, **kw):
         asked.append(tweet["id"])
         return (texts[len(asked) - 1], [])
 

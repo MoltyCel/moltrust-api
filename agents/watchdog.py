@@ -276,6 +276,12 @@ RADAR_DEADMAN = {
     "cron_lines": "many",
     "cron_not": "--consume",
 }
+# CQ1/CQ2 (Lars, 27.11. as CP4, again 03.12.2026): no delivered draft for 24 h
+# is a finding, not 36. Two clocks, kept apart: whether the radar RAN is still
+# judged against its schedule (derived_max_hours(), 36 h for a daily run),
+# because a run due every 24 h would otherwise read as missing a few seconds
+# after the hour; whether a DRAFT reached Telegram is judged against this.
+RADAR_DELIVERY_MAX_HOURS = 24
 # How often the finding is repeated is no longer decided here: since ops WD-1
 # every check of this watchdog goes through the same state file (see
 # debounce()): once on the change, once more as an escalation after a day.
@@ -463,15 +469,19 @@ def check_radar_deadman(now: datetime.datetime, crontab: "str | None" = None) ->
     # ops CN2 criterion 4: LinkedIn drafts refused under a CN2 rule never
     # reach Lars, so the watch message counts them per rule.
     li = linkedin_refusal_line(now)
-    if s["hours"] is not None and s["hours"] < limit:
+    # The smaller of the two: a schedule tighter than a day keeps its own
+    # threshold, a daily one is held to 24 h instead of 36.
+    draft_limit = min(limit, RADAR_DELIVERY_MAX_HOURS)
+    deliver = f"Entwurfsschwelle {draft_limit:g} h · {basis}"
+    if s["hours"] is not None and s["hours"] < draft_limit:
         return {"surface": "ReplyRadar", "ok": True,
                 "detail": (f"letzter Entwurf vor {s['hours']:.1f} h · "
-                           f"{s['run_summary']} · {li} · {basis}")}
+                           f"{s['run_summary']} · {li} · {deliver}")}
     since = (f"{s['hours']:.1f} h" if s["hours"] is not None
              else f"keiner in den letzten {RADAR_TAIL_LINES} Logzeilen")
     return {"surface": "ReplyRadar", "ok": False,
             "detail": (f"kein Entwurf seit {since} · Grund: {s['reason']} · "
-                       f"letzter Lauf {s['last_run'] or '—'} · {li} · {basis}")}
+                       f"letzter Lauf {s['last_run'] or '—'} · {li} · {deliver}")}
 
 
 def linkedin_refusal_line(now: datetime.datetime) -> str:

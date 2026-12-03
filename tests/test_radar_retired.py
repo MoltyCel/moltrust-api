@@ -186,7 +186,7 @@ def test_before_the_gate_the_run_still_drafts(scheduled, monkeypatch):
     at(monkeypatch, BEFORE)
     asked = []
     monkeypatch.setattr(rr, "load_kb", lambda: {})
-    monkeypatch.setattr(rr, "draft_reply", lambda t, kb, avoid=None: asked.append(t["id"]))
+    monkeypatch.setattr(rr, "draft_reply", lambda t, kb, avoid=None, **kw: asked.append(t["id"]))
     monkeypatch.setattr(rr, "record_refusal", lambda *a, **k: "other: x")
     monkeypatch.setattr(rr, "count_by_prompt", lambda *a, **k: None)
     rr.run()
