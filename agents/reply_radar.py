@@ -1230,6 +1230,36 @@ def by_views(items: list[dict], targets: dict) -> list[dict]:
 # message. One string, read by agents/watchdog.py.
 CAP_REASON = "daily-cap"
 
+# CQ1/CQ2 (Lars, 27.11. as CP, again 03.12.2026): the three most-read posts of
+# the day's reading list always get a message. No subject check and no check
+# for something verifiable, anywhere on the way: not in the filter, not in the
+# drafter's answer. If the drafter writes nothing, the target post still goes
+# out, marked NO_PROPOSAL. The voice gate stays and judges the text; a text it
+# rejects is rewritten once and then sent with the finding.
+PFLICHT_COUNT = 3
+NO_PROPOSAL = "kein Vorschlag"
+# Only bookkeeping keeps a post out of the three: already handled, our own, or
+# older than the window. A retweet is somebody else's post under a new id.
+PFLICHT_BOOKKEEPING = {"seen", "ours", "older"}
+
+
+def pflicht_targets(fetched: list[dict], state: dict, since: datetime.datetime,
+                    targets: dict, room: int) -> list[dict]:
+    """The most-read posts of the reading list, at most `room` of them.
+
+    drop_reason() is asked for its bookkeeping answers only; its noise and
+    language rules (the latter reads ON_TOPIC_RE) do not apply here.
+    """
+    pool = []
+    for t in fetched:
+        why = drop_reason(t, state, since, targets)
+        if why in PFLICHT_BOOKKEEPING:
+            continue
+        if any(r.get("type") == "retweeted" for r in t.get("referenced_tweets") or []):
+            continue
+        pool.append(t)
+    return by_views(pool, targets)[:max(0, min(room, PFLICHT_COUNT))]
+
 
 def reasons_line(candidates: int, drafts: int, reasons: dict[str, int]) -> str:
     """The run's reasons as one log line: "Reasons: 11 candidates, 3 drafts ·
@@ -1611,14 +1641,37 @@ REVISE_PROMPT = (
     'changed, concrete, no filler"}}\n'
     "Or SKIP: no-checkable-claim, if the feedback leaves nothing checkable.")
 
+# CQ1/CQ2: the ask for one of the three most-read posts. SKIP is not offered;
+# a model that still answers SKIP is asked once more with MANDATORY_OVERRULE,
+# and a second SKIP ends as NO_PROPOSAL in Telegram, not as a refusal.
+MANDATORY_ASK = ("This is one of the three most-read posts of the day. Lars "
+                 "wants a reply to it whatever its subject. Write the reply.")
+MANDATORY_OVERRULE = (
+    "\n\nYour previous answer was \"{said}\". For this post SKIP is not an "
+    "answer: Lars asked for a reply to each of the three most-read posts, on "
+    "any subject, and decides in Telegram whether it goes out. Write the reply.")
+# CQ1/CQ2 criterion 4: one rewrite after the voice gate rejected the text.
+REGATE_PROMPT = (
+    "\n\nYour previous draft for this post:\n{previous}\n\n"
+    "The language check rejected it with these findings:\n{findings}\n\n"
+    "Write a new version that fixes every finding. The rules above still "
+    "apply. Return strict JSON and nothing else:\n"
+    '{{"reply": "the new reply text", "sources": ["https://..."]}}')
+
 
 def draft_reply(tweet: dict, kb: dict[str, str],
                 avoid: list[str] | None = None,
-                revise: tuple[str, str] | None = None) -> tuple[str, list[str]] | None:
+                revise: tuple[str, str] | None = None, *,
+                mandatory: bool = False,
+                regate: tuple[str, list[str]] | None = None) -> tuple[str, list[str]] | None:
     """A draft for the post, or None with _LAST_REFUSAL set.
 
     `revise` is (previous draft, feedback) for a new version after a reply
     from Lars (CN1); the line naming the change is left in _LAST_CHANGE.
+    `mandatory` is the CQ1/CQ2 ask: no SKIP accepted on the first answer.
+    `regate` is (previous draft, voice-gate findings) for the one rewrite.
+    A draft refused only for carrying a link leaves its text in
+    _LAST_REFUSAL["text"], so the mandatory path can send it with the finding.
     """
     _LAST_REFUSAL.clear()
     _LAST_CHANGE.clear()
@@ -1649,13 +1702,24 @@ def draft_reply(tweet: dict, kb: dict[str, str],
                  + ", ".join(avoid) + "\n\n")
     if revise:
         user += REVISE_PROMPT.format(previous=revise[0], feedback=revise[1])
+    elif regate:
+        user += (MANDATORY_ASK if mandatory else "") + REGATE_PROMPT.format(
+            previous=regate[0], findings="\n".join(regate[1]))
+    elif mandatory:
+        user += MANDATORY_ASK
     else:
         user += "Write the reply, or SKIP."
     raw = _ask_drafter(key, system, user)
     if raw is None:
         return None
     code = skip_code(raw)
-    if code is not None and code != SKIP_ALLOWED:
+    if code is not None and mandatory:
+        log.info(f"  drafter said SKIP ({code}) on a mandatory post — asked once more")
+        raw = _ask_drafter(key, system, user + MANDATORY_OVERRULE.format(said=raw[:300]))
+        if raw is None:
+            return None
+        code = skip_code(raw)
+    elif code is not None and code != SKIP_ALLOWED:
         # CN5: a dropped code is not an answer. One more call with the rule
         # stated next to what the model said; the system block is unchanged,
         # so the cached prefix carries over.
@@ -1693,6 +1757,8 @@ def draft_reply(tweet: dict, kb: dict[str, str],
     carried = x_meter.link_in(text)
     if carried:
         _refused("link", f"reply carries a link ({carried})")
+        _LAST_REFUSAL["text"] = text
+        _LAST_REFUSAL["sources"] = sources
         return None
     return text, sources
 
@@ -1797,10 +1863,15 @@ def draft_expired(msg: dict, now: datetime.datetime | None = None) -> bool:
 def send_draft(idx: int, tweet: dict, text: str, ok: bool,
                problems: list[str], sources: dict[str, str], *,
                version: int | None = None, change: str | None = None,
-               reply_to: int | None = None) -> int | None:
+               reply_to: int | None = None, mandatory: bool = False) -> int | None:
     """One draft message. With `version` it is a new version after feedback
     (CN1): the change line comes first, the message replies to `reply_to`, and
-    the rest is the same message as for the first version."""
+    the rest is the same message as for the first version.
+
+    `mandatory` (CQ1/CQ2): a draft for one of the three most-read posts. One
+    the voice gate still rejects after its rewrite goes out like a passed one,
+    with the intent link and the finding in place of "bestanden", and is
+    delivered rather than filed."""
     if drafter_retired():
         log.warning(f"  draft for {tweet.get('id')} not sent — {RETIRED_REASON}")
         return None
@@ -1808,7 +1879,9 @@ def send_draft(idx: int, tweet: dict, text: str, ok: bool,
     api_replyable = source in API_REPLYABLE_SOURCES
     url = f"https://x.com/{tweet.get('_author', 'i')}/status/{tweet['id']}"
     metrics = tweet.get("public_metrics") or {}
-    head = "\U0001f4dd Reply-Entwurf" if ok else "\u26a0\ufe0f Reply-Entwurf BLOCKIERT"
+    head = ("\U0001f4dd Reply-Entwurf" if ok
+            else "\U0001f4dd Reply-Entwurf mit Sprachbefund" if mandatory
+            else "\u26a0\ufe0f Reply-Entwurf BLOCKIERT")
     head = f"{head} {idx}" if version is None else f"{head}, Fassung {version}"
     lead = (f"\u270f\ufe0f Fassung {version}: {html.escape(change or '')}\n\n"
             if version is not None else "")
@@ -1832,7 +1905,7 @@ def send_draft(idx: int, tweet: dict, text: str, ok: bool,
         body += "Voice-Gate: bestanden\n\n"
 
     markup = None
-    if reply_branch_retired() and ok and intent_link_open():
+    if reply_branch_retired() and (ok or mandatory) and intent_link_open():
         # CM16/CM17/CM21: the draft as text to read, the link underneath as
         # text, no key. Ignoring the message is the discard.
         link = intent_link(tweet["id"], text)
@@ -1869,7 +1942,7 @@ def send_draft(idx: int, tweet: dict, text: str, ok: bool,
     # reply_to only for a new version: the first message is sent exactly as
     # before CN1.
     extra = {"reply_to": reply_to} if reply_to is not None else {}
-    if not ok:
+    if not ok and not mandatory:
         # Blocked: nothing is posted and nothing is Lars' to do (ops NOTIFY-4).
         return notify.send_telegram_message(body, channel=notify.STATS, parse_mode="HTML",
                                             reply_markup=markup, art="entwurf-blockiert",
@@ -1890,11 +1963,134 @@ def send_draft(idx: int, tweet: dict, text: str, ok: bool,
             "Nach einem Kontowechsel den Link erneut antippen. Verwerfen heißt ignorieren. "
             "Eine Antwort auf diese Nachricht ergibt eine neue Fassung.",
         ]
-        if version is None:
+        if version is None and ok:
             zeilen.append("Voice-Gate bestanden.")
+        elif version is None:
+            zeilen.append("Sprachprüfung nach einer Neufassung nicht bestanden: "
+                          + html.escape("; ".join(problems))[:600])
         body = "\n".join(zeilen)
     return notify.send_telegram_message(body, channel=notify.STATS, parse_mode="HTML",
                                         reply_markup=markup, art="reply-entwurf", **extra)
+
+
+def send_no_proposal(idx: int, tweet: dict) -> int | None:
+    """CQ1/CQ2: the target post without a draft, marked NO_PROPOSAL.
+
+    The drafter wrote nothing usable for one of the three most-read posts.
+    The post still reaches Lars, so he can answer it by hand.
+    """
+    url = f"https://x.com/{tweet.get('_author', 'i')}/status/{tweet['id']}"
+    views = (tweet.get("public_metrics") or {}).get("impression_count", 0)
+    author = html.escape(str(tweet.get("_author") or "unbekannt"))
+    body = "\n".join([
+        f"\U0001f4dd Zielpost {idx} an @{author}, {views} Impressionen: {url}",
+        f"<pre>{html.escape((tweet.get('text') or '')[:280])}</pre>",
+        f"Vermerk: {NO_PROPOSAL}. Antworten geht von Hand über den Link oben.",
+    ])
+    return notify.send_telegram_message(body, channel=notify.STATS, parse_mode="HTML",
+                                        art="reply-entwurf")
+
+
+def pflicht_run(state: dict, posts: list[dict], kb: dict, targets: dict,
+                now: datetime.datetime, today: str, dry_run: bool,
+                reasons: dict[str, int]) -> tuple[int, int, int]:
+    """CQ1/CQ2: one message per post, draft or NO_PROPOSAL.
+
+    No author cap, no claim clash as a reason to drop: both would keep one of
+    the three from Lars. A clash is a finding beside the voice gate's. Returns
+    (drafts sent, drafts through the gate, no-proposal messages sent).
+    """
+    made = passed = empty = 0
+    avoid = list(claim_history(state))
+    for idx, tweet in enumerate(posts, 1):
+        who = f"{tweet['id']} (@{tweet.get('_author')}, tier {tier_of(tweet, targets)}, " \
+              f"{tweet.get('_source')})"
+        drafted = draft_reply(tweet, kb, avoid, mandatory=True)
+        extra: list[str] = []
+        if not drafted and _LAST_REFUSAL.get("text"):
+            drafted = (_LAST_REFUSAL["text"], list(_LAST_REFUSAL.get("sources") or []))
+            extra.append(f"link: {_LAST_REFUSAL.get('detail')}")
+        if not drafted:
+            why = (record_refusal(state, tweet, today, targets) if not dry_run
+                   else f"{_LAST_REFUSAL.get('kind')}: {str(_LAST_REFUSAL.get('detail'))[:200]}")
+            kind = why.split(":", 1)[0]
+            reasons[kind] = reasons.get(kind, 0) + 1
+            if dry_run:
+                print(f"\n--- {NO_PROPOSAL.upper()} · @{tweet.get('_author')} ---\n"
+                      f"{(tweet.get('text') or '')[:200]}\n   [{why}]\n")
+                continue
+            if send_no_proposal(idx, tweet) is not None:
+                empty += 1
+                log.info(f"  no proposal {idx} for {who}: delivered [{why}]")
+            else:
+                log.warning(f"  no proposal {idx} for {who}: NOT delivered [{why}]")
+            mark_seen(state, tweet["id"])
+            count_draft(state, today)
+            continue
+
+        def gate(text: str, cited: list[str], more: list[str]):
+            fetched = fetch_sources([u for u in cited if u not in kb] + post_links(tweet))
+            sources = {u: kb[u] for u in cited if u in kb}
+            sources.update(fetched)
+            sources.update(target_as_source(tweet))
+            ok, problems, _scan = check(text, sources)
+            clash = claim_conflict(state, text, now)
+            problems = list(problems) + list(more) + ([f"claim-clash: {clash}"] if clash else [])
+            return (not problems), problems, sources
+
+        text, cited = drafted
+        ok, problems, sources = gate(text, cited, extra)
+        if not ok:
+            log.info(f"  rewrite {idx} for {who} after: " + "; ".join(problems)[:400])
+            again = draft_reply(tweet, kb, avoid, mandatory=True, regate=(text, problems))
+            more2: list[str] = []
+            if not again and _LAST_REFUSAL.get("text"):
+                again = (_LAST_REFUSAL["text"], list(_LAST_REFUSAL.get("sources") or []))
+                more2.append(f"link: {_LAST_REFUSAL.get('detail')}")
+            if again:
+                text, cited = again
+                ok, problems, sources = gate(text, cited, more2)
+            _LAST_REFUSAL.clear()
+        if ok:
+            passed += 1
+            remember_claims(state, text)
+        else:
+            reasons["voice-gate"] = reasons.get("voice-gate", 0) + 1
+        verdict = "PASS" if ok else "BLOCKED"
+        if dry_run:
+            print(f"\n--- {verdict} · @{tweet.get('_author')} ---\n"
+                  f"{(tweet.get('text') or '')[:200]}\n-> {text}\n"
+                  + ("   ! " + "; ".join(problems) + "\n" if problems else ""))
+            made += 1
+            continue
+        message_id = send_draft(idx, tweet, text, ok, problems, sources, mandatory=True)
+        if message_id is None:
+            log.warning(f"  undelivered draft {idx} for {who}: {verdict}")
+            log.info(f"    {text}")
+            continue
+        made += 1
+        # The line agents/watchdog.py counts as a delivered draft; written
+        # only after Telegram took the message.
+        log.info(f"  draft {idx} for {who}: {verdict}")
+        log.info(f"    {text}")
+        if problems:
+            log.info("    " + "; ".join(problems))
+        try:
+            reply_decisions.register(tweet, ok, problems, message_id,
+                                     chat_id=notify.chat_id_for(notify.STATS),
+                                     now=now, text=text)
+        except Exception as e:
+            log.error(f"  decisions register failed for {tweet['id']}: "
+                      f"{type(e).__name__}: {e}")
+        mark_seen(state, tweet["id"])
+        count_draft(state, today)
+        count_author(state, tweet, today)
+        count_source(state, tweet, today)
+        state["drafts_sent"] = int(state.get("drafts_sent", 0)) + 1
+        if (tweet.get("_source") not in API_REPLYABLE_SOURCES
+                and not reply_branch_retired()):
+            remember_manual(state, tweet, text, message_id)
+    return made, passed, empty
 
 
 def remember_manual(state: dict, tweet: dict, text: str, message_id) -> None:
@@ -2174,128 +2370,36 @@ def run(dry_run: bool = False, limit: int = PER_RUN_MAX,
         by_tier[tier_of(t, targets)] = by_tier.get(tier_of(t, targets), 0) + 1
     log.info(f"Candidates after filtering: {len(candidates)} "
              f"(by tier: {dict(sorted(by_tier.items()))})")
-    if not candidates:
+    # CQ1/CQ2: the three most-read posts of the list, whatever the filter
+    # above said about them. The filter line stays as a measurement.
+    posts = pflicht_targets(fetched, state, since, targets, room)
+    log.info(f"Mandatory: {len(posts)} most-read posts of {len(fetched)} read "
+             f"(room {room})")
+    if not posts:
         report_source_failures(state)
         state["last_run_at"] = now.isoformat()
         save_state(state)          # decisions read above must not be lost
         write_heartbeat("ok", "no candidates")
         return
 
-    made = 0
-    passed_gate = 0
-    used_authors: set[str] = set()
-    # CN7: one number per reason, every run, drafts or not. The watchdog reads
-    # the same reasons off the per-candidate lines; this line is the run's own
-    # account of them.
+    # CN7: one number per reason, every run, drafts or not.
     reasons: dict[str, int] = {}
-    ordered = by_views(candidates, targets)
-    for pos, tweet in enumerate(ordered):
-        if made >= room:
-            # CN5 criterion 6: past the daily cap the rest lapses — no draft,
-            # no Telegram message, marked seen so a later run does not offer
-            # it again — and is counted under its own reason.
-            for late in ordered[pos:]:
-                views = (late.get("public_metrics") or {}).get("impression_count", 0)
-                log.info(f"  lapse {late['id']} (@{late.get('_author')}, {views} views) "
-                         f"— {CAP_REASON} {DAILY_MAX}")
-                reasons[CAP_REASON] = reasons.get(CAP_REASON, 0) + 1
-                if not dry_run:
-                    mark_seen(state, late["id"])
-            break
-        # Before the model is asked anything: an author who has had their turn
-        # costs nothing to skip here and a draft to skip later.
-        capped = author_cap_reason(state, tweet, used_authors, today)
-        if capped:
-            log.info(f"  skip {tweet['id']} — {capped}")
-            reasons["author-cap"] = reasons.get("author-cap", 0) + 1
+    made, passed_gate, empty = pflicht_run(state, posts, kb, targets, now, today,
+                                           dry_run, reasons)
+    # CN5 criterion 6: the rest lapses — no draft, no Telegram message, marked
+    # seen so a later run does not offer it again — under its own reason.
+    taken = {t["id"] for t in posts}
+    for late in by_views(candidates, targets):
+        if late["id"] in taken:
             continue
-        drafted = draft_reply(tweet, kb, list(claim_history(state)))
-        if not drafted:
-            why = (record_refusal(state, tweet, today, targets) if not dry_run
-                   else f"{_LAST_REFUSAL.get('kind')}: {str(_LAST_REFUSAL.get('detail'))[:200]}")
-            # "nothing factual to say" is the silence reason the register and
-            # the deadman read (config/expectations.yaml); it stays for every
-            # refusal by the model, and only for those.
-            final = _refusal_is_final(why)
-            kind = why.split(":", 1)[0]
-            reasons[kind] = reasons.get(kind, 0) + 1
-            log.info(f"  skip {tweet['id']} (@{tweet.get('_author')}) — "
-                     + (f"nothing factual to say [{why}]" if final else f"not drafted [{why}]"))
-            if not dry_run and final:
-                mark_seen(state, tweet["id"])
-            continue
-        text, cited = drafted
-        clash = claim_conflict(state, text, now)
-        if clash:
-            reasons["claim-clash"] = reasons.get("claim-clash", 0) + 1
-            log.info(f"  skip {tweet['id']} (@{tweet.get('_author')}) — {clash}")
-            log.info(f"    {text}")
-            if dry_run:
-                print(f"\n--- CLAIM CLASH · @{tweet.get('_author')} ---\n"
-                      f"{clash}\n-> {text}\n")
-            else:
-                mark_seen(state, tweet["id"])
-            continue
-        # Whatever it cited, plus the links in the post itself. The KB is
-        # already in hand, so only the URLs it actually used are kept — a
-        # source list naming every page we own would prove nothing.
-        fetched = fetch_sources([u for u in cited if u not in kb] + post_links(tweet))
-        sources = {u: kb[u] for u in cited if u in kb}
-        sources.update(fetched)
-        # What the post itself says is quotable. Its links are not, unless the
-        # draft named them — post_links handles that above.
-        sources.update(target_as_source(tweet))
-        ok, problems, _scan = check(text, sources)
-        made += 1
-        if ok:
-            passed_gate += 1
-        else:
-            # Still a draft, sent marked BLOCKED; counted as its own reason so
-            # the voice gate shows up beside the drafter (CN7).
-            reasons["voice-gate"] = reasons.get("voice-gate", 0) + 1
-        log.info(f"  draft {made} for {tweet['id']} (@{tweet.get('_author')}, "
-                 f"tier {tier_of(tweet, targets)}, {tweet.get('_source')}): "
-                 f"{'PASS' if ok else 'BLOCKED'}")
-        log.info(f"    {text}")
-        if problems:
-            log.info("    " + "; ".join(problems))
-        if ok:
-            remember_claims(state, text)
-        if dry_run:
-            print(f"\n--- {'PASS' if ok else 'BLOCKED'} · @{tweet.get('_author')} "
-                  f"· {tweet.get('_source')} ---\n{tweet.get('text','')[:200]}\n"
-                  f"-> {text}\n"
-                  + "".join(f"   src: {u}\n" for u in sources)
-                  + ("   ! " + "; ".join(problems) + "\n" if problems else ""))
-            used_authors.add((tweet.get("_author") or "").lower())
-            continue
-        message_id = send_draft(made, tweet, text, ok, problems, sources)
-        if message_id is not None:
-            # CM6: from here the draft is open until it gets its one line in
-            # data/reply_radar_decisions.jsonl — sent, discarded or expired.
-            try:
-                reply_decisions.register(tweet, ok, problems, message_id,
-                                         chat_id=notify.chat_id_for(notify.STATS),
-                                         now=now, text=text)
-            except Exception as e:
-                log.error(f"  decisions register failed for {tweet['id']}: "
-                          f"{type(e).__name__}: {e}")
-        mark_seen(state, tweet["id"])
-        count_draft(state, today)
-        count_author(state, tweet, today)
-        count_source(state, tweet, today)
-        used_authors.add((tweet.get("_author") or "").lower())
-        if ok:
-            # Only a draft with buttons can be decided on.
-            state["drafts_sent"] = int(state.get("drafts_sent", 0)) + 1
-            # Not while the API side is retired: retire_pending_offers()
-            # would rewrite the message five minutes later and take the
-            # draft and its link with it (finding of 31.10, CM1).
-            if (tweet.get("_source") not in API_REPLYABLE_SOURCES
-                    and not reply_branch_retired()):
-                # Handed over for manual posting. From here the timeline
-                # check is the only thing that can close it out.
-                remember_manual(state, tweet, text, message_id)
+        views = (late.get("public_metrics") or {}).get("impression_count", 0)
+        log.info(f"  lapse {late['id']} (@{late.get('_author')}, {views} views) "
+                 f"— {CAP_REASON} {DAILY_MAX}")
+        reasons[CAP_REASON] = reasons.get(CAP_REASON, 0) + 1
+        if not dry_run:
+            mark_seen(state, late["id"])
+    if empty:
+        log.info(f"No proposal: {empty} target post(s) sent without a draft")
 
     log.info(reasons_line(len(candidates), made, reasons))
     report_source_failures(state)

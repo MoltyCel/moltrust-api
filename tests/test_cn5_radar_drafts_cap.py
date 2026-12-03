@@ -158,9 +158,15 @@ def eleven(monkeypatch, tmp_path):
              "The A2A agent card is served from .well-known.",
              "A W3C status list answers revocation without a call home."]
 
-    def fake_draft(tweet, kb, avoid=None):
+    regated = []
+
+    def fake_draft(tweet, kb, avoid=None, **kw):
         asked.append(tweet["id"])
-        return (texts[len(asked) - 1], [])
+        if kw.get("regate"):
+            # CQ1/CQ2: the one rewrite; the stub returns the same text.
+            regated.append(tweet["id"])
+            return (kw["regate"][0], [])
+        return (texts[len(asked) - 1 - len(regated)], [])
     monkeypatch.setattr(rr, "draft_reply", fake_draft)
     monkeypatch.setattr(rr, "fetch_sources", lambda urls: {})
     monkeypatch.setattr(rr.notify, "send_telegram", lambda *a, **k: True)
@@ -207,7 +213,9 @@ def test_a_voice_gate_block_is_still_a_draft_and_its_own_reason(eleven, monkeypa
     with caplog.at_level(logging.INFO, logger="reply_radar"):
         rr.run()
     assert len(messages) == 3
-    assert "BLOCKIERT" in messages[0]
+    # CQ1/CQ2: rewritten once, still rejected, delivered with the finding.
+    assert asked == ["103", "103", "107", "101"]
+    assert "Sprachbefund" in messages[0] and "BLOCKIERT" not in messages[0]
     lines = [f"[2026-11-04T06:05:01] INFO: {m}" for m in caplog.messages]
     s = wd.radar_silence(RUN_AT + datetime.timedelta(minutes=5), lines)
     assert s["reasons"] == {"daily-cap": 8, "voice-gate": 1}
