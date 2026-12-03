@@ -386,6 +386,7 @@ def radar_silence(now: datetime.datetime, lines: list,
     """
     last_draft = last_run = None
     paused = None
+    off = None
     candidates = skips = None
     errors = []
     reasons: dict = {}
@@ -404,6 +405,7 @@ def radar_silence(now: datetime.datetime, lines: list,
             filtered = got
         if msg.startswith("REPLY RADAR — "):
             last_run, paused, candidates, skips, errors = at, None, None, 0, []
+            off = None
             reasons, drafts, filtered = {}, 0, {}
         # From 18.10.2026 the radar drafts nothing and sends a reading list
         # instead (Lars, BW1). A list that reached Telegram is the delivery
@@ -411,6 +413,9 @@ def radar_silence(now: datetime.datetime, lines: list,
         elif re.match(r"\s*draft \d+ for ", msg) or READ_LIST_SENT.match(msg):
             last_draft = at
             drafts += 1 if msg.lstrip().startswith("draft ") else 0
+        elif msg.startswith("Drafting off:"):
+            # CQ1/CQ2 criterion 7: the drafting step is off by decision.
+            off = msg
         elif msg.startswith("Reads paused:"):
             paused = msg.split("Reads paused:", 1)[1].strip()
         elif "Candidates after filtering:" in msg:
@@ -446,7 +451,8 @@ def radar_silence(now: datetime.datetime, lines: list,
                    f"{format_reasons(filtered, 'Filter')}")
     return {"hours": hours, "last_draft": last_draft, "last_run": last_run,
             "reason": reason, "reasons": reasons, "filtered": filtered,
-            "drafts": drafts, "candidates": candidates, "run_summary": run_summary}
+            "drafts": drafts, "candidates": candidates, "run_summary": run_summary,
+            "off": off}
 
 
 def check_radar_deadman(now: datetime.datetime, crontab: "str | None" = None) -> dict:
@@ -472,6 +478,13 @@ def check_radar_deadman(now: datetime.datetime, crontab: "str | None" = None) ->
     # The smaller of the two: a schedule tighter than a day keeps its own
     # threshold, a daily one is held to 24 h instead of 36.
     draft_limit = min(limit, RADAR_DELIVERY_MAX_HOURS)
+    run_fresh = (s["last_run"] is not None and _parse_ts(s["last_run"]) is not None
+                 and (now - _parse_ts(s["last_run"])).total_seconds() / 3600 <= limit)
+    if s.get("off") and run_fresh:
+        # A declared silence (config/expectations.yaml, drafting_off): the run
+        # still happens and reads, it only drafts nothing.
+        return {"surface": "ReplyRadar", "ok": True,
+                "detail": f"Entwurfsweg aus — {s['off']} · letzter Lauf {s['last_run']} · {basis}"}
     deliver = f"Entwurfsschwelle {draft_limit:g} h · {basis}"
     if s["hours"] is not None and s["hours"] < draft_limit:
         return {"surface": "ReplyRadar", "ok": True,

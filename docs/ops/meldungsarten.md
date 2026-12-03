@@ -20,6 +20,7 @@ any message ABLAGE.
 | `discovery-thread` | HANDELN | buendel | Ein fremder Thread mit Empfehlung; Lars entscheidet, ob wir antworten. |
 | `endpunkt-ausfall` | HANDELN | sofort, Ausnahme ausfall | Ein oeffentlicher Endpunkt antwortet nicht. |
 | `entscheidungs-buendel` | HANDELN | sofort, ungekuerzt | Die eine Entscheidungsnachricht des Tages; je Punkt eine Zeile (app/entscheidungen.py). |
+| `entwurfsweg-aus` | HANDELN | buendel | Der Radar-Entwurfsschritt ist nach CQ1/CQ2 Kriterium 7 abgeschaltet; Lars hat die Meldung verlangt, wieder einschalten entscheidet er. |
 | `fehlerpfad-wache` | HANDELN | sofort, Ausnahme ausfall | Ein deklarierter Alarm feuert nicht mehr; ohne ihn bleibt ein Ausfall stumm. |
 | `finanz-ausloeser` | HANDELN | sofort, Ausnahme geld | Ein Finanz-Ausloeser ist erreicht; der Schritt gehoert Lars. |
 | `frist-vorwarnung` | HANDELN | sofort | Eine Frist laeuft binnen 24 Stunden ab und verlangt eine Entscheidung von Lars. |

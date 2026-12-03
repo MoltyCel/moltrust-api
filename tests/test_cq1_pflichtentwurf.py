@@ -270,3 +270,71 @@ def test_voice_gate_module_is_not_touched_by_cq1():
     radar; voice_gate exposes no rewrite or mandatory switch."""
     assert not hasattr(voice_gate, "MANDATORY_ASK")
     assert not hasattr(voice_gate, "REGATE_PROMPT")
+
+
+# ── criterion 7: switched off if nothing was delivered by Monday 07.12. ──
+
+MON = datetime.datetime(2026, 12, 7, 23, 0, tzinfo=UTC)
+TUE = datetime.datetime(2026, 12, 8, 6, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("now,last,off", [
+    (MON, None, False),                          # not before Tuesday
+    (TUE, None, True),                           # nothing ever delivered
+    (TUE, "2026-11-21T06:05:00+00:00", True),    # only before the deploy
+    (TUE, "2026-12-05T06:05:00+00:00", False),   # one delivered in the window
+    (datetime.datetime(2027, 1, 9, tzinfo=UTC), "2026-12-04T06:05:00+00:00", False),
+])
+def test_switch_fires_only_when_nothing_was_delivered_by_monday(now, last, off):
+    state = {"last_draft_delivered_at": last} if last else {}
+    assert rr.drafting_switched_off(state, now) is off
+
+
+def test_a_delivered_draft_disarms_the_switch(run_env, monkeypatch, tmp_path):
+    sent, asked, answers, tmp = run_env
+    answers[ON["id"]] = lambda regate: ("ERC-8004 keeps three registries on chain.", [])
+    answers[OFF["id"]] = lambda regate: None
+    answers[EMPTY["id"]] = lambda regate: None
+    monkeypatch.setattr(rr, "check", lambda t, s: (True, [], {}))
+    rr.run()
+    state = json.loads((tmp / "state.json").read_text())
+    assert state["last_draft_delivered_at"].startswith("2026-12-04")
+    assert rr.drafting_switched_off(state, TUE) is False
+
+
+def test_after_the_switch_the_run_reads_counts_and_reports_once(run_env, monkeypatch,
+                                                               caplog):
+    sent, asked, answers, tmp = run_env
+    monkeypatch.setattr(rr, "_utcnow", lambda: TUE)
+    told = []
+    monkeypatch.setattr(rr.notify, "send_telegram",
+                        lambda text, **kw: told.append((text, kw)) or False)
+    with caplog.at_level(logging.INFO, logger="reply_radar"):
+        rr.run()
+        rr.run()
+    assert asked == [], "the drafter must not be asked"
+    assert sent == [], "no draft message"
+    assert len(told) == 1 and told[0][1]["art"] == "entwurfsweg-aus"
+    assert "07.12." in told[0][0]
+    assert sum(m.startswith("Drafting off:") for m in caplog.messages) == 2
+    assert sum(m.startswith("Filter: 4 read") for m in caplog.messages) == 2, \
+        "the reading and the count go on"
+    hb = json.loads((tmp / "hb.json").read_text())
+    assert hb["detail"].startswith("Drafting off:")
+
+
+def test_watch_reads_the_switch_as_declared_silence(monkeypatch):
+    lines = [
+        "[2026-11-21T06:05:01] INFO: REPLY RADAR — x",
+        "[2026-11-21T06:05:02] INFO:   draft 1 for 9 (@x, tier 2, list): PASS",
+        "[2026-12-08T06:05:01] INFO: REPLY RADAR — y",
+        f"[2026-12-08T06:05:01] INFO: {rr.CQ_OFF_REASON}",
+        "[2026-12-08T06:05:02] INFO: Filter: 0 read, 0 candidates · nothing dropped",
+    ]
+    monkeypatch.setattr(wd, "_radar_tail", lambda *a, **k: lines)
+    monkeypatch.setattr(wd, "linkedin_refusal_line", lambda now: "LI")
+    out = wd.check_radar_deadman(TUE + datetime.timedelta(hours=3), crontab=DAILY)
+    assert out["ok"] is True and "Entwurfsweg aus" in out["detail"]
+    # A switched-off radar that stopped running is still a finding.
+    late = wd.check_radar_deadman(TUE + datetime.timedelta(hours=40), crontab=DAILY)
+    assert late["ok"] is False
