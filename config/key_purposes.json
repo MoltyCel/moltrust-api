@@ -38,6 +38,14 @@
       "zugang": "app/registry_keys.py:get_private_key",
       "rotationsweg": "Jährlich, fällig Januar 2027: neuer kid additiv in das JWKS, Karte neu signieren (scripts/resign_agent_card.py), alten kid stehen lassen, bis keine Signatur darauf mehr verifiziert wird."
     },
+    "aer-receipt": {
+      "beschreibung": "Ed25519 issuer signature over AER receipts from POST /enforce/check-with-evidence (moltrust_receipt.signature). Its own key: never the registry key, no fallback to it.",
+      "variablen": ["MOLTRUST_RECEIPT_PRIVATE_KEY"],
+      "adresse": "kid moltrust-receipt-2026-v1",
+      "zugang": "app/enforcement/receipt.py:get_signer",
+      "status": "vorbereitet",
+      "rotationsweg": "New key (32 bytes hex) in ~/.moltrust_secrets under a new kid (moltrust-receipt-YYYY-vN in app/enforcement/receipt.py), restart the API. GET /enforce/trust-list then names the new key; keep publishing the old one beside it for receipts issued under it. Without the variable the endpoint answers 503. Creating the production key is human-gated (wallet/keys). MOLTRUST_RECEIPT_KEY_ALG selects the algorithm (Ed25519 enabled, ES256 prepared)."
+    },
     "did-web-vc": {
       "beschreibung": "Ausstellungssignatur der Credentials, did:web:api.moltrust.ch#key-1",
       "variablen": ["DID_PRIVATE_KEY_ENCRYPTED", "KMS_KEY_ID"],
@@ -101,6 +109,9 @@
     "MOLTRUST_REGISTRY_PRIVATE_KEY": {
       "app/registry_keys.py": "die Lesestelle für agent-card-jws",
       "tests/conftest.py": "setzt einen Zufallswert, damit die Testsuite ohne Produktionsschlüssel läuft"
+    },
+    "MOLTRUST_RECEIPT_PRIVATE_KEY": {
+      "app/enforcement/receipt.py": "the reader for aer-receipt"
     },
     "DID_PRIVATE_KEY_ENCRYPTED": {
       "app/crypto/kms_signer.py": "die Lesestelle für did-web-vc; der Klartext entsteht erst im Prozess, aus KMS"

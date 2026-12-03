@@ -1,0 +1,38 @@
+id: c-receipt-verifies-and-uses-receipt-key
+titel: Jeder Beleg aus /enforce/check-with-evidence besteht V1-V4 und traegt die Signatur des Beleg-Schluessels, nie des Registry-Schluessels
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt den Regressionstest gegen den deployten Checkout. Kein Netz, keine
+  # Datenbank: der Test erzeugt fuer sich einen Wegwerf-Beleg-Schluessel im
+  # Prozess und schreibt ihn nirgends hin.
+  # Geprueft wird:
+  #  - jeder Beleg (PERMIT, DENY, PENDING, ohne Mandat, mit abgelaufener Evidenz)
+  #    besteht verify_record V1-V4 gegen /enforce/trust-list plus die Quellen des
+  #    Aufrufers in der Kopie des Pruefers;
+  #  - manipuliertes Mandat, Transaktion, Buendel, Record und Signatur fallen;
+  #  - moltrust_receipt.signature verifiziert mit dem Beleg-Schluessel und nicht
+  #    mit dem Registry-Schluessel, und das Ausstellen ruft den Registry-Schluessel
+  #    nie auf;
+  #  - fehlt MOLTRUST_RECEIPT_PRIVATE_KEY, antwortet der Endpunkt 503 ohne Beleg.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_enforce_check_with_evidence.py >/tmp/inv-receipt.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-receipt.out; echo "receipt-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "receipt-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  01.12.2026, Job BELEG-ENDPUNKT (Entscheidung Lars 01.12.2026). Der Dienst gibt
+  mit POST /enforce/check-with-evidence AER-Belege aus, die ein Pruefer mit
+  moltrust-verify offline nachrechnet. Ein Beleg, der V1-V4 nicht besteht, waere
+  ein Urteil, das nach aussen nachrechenbar aussieht und es nicht ist. Der
+  Ausstellernachweis laeuft auf einem eigenen Schluessel
+  (MOLTRUST_RECEIPT_PRIVATE_KEY, kid moltrust-receipt-2026-v1), damit Beleg- und
+  Registry-Schluessel getrennt rotieren; ein Rueckfall auf den Registry-Schluessel
+  oder ein unsignierter Beleg ist die erlaubende Richtung und deshalb verboten.

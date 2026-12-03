@@ -501,6 +501,29 @@
       "outputModes": [
         "application/json"
       ]
+    },
+    {
+      "id": "aer-receipt",
+      "name": "Enforce verdict with an offline-verifiable AER receipt",
+      "description": "Checks an intended action against an AAE mandate under evidence the caller brings as DSSE envelopes signed by its own sources (for example the shop system before a customer-service credit). MolTrust fetches nothing and stores nothing; it sets the decision timestamp from its own clock and returns the verdict with a receipt (record, bundle, mandate, transaction, moltrust_receipt). The verifier recomputes it offline with moltrust-verify from the PyPI package moltrust-enforce (V1 integrity, V2 evidence signatures against the verifier's own trust list, V3 freshness, V4 recomputation). moltrust_receipt carries an Ed25519 signature by the MolTrust receipt key (kid moltrust-receipt-2026-v1), published in GET /enforce/trust-list. Served over REST, not as an A2A task: POST /enforce/check-with-evidence (X-API-Key or X-MolTrust-DID, 60/minute), GET /enforce/trust-list (public).",
+      "tags": [
+        "aae",
+        "enforcement",
+        "aer",
+        "receipt",
+        "offline-verification",
+        "evidence"
+      ],
+      "examples": [
+        "POST https://api.moltrust.ch/enforce/check-with-evidence",
+        "GET https://api.moltrust.ch/enforce/trust-list"
+      ],
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
     }
   ],
   "moltrust": {
@@ -515,7 +538,7 @@
   "signatures": [
     {
       "protected": "eyJhbGciOiJFZERTQSIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "ZaJz3o0AauU5wQVTRUHubCo1t-kO6VJtlex4CwUtvi2X0zHwtbApF0Q8kd8zzbJsutV28yOyqRn2GDSA7IxCAQ"
+      "signature": "NEVUzd__7gDUJmTW7BExc1YH-Ta6tbyRLkkzjymGD5tfe6vdh7UApuGCN706AUWxI-bCsJRSbeb8l7TKaqnfDA"
     }
   ]
 }
