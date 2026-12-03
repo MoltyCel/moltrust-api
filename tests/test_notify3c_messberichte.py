@@ -142,6 +142,8 @@ BLEIBT = {
         1, "Outage: the source breaker is closed and the radar reads nothing."),
     ("agents/reply_radar.py", "send_draft"): (
         2, "A reply draft Lars posts; a blocked one is filed (ops NOTIFY-4)."),
+    ("agents/reply_radar.py", "drafting_off_run"): (
+        1, "Criterion 7 of CQ1/CQ2: the drafting step was switched off; Lars asked to be told, he decides on turning it back on."),
     ("agents/reply_radar.py", "send_no_proposal"): (
         1, "One of the three most-read posts without a draft; Lars answers by hand (ops CQ1/CQ2)."),
     ("agents/reply_radar.py", "reading_list_run"): (

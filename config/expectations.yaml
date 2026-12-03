@@ -177,6 +177,10 @@ pipelines:
       # The cap is x_meter.DAILY_DRAFT_CAP (3 since CN5, 03.11.2026); the
       # number is not repeated here.
       daily_cap_reached: "Drafted today: \\d+/\\d+ — room for 0"
+      # CQ1/CQ2 criterion 7: from 08.12.2026, if no draft was delivered from
+      # 03.12. to 07.12., the drafting step is off; reads and the filter count
+      # go on (agents/reply_radar.py, CQ_OFF_REASON).
+      drafting_off: "Drafting off:"
     quellen:
       - name: list
         endpoint: "/2/lists/:id/tweets"

@@ -1261,6 +1261,70 @@ def pflicht_targets(fetched: list[dict], state: dict, since: datetime.datetime,
     return by_views(pool, targets)[:max(0, min(room, PFLICHT_COUNT))]
 
 
+# CQ1/CQ2 criterion 7 (Lars, 03.12.2026): if no draft has been delivered by
+# Monday 07.12.2026, the drafting step is switched off and that is reported
+# once. The reading of the list and the filter count (the measurement) go on.
+# A draft delivered from the deploy of 03.12 on keeps the switch disarmed for
+# good; turning it back on after it has fired is a new job, decided by Lars.
+CQ_DELIVERY_SINCE = "2026-12-03T17:33:57+00:00"   # deploy of f5fcb90 (#1109)
+CQ_OFF_FROM = datetime.date(2026, 12, 8)
+CQ_OFF_REASON = ("Drafting off: no draft delivered from 03.12. to 07.12.2026 "
+                 "(ops CQ1/CQ2 criterion 7)")
+CQ_OFF_MESSAGE = (
+    "Die automatischen Antwort-Entwürfe für X sind seit heute aus, weil vom "
+    "03.12. bis Montag, 07.12., keiner angekommen ist. Die Leseliste und die "
+    "Messung laufen weiter; wieder einschalten geht nur auf deinen Auftrag.")
+
+
+def note_delivered(state: dict, now: datetime.datetime) -> None:
+    """Record that a draft reached Telegram (read by drafting_switched_off)."""
+    state["last_draft_delivered_at"] = now.isoformat()
+
+
+def drafting_switched_off(state: dict, now: datetime.datetime) -> bool:
+    if now.date() < CQ_OFF_FROM:
+        return False
+    last = state.get("last_draft_delivered_at") or ""
+    try:
+        when = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return when < datetime.datetime.fromisoformat(CQ_DELIVERY_SINCE)
+
+
+def drafting_off_run(state: dict, auth, since: datetime.datetime,
+                     now: datetime.datetime, include_search: bool,
+                     dry_run: bool) -> None:
+    """The run after criterion 7 fired: read and count, draft nothing."""
+    log.info(CQ_OFF_REASON)
+    if not dry_run and not state.get("cq_off_reported_at"):
+        # A bundled kind returns False although it is queued for the day's
+        # decision message, so the attempt itself is what is recorded.
+        notify.send_telegram(CQ_OFF_MESSAGE, channel=notify.STATS,
+                             art="entwurfsweg-aus")
+        state["cq_off_reported_at"] = now.isoformat()
+    targets = load_targets()
+    fetched = gather(auth, since, since_id=state.get("list_since_id"),
+                     include_search=include_search, targets=targets)
+    newest = newest_list_id(fetched)
+    if newest:
+        state["list_since_id"] = newest
+    dropped: dict[str, int] = {}
+    kept = 0
+    for t in fetched:
+        why = drop_reason(t, state, since, targets)
+        if why is None:
+            kept += 1
+        else:
+            dropped[why] = dropped.get(why, 0) + 1
+    log.info(filter_line(len(fetched), kept, dropped))
+    report_source_failures(state)
+    if not dry_run:
+        state["last_run_at"] = now.isoformat()
+        save_state(state)
+    write_heartbeat("ok", CQ_OFF_REASON)
+
+
 def reasons_line(candidates: int, drafts: int, reasons: dict[str, int]) -> str:
     """The run's reasons as one log line: "Reasons: 11 candidates, 3 drafts ·
     daily-cap 8". A run without a refusal says so rather than printing an
@@ -2069,6 +2133,7 @@ def pflicht_run(state: dict, posts: list[dict], kb: dict, targets: dict,
             log.info(f"    {text}")
             continue
         made += 1
+        note_delivered(state, now)
         # The line agents/watchdog.py counts as a delivered draft; written
         # only after Telegram took the message.
         log.info(f"  draft {idx} for {who}: {verdict}")
@@ -2338,6 +2403,9 @@ def run(dry_run: bool = False, limit: int = PER_RUN_MAX,
     # count. From 27.10 the run goes on and the cap of two applies again.
     if drafter_retired(now):
         reading_list_run(state, auth, since, now, include_search, dry_run)
+        return
+    if drafting_switched_off(state, now):
+        drafting_off_run(state, auth, since, now, include_search, dry_run)
         return
     used = drafted_today(state, today)
     room = min(limit, max(0, DAILY_MAX - used))
