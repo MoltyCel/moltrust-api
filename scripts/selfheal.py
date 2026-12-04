@@ -296,8 +296,12 @@ def regenerate_feed(f: dict, st: dict, dry: bool) -> tuple[bool, str]:
     result lands in ~/pending and the message says what changed.
     """
     try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from generate_blog_index import is_listed
+        # Translations have no feed item by design (ops WEB-FIX-2).
         pages = sorted(p for p in os.listdir(BLOG_DIR)
-                       if p.endswith(".html") and p != "index.html")
+                       if p.endswith(".html") and p != "index.html"
+                       and is_listed(os.path.join(BLOG_DIR, p)))
     except OSError as e:
         return False, f"{BLOG_DIR} nicht lesbar: {type(e).__name__}"
     live = os.path.join(BLOG_DIR, "feed.xml")
