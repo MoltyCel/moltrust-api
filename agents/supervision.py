@@ -598,6 +598,13 @@ def _head(path: str, n: int = 2000) -> str:
         return ""
 
 
+def _is_english(head: str) -> bool:
+    """Same rule as scripts/generate_blog_index.py:is_listed."""
+    m = re.search(r'<html[^>]*\slang="([^"]*)"', head, re.I)
+    lang = m.group(1).strip().lower() if m else ""
+    return lang in ("", "en") or lang.startswith("en-")
+
+
 def dep_feed() -> dict:
     """The feed resolves, and it still matches the directory it describes.
 
@@ -622,10 +629,13 @@ def dep_feed() -> dict:
         # A redirect stub is a tombstone for a moved page, not a post. Counting
         # one made this check report 29 missing posts where 28 exist, and a
         # number that is off by one is a number nobody trusts the second time.
+        # A translation (<html lang> other than en) has no feed item by
+        # design (ops WEB-FIX-2); its English original links it via hreflang.
         on_disk = {f for f in os.listdir(WEBROOT_BLOG)
                    if f.endswith(".html") and f != "index.html"
                    and 'http-equiv="refresh"' not in _head(
-                       os.path.join(WEBROOT_BLOG, f))}
+                       os.path.join(WEBROOT_BLOG, f))
+                   and _is_english(_head(os.path.join(WEBROOT_BLOG, f)))}
     except OSError as e:
         return finding("dep/feed", YELLOW,
                        f"HTTP 200, {len(in_feed)} Einträge · Verzeichnis nicht "

@@ -93,3 +93,17 @@ def test_a_hard_linked_frame_source_is_refused(tmp_path):
     text, log = _run(blog, frame)
     assert "refused" in log, log
     assert "LINKED" not in text
+
+
+def test_a_translation_gets_no_card_and_the_original_stays(tmp_path):
+    """ops WEB-FIX-2: <html lang="de"> is reachable but not listed."""
+    blog, frame = _setup(tmp_path, checkout_text=_index(NAV_NEU))
+    (blog / "c-de.html").write_text(
+        '<html lang="de">' + POST.format(t="C", n=3)[6:])
+    (blog / "d-en.html").write_text(
+        '<html lang="en-GB">' + POST.format(t="D", n=4)[6:])
+    nachher, log = _run(blog, frame)
+    assert "not listed (translation): c-de.html" in log, log
+    assert "regenerated with 3 posts" in log, log
+    assert "/blog/c-de.html" not in nachher
+    assert "/blog/d-en.html" in nachher and "/blog/a.html" in nachher

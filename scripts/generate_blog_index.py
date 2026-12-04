@@ -66,6 +66,27 @@ def split_frame(text):
     return text[:i + len(TEMPLATE_BEFORE_MARKER)], text[j:]
 
 
+LANG_RE = re.compile(r'<html[^>]*\slang="([^"]*)"', re.I)
+
+
+def is_listed(html_path):
+    """True when the post belongs in the English blog index (ops WEB-FIX-2).
+
+    A translation (<html lang> other than en, such as the German
+    nist-cisa-nsa-agenten-vorfaelle.html) stays reachable and is linked from
+    its English original through hreflang and a language link. It gets no card
+    of its own. A page without a lang attribute counts as English.
+    scripts/generate_feed.py in moltrust-web applies the same rule to the feed."""
+    try:
+        with open(html_path, encoding='utf-8', errors='replace') as fh:
+            head = fh.read(2000)
+    except OSError:
+        return True
+    m = LANG_RE.search(head)
+    lang = m.group(1).strip().lower() if m else ""
+    return lang in ("", "en") or lang.startswith("en-")
+
+
 def extract_meta(html_path):
     """Extract metadata from a blog post HTML file."""
     try:
@@ -226,6 +247,9 @@ def main():
     html_files = glob.glob(os.path.join(BLOG_DIR, "*.html"))
     posts = []
     for f in html_files:
+        if not is_listed(f):
+            print(f"not listed (translation): {os.path.basename(f)}")
+            continue
         meta = extract_meta(f)
         if meta:
             posts.append(meta)
