@@ -151,6 +151,12 @@ X402_CONV=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/x402_conversion
 DISC404=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/discovery_404.py" 2>/dev/null)
 [ -n "$DISC404" ] || DISC404="Discovery 404: not available"
 
+# Returning keys: DIDs whose key called on >= 7 of the last 30 days, own systems
+# excluded, and the change subscriptions active now (ops ADOPT-1-WATCH K6). The
+# script defines both; a failed read says so.
+RETKEYS=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/returning_keys.py" 2>/dev/null)
+[ -n "$RETKEYS" ] || RETKEYS="Returning keys: not available"
+
 # --- Moltbook ---
 MB_POSTS="n/a"
 MB_UPVOTED="n/a"
@@ -223,6 +229,7 @@ MCP Traffic (12h):
   Unique IPs: $UNIQUE_MCP_IPS
   A2A Discovery: $A2A_CALLS
   $DISC404
+  $RETKEYS
   Top profiles:
 $TOP_CALLERS
 

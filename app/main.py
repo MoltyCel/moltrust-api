@@ -408,8 +408,18 @@ async def startup():
         except Exception as e:
             logger.error(f"Settlement cycle error: {e}")
     _settlement_scheduler.add_job(_scheduled_settlement, 'interval', minutes=30, id='settlement')
+    # Change subscriptions (ops ADOPT-1-WATCH): read watched DIDs, record
+    # changes, deliver webhooks. One uvicorn process, so one runner; the run
+    # writes data/agent_watch_heartbeat.json (config/expectations.yaml).
+    from app import agent_watch as _agent_watch
+    async def _scheduled_agent_watch():
+        await _agent_watch.run_once(db_pool)
+    _settlement_scheduler.add_job(_scheduled_agent_watch, 'interval',
+                                  minutes=_agent_watch.RUN_INTERVAL_MIN, id='agent_watch',
+                                  max_instances=1, coalesce=True)
     _settlement_scheduler.start()
-    print("Settlement scheduler started (every 30min)")
+    print("Settlement scheduler started (every 30min), agent_watch every "
+          f"{_agent_watch.RUN_INTERVAL_MIN}min")
 
 @app.on_event("shutdown")
 async def shutdown():
@@ -6478,8 +6488,9 @@ async def credits_balance(request: Request, did: str = Path(max_length=128)):
     return {"did": did, "balance": balance, "currency": "CREDITS"}
 
 AGENT_ME_SUBSCRIPTIONS_NOTE = (
-    "Change subscriptions for your own DID are not available yet. This list stays "
-    "empty, in this shape, until they are.")
+    "Change subscriptions for your own DID: trust score, credentials, revocation. "
+    "Create with POST /caep/subscriptions (webhook or poll), read changes with "
+    "GET /caep/changes?since=<ISO 8601>. Free.")
 
 
 @app.get("/agent/me", tags=["Credits"])
@@ -6492,9 +6503,10 @@ async def agent_me(request: Request, api_key: str = Depends(verify_api_key)):
     /billing/balance, /account/credits, /agent/me, /credits/balance and /credits
     with its key and got five 404s. Those four guesses now redirect here.
 
-    `subscriptions` is always a list and `subscriptions_available` says whether
-    the feature exists; today it does not, so the list is empty by design, not
-    because a lookup failed.
+    `subscriptions` lists the key's own change subscriptions (ops
+    ADOPT-1-WATCH, POST /caep/subscriptions). If the subscription store cannot
+    be read the field is null with a reason, never an empty list: an empty list
+    would claim there are none.
     """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -6513,6 +6525,12 @@ async def agent_me(request: Request, api_key: str = Depends(verify_api_key)):
             "ON bs.payer_ref = ap.payer_ref AND bs.active = true "
             "WHERE ap.did = $1 ORDER BY bs.current_period_end DESC NULLS LAST LIMIT 1",
             did)
+        from app import agent_watch as _aw
+        subs_error = None
+        try:
+            subs = await _aw.list_for_did(conn, did)
+        except asyncpg.PostgresError as e:
+            subs, subs_error = None, f"subscription store unavailable ({type(e).__name__})"
     return {
         "did": did,
         "balance": {"credits": balance, "currency": "CREDITS"},
@@ -6521,9 +6539,9 @@ async def agent_me(request: Request, api_key: str = Depends(verify_api_key)):
                   if plan["current_period_end"] else None,
                   "cancel_at_period_end": plan["cancel_at_period_end"]}
                  if plan else {"tier": "free", "active": False}),
-        "subscriptions": [],
-        "subscriptions_available": False,
-        "subscriptions_note": AGENT_ME_SUBSCRIPTIONS_NOTE,
+        "subscriptions": subs,
+        "subscriptions_available": subs is not None,
+        "subscriptions_note": subs_error or AGENT_ME_SUBSCRIPTIONS_NOTE,
         "links": {"pricing": "https://api.moltrust.ch/credits/pricing",
                   "transactions": f"https://api.moltrust.ch/credits/transactions/{did}"},
     }
@@ -13119,6 +13137,9 @@ else:
 
 from app.caep import router as caep_router
 app.include_router(caep_router)
+# Change subscriptions on the key's own DID (ops ADOPT-1-WATCH), under /caep/.
+from app.agent_watch_routes import router as agent_watch_router
+app.include_router(agent_watch_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router

@@ -602,3 +602,33 @@ pipelines:
       min: 0.0
       max: 5.0
     fix: none
+
+  - name: agent_watch
+    # Ops ADOPT-1-WATCH (2026-12-06): change subscriptions on an agent's own
+    # DID. Not a cron job: the uvicorn process runs app/agent_watch.py every
+    # RUN_INTERVAL_MIN (10) minutes on its APScheduler, next to settlement, so
+    # there is no crontab line and no log of its own (it logs to the journal).
+    # The heartbeat carries result and reason in one:
+    #   ok        every watched DID read; "no active subscriptions" is ok too,
+    #             a run that had nothing to watch
+    #   degraded  a source failed for some DIDs: no change was reported for
+    #             them and no subscription was touched; a finding, not a rest
+    #   error     the run did not happen (pool not ready, database error)
+    # Three missed runs (30 min) plus the restart gap of a deploy -> 45 min.
+    cron: []
+    evidence: heartbeat
+    heartbeat: data/agent_watch_heartbeat.json
+    ok_status: [ok]
+    output_from_heartbeat: true
+    run_marker: null
+    output_marker: null
+    max_silence_minutes: 45
+    min_output:
+      - window_hours: 1
+        count: 1
+    silence_ok:
+      nothing_to_watch: "^no active subscriptions$"
+    kosten_erwartung:
+      min: 0.0
+      max: 0.0
+    fix: none

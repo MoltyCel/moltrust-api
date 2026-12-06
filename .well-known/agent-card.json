@@ -82,7 +82,21 @@
       {
         "uri": "https://moltrust.ch/extensions/caep/v1",
         "required": false,
-        "description": "Proprietary MolTrust event protocol (pending/acknowledge polling). Name-inspired by OpenID-CAEP but NOT SET/RFC 8417 compliant — not a Shared Signals stream/transmitter/receiver implementation."
+        "description": "Proprietary MolTrust event protocol: pending/acknowledge polling per DID, and change subscriptions on the API key's own DID (trust score, credentials, revocation) by signed HTTPS webhook or by polling. Name-inspired by OpenID-CAEP but NOT SET/RFC 8417 compliant — not a Shared Signals stream/transmitter/receiver implementation.",
+        "params": {
+          "pending_endpoint": "https://api.moltrust.ch/caep/pending/{did}",
+          "acknowledge_endpoint": "https://api.moltrust.ch/caep/acknowledge/{event_id}",
+          "subscriptions_endpoint": "https://api.moltrust.ch/caep/subscriptions",
+          "changes_endpoint": "https://api.moltrust.ch/caep/changes?since={iso8601}",
+          "watched_kinds": [
+            "trust_score",
+            "credential",
+            "revocation"
+          ],
+          "webhook_signature": "X-MolTrust-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.\" + raw body>",
+          "scope": "own DID of the API key only",
+          "price": "free"
+        }
       },
       {
         "uri": "https://moltrust.ch/extensions/registration/v1",
@@ -105,7 +119,7 @@
       "type": "apiKey",
       "in": "header",
       "name": "X-API-Key",
-      "description": "Free API key from POST /auth/signup (email only, no card): Free tier is 100 requests/day, and POST /identity/register grants 100 credits. Paid tiers (Professional/Scale/Enterprise) raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and subscriptions of the key in one call."
+      "description": "Free API key from POST /auth/signup (email only, no card): Free tier is 100 requests/day, and POST /identity/register grants 100 credits. Paid tiers (Professional/Scale/Enterprise) raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and change subscriptions of the key in one call; POST /caep/subscriptions creates one."
     },
     "moltrust-did": {
       "type": "apiKey",
@@ -524,6 +538,29 @@
       "outputModes": [
         "application/json"
       ]
+    },
+    {
+      "id": "did-change-subscription",
+      "name": "Change subscriptions for your own DID",
+      "description": "Be told when the trust score, a credential or the revocation status of your own DID changes, instead of polling it. Subscribe with your API key; MolTrust checks every 10 minutes and either POSTs each change to your HTTPS webhook, signed with HMAC-SHA256 (header X-MolTrust-Signature, secret shown once at creation), or keeps it for polling. Each change carries old value, new value and time. Own DID only, free, at most 5 subscriptions per DID. Webhook targets must be https and resolve only to public addresses; a change is retried at most 3 times, and a subscription is disabled (not deleted) after 3 changes in a row could not be delivered. Served over REST, not as an A2A task: POST/GET /caep/subscriptions, DELETE /caep/subscriptions/{id}, POST /caep/subscriptions/{id}/test, GET /caep/changes?since=<ISO 8601> (X-API-Key). Docs: https://moltrust.ch/developers.html#change-subscriptions",
+      "tags": [
+        "subscriptions",
+        "webhook",
+        "caep",
+        "trust-score",
+        "revocation",
+        "credentials"
+      ],
+      "examples": [
+        "POST https://api.moltrust.ch/caep/subscriptions",
+        "GET https://api.moltrust.ch/caep/changes?since=2026-12-06T00:00:00Z"
+      ],
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
     }
   ],
   "moltrust": {
@@ -538,7 +575,7 @@
   "signatures": [
     {
       "protected": "eyJhbGciOiJFZERTQSIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "FKV7J4DGuoVKWc9EESYEc2WWn3AWsZ5-nwXw9hJqi9x2JHp1QTiStxSYBUoiUSv0H8XqqiIlDc2c2vuw8R5OAQ"
+      "signature": "NlvbrG15UEB8NtoNRlH7VbDcDYGG2T3WUM6wiPte2lGY4TMkhRsg3NLEBoKSu2BYurBWpdqsanfqqGiUB9iuBQ"
     }
   ]
 }
