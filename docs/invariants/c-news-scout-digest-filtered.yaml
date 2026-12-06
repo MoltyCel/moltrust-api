@@ -1,0 +1,28 @@
+id: c-news-scout-digest-filtered
+titel: Der letzte News-Scout-Digest fuehrt keinen Agenten ohne KI-Bezug und unter Competitors nur KYA- und Agent-Trust-Anbieter
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/news_scout_digest_check.py --max-age-days 3
+erwartung:
+  operator: contains
+  wert: "news-scout-off-filter=0"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  06.12.2026 (ops NEWS-SCOUT-2, Lars). Der Digest vom 06.12.2026 fuehrte unter
+  Research "Mistaken ICE Agent identity leads to gunfire in Stanislaus County"
+  (FOX40), weil "agent identity" als Thema galt. Unter Competitors standen vom
+  22.11. bis 05.12. Maklerbeitraege (Estate Agent Today, Elite Agent),
+  Register fuer auslaendische Agenten (Taiwan, Japan), Regulierer (MAS, CFTC)
+  und Meinungsbeitraege. agents/news_scout.py verwirft seitdem in jeder Rubrik
+  einen Treffer, der einen Agenten ohne KI nennt, und fuehrt unter Competitors
+  nur Anbieter von Know Your Agent und Agent Trust. Die Pruefung liest den
+  letzten Digest im Log mitsamt der neuesten rotierten Kopie und legt jede
+  Ueberschrift erneut an beide Filter. Ohne Digest juenger als drei Tage
+  endet sie mit UNREADABLE und Exit 2. Die Research-Pruefung auf Identitaet,
+  Autorisierung und Zahlungen wird nicht wiederholt, weil der Digest das
+  Abstract nicht traegt.
