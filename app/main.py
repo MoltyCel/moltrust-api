@@ -4,7 +4,7 @@ import hmac as _hmac
 import json
 import math
 from fastapi import FastAPI, HTTPException, Header, Request, Depends, Query, Path, Body
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from slowapi import Limiter
@@ -35,6 +35,7 @@ from app import geo_lang as _geo_lang
 from app import spiffe_proof as _spiffe_proof
 from app import erc8004_binding as _erc8004_binding
 from app import skills_discovery
+from app import path_hints as _path_hints
 # One definition of "revoked" for every route that grades or verifies a DID.
 from app.revocation import (
     REVOKED_GRADE, revocation_of, revocation_for_did, revoked_among, revalidated_response,
@@ -925,6 +926,48 @@ async def content_filter_middleware(request: Request, call_next):
             return Response(content=body, status_code=response.status_code, headers=dict(response.headers))
     return response
 
+
+# Paths agents guess, and templates they call literally (ops ADOPT-3-PATHS,
+# adoption analysis 06.12.2026). The tables and the reasons are in
+# app/path_hints.py. Redirects answer before any handler runs. A 404 on a listed
+# path, on a path with a literal template placeholder, or on a path no route
+# serves gets a body that says where to go instead; any other status stays as
+# the handler made it (the IPR status route answers a placeholder with its own
+# 400). Defined after the content filter, so it wraps it.
+@app.middleware("http")
+async def path_hints_middleware(request: Request, call_next):
+    path = request.url.path
+    hop = _path_hints.redirect_for(path)
+    if hop is not None:
+        target, status = hop
+        if request.url.query and target.startswith("/"):
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=status)
+    response = await call_next(request)
+    if response.status_code != 404 or request.method == "HEAD":
+        return response
+    if not response.headers.get("content-type", "").startswith("application/json"):
+        return response
+    body = b""
+    async for chunk in response.body_iterator:
+        body += chunk if isinstance(chunk, bytes) else chunk.encode()
+    extra = {k: v for k, v in response.headers.items()
+             if k.lower() not in ("content-length", "content-type")}
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return Response(content=body, status_code=404, headers=dict(response.headers))
+    detail = data.get("detail", "Not Found") if isinstance(data, dict) else "Not Found"
+    new = _path_hints.hint_body(path, detail)
+    seg = _path_hints.placeholder_in(path) if new is None else None
+    if seg is not None:
+        new = _path_hints.placeholder_body(path, seg, detail)
+    if new is None and data == {"detail": "Not Found"}:
+        new = _path_hints.unmatched_body()
+    if new is None:
+        return Response(content=body, status_code=404, headers=dict(response.headers))
+    return JSONResponse(status_code=404, content=new, headers=extra)
+
 # --- Credit Middleware ---
 from app.credits import (
     get_endpoint_cost, resolve_did_from_api_key, link_api_key_to_did,
@@ -1798,7 +1841,7 @@ class RegisterRequest(BaseModel):
     # `referrer_did` goes through the same check as on the keyless path (ops KM1).
     referrer_did: str | None = Field(
         default=None, max_length=128,
-        description="DID of the agent that referred you, e.g. did:moltrust:1234567890abcdef",
+        description="DID of the agent that referred you, e.g. did:moltrust:214298170282752d",
     )
 
     @field_validator("referrer_did")
@@ -2157,7 +2200,7 @@ class PopRegisterRequest(BaseModel):
     # payout (the paid side is a separate decision, ops G4).
     referrer_did: str | None = Field(
         default=None, max_length=128,
-        description="DID of the agent that referred you, e.g. did:moltrust:1234567890abcdef",
+        description="DID of the agent that referred you, e.g. did:moltrust:214298170282752d",
     )
 
     @field_validator("referrer_did")
@@ -2431,7 +2474,7 @@ class UsageRegisterRequest(BaseModel):
                                description="Where you found this offer, e.g. 402-credits, agent-card-404")
     referrer_did: str | None = Field(
         default=None, max_length=128,
-        description="DID of the agent that referred you, e.g. did:moltrust:1234567890abcdef",
+        description="DID of the agent that referred you, e.g. did:moltrust:214298170282752d",
     )
     platform: str = Field(default=_usage_register.PLATFORM, max_length=32,
                           description="usage-api (default) or test")
@@ -2585,7 +2628,7 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
 VERIFY_USAGE = {
     "error": "did_required",
     "usage": "GET /identity/verify/{did}",
-    "example": "/identity/verify/did:moltrust:…",
+    "example": f"/identity/verify/{_path_hints.DEMO_DID}",
     "documentation": "https://api.moltrust.ch/docs",
 }
 _VERIFY_OTHER_METHODS = ["POST", "HEAD", "PUT", "PATCH", "DELETE"]
@@ -4133,7 +4176,11 @@ def _resolve_miss_body() -> dict:
                 "detail": "No DID is registered under this identifier.",
             },
             "moltrust": _register_hint.with_hint(
-                {"message": "No DID registered under this identifier."},
+                {"message": "No DID registered under this identifier.",
+                 # ops ADOPT-3-PATHS: 816 agent-client calls in 30 days resolved
+                 # the all-zero DID. A registered one to try, and the reference.
+                 "example_did": _path_hints.DEMO_DID,
+                 "openapi": _path_hints.OPENAPI_URL},
                 source="resolve-404"),
         },
         "didDocumentMetadata": {},
@@ -6430,6 +6477,58 @@ async def credits_balance(request: Request, did: str = Path(max_length=128)):
             balance = await _get_balance(conn, did)
     return {"did": did, "balance": balance, "currency": "CREDITS"}
 
+AGENT_ME_SUBSCRIPTIONS_NOTE = (
+    "Change subscriptions for your own DID are not available yet. This list stays "
+    "empty, in this shape, until they are.")
+
+
+@app.get("/agent/me", tags=["Credits"])
+@limiter.limit("60/minute")
+async def agent_me(request: Request, api_key: str = Depends(verify_api_key)):
+    """The agent behind the API key, in one call: DID, credit balance, paid plan
+    and subscriptions.
+
+    Added on 06.12.2026 (ops ADOPT-3-PATHS): a registered agent tried
+    /billing/balance, /account/credits, /agent/me, /credits/balance and /credits
+    with its key and got five 404s. Those four guesses now redirect here.
+
+    `subscriptions` is always a list and `subscriptions_available` says whether
+    the feature exists; today it does not, so the list is empty by design, not
+    because a lookup failed.
+    """
+    if not db_pool:
+        raise HTTPException(503, "Database unavailable")
+    async with db_pool.acquire() as conn:
+        did = request.scope.get("moltrust_agent_did") or await resolve_did_from_api_key(conn, api_key)
+        if not did:
+            return JSONResponse(status_code=401, content={
+                "error": "No agent is linked to this API key.",
+                "if_you_have_a_did": "Bind a key to it: POST /auth/signup-did.",
+                "if_you_have_no_did_yet": "Register one in one call: POST /identity/register-usage.",
+            })
+        balance = await _get_balance(conn, did)
+        plan = await conn.fetchrow(
+            "SELECT bs.tier, bs.current_period_end, bs.cancel_at_period_end "
+            "FROM agent_payer ap JOIN billing_subscriptions bs "
+            "ON bs.payer_ref = ap.payer_ref AND bs.active = true "
+            "WHERE ap.did = $1 ORDER BY bs.current_period_end DESC NULLS LAST LIMIT 1",
+            did)
+    return {
+        "did": did,
+        "balance": {"credits": balance, "currency": "CREDITS"},
+        "plan": ({"tier": plan["tier"], "active": True,
+                  "current_period_end": plan["current_period_end"].isoformat()
+                  if plan["current_period_end"] else None,
+                  "cancel_at_period_end": plan["cancel_at_period_end"]}
+                 if plan else {"tier": "free", "active": False}),
+        "subscriptions": [],
+        "subscriptions_available": False,
+        "subscriptions_note": AGENT_ME_SUBSCRIPTIONS_NOTE,
+        "links": {"pricing": "https://api.moltrust.ch/credits/pricing",
+                  "transactions": f"https://api.moltrust.ch/credits/transactions/{did}"},
+    }
+
+
 @app.post("/credits/transfer")
 @limiter.limit("10/minute")
 async def credits_transfer(request: Request, body: CreditTransferRequest, api_key: str = Depends(verify_api_key)):
@@ -6720,7 +6819,8 @@ async def a2a_well_known_agent_card_alias():
 # detail. Nothing is looked up: this path resolves nothing, so it cannot leak
 # whether a DID exists.
 VC_RESOLVE_MISS_DETAIL = ("No DID document is served at /vc/resolve. DIDs resolve at "
-                          "https://api.moltrust.ch/identity/resolve/{did}.")
+                          "https://api.moltrust.ch/identity/resolve/{did}. API reference: "
+                          "https://api.moltrust.ch/openapi.json.")
 
 
 @app.api_route("/vc/resolve/{did:path}", methods=["GET", "HEAD"],

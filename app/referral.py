@@ -84,7 +84,7 @@ def referrer_did_shape(v: Optional[str]) -> Optional[str]:
     if not v:
         return None
     if not v.startswith("did:"):
-        raise ValueError("referrer_did must be a DID, e.g. did:moltrust:1234567890abcdef")
+        raise ValueError("referrer_did must be a DID, e.g. did:moltrust:214298170282752d")
     return v
 
 

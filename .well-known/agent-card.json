@@ -105,7 +105,7 @@
       "type": "apiKey",
       "in": "header",
       "name": "X-API-Key",
-      "description": "Free API key from POST /auth/signup (email only, no card): Free tier is 100 requests/day, and POST /identity/register grants 100 credits. Paid tiers (Professional/Scale/Enterprise) raise usage limits but are not required to register."
+      "description": "Free API key from POST /auth/signup (email only, no card): Free tier is 100 requests/day, and POST /identity/register grants 100 credits. Paid tiers (Professional/Scale/Enterprise) raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and subscriptions of the key in one call."
     },
     "moltrust-did": {
       "type": "apiKey",
@@ -161,7 +161,7 @@
         "score"
       ],
       "examples": [
-        "GET https://api.moltrust.ch/skill/trust-score/did:moltrust:abc123"
+        "GET https://api.moltrust.ch/skill/trust-score/did:moltrust:d34ed796a4dc4698"
       ],
       "inputModes": [
         "text/plain"
@@ -183,7 +183,7 @@
         "dif"
       ],
       "examples": [
-        "GET https://api.moltrust.ch/identity/resolve/did:moltrust:abc123"
+        "GET https://api.moltrust.ch/identity/resolve/did:moltrust:d34ed796a4dc4698"
       ],
       "inputModes": [
         "text/plain"
@@ -270,7 +270,7 @@
         "moltguard"
       ],
       "examples": [
-        "GET https://api.moltrust.ch/guard/api/sybil/scan/0xWALLET"
+        "GET https://api.moltrust.ch/guard/api/sybil/scan/0xd8f5bB747f7459BF3e1cc1aD041E2cA57B946C38"
       ],
       "inputModes": [
         "text/plain",
@@ -335,7 +335,7 @@
         "audit"
       ],
       "examples": [
-        "GET https://api.moltrust.ch/compliance/report/did:moltrust:abc123"
+        "GET https://api.moltrust.ch/compliance/report/did:moltrust:d34ed796a4dc4698"
       ],
       "inputModes": [
         "text/plain",
@@ -538,7 +538,7 @@
   "signatures": [
     {
       "protected": "eyJhbGciOiJFZERTQSIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "NEVUzd__7gDUJmTW7BExc1YH-Ta6tbyRLkkzjymGD5tfe6vdh7UApuGCN706AUWxI-bCsJRSbeb8l7TKaqnfDA"
+      "signature": "FKV7J4DGuoVKWc9EESYEc2WWn3AWsZ5-nwXw9hJqi9x2JHp1QTiStxSYBUoiUSv0H8XqqiIlDc2c2vuw8R5OAQ"
     }
   ]
 }

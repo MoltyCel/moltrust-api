@@ -4,6 +4,40 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with its deploy — guessed paths lead somewhere, `GET /agent/me`
+
+- New: `GET /agent/me` with `X-API-Key` returns the key's `did`, `balance`
+  (`credits`, `currency`), `plan` (`tier`, `active`, and for a paid plan
+  `current_period_end`, `cancel_at_period_end`), `subscriptions` (a list,
+  empty for now) and `subscriptions_available` (`false` for now). Free. A key
+  with no agent behind it answers `401`.
+- Redirects, each a path agents asked for and got `404`: `301` to
+  `/.well-known/agent-card.json` from `/a2a/agent-card.json`,
+  `/.well-known/a2a/agent-card.json`, `/.well-known/agent-card`, `/agent.json`;
+  `301` to `/openapi.json` from `/api/openapi.json`, `/swagger.json`,
+  `/openapi.yaml`, `/swagger/v1/swagger.json`, `/v3/api-docs`,
+  `/.well-known/openapi.json`; `/llms-full.txt` → `/llms.txt`, `/x402` →
+  `/.well-known/x402.json`, `/pricing` → `/credits/pricing`, `/about` and
+  `/about-us` → `https://moltrust.ch/about.html` (all `301`); `308` to `/mcp`
+  from `/api/mcp` and `/sse`; `308` from `/a2a/v1` to `/a2a`, and from
+  `/a2a/v1/message:send`, `/a2a/message:send`, `/a2a/v1/v1/message:send` to
+  `/v1/message:send`; `308` to `/agent/me` from `/billing/balance`,
+  `/account/credits`, `/credits/balance`, `/credits`.
+- A `404` on a path no route serves keeps `"detail": "Not Found"` and adds
+  `openapi` and `agent_card`. Listed paths without a counterpart (the OAuth and
+  OpenID metadata paths, `/.well-known/ai-plugin.json`, `/discovery/resources`
+  and others, see `app/path_hints.py`) add `correct_path` and `hint`. A `404` on
+  a path that contains a literal template placeholder (`{record_id}`,
+  `:address`, `<did>`, `0x…`) adds `error: "placeholder_in_path"`,
+  `placeholder` and, for a DID or an address, `example`.
+- `GET /identity/resolve/{did}` on an unregistered DID: `didResolutionMetadata.moltrust`
+  gains `example_did` and `openapi`. Status and the other members are unchanged.
+- Examples in the OpenAPI document, the agent card and the `/identity/verify`
+  usage body name a registered DID (`did:moltrust:d34ed796a4dc4698`, referrer
+  examples `did:moltrust:214298170282752d`) and a real address instead of
+  `did:moltrust:abc123`, `did:moltrust:1234567890abcdef`, `did:moltrust:…` and
+  `0xWALLET`.
+
 ## Live with its deploy — hybrid credential proof on request (`proof_format`)
 
 - `POST /credentials/issue` and `POST /skill/endorse` accept an optional body
