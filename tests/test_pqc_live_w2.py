@@ -299,6 +299,8 @@ def test_issuer_did_document_publishes_key_from_public_half_alone(monkeypatch):
     doc = issuer_did.build_issuer_did_document()
     assert hybrid.ml_dsa_public_key_from_did_document(doc, f"{ISSUER}#key-dilithium") \
         == bytes.fromhex(FAKE_PK_HEX)
+    assert doc["@context"] == ["https://www.w3.org/ns/did/v1",
+                               "https://w3id.org/security/suites/ed25519-2020/v1"]
     monkeypatch.setenv("DILITHIUM_PUBLIC_KEY_HEX", "ab" * 10)
     assert "#key-dilithium" not in json.dumps(issuer_did.build_issuer_did_document())
     monkeypatch.delenv("DILITHIUM_PUBLIC_KEY_HEX")

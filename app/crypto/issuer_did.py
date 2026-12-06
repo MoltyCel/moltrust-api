@@ -43,7 +43,10 @@ def build_issuer_did_document() -> dict:
 
     dil_pk = dilithium.public_key_hex_from_env()
     if dil_pk:
-        contexts.append("https://w3id.org/security/suites/dilithium-2026/v1")
+        # No @context entry for the ML-DSA key: the URL used here until
+        # 06.12.2026 (w3id.org/security/suites/dilithium-2026/v1) answers 404,
+        # and a JSON-LD processor that fetches contexts would fail on the
+        # whole document. A context URL is published before it is used.
         verification_methods.append({
             "id": f"{_DID_BASE}#key-dilithium",
             "type": "DilithiumVerificationKey2026",
