@@ -150,6 +150,47 @@ _RESEARCH_TOPIC_TERMS = re.compile(
 )
 _DID = re.compile(r"\bDIDs?\b")  # case-sensitive: "did" is an English verb
 
+# "agent" without AI (ops NEWS-SCOUT-2, Lars 06.12.2026). Google News answers
+# "agent identity" and "agent registry" with police, intelligence, property and
+# insurance agents as well: on 06.12. "Mistaken ICE Agent identity leads to
+# gunfire" stood under Research, on 23.11. "Land Registry plea to agents"
+# (Estate Agent Today) and on 05.12. "Taiwan mulls foreign agent registry"
+# under Competitors. An item is dropped in every section if it names a non-AI
+# agent and no AI agent, or if it says "agent" and nothing about AI at all.
+# "Know Your Agent" counts as AI context: provider headlines often name only
+# the product ("Vouched Adds Know Your Agent Detection to FICO Marketplace").
+_NON_AI_AGENT = re.compile(
+    r"\b(?:foreign|ice|fbi|federal|border patrol|secret service|dea|cia|"
+    r"immigration|customs|undercover|secret|double|special|"
+    r"real[- ]estate|estate|letting|property|insurance|travel|talent|sports|"
+    r"free|literary|booking|shipping|"
+    r"nerve|chemical|cleaning|bleaching|reducing|oxidi[sz]ing|blistering)"
+    r"[- ]agents?\b"
+    r"|\bagent orange\b"
+    r"|\b(?:immobilien|versicherungs|reise)(?:agent|agenten|makler)\w*"
+)
+_AI_AGENT = re.compile(
+    r"\b(?:ai|a\.i\.|llm|genai|autonomous|software|coding|chatbot|"
+    r"ai-powered|machine)[- ]agents?\b"
+    r"|\bagentic\b|\bmulti-agent\b|\bagentforce\b"
+)
+_AI_CONTEXT = re.compile(
+    r"\b(?:ai|a\.i\.|artificial intelligence|llms?|genai|generative ai|"
+    r"machine learning|chatbots?|agentic|multi-agent|agentforce|mcp|a2a|x402|"
+    r"model context protocol|language models?|know[- ]your[- ]agent|erc-8004|"
+    r"openai|anthropic|claude|gpt|gemini|copilot)\b"
+    r"|\bagent[- ](?:identity|identities|memory|registry|economy|payments?|"
+    r"protocol|skills|framework|platform|trust|authori[sz]ation|wallets?|"
+    r"commerce|security|governance|harness|control|environments?|ids?)\b"
+)
+# "no AI", "without AI": a negated AI term is no AI context (CLAUDE.md, "Eine
+# Verneinung ist keine Bejahung"). Removed before _AI_CONTEXT is searched.
+_NEGATED_AI = re.compile(
+    r"\b(?:no|not|without|never|zero|non)[- ]+(?:an?[- ]+|the[- ]+)?"
+    r"(?:ai|a\.i\.|artificial intelligence|llms?|genai|machine learning|chatbots?)\b"
+)
+_AGENT_WORD = re.compile(r"\bagents?\b")
+
 _STOPWORDS = {
     "with", "from", "that", "this", "into", "over", "about", "after", "their",
     "what", "when", "will", "have", "says", "said", "news", "update", "launch",
@@ -224,6 +265,71 @@ def research_relevant(item: dict) -> bool:
     return bool(_RESEARCH_TOPIC_TERMS.search(low)) or bool(_DID.search(text))
 
 
+def _agent_text(item: dict) -> str:
+    """Headline plus summary, lowercase, negated AI terms removed."""
+    text = f"{headline(item)} {strip_html(item.get('summary', ''))}".lower()
+    return _NEGATED_AI.sub(" ", text)
+
+
+def non_ai_agent(item: dict) -> bool:
+    """True if the item is about agents of another kind: it names a non-AI agent
+    and no AI agent, or it says "agent" and nothing about AI. arXiv items count
+    as AI context, the feeds are cs.AI and cs.CR."""
+    text = _agent_text(item)
+    if _NON_AI_AGENT.search(text) and not _AI_AGENT.search(text):
+        return True
+    if not _AGENT_WORD.search(text):
+        return False
+    if _matches(source_of(item), {"arxiv.org"}):
+        return False
+    return not (_AI_CONTEXT.search(text) or _AI_AGENT.search(text))
+
+
+# "Competitors" (ops NEWS-SCOUT-2, Lars 06.12.2026) carries only providers of
+# Know Your Agent and agent trust. The digests of 22.11.-05.12. carried
+# regulators (MAS "proposes Know-Your-Agent rules", Binance "publishes a
+# framework"), opinion pieces ("Know your agent or you will pay the price",
+# Corporate Compliance Insights), a marketing survey that borrowed the phrase
+# (Typeface), and an A2A essay (Communications of the ACM). Kept is a headline
+# in which a company does something with KYA or agent trust: a named provider,
+# or a launch verb, with no regulator in the headline.
+COMPETITORS_TOPIC = "Competitors"
+# Providers seen in the digests with a KYA or agent-trust product. A named
+# provider is kept without a KYA term in the headline ("AstraSync raises ...").
+KYA_PROVIDERS = (
+    "astrasync", "vouched", "seon", "oscilar", "shufti", "lexisnexis risk",
+    "incode", "okta", "threatfabric", "zetrix", "aws agent registry",
+)
+_KYA_PROVIDER = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in KYA_PROVIDERS) + r")\b")
+_KYA_TERMS = re.compile(
+    r"\bknow[- ]your[- ]agent\b|\bagent (?:trust|identity|verification|"
+    r"authentication|authori[sz]ation|registry|reputation)\b|"
+    r"\btrusted (?:ai )?agents?\b|\bagent trust\b"
+)
+_KYA_ABBR = re.compile(r"\bKYA\b")  # case-sensitive, "kya" is no word
+_PROVIDER_VERBS = re.compile(
+    r"\b(?:launch(?:es|ed)?|adds?|added|expands?|introduces?|unveils?|"
+    r"releases?|rolls? out|brings?|features?|moves?|partners?|integrates?|"
+    r"debuts?|offers?|announces?|ships?|raises?|acquires?|gives?|automates?)\b"
+)
+_REGULATOR = re.compile(
+    r"\b(?:mas|sec|cftc|hkma|fca|finma|esma|eba|central bank|regulators?|ministry|"
+    r"government|parliament|congress|senate|commission|lawmakers?|"
+    r"rules?|bill|law|laws|framework|guidelines?|sandbox|proposes?|plans?)\b"
+)
+
+
+def competitors_relevant(item: dict) -> bool:
+    """True if the headline is about a provider of KYA or agent trust."""
+    head = headline(item)
+    low = head.lower()
+    if _KYA_PROVIDER.search(low):
+        return True
+    if not (_KYA_TERMS.search(low) or _KYA_ABBR.search(head)):
+        return False
+    return bool(_PROVIDER_VERBS.search(low)) and not _REGULATOR.search(low)
+
+
 def _story_words(item: dict) -> set[str]:
     words = re.findall(r"[a-z0-9]+", headline(item).lower())
     return {w for w in words if len(w) > 3 and w not in _STOPWORDS}
@@ -253,9 +359,13 @@ def keep_item(item: dict, topic_name: str) -> bool:
         return False
     if is_imda_story(item):
         return False
+    if non_ai_agent(item):
+        return False
     if topic_name == REGULATION_TOPIC and not regulation_relevant(item):
         return False
     if topic_name == RESEARCH_TOPIC and not research_relevant(item):
+        return False
+    if topic_name == COMPETITORS_TOPIC and not competitors_relevant(item):
         return False
     return True
 

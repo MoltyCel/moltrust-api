@@ -219,3 +219,138 @@ def test_generic_delegate_is_not_authorization():
     chain = arxiv("Delegation chains for agents", "Agents act under delegated authority.",
                   "2612.00005")
     assert ns.research_relevant(chain)
+
+
+# ── "agent" without AI, Competitors (ops NEWS-SCOUT-2, Lars 06.12.2026) ──────
+# Titles and Google News sources as the digests of 22.11.-06.12.2026 carried
+# them (logs/news_scout.log and its rotations on the server).
+
+ALL_TOPICS = ("Regulation", "Agent Economy", "Competitors", "Research")
+
+NON_AI = [
+    gn("Mistaken ICE Agent identity leads to gunfire in Stanislaus County", "FOX40"),
+    gn("Taiwan mulls foreign agent registry, plans amendments to anti-infiltration law",
+       "ThePrint"),
+    gn("Land Registry plea to agents to sign up to new search service", "Estate Agent Today"),
+    # Google News puts the publisher into the summary as well.
+    dict(gn("Why knowing your local market is no longer enough", "Elite Agent"),
+         summary='<a href="https://news.google.com/x">Why knowing your local market is no '
+                 'longer enough</a>&nbsp;&nbsp;<font color="#6f6f6f">Elite Agent</font>'),
+    gn("Insurance agent registry opens for 2027 licence renewals", "Insurance Journal"),
+    gn("Real estate agents without AI still close more deals", "Inman"),
+    gn("Neue Pflichten für Versicherungsagenten ab Januar", "NZZ"),
+]
+
+
+@pytest.mark.parametrize("item", NON_AI, ids=lambda i: i["title"][:40])
+def test_non_ai_agent_dropped_everywhere(item):
+    assert ns.non_ai_agent(item)
+    for topic in ALL_TOPICS:
+        assert not ns.keep_item(item, topic)
+
+
+AI_AGENTS = [
+    gn("Salesforce Launches Agent Memory, Agent Identity to Follow in December", "Brief IA"),
+    gn("x402 lets AI agents pay for APIs on their own, within limits", "Crypto Briefing"),
+    gn("We have high output but low confidence: 11 leaders on the AI agent trust problem",
+       "The New Stack"),
+    gn("ICE deploys AI agents to triage visa paperwork", "Reuters"),
+    gn("Shufti Features Know Your Agent, Patented Age Verification, and Document "
+       "Intelligence in its Innovation Drop Fall Edition", "GlobeNewswire"),
+    gn("Scaling an autonomous agent from one team to fifty: A serverless-to-container "
+       "decision framework", "The New Stack"),
+    gn("Agent Security & Identity (Part 2): Who Are You, Who's Your Agent, And What "
+       "Should They Be Allowed?", "HackerNoon"),
+    gn("BNB Chain ERC-8004 Registry Records 392,228 Agent IDs", "www.tokenpost.com"),
+]
+
+
+@pytest.mark.parametrize("item", AI_AGENTS, ids=lambda i: i["title"][:40])
+def test_ai_agent_items_are_not_dropped_as_non_ai(item):
+    assert not ns.non_ai_agent(item)
+
+
+def test_negated_ai_is_no_ai_context():
+    item = gn("Agents without AI still close more deals", "Inman")
+    assert ns.non_ai_agent(item)
+    item = gn("Agents with AI close more deals", "Inman")
+    assert not ns.non_ai_agent(item)
+
+
+def test_arxiv_agent_paper_counts_as_ai_context():
+    chain = arxiv("Delegation chains for agents", "Agents act under delegated authority.",
+                  "2612.00005")
+    assert not ns.non_ai_agent(chain)
+    assert ns.keep_item(chain, "Research")
+
+
+def test_items_without_agent_are_untouched():
+    item = gn("EU AI Act: Commission publishes guidelines for general-purpose AI", "Euractiv")
+    assert not ns.non_ai_agent(item)
+
+
+COMPETITORS_ON = [
+    gn("Shufti Features Know Your Agent, Patented Age Verification, and Document "
+       "Intelligence in its Innovation Drop Fall Edition", "GlobeNewswire"),
+    gn("SEON Moves Beyond Know Your Agent to Approve Trusted AI Agents Without Adding "
+       "Friction to Customers", "WBOC TV"),
+    gn("Oscilar Launches Agentic Intelligence to Bring 'Know Your Agent' Into Real-Time "
+       "Risk Decisions", "Business Wire"),
+    gn("Vouched Adds Know Your Agent Detection to FICO Marketplace (FICO)", "GuruFocus"),
+    gn("As FBI Warns of Agentic AI Attacks, LexisNexis Risk Solutions Brings Know Your "
+       "Agent Intelligence to Healthcare", "PR Newswire"),
+    gn("SEON expands Know Your Agent tools for AI agents", "The Paypers"),
+    gn("AstraSync raises seed round for AI agent credentials", "TechCrunch"),
+    gn("Incode’s Know Your Agent Controls Access for Customer AI Agents", "Unite.AI"),
+    gn("Can Okta's Agent Identity Platform Capture the AI Security Opportunity?",
+       "Yahoo Finance Singapore"),
+    gn("AWS Automates Agent Registry Updates with Event-Driven Architecture",
+       "The Chenab Times"),
+]
+
+COMPETITORS_OFF = [
+    gn("Singapore's MAS Proposes 'Know-Your-Agent' Rules, Sandbox for AI-Driven "
+       "Stablecoin Payments", "BigGo Finance"),
+    gn("MAS Plans a 'Know Your Agent' Protocol for AI in Finance", "OneSafe"),
+    gn("Binance publishes 'Know Your Agent' framework for AI financial agents", "NewsBytes"),
+    gn("You’ve Heard of Know Your Customer; Now It’s Time to Know Your Agent",
+       "Corporate Compliance Insights"),
+    gn("Know your agent or you will pay the price", "The Star"),
+    gn("Know Your Agent: Nearly One in Four Financial Services Marketing Leaders Now Write "
+       "First for AI Agents, New Typeface Signal Report Finds", "Business Wire"),
+    gn("Patterns Endure: A2A Needs an Agent Registry Before It Needs More Agents",
+       "Communications of the ACM"),
+    gn("Agent skills registry — browse & install", "explainx.ai"),
+    gn("CFTC Chair Selig Asks Whether AI Trading Agents Need 'Know-Your-Agent' Rules",
+       "CoinMarketCap"),
+    gn("Know your agent: HKMA sets sights on AI risks in banking", "FinanceAsia"),
+    gn("‘Know Your Agent’ will be the new rule of the AI age", "Financial Times"),
+    gn("Filing hurricane claim could raise rates; Pensacola agent says know your "
+       "deductible first", "WEAR TV"),
+    gn("Japan weighs foreign agent registry for lobbyists to curb interference",
+       "Nikkei Asia"),
+    gn("Land Registry plea to agents to sign up to new search service", "Estate Agent Today"),
+    gn("Taiwan mulls foreign agent registry, plans amendments to anti-infiltration law",
+       "ThePrint"),
+]
+
+
+@pytest.mark.parametrize("item", COMPETITORS_ON, ids=lambda i: i["title"][:40])
+def test_competitors_keeps_kya_and_agent_trust_providers(item):
+    assert ns.keep_item(item, "Competitors")
+
+
+@pytest.mark.parametrize("item", COMPETITORS_OFF, ids=lambda i: i["title"][:40])
+def test_competitors_drops_regulators_opinion_and_non_ai(item):
+    assert not ns.keep_item(item, "Competitors")
+
+
+def test_competitors_filter_only_in_competitors():
+    item = COMPETITORS_OFF[0]
+    assert not ns.competitors_relevant(item)
+    assert ns.keep_item(item, "Agent Economy")
+
+
+def test_provider_name_needs_word_boundary():
+    item = gn("This season's top AI agent launches", "The Verge")
+    assert not ns.competitors_relevant(item)
