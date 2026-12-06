@@ -633,3 +633,28 @@ pipelines:
       min: 0.0
       max: 0.0
     fix: none
+
+  - name: usage_did_rollup
+    # Ops ADOPT-DATA-90 K4 (06.12.2026): the daily summary per DID
+    # (scripts/usage_did_rollup.py, table usage_daily_dids, 400 days). Runs
+    # fifteen minutes before the request_log prune at 03:30 and rewrites the
+    # last three complete days, so a missed run heals on the next one.
+    cron:
+      - "15 3 * * *"
+    evidence: heartbeat
+    heartbeat: data/usage_did_rollup_heartbeat.json
+    ok_status: [ok]
+    log: logs/usage_did_rollup.log
+    run_marker: "^usage did rollup: "
+    output_marker: "^usage did rollup: ok: \\d+ rows"
+    # Daily; 24 hours plus a margin, like the other daily pipelines.
+    max_silence_minutes: 1560
+    min_output: []
+    silence_ok:
+      # A window in which no request carried a resolved key or a did:moltrust
+      # path. Possible on a quiet weekend; the heartbeat says so in words.
+      no_did_traffic: "no DID traffic in window"
+    kosten_erwartung:
+      min: 0.0
+      max: 0.0
+    fix: none
