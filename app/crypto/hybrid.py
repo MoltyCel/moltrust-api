@@ -1,10 +1,22 @@
 """
 Hybrid (dual) signature module for MolTrust.
 
-Issues credentials with both an Ed25519 and an ML-DSA-65 (Dilithium3) proof
-when Dilithium keys are configured, and Ed25519-only otherwise. Verification
-enforces the composite-signature contract the review required (IETF
-composite-sigs, BSI TR-02102-1):
+Issues credentials Ed25519-only by default. A credential carries a second,
+ML-DSA-65 (Dilithium3) proof only when the caller asks for it with
+`hybrid=True` (ops PQC-LIVE-W2, decision "Weg 2", Lars 06.12.2026). Without
+that request the output is byte-identical to the Ed25519-only credential this
+module produced before, whether or not ML-DSA keys are configured. With the
+request and no way to sign the ML-DSA leg, dual_sign raises HybridUnavailable
+and the route answers 503; it never hands out an Ed25519-only credential
+instead.
+
+Verifiers take the ML-DSA public key from the issuer's DID document
+(`#key-dilithium`, publicKeyHex), passed in as `issuer_did_document`, never
+from their own environment. A process that holds no ML-DSA private key can
+therefore verify a hybrid credential (audit K2, configuration B).
+
+Verification enforces the composite-signature contract the review required
+(IETF composite-sigs, BSI TR-02102-1):
 
   * The signed payload is the credential body PLUS the proof skeleton —
     i.e. every proof dict with its `proofValue` stripped. Binding the proof
@@ -16,21 +28,18 @@ composite-sigs, BSI TR-02102-1):
     no OR-downgrade path: a credential from a PQC-enabled issuer that is
     missing its Dilithium leg is invalid, because the surviving Ed25519
     signature was made over a skeleton that included the Dilithium proof.
-  * PQC POLICY (3-model review blocker fix): when the verifier has Dilithium
-    configured (PQC-capable) AND the credential uses JCS (new format), the
-    credential MUST carry a dual signature. An Ed25519-only JCS credential
-    is a policy downgrade — the issuer *could* have dual-signed but didn't.
-    Legacy (sort_keys, no canonicalizationAlgorithm) credentials are exempt:
-    they predate the PQC policy and only ever had one leg.
+  * PQC POLICY: under Weg 2 an Ed25519-only credential is the normal case,
+    also from an issuer that publishes an ML-DSA key. Stripping the ML-DSA leg
+    from a hybrid credential is still caught by the skeleton binding above.
+    Only an operator who sets PQC_ENFORCE rejects Ed25519-only JCS
+    credentials from an issuer whose DID document lists an ML-DSA key.
 
 Threat model:
   - Phase-1 migration: legacy Ed25519-only credentials (sort_keys, no JCS)
     remain valid until the dataset is fully rotated. These are NOT subject
     to the dual-signature policy.
-  - Strict policy: any JCS credential from a PQC-capable issuer must be
-    dual-signed. This is enforced at verify time, not just at sign time
-    (sign time already enforces it via the fail-closed RuntimeError when
-    Dilithium signing fails).
+  - Strict policy (PQC_ENFORCE only): any JCS credential from an issuer
+    with a published ML-DSA key must be dual-signed.
 
 Canonicalization is RFC 8785 JCS. If the `jcs` library is not importable at
 sign time we FAIL CLOSED (raise) rather than emit a proof whose
@@ -82,6 +91,76 @@ ED25519_KEY_IDS = {
 DILITHIUM_KEY_IDS = {
     f"{ISSUER_DID}#key-dilithium",
 }
+
+#: verificationMethod type under which the issuer DID document publishes the
+#: ML-DSA-65 key (app/crypto/issuer_did.py).
+DILITHIUM_VM_TYPE = "DilithiumVerificationKey2026"
+
+
+class HybridUnavailable(RuntimeError):
+    """A hybrid proof was requested and cannot be produced. `reason` is safe
+    to return to the caller (it names what is missing, no key material)."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def require_hybrid_available() -> None:
+    """Raise HybridUnavailable unless a hybrid proof can be signed now.
+
+    Routes call this before any side effect (database row, charge), so a
+    refused hybrid request leaves nothing behind.
+    """
+    reason = dilithium.signing_unavailable_reason()
+    if reason:
+        raise HybridUnavailable(reason)
+
+
+def ml_dsa_public_key_from_did_document(did_document, verification_method: str) -> bytes | None:
+    """The ML-DSA-65 public key the issuer DID document publishes under
+    `verification_method`, or None if it publishes none (or a malformed one).
+
+    Accepts the absolute id and the document-relative form ("#key-dilithium").
+    The method must also be listed under assertionMethod, the purpose every
+    credential proof declares.
+    """
+    if not isinstance(did_document, dict) or not isinstance(verification_method, str):
+        return None
+    doc_id = did_document.get("id")
+    if not isinstance(doc_id, str) or not verification_method.startswith(doc_id + "#"):
+        return None
+    fragment = verification_method[len(doc_id):]
+
+    def _same(ref) -> bool:
+        return isinstance(ref, str) and ref in (verification_method, fragment)
+
+    assertion = did_document.get("assertionMethod") or []
+    if not isinstance(assertion, list) or not any(
+            _same(a) or (isinstance(a, dict) and _same(a.get("id"))) for a in assertion):
+        return None
+    methods = did_document.get("verificationMethod") or []
+    if not isinstance(methods, list):
+        return None
+    for vm in methods:
+        if not isinstance(vm, dict) or not _same(vm.get("id")):
+            continue
+        if vm.get("type") != DILITHIUM_VM_TYPE:
+            return None
+        pk_hex = vm.get("publicKeyHex")
+        if not isinstance(pk_hex, str):
+            return None
+        try:
+            raw = bytes.fromhex(pk_hex)
+        except ValueError:
+            return None
+        return raw if len(raw) == dilithium.PUBLIC_KEY_BYTES else None
+    return None
+
+
+def issuer_publishes_ml_dsa_key(did_document) -> bool:
+    return any(ml_dsa_public_key_from_did_document(did_document, vm) is not None
+               for vm in DILITHIUM_KEY_IDS)
 
 # Maximum hex length we will accept for a proofValue. Ed25519 sig = 64 bytes
 # (128 hex chars); ML-DSA-65 sig = 3309 bytes (6618 hex chars). Allow a
@@ -179,8 +258,8 @@ def _signed_payload(credential: dict, proof: dict, all_proofs: list[dict]) -> by
     return _canonicalize(body, algo)
 
 
-def dual_sign(credential: dict, ed25519_key) -> dict:
-    """Sign a credential with Ed25519 and, if configured, ML-DSA-65.
+def dual_sign(credential: dict, ed25519_key, *, hybrid: bool = False) -> dict:
+    """Sign a credential with Ed25519 and, only if asked, also ML-DSA-65.
 
     Both legs sign the credential body PLUS the proof skeleton (the proofs
     with proofValue blanked), so the proof structure is bound into every
@@ -189,12 +268,16 @@ def dual_sign(credential: dict, ed25519_key) -> dict:
     Args:
         credential: the VC dict without a `proof` field.
         ed25519_key: a nacl.signing.SigningKey.
+        hybrid: True only when the caller explicitly requested a hybrid
+            proof. False (default) gives the Ed25519-only credential, byte for
+            byte as before, regardless of any configured ML-DSA key.
 
     Returns:
         The credential with `proof` set to a single proof dict (Ed25519-only)
         or a list of two proof dicts (Ed25519 + Dilithium).
 
     Raises:
+        HybridUnavailable if hybrid=True and the ML-DSA leg cannot be signed.
         RuntimeError if JCS is required but the jcs library is missing.
     """
     now_str = (
@@ -219,10 +302,11 @@ def dual_sign(credential: dict, ed25519_key) -> dict:
         "canonicalizationAlgorithm": "JCS",
     }
 
-    dilithium_configured = dilithium.is_available()
+    if hybrid:
+        require_hybrid_available()
 
     # The skeleton both legs will sign: all intended proofs, proofValue blank.
-    intended_proofs = [ed_meta, dil_meta] if dilithium_configured else [ed_meta]
+    intended_proofs = [ed_meta, dil_meta] if hybrid else [ed_meta]
     skeleton = _build_skeleton(credential, intended_proofs)
     payload = _canonicalize(skeleton, "JCS")
 
@@ -230,21 +314,17 @@ def dual_sign(credential: dict, ed25519_key) -> dict:
     ed_signed = ed25519_key.sign(payload)
     ed_meta["proofValue"] = ed_signed.signature.hex()
 
-    if not dilithium_configured:
+    if not hybrid:
         credential["proof"] = ed_meta
-        logger.debug("Credential signed Ed25519-only (Dilithium not configured)")
+        logger.debug("Credential signed Ed25519-only (no hybrid proof requested)")
         return credential
 
     # Dilithium leg — signs the SAME payload (same skeleton) as Ed25519.
     dil_sig_bytes = dilithium.sign(payload)
     if dil_sig_bytes is None:
-        # Configured but signing failed: do NOT fall back silently to a
-        # single-proof credential, because that would re-open the downgrade
-        # path (an attacker can't tell a deliberate Ed25519-only cred from a
-        # failed-dual one). Fail the issuance instead.
-        raise RuntimeError("Dilithium configured but signing failed; refusing "
-                           "to emit an Ed25519-only credential from a "
-                           "PQC-enabled issuer")
+        # Requested but signing failed: never fall back to a single-proof
+        # credential. The caller asked for hybrid and gets 503 with a reason.
+        raise HybridUnavailable("ML-DSA signing failed on the issuer")
     dil_meta["proofValue"] = dil_sig_bytes.hex()
 
     credential["proof"] = [ed_meta, dil_meta]
@@ -252,7 +332,7 @@ def dual_sign(credential: dict, ed25519_key) -> dict:
     return credential
 
 
-def verify_proof(credential: dict, ed25519_verify_key) -> dict:
+def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict | None = None) -> dict:
     """Verify a credential's proof(s) with composite-signature semantics.
 
     Contract (fixes the review's downgrade/stripping blocker):
@@ -267,11 +347,20 @@ def verify_proof(credential: dict, ed25519_verify_key) -> dict:
       * Legacy (sort_keys, no skeleton) credentials verify over the body
         only, preserving backward compatibility.
 
+    The ML-DSA leg is checked against the key that `issuer_did_document`
+    publishes for the proof's verificationMethod. Without a document, or
+    without that key in it, the leg fails. Without a working ML-DSA backend on
+    this verifier the leg cannot be checked at all: it fails with
+    `"unavailable": True` on the check, and `results["unavailable"]` carries
+    the reason, so a route can answer 503 instead of calling a credential
+    forged that it could not examine.
+
     Input validation: malformed credentials (non-dict, missing proof, wrong
     types) are returned as {"valid": False, "error": ...} rather than raising,
     so a malformed input cannot trigger a 500-error DoS.
 
-    Returns: {"valid": bool, "checks": [{"type","valid"[,"error"]}], "error"?}
+    Returns: {"valid": bool, "checks": [{"type","valid"[,"error"]}], "error"?,
+              "unavailable"?}
     """
     # --- Input validation ---
     if not isinstance(credential, dict):
@@ -283,35 +372,23 @@ def verify_proof(credential: dict, ed25519_verify_key) -> dict:
 
     results = {"valid": True, "checks": []}
 
-    # --- PQC dual-signature policy: advisory by default, PQC_ENFORCE to reject
-    # The dual-signature capability is built into the credential format but
-    # is NOT hard-enforced by default. When the issuer is PQC-capable
-    # (Dilithium public key configured) and the credential uses the JCS
-    # format, a dual signature is expected. If it is missing:
-    #   PQC_ENFORCE off (default): advisory -- the check runs and the outcome
-    #     is surfaced in results["pqc_policy"] ("would_reject") and logged,
-    #     but verification is NOT failed on this ground.
-    #   PQC_ENFORCE on: reject (rule "B"), as before.
-    # Legacy credentials (no canonicalizationAlgorithm / JSON-SORT-KEYS) are
-    # exempt: they predate the policy and only ever had one leg.
-    if dilithium.public_key_configured() and _has_skeleton(proofs):
+    # --- PQC dual-signature policy (Weg 2) ---
+    # Ed25519-only is the default proof, also from an issuer that publishes an
+    # ML-DSA key, so an Ed25519-only credential is not flagged. A stripped
+    # hybrid credential fails anyway: its Ed25519 leg was signed over a
+    # two-proof skeleton. PQC_ENFORCE remains as an explicit operator choice.
+    if _has_skeleton(proofs) and issuer_publishes_ml_dsa_key(issuer_did_document):
         if has_dual_signature(credential):
             results["pqc_policy"] = "satisfied"
         elif _pqc_enforce():
             return {
                 "valid": False,
-                "error": "PQC policy violation: JCS credential from PQC-capable "
-                         "issuer must carry a dual signature (Ed25519 + "
-                         "Dilithium), but only an Ed25519 proof is present",
+                "error": "PQC policy violation (PQC_ENFORCE): JCS credential from an "
+                         "issuer with a published ML-DSA key must carry a dual "
+                         "signature (Ed25519 + Dilithium), but only an Ed25519 "
+                         "proof is present",
                 "pqc_policy": "rejected",
             }
-        else:
-            results["pqc_policy"] = "would_reject"
-            logger.warning(
-                "PQC policy (advisory, PQC_ENFORCE off): JCS credential from a "
-                "PQC-capable issuer carries only an Ed25519 proof; it would be "
-                "rejected under PQC_ENFORCE. Accepting."
-            )
 
     for p in proofs:
         if not isinstance(p, dict):
@@ -408,16 +485,33 @@ def verify_proof(credential: dict, ed25519_verify_key) -> dict:
                 })
                 results["valid"] = False
                 continue
-            pk_hex = dilithium.get_public_key_hex()
-            if not pk_hex:
+            # The key comes from the issuer DID document, never from this
+            # process's environment (audit K2, finding B).
+            public_key = ml_dsa_public_key_from_did_document(issuer_did_document, vm)
+            if issuer_did_document is None:
                 results["checks"].append({
-                    "type": "Dilithium",
-                    "valid": False,
-                    "error": "Dilithium public key not configured on this verifier",
+                    "type": "Dilithium", "valid": False,
+                    "error": "issuer DID document not supplied; the ML-DSA key is "
+                             "read from it only",
                 })
                 results["valid"] = False
+            elif public_key is None:
+                results["checks"].append({
+                    "type": "Dilithium", "valid": False,
+                    "error": f"issuer DID document publishes no ML-DSA-65 key for {vm}",
+                })
+                results["valid"] = False
+            elif not dilithium.backend_available():
+                reason = ("ML-DSA verification unavailable: native liboqs is not "
+                          "installed on this verifier")
+                results["checks"].append({
+                    "type": "Dilithium", "valid": False, "unavailable": True,
+                    "error": reason,
+                })
+                results["valid"] = False
+                results["unavailable"] = reason
             else:
-                ok = dilithium.verify(payload, signature, bytes.fromhex(pk_hex))
+                ok = dilithium.verify(payload, signature, public_key)
                 results["checks"].append({"type": "Dilithium", "valid": ok})
                 if not ok:
                     results["valid"] = False

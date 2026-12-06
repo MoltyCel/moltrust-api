@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
 from app.credentials import issue_credential, vc_valid_from, vc_valid_until
+from app.crypto.proof_utils import get_primary_proof_value
 from app.funnel import is_organic
 
 # ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ async def ensure_self_registered():
             AMBASSADOR_DID, "AgentTrustCredential", vc["issuer"],
             datetime.datetime.fromisoformat(vc_valid_from(vc).replace("Z", "")),
             datetime.datetime.fromisoformat(vc_valid_until(vc).replace("Z", "")),
-            vc["proof"]["proofValue"],
+            get_primary_proof_value(vc),
             json.dumps(vc),
         )
         log.info("Ambassador registered with DID %s", AMBASSADOR_DID)

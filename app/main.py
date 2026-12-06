@@ -1774,6 +1774,10 @@ class EndorseRequest(BaseModel):
     evidence_hash: str
     evidence_timestamp: str
     vertical: str
+    # "ed25519" (default) or "hybrid"; see PROOF_FORMATS (ops PQC-LIVE-W2).
+    proof_format: str = Field(
+        default="ed25519", max_length=16,
+        description='"ed25519" (default) or "hybrid" (Ed25519 + ML-DSA-65, on request only)')
 
 class InteractionProofRequest(BaseModel):
     api_key: str
@@ -3059,19 +3063,28 @@ async def create_interaction_proof_endpoint(request: Request, req: InteractionPr
             raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/skill/endorse")
+@app.post("/skill/endorse", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was written"}})
 @limiter.limit("20/minute")
 async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
     """Issue SkillEndorsementCredential (W3C VC). Requires valid interaction proof."""
     from app.swarm.endorsement import issue_endorsement
+    hybrid = _hybrid_requested(req.proof_format)
+    if hybrid:
+        # Before the endorsement row is written.
+        try:
+            _hybrid.require_hybrid_available()
+        except _hybrid.HybridUnavailable as e:
+            return _hybrid_unavailable_response(e.reason)
     async with db_pool.acquire() as conn:
         try:
             vc = await issue_endorsement(
                 req.api_key, req.endorsed_did, req.skill,
                 req.evidence_hash, req.evidence_timestamp,
-                req.vertical, conn
+                req.vertical, conn, hybrid=hybrid
             )
             return vc
+        except _hybrid.HybridUnavailable as e:
+            return _hybrid_unavailable_response(e.reason)
         # The order of these two handlers is load-bearing, not cosmetic.
         # issue_endorsement reaches jcs.canonicalize through dual_sign, and jcs
         # refuses a lone surrogate with UnicodeEncodeError and NaN or an infinity
@@ -3912,85 +3925,7 @@ async def health_check(request: Request):
     }
 # --- W3C DID:web Support ---
 
-_DID_BASE = "did:web:api.moltrust.ch"
-
-
-def _build_issuer_did_document() -> dict:
-    """Build the issuer DID document, adding the Dilithium key if configured.
-
-    Separate name from the per-agent _build_did_document(row) below — this one
-    describes the platform issuer (api.moltrust.ch) and is served at
-    /.well-known/did.json.
-    """
-    from app.crypto import dilithium
-
-    contexts = [
-        "https://www.w3.org/ns/did/v1",
-        "https://w3id.org/security/suites/ed25519-2020/v1",
-    ]
-    # Primary Ed25519 key (new canonical id) + legacy #key-1 alias for
-    # verifiers that still resolve the old id.
-    verification_methods = [
-        {
-            "id": f"{_DID_BASE}#key-ed25519",
-            "type": "Ed25519VerificationKey2020",
-            "controller": _DID_BASE,
-            "publicKeyMultibase": "z6MktwcfvxeKmXstWpyEr9wJkJE2xzzkpBkdCSghdvCzrqDC",
-        },
-        {
-            "id": f"{_DID_BASE}#key-1",
-            "type": "Ed25519VerificationKey2020",
-            "controller": _DID_BASE,
-            "publicKeyMultibase": "z6MktwcfvxeKmXstWpyEr9wJkJE2xzzkpBkdCSghdvCzrqDC",
-        },
-    ]
-    auth_methods = [f"{_DID_BASE}#key-ed25519", f"{_DID_BASE}#key-1"]
-    assertion_methods = [f"{_DID_BASE}#key-ed25519", f"{_DID_BASE}#key-1"]
-
-    dil_pk = dilithium.get_public_key_hex()
-    if dil_pk:
-        contexts.append("https://w3id.org/security/suites/dilithium-2026/v1")
-        verification_methods.append({
-            "id": f"{_DID_BASE}#key-dilithium",
-            "type": "DilithiumVerificationKey2026",
-            "controller": _DID_BASE,
-            "publicKeyHex": dil_pk,
-        })
-        auth_methods.append(f"{_DID_BASE}#key-dilithium")
-        assertion_methods.append(f"{_DID_BASE}#key-dilithium")
-
-    return {
-        "@context": contexts,
-        "id": _DID_BASE,
-        "controller": _DID_BASE,
-        "verificationMethod": verification_methods,
-        "authentication": auth_methods,
-        "assertionMethod": assertion_methods,
-        "service": [
-            {
-                "id": f"{_DID_BASE}#trust-api",
-                "type": "TrustLayer",
-                "serviceEndpoint": "https://api.moltrust.ch",
-            },
-            {
-                "id": f"{_DID_BASE}#identity",
-                "type": "AgentIdentity",
-                "serviceEndpoint": "https://api.moltrust.ch/identity",
-            },
-            {
-                "id": f"{_DID_BASE}#reputation",
-                "type": "ReputationService",
-                # Map form (DID Core §5.4), fixed URIs only. The bare
-                # /reputation it named until 16.10.2026 is no route and drew
-                # an hourly 404 from our own artefact check (ops AR-404-1);
-                # /reputation/query/{did} is a template, not a URI.
-                "serviceEndpoint": {
-                    "rate": "https://api.moltrust.ch/reputation/rate",
-                    "batchSync": "https://api.moltrust.ch/reputation/batch-sync",
-                },
-            },
-        ],
-    }
+from app.crypto.issuer_did import build_issuer_did_document as _build_issuer_did_document  # noqa: E402
 
 
 DID_WEB_DOCUMENT = _build_issuer_did_document()
@@ -5369,13 +5304,40 @@ async def register_batch(request: Request):
 from app.credentials import (issue_credential, verify_credential, vc_valid_from, vc_valid_until,
                              credential_type_refusal)
 from app.crypto.proof_utils import get_primary_proof_value
+from app.crypto import hybrid as _hybrid
 from app.ipfs_publisher import publish_to_ipfs, get_ipfs_url
 from fastapi import BackgroundTasks
 from app import leak_canary as _leak_canary
 
+#: Values of `proof_format` on the issuance routes (ops PQC-LIVE-W2, decision
+#: "Weg 2", Lars 06.12.2026). "ed25519" is the default and gives the same
+#: credential as before the field existed. "hybrid" adds an ML-DSA-65 proof
+#: and answers 503 with a reason when the issuer cannot sign it.
+PROOF_FORMATS = ("ed25519", "hybrid")
+
+
+def _hybrid_requested(proof_format: str) -> bool:
+    if proof_format not in PROOF_FORMATS:
+        raise HTTPException(422, f"proof_format must be one of {', '.join(PROOF_FORMATS)}")
+    return proof_format == "hybrid"
+
+
+def _hybrid_unavailable_response(reason: str) -> JSONResponse:
+    """503 for a hybrid request the issuer cannot honour. Never a silent
+    Ed25519-only credential instead (CLAUDE.md, Kein Rueckfallwert)."""
+    return JSONResponse(status_code=503, content={
+        "error": "hybrid_proof_unavailable",
+        "detail": reason,
+        "hint": "Omit proof_format (or send \"ed25519\") for an Ed25519-only credential.",
+    })
+
+
 class IssueVCRequest(BaseModel):
     subject_did: str = Field(max_length=128)
     credential_type: str = Field(default="AgentTrustCredential", max_length=64)
+    proof_format: str = Field(
+        default="ed25519", max_length=16,
+        description='"ed25519" (default) or "hybrid" (Ed25519 + ML-DSA-65, on request only)')
 
     @field_validator("subject_did")
     @classmethod
@@ -5421,7 +5383,7 @@ class VerifyVCRequest(BaseModel):
             raise ValueError("Credential payload too large (max 16KB)")
         return v
 
-@app.post("/credentials/issue")
+@app.post("/credentials/issue", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was signed, stored or charged"}})
 @limiter.limit("10/minute")
 async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depends(verify_api_key)):
     # Only the subject's own key (or admin) may have the registry sign for it.
@@ -5432,6 +5394,13 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                                       admin=_sign_guard.is_admin(request))
     if refusal:
         raise HTTPException(400, refusal)
+    hybrid = _hybrid_requested(body.proof_format)
+    if hybrid:
+        # Before anything is signed, stored or charged.
+        try:
+            _hybrid.require_hybrid_available()
+        except _hybrid.HybridUnavailable as e:
+            return _hybrid_unavailable_response(e.reason)
     # Feature 2: Delegation Chain Depth-Limit (Tech Spec v0.2.2)
     chain = body.dict().get("delegation_chain", []) if hasattr(body, "delegation_chain") else []
     if chain:
@@ -5443,10 +5412,15 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                 "max_depth": 8,
                 "actual_depth": depth,
             })
-    return await issue_and_store_vc(body.subject_did, body.credential_type, chain)
+    try:
+        return await issue_and_store_vc(body.subject_did, body.credential_type, chain,
+                                        hybrid=hybrid)
+    except _hybrid.HybridUnavailable as e:
+        return _hybrid_unavailable_response(e.reason)
 
 
-async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None) -> dict:
+async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None,
+                             *, hybrid: bool = False) -> dict:
     """Issue, store and publish one credential: the one path every issued VC takes.
 
     POST /credentials/issue and the leak canary (app/leak_canary.py) both come
@@ -5469,7 +5443,7 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
         "reputation": reputation,
         "verified": True
     }
-    vc = issue_credential(subject_did, credential_type, claims)
+    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid)
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -5769,10 +5743,18 @@ async def renew_credential(
     }
 
 
-@app.post("/credentials/verify")
+@app.post("/credentials/verify", responses={503: {"description": "hybrid credential whose ML-DSA-65 proof this server cannot check (verification_unavailable); no verdict"}})
 @limiter.limit("30/minute")
 async def verify_vc(request: Request, body: VerifyVCRequest, background_tasks: BackgroundTasks):
     result = verify_credential(body.credential)
+    # A hybrid credential whose ML-DSA leg this server cannot examine (no
+    # native liboqs) is neither valid nor forged: 503 with the reason. Only
+    # when that is the sole failing check; any other failure is a verdict.
+    failing = [c for c in result.get("checks") or [] if not c.get("valid")]
+    if result.get("unavailable") and failing and all(c.get("unavailable") for c in failing):
+        return JSONResponse(status_code=503, content={
+            "valid": None, "error": "verification_unavailable",
+            "detail": result["unavailable"], "checks": result.get("checks", [])})
     # A signature stays valid after we revoke; the registry row says whether
     # the credential still stands (ops CRED-2410). Until 25.10.2026 this route
     # answered valid for a revoked credential.

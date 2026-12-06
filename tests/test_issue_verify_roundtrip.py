@@ -157,3 +157,64 @@ def test_the_probe_reports_the_verifier_before_the_fix(monkeypatch):
 def test_the_probe_reports_a_verifier_that_ignores_the_signature(monkeypatch):
     from scripts.issue_answer_verifies import check
     assert check(_stored_vc(monkeypatch), lambda vc: {"valid": True}) == ["changed-field-passes"]
+
+
+# --- ops PQC-LIVE-W2: proof_format on the issue route, 503 on verify ---------
+
+@pytest.mark.asyncio
+async def test_issue_without_proof_format_is_one_ed25519_proof(async_client, credit_test_agent,
+                                                              monkeypatch):
+    _ipfs(monkeypatch, None)
+    did, key = await credit_test_agent()
+    answer = await _issue(async_client, key, did)
+    assert isinstance(answer["proof"], dict)
+    assert answer["proof"]["type"] == "Ed25519Signature2020"
+
+
+@pytest.mark.asyncio
+async def test_hybrid_request_without_backend_is_503_with_reason(async_client, credit_test_agent,
+                                                               monkeypatch):
+    from app.crypto import dilithium
+    monkeypatch.setattr(dilithium, "backend_available", lambda: False)
+    _ipfs(monkeypatch, None)
+    did, key = await credit_test_agent()
+    r = await async_client.post("/credentials/issue",
+                                json={"subject_did": did, "proof_format": "hybrid"},
+                                headers={"X-API-Key": key})
+    assert r.status_code == 503, r.text
+    assert r.json()["error"] == "hybrid_proof_unavailable"
+    assert "liboqs" in r.json()["detail"]
+    assert "proof" not in r.json()
+    # The refused request used nothing up: the default issuance still works.
+    answer = await _issue(async_client, key, did)
+    assert isinstance(answer["proof"], dict)
+
+
+@pytest.mark.asyncio
+async def test_unknown_proof_format_is_422(async_client, credit_test_agent):
+    did, key = await credit_test_agent()
+    r = await async_client.post("/credentials/issue",
+                                json={"subject_did": did, "proof_format": "ml-dsa"},
+                                headers={"X-API-Key": key})
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_verify_hybrid_without_backend_is_503_not_invalid(async_client, monkeypatch):
+    from app.crypto import dilithium, hybrid
+    from app.credentials import get_signing_key
+    monkeypatch.setattr(dilithium, "backend_available", lambda: True)
+    monkeypatch.setattr(dilithium, "_load_keypair", lambda: (b"\0" * 4032, b"\xab" * 1952))
+    monkeypatch.setattr(dilithium, "sign", lambda payload: b"\x01" * 3309)
+    monkeypatch.setenv("DILITHIUM_PUBLIC_KEY_HEX", "ab" * 1952)
+    vc = hybrid.dual_sign({
+        "@context": ["https://www.w3.org/ns/credentials/v2"],
+        "type": ["VerifiableCredential", "AgentTrustCredential"],
+        "issuer": "did:web:api.moltrust.ch",
+        "validFrom": "2026-12-06T00:00:00Z", "validUntil": "2099-01-01T00:00:00Z",
+        "credentialSubject": {"id": "did:moltrust:0123456789abcdef"},
+    }, get_signing_key(), hybrid=True)
+    monkeypatch.setattr(dilithium, "backend_available", lambda: False)
+    r = await async_client.post("/credentials/verify", json={"credential": vc})
+    assert r.status_code == 503, r.text
+    assert r.json()["error"] == "verification_unavailable"

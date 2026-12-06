@@ -1,0 +1,43 @@
+id: c-pqc-hybrid-on-request
+titel: Ohne Anforderung bleibt das Credential bytegleich Ed25519, mit Anforderung ist es hybrid oder 503, und jeder Verbraucher liest beide Formen
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt tests/test_pqc_live_w2.py gegen den deployten Checkout. Kein Netz,
+  # keine Datenbank, kein Produktivschluessel: die echten ML-DSA-Tests erzeugen
+  # einen Wegwerf-Schluessel im Prozess und schreiben ihn nirgends hin.
+  # Geprueft wird:
+  #  - ohne Anforderung bytegleich zu tests/vectors/pqc_w2_ed25519_default.json,
+  #    auch mit konfigurierten ML-DSA-Schluesseln (Schweigeprobe);
+  #  - mit Anforderung und fehlender liboqs oder fehlendem Schluessel:
+  #    HybridUnavailable mit Grund, nie ein Ed25519-only-Credential;
+  #  - der ML-DSA-Schluessel zum Pruefen kommt aus dem DID-Dokument
+  #    (Konfiguration A, B, C aus docs/pqc-rollout-audit.md);
+  #  - verify_anchor.py, confirm-anchor.js, agent/ambassador.py und
+  #    credentials_verify.py lesen beide Formen.
+  # Sobald die native liboqs installiert ist, laufen auch die drei
+  # real_liboqs-Tests. Die Zeile "skipped" zeigt, ob sie uebersprungen wurden.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider -rs tests/test_pqc_live_w2.py >/tmp/inv-pqc-w2.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-pqc-w2.out; echo "pqc-w2-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "pqc-w2-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  06.12.2026, Job PQC-LIVE-W2 (Entscheidung Lars 06.12.2026 16:52Z, Weg 2).
+  Das Audit PQC-LIVE (moltrust-api #1112) fand sechs Verbraucher, die an einem
+  hybriden Credential scheitern, und einen Pruefer, der dafuer den privaten
+  ML-DSA-Schluessel brauchte. Bis dahin haengte dual_sign die ML-DSA-Signatur
+  an, sobald Schluessel konfiguriert waren, ohne dass jemand danach gefragt
+  hatte. Am 06.12.2026 zeigte sich ausserdem: mit installiertem liboqs-python
+  und ohne native Bibliothek klont und baut `import oqs` liboqs beim ersten
+  Aufruf und wirft danach FileNotFoundError statt ImportError, die Ausstellung
+  waere damit abgestuerzt. Seither haengt die ML-DSA-Signatur nur an der
+  ausdruecklichen Anforderung, und app/crypto/dilithium.py importiert oqs erst,
+  wenn die Bibliothek geladen werden kann.

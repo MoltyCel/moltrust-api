@@ -31,30 +31,24 @@ boto3>=1.34.0
 # from 53/53 and 57/57 into a red run. See #563 and tests/conformance/
 # requirements.in, which already pins the same version by hash for the job.
 jcs==0.2.1
-# Post-quantum dual-signature (ML-DSA-65 / Dilithium3) for VC proofs.
+# Post-quantum hybrid proof (ML-DSA-65 / Dilithium3), on request only (ops
+# PQC-LIVE-W2, decision "Weg 2", Lars 06.12.2026). Declared again, pinned
+# exactly, as the earlier note here asked for when PQC goes live.
 #
-# NOT DECLARED HERE ON PURPOSE — do not re-add without reading this first.
+# The wheel is pure Python and installs anywhere, CI included. It needs a
+# native liboqs at runtime; that one is installed on the host from a pinned,
+# hash-checked source tarball (docs/pqc-liboqs-install.md), never by
+# liboqs-python itself: its build-at-first-import (unpinned git clone + cmake
+# on the API host) is blocked by app/crypto/dilithium.py, which imports oqs
+# only after the shared library has loaded. Without liboqs the hybrid proof is
+# answered with 503 and Ed25519 credentials are unaffected.
 #
-# app/crypto/dilithium.py imports `oqs` lazily inside its functions and
-# degrades cleanly: is_available() returns False when the binding is missing,
-# and the whole PQC leg stays off unless DILITHIUM_* env vars are set. The
-# production venv has never had it installed and is_available() reads False
-# there today, so the declaration described a state that did not exist.
-#
-# History, so the next person does not re-litigate it: the dependency used to
-# be hard-pinned (`liboqs-python==0.15.0`) per a 3-model review consensus
-# (Gemini + Perplexity), to keep a pre-1.0, non-FIPS-validated C binding from
-# drifting under us. That pin kept breaking on the publisher's side — 0.10.2
-# was cited by the review but never existed, then 0.14.1/0.15.0 were the real
-# releases (verified 2026-07-03), and by 2026-07-28 PyPI served only 0.16.0
-# with 0.15.0 returning 404. At that point `pip install -r requirements.txt`
-# failed outright and every CI run in the repo went red.
-#
-# The supply-chain concern behind the pin still stands. It is just not
-# answerable with `==` against a project that withdraws its releases, and not
-# worth a red CI for a code path that is switched off. When PQC actually goes
-# live, declare it again — pinned, against whatever release exists then, and
-# with the install verified in the deploy venv rather than assumed.
+# History: earlier pins (0.10.2, 0.14.1, 0.15.0) were withdrawn by the
+# publisher and broke `pip install -r requirements.txt`; on 2026-12-05 PyPI
+# served only 0.16.0, 0.16.0.1 and 0.16.0.2. If 0.16.0.2 disappears too, pin
+# the release that exists and re-check the hashes in requirements.lock.
+# wheel sha256 8e80da56cd409600a8366c5cf5099acd08eea4c031e4af225b63ba0c53433d76
+liboqs-python==0.16.0.2
 python-multipart>=0.0.31  # security: CVE-2026-53538/53539/53540 (request-path DoS)
 starlette>=1.0.1  # security floor: PYSEC-2026-161 (requires fastapi>=0.130 for starlette 1.x)
 APScheduler>=3.10.0
