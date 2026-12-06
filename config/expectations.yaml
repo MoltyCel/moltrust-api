@@ -617,7 +617,8 @@ pipelines:
     # Three missed runs (30 min) plus the restart gap of a deploy -> 45 min.
     cron: []
     evidence: heartbeat
-    heartbeat: data/agent_watch_heartbeat.json
+    # logs/, the only path the API's systemd sandbox may write (ReadWritePaths).
+    heartbeat: logs/agent_watch_heartbeat.json
     ok_status: [ok]
     output_from_heartbeat: true
     run_marker: null

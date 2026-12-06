@@ -83,7 +83,11 @@ EVENT_TYPE = "moltrust.did.change"
 TEST_EVENT_TYPE = "moltrust.did.change.test"
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
-HEARTBEAT = BASE / "data" / "agent_watch_heartbeat.json"
+# Under logs/, because that is the one directory the moltstack.service sandbox
+# lets the API write (ProtectSystem=strict, ProtectHome=read-only,
+# ReadWritePaths=.../logs). The first run on 2026-12-06 18:26Z tried data/ and
+# got "Read-only file system". logrotate takes logs/*.log only, not this file.
+HEARTBEAT = BASE / "logs" / "agent_watch_heartbeat.json"
 
 
 class SourceUnavailable(Exception):
