@@ -145,6 +145,12 @@ fi
 X402_CONV=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/x402_conversion.py" 2>/dev/null)
 [ -n "$X402_CONV" ] || X402_CONV="x402 conversion: not available"
 
+# Discovery 404s from agent clients yesterday, and the 404 share in the first
+# hour after a registration (ops ADOPT-3-PATHS, adoption analysis 06.12.2026).
+# The script defines both; a failed read says so.
+DISC404=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/discovery_404.py" 2>/dev/null)
+[ -n "$DISC404" ] || DISC404="Discovery 404: not available"
+
 # --- Moltbook ---
 MB_POSTS="n/a"
 MB_UPVOTED="n/a"
@@ -216,6 +222,7 @@ MCP Traffic (12h):
   Rate-limited: $MCP_429
   Unique IPs: $UNIQUE_MCP_IPS
   A2A Discovery: $A2A_CALLS
+  $DISC404
   Top profiles:
 $TOP_CALLERS
 

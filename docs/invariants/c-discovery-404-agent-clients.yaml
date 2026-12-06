@@ -1,0 +1,30 @@
+id: c-discovery-404-agent-clients
+titel: Discovery-404 aus Agenten-Clients am Vortag unter 120
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && venv/bin/python -I scripts/discovery_404.py --invariant
+erwartung:
+  operator: contains
+  wert: "DISCOVERY 404 OK"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  Adoptionsanalyse 06.12.2026, Vorschlag 3 (ops ADOPT-3-PATHS, Freigabe Lars
+  06.12.2026 14:53Z). Agenten fragten api.moltrust.ch nach der Agent-Card unter
+  vier falschen Namen (je 236 bis 240 Aufrufe in 30 Tagen), nach OpenAPI unter
+  sechs Framework-Namen, nach /api/mcp, /sse und A2A-Pfaden unter /a2a/v1, und
+  ein registrierter Agent riet fuenf Guthaben-Pfade, alle 404. Seit dem Fix
+  leitet app/path_hints.py diese Pfade um. Gezaehlt wird in
+  scripts/discovery_404.py (Definition dort): Status 404, Quelle fastapi,
+  Verkehrsklasse ohne self, scanner, bulk und monitor, auf /.well-known/*, den
+  Discovery-Pfaden der Analyse oder einem umgeleiteten Pfad. Schwelle 120:
+  gemessen 06.11. bis 05.12.2026 lagen die Tage ohne die umgeleiteten Pfade
+  zwischen 28 und 66, einmal 109; die Tage 30.11. bis 05.12. mit ihnen bei 157
+  bis 297. Ein normaler Tag schweigt, ein Tag, an dem die Umleitungen nicht
+  greifen, meldet. Beide Reihen stehen als Ausloeser und Schweigeprobe in
+  tests/test_adopt3_paths.py.

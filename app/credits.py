@@ -20,6 +20,9 @@ ENDPOINT_COSTS = {
     "GET /credits/pricing": 0,
     "GET /credits/balance/{did}": 0,
     "GET /credits/transactions/{did}": 0,
+    # The key's own DID, balance and subscriptions (ops ADOPT-3-PATHS). Reading
+    # your own balance must not cost from it.
+    "GET /agent/me": 0,
     "POST /credits/transfer": 0,
     "GET /join": 0,
     "POST /auth/signup": 0,
