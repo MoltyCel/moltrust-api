@@ -100,7 +100,7 @@ def test_create_webhook_subscription_shows_secret_once(conn):
                       json={"webhook_url": "https://hooks.example.org/in"})
     assert r.status_code == 201, r.text
     b = r.json()
-    assert b["did"] == DID and b["delivery"] == "webhook" and b["secret"].startswith("whsec_")
+    assert b["did"] == DID and b["delivery"] == "webhook" and b["secret"].startswith("mtws_") and len(b["secret"]) == 69
     assert b["kinds"] == sorted(aw.KINDS) and b["baseline_taken"] is False
     # stored encrypted, never in clear
     assert b["secret"].encode() not in conn.subs[0]["secret_enc"]
@@ -181,3 +181,12 @@ def test_free_and_documented():
     for p in ("/caep/subscriptions", "/caep/subscriptions/{subscription_id}",
               "/caep/subscriptions/{subscription_id}/test", "/caep/changes"):
         assert p in paths
+
+
+def test_secret_survives_the_response_filter():
+    # The creation answer is the only place the secret appears. The response
+    # filter redacted the first format (whsec_ + base64) in CI; this pins that
+    # the format in use passes it unchanged, over many draws.
+    for _ in range(500):
+        s = aw.new_secret()
+        assert main.scrub_secrets({"secret": s}) == {"secret": s}

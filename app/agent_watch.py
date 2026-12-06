@@ -114,7 +114,11 @@ def _fernet():
 
 
 def new_secret() -> str:
-    return "whsec_" + secrets.token_urlsafe(32)
+    # Hex on purpose. The response filter in app/main.py (SENSITIVE_PATTERNS)
+    # redacts Stripe-style `whsec_...` values and any 40-character base64 run,
+    # so a base64 secret came back as "[REDACTED]" in the one answer that shows
+    # it (CI, 2026-12-06). 64 hex characters match none of the patterns.
+    return "mtws_" + secrets.token_hex(32)
 
 
 def encrypt_secret(secret: str) -> bytes:
