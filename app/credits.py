@@ -23,6 +23,13 @@ ENDPOINT_COSTS = {
     # The key's own DID, balance and subscriptions (ops ADOPT-3-PATHS). Reading
     # your own balance must not cost from it.
     "GET /agent/me": 0,
+    # Change subscriptions on the key's own DID (ops ADOPT-1-WATCH). Free: an
+    # agent that is told about changes stops polling a paid lookup daily.
+    "POST /caep/subscriptions": 0,
+    "GET /caep/subscriptions": 0,
+    "DELETE /caep/subscriptions/{id}": 0,
+    "POST /caep/subscriptions/{id}/test": 0,
+    "GET /caep/changes": 0,
     "POST /credits/transfer": 0,
     "GET /join": 0,
     "POST /auth/signup": 0,
@@ -113,6 +120,8 @@ _ROUTE_PATTERNS = [
     (re.compile(r"^/compliance/report/(.+)$"), "/compliance/report/{did}"),
     (re.compile(r"^/a2a/agent-card/(.+)$"), "/a2a/agent-card/{did}"),
     (re.compile(r"^/credits/balance/(.+)$"), "/credits/balance/{did}"),
+    (re.compile(r"^/caep/subscriptions/[^/]+/test$"), "/caep/subscriptions/{id}/test"),
+    (re.compile(r"^/caep/subscriptions/[^/]+$"), "/caep/subscriptions/{id}"),
     (re.compile(r"^/credits/transactions/(.+)$"), "/credits/transactions/{did}"),
     (re.compile(r"^/sports/predictions/verify/(.+)$"), "/sports/predictions/verify/{hash}"),
     (re.compile(r"^/sports/predictions/history/(.+)$"), "/sports/predictions/history/{did}"),

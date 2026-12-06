@@ -4,6 +4,31 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with its deploy — change subscriptions for your own DID
+
+- New: `POST /caep/subscriptions` with `X-API-Key` subscribes to changes of the
+  DID the key is bound to: `trust_score`, `credential`, `revocation` (field
+  `kinds`, default all three). With `webhook_url` (https, public addresses
+  only) each change is POSTed there, signed with
+  `X-MolTrust-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>." + raw body>`;
+  the `secret` is in the creation answer and nowhere else. Body: `type`
+  (`moltrust.did.change`), `subscription_id`, `change_id`, `did`, `kind`,
+  `subject` (credential id), `old`, `new`, `observed_at`. Without
+  `webhook_url` the subscription is poll-only. Another DID answers `403`, an
+  unsafe URL `422`, a sixth subscription `409`.
+- New: `GET /caep/subscriptions`, `DELETE /caep/subscriptions/{id}`,
+  `POST /caep/subscriptions/{id}/test` (one signed test event now) and
+  `GET /caep/changes?since=<ISO 8601>` (changes with old and new value;
+  `watching` and `last_observed_at` tell an empty list from an unwatched DID).
+  All free.
+- Changes are read every 10 minutes. A change is delivered at most 4 times (1 +
+  3 retries, one per run); after 3 changes in a row that could not be delivered
+  the subscription is disabled, with `disabled_reason`, never deleted. If a
+  source cannot be read, no change is reported for that run.
+- `GET /agent/me`: `subscriptions` now lists the key's subscriptions and
+  `subscriptions_available` is `true`. If the subscription store cannot be
+  read, `subscriptions` is `null` and `subscriptions_available` is `false`.
+
 ## Live with its deploy — guessed paths lead somewhere, `GET /agent/me`
 
 - New: `GET /agent/me` with `X-API-Key` returns the key's `did`, `balance`

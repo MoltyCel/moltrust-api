@@ -151,8 +151,12 @@ class TestPlaceholders:
 
 
 class _Conn:
-    def __init__(self, did, balance, plan=None):
+    def __init__(self, did, balance, plan=None, subs=None):
         self.did, self.balance, self.plan = did, balance, plan
+        self.subs = subs or []
+
+    async def fetch(self, sql, *a):
+        return self.subs if "FROM agent_watch_subscriptions" in sql else []
 
     async def fetchval(self, sql, *a):
         if "FROM api_keys" in sql:
@@ -192,7 +196,34 @@ class TestAgentMe:
         assert b["did"] == ph.DEMO_DID
         assert b["balance"] == {"credits": 87, "currency": "CREDITS"}
         assert b["plan"] == {"tier": "free", "active": False}
-        assert b["subscriptions"] == [] and b["subscriptions_available"] is False
+        # Since ops ADOPT-1-WATCH the feature exists: an agent without
+        # subscriptions gets an empty list and the flag true.
+        assert b["subscriptions"] == [] and b["subscriptions_available"] is True
+        assert "/caep/subscriptions" in b["subscriptions_note"]
+
+    def test_own_subscriptions_are_listed_without_secret(self, monkeypatch):
+        import datetime as dt
+        row = {"id": "sub_0123456789abcdef", "did": ph.DEMO_DID,
+               "webhook_url": "https://agent.example.com/hook", "secret_enc": b"cipher",
+               "kinds": ["revocation"], "active": True,
+               "created_at": dt.datetime(2026, 12, 6, tzinfo=dt.timezone.utc),
+               "delivered_through": 0, "head_attempts": 0, "consecutive_failures": 0,
+               "last_delivery_at": None, "last_delivery_status": None,
+               "disabled_at": None, "disabled_reason": None}
+        b = self._get(monkeypatch, _Conn(ph.DEMO_DID, 1, subs=[row])).json()
+        assert [s["id"] for s in b["subscriptions"]] == ["sub_0123456789abcdef"]
+        assert b["subscriptions"][0]["delivery"] == "webhook"
+        assert "secret" not in json.dumps(b["subscriptions"]).replace("secret_note", "")
+
+    def test_store_failure_is_null_not_empty(self, monkeypatch):
+        import asyncpg
+
+        class Broken(_Conn):
+            async def fetch(self, sql, *a):
+                raise asyncpg.UndefinedTableError("agent_watch_subscriptions")
+        b = self._get(monkeypatch, Broken(ph.DEMO_DID, 1)).json()
+        assert b["subscriptions"] is None and b["subscriptions_available"] is False
+        assert "unavailable" in b["subscriptions_note"]
 
     def test_a_paid_plan_shows(self, monkeypatch):
         plan = {"tier": "professional", "current_period_end": None, "cancel_at_period_end": False}

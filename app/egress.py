@@ -193,15 +193,20 @@ _CONNECTION = _PinnedHTTPSConnection  # replaced in tests
 
 
 def _once(host: str, port: int, path: str, address: str, *, accept: str,
-          max_bytes: int, timeout: float, context: ssl.SSLContext):
+          max_bytes: int, timeout: float, context: ssl.SSLContext,
+          method: str = "GET", body: bytes | None = None,
+          extra_headers: dict | None = None, user_agent: str = USER_AGENT):
     host_header = host if port == 443 else f"{host}:{port}"
     if ":" in host and not host.startswith("["):
         host_header = f"[{host}]" if port == 443 else f"[{host}]:{port}"
     conn = _CONNECTION(host, address, port, timeout=timeout, context=context)
     try:
-        conn.request("GET", path, headers={
-            "Host": host_header, "Accept": accept, "User-Agent": USER_AGENT,
-        })
+        headers = {"Host": host_header, "Accept": accept, "User-Agent": user_agent}
+        headers.update(extra_headers or {})
+        if body is None:
+            conn.request(method, path, headers=headers)
+        else:
+            conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         headers = {k.lower(): v for k, v in resp.getheaders()}
         if 300 <= resp.status < 400:
@@ -259,6 +264,43 @@ def fetch(url: str, *, accept: str = "application/json", max_bytes: int = 256 * 
         return Response(status=status, body=body, url=current, headers=headers,
                         connected_to=connected)
     raise EgressRefused(f"more than {max_redirects} redirects")
+
+
+def post(url: str, body: bytes, *, headers: dict | None = None,
+         content_type: str = "application/json", max_bytes: int = 16 * 1024,
+         timeout: float = 5.0, user_agent: str = USER_AGENT) -> Response:
+    """POST `body` to `url` under the same scheme, host and address rules.
+
+    For outbound webhooks (ops ADOPT-1-WATCH). Two differences to fetch():
+    redirects are not followed (a 3xx is returned as it came, and the caller
+    counts it as a failed delivery), and the body is ours, so nothing in it
+    needs a size check. The connection goes to an address that passed the
+    check, with TLS verifying the name; there is no second lookup.
+    """
+    deadline = time.monotonic() + timeout
+    context = ssl.create_default_context()
+    host, port, path, addresses = check_url(url)
+    extra = {"Content-Type": content_type, "Content-Length": str(len(body))}
+    extra.update(headers or {})
+    connected: list[str] = []
+    last_error: Exception | None = None
+    for address in addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise EgressFailed("deadline exceeded")
+        try:
+            connected.append(address)
+            status, resp_headers, resp_body = _once(
+                host, port, path, address, accept="*/*", max_bytes=max_bytes,
+                timeout=remaining, context=context, method="POST", body=body,
+                extra_headers=extra, user_agent=user_agent)
+            return Response(status=status, body=resp_body, url=url,
+                            headers=resp_headers, connected_to=connected)
+        except EgressError:
+            raise
+        except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
+            last_error = exc
+    raise EgressFailed(f"no address answered: {last_error.__class__.__name__}: {last_error}")
 
 
 async def afetch(url: str, **kwargs) -> Response:
