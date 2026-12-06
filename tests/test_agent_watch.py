@@ -503,3 +503,14 @@ class TestReturningKeys:
         out = rk.daily_line(run=lambda sql: next(rows))
         assert out.startswith("Returning keys 30d") and "3 of 40 keyed DIDs" in out
         assert "2 (1 webhook, 1 poll)" in out
+
+
+def test_heartbeat_is_where_the_service_may_write():
+    # moltstack.service: ProtectSystem=strict, ReadWritePaths=<checkout>/logs.
+    # A heartbeat elsewhere is never written, and the register reads red.
+    import yaml
+    assert aw.HEARTBEAT.parent.name == "logs"
+    reg = yaml.safe_load((aw.BASE / "config" / "expectations.yaml").read_text())
+    spec = next(p for p in reg["pipelines"] if p["name"] == "agent_watch")
+    assert spec["heartbeat"] == "logs/agent_watch_heartbeat.json"
+    assert not aw.HEARTBEAT.name.endswith(".log")  # logrotate takes logs/*.log

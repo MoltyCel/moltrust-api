@@ -410,7 +410,7 @@ async def startup():
     _settlement_scheduler.add_job(_scheduled_settlement, 'interval', minutes=30, id='settlement')
     # Change subscriptions (ops ADOPT-1-WATCH): read watched DIDs, record
     # changes, deliver webhooks. One uvicorn process, so one runner; the run
-    # writes data/agent_watch_heartbeat.json (config/expectations.yaml).
+    # writes logs/agent_watch_heartbeat.json (config/expectations.yaml).
     from app import agent_watch as _agent_watch
     async def _scheduled_agent_watch():
         await _agent_watch.run_once(db_pool)
