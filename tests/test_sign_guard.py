@@ -92,9 +92,9 @@ def env(monkeypatch):
     calls = {"sign": [], "calldata": [], "music": [], "feedback": [], "onchain": []}
     real_issue = m.issue_credential
 
-    def sign(did, typ, claims):
+    def sign(did, typ, claims, **kw):
         calls["sign"].append((did, typ))
-        return real_issue(did, typ, claims)
+        return real_issue(did, typ, claims, **kw)
 
     async def calldata(data):
         calls["calldata"].append(data)

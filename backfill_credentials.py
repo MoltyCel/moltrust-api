@@ -4,6 +4,7 @@ sys.path.insert(0, os.path.expanduser('~/moltstack'))
 
 import asyncpg
 from app.credentials import issue_credential, vc_valid_from, vc_valid_until
+from app.crypto.proof_utils import get_primary_proof_value
 
 async def main():
     conn = await asyncpg.connect(host='localhost', database='moltstack',
@@ -41,7 +42,7 @@ async def main():
                 did, 'AgentTrustCredential', vc['issuer'],
                 __import__('datetime').datetime.fromisoformat(vc_valid_from(vc).replace('Z','')),
                 __import__('datetime').datetime.fromisoformat(vc_valid_until(vc).replace('Z','')),
-                vc['proof']['proofValue'],
+                get_primary_proof_value(vc),
                 json.dumps(vc)
             )
             issued += 1

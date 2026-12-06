@@ -19,13 +19,15 @@ Security (fixes the review's private-key stdout-leak blocker):
     Recommended flow:
 
         python scripts/generate_dilithium_keys.py --out-dir /secure/keys
-        # encrypt the KMS-ready base64 straight into KMS:
+        # encrypt the HEX file: app/crypto/dilithium.py reads the KMS
+        # plaintext as hex text, like the Ed25519 key (kms_signer.py).
+        # Encrypting the base64 file instead yields a key the API cannot
+        # parse (fixed in ops PQC-LIVE-W2; the flow said .kms.b64 before).
         aws kms encrypt --key-id $KMS_KEY_ID \
-            --plaintext fileb:///secure/keys/dilithium_secret_key.kms.b64 \
+            --plaintext fileb:///secure/keys/dilithium_secret_key.hex \
             --output text --query CiphertextBlob \
             > /secure/keys/dilithium_private_key.encrypted
-        shred -u /secure/keys/dilithium_secret_key.hex \
-                  /secure/keys/dilithium_secret_key.kms.b64
+        shred -u /secure/keys/dilithium_secret_key.hex
 
 Exit codes: 0 on success, 1 on a dependency/setup error.
 """
@@ -66,6 +68,13 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    # Never let `import oqs` run without a native liboqs: liboqs-python would
+    # download and build liboqs unpinned at first import (ops PQC-LIVE audit K4).
+    import ctypes.util
+    if not (ctypes.util.find_library("oqs") or os.environ.get("OQS_INSTALL_PATH")):
+        print("Error: native liboqs is not installed (docs/pqc-liboqs-install.md).",
+              file=sys.stderr)
+        return 1
     try:
         import oqs
     except ImportError:

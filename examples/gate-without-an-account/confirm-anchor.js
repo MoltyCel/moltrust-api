@@ -23,6 +23,24 @@ const CALLDATA_PREFIX = 'MolTrust/VC/v1/';
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
 
+const ED25519_PROOF_TYPE = 'Ed25519Signature2020';
+
+/**
+ * The proof whose value the leaf commits to. `proof` is one object, or a list
+ * of two for a hybrid credential (Ed25519 + ML-DSA-65, issued only on
+ * request). The anchor covers the Ed25519 proof.
+ */
+function anchoredProof(doc) {
+  const proof = doc.proof;
+  if (Array.isArray(proof)) {
+    const ed = proof.find((p) => p && typeof p === 'object' && p.type === ED25519_PROOF_TYPE);
+    if (!ed) throw new Error(`proof list carries no ${ED25519_PROOF_TYPE} entry`);
+    return ed;
+  }
+  if (proof && typeof proof === 'object') return proof;
+  throw new Error('proof is neither an object nor a list');
+}
+
 /** The five pipe-joined fields the leaf is taken over. */
 function leafPreimage(doc) {
   const ev = (doc.evidence || [])[0] || {};
@@ -32,14 +50,15 @@ function leafPreimage(doc) {
 
   // proof.created, not validFrom: the two W3C data model versions name the
   // top-level field differently and this one is in both.
-  const created = doc.proof.created;
+  const proof = anchoredProof(doc);
+  const created = proof.created;
   let issuedAt;
   if (created.endsWith('Z')) issuedAt = created.slice(0, -1);
   else if (created.endsWith('+00:00')) issuedAt = created.slice(0, -6);
   else throw new Error(`proof.created is not UTC: ${created}`);
 
   return [ev.credentialId, doc.credentialSubject.id, types[0], issuedAt,
-           doc.proof.proofValue].join('|');
+           proof.proofValue].join('|');
 }
 
 /** Walk the sibling path from the leaf to the root. */
@@ -116,4 +135,4 @@ async function confirmAnchor(input, { rpc = 'https://mainnet.base.org' } = {}) {
   };
 }
 
-module.exports = { confirmAnchor, leafPreimage, replay, rootOnChain };
+module.exports = { confirmAnchor, leafPreimage, anchoredProof, replay, rootOnChain };

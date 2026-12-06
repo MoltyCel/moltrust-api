@@ -83,7 +83,9 @@ def first_proof(vc: dict) -> dict | None:
     return p if isinstance(p, dict) else None
 
 
-def verifies(vc: dict, keys: dict) -> bool:
+def verifies(vc: dict, keys: dict, did_document: dict | None = None) -> bool:
+    """Ed25519 key from `keys`; an ML-DSA leg, if present, is checked against
+    the key `did_document` publishes (ops PQC-LIVE-W2), never the environment."""
     from nacl.signing import VerifyKey
     from app.crypto.hybrid import verify_proof
 
@@ -94,14 +96,16 @@ def verifies(vc: dict, keys: dict) -> bool:
     if key is None:
         return False
     try:
-        return bool(verify_proof(vc, VerifyKey(key)).get("valid"))
+        return bool(verify_proof(vc, VerifyKey(key),
+                                 issuer_did_document=did_document).get("valid"))
     except Exception:
         return False
 
 
-def failing_ids(rows, keys: dict, exempt: frozenset) -> list[int]:
+def failing_ids(rows, keys: dict, exempt: frozenset,
+                did_document: dict | None = None) -> list[int]:
     return sorted(cid for cid, vc in rows
-                  if cid not in exempt and not verifies(vc, keys))
+                  if cid not in exempt and not verifies(vc, keys, did_document))
 
 
 def _fetch_did_document(url: str) -> dict:
@@ -135,7 +139,8 @@ def main(argv=None) -> int:
     ap.add_argument("--did-document", default=DID_DOCUMENT_URL)
     args = ap.parse_args(argv)
     try:
-        keys = keys_from_did_document(_fetch_did_document(args.did_document))
+        did_document = _fetch_did_document(args.did_document)
+        keys = keys_from_did_document(did_document)
     except Exception as exc:
         print(f"UNREADABLE did document: {type(exc).__name__}")
         return 0
@@ -150,7 +155,7 @@ def main(argv=None) -> int:
     if not rows:
         print("UNREADABLE no stored credentials read")
         return 0
-    bad = failing_ids(rows, keys, KNOWN_UNVERIFIABLE | frozenset(marked))
+    bad = failing_ids(rows, keys, KNOWN_UNVERIFIABLE | frozenset(marked), did_document)
     if args.list:
         print(f"checked {len(rows)}, exempt {len(KNOWN_UNVERIFIABLE | set(marked))}, failing {len(bad)}")
         for cid in bad:

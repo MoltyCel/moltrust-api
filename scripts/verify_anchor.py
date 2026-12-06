@@ -27,6 +27,27 @@ def sha(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
 
+ED25519_PROOF_TYPE = "Ed25519Signature2020"
+
+
+def anchored_proof(doc: dict) -> dict:
+    """The proof whose value the leaf commits to.
+
+    `proof` is one object, or a list of two for a hybrid credential (Ed25519 +
+    ML-DSA-65, issued only on request since 2026-12). The anchor covers the
+    Ed25519 proof, the value the registry stores as credentials.proof_value.
+    """
+    proof = doc["proof"]
+    if isinstance(proof, dict):
+        return proof
+    if isinstance(proof, list):
+        for entry in proof:
+            if isinstance(entry, dict) and entry.get("type") == ED25519_PROOF_TYPE:
+                return entry
+        raise ValueError(f"proof list carries no {ED25519_PROOF_TYPE} entry")
+    raise ValueError(f"proof is neither an object nor a list: {type(proof).__name__}")
+
+
 def leaf_preimage(doc: dict) -> str:
     """The five pipe-joined fields the leaf is taken over."""
     evidence = doc["evidence"][0]
@@ -41,7 +62,8 @@ def leaf_preimage(doc: dict) -> str:
 
     # proof.created rather than validFrom/issuanceDate: the two W3C data model
     # versions name the top-level field differently, this one is in both.
-    created = doc["proof"]["created"]
+    proof = anchored_proof(doc)
+    created = proof["created"]
     if created.endswith("Z"):
         issued_at = created[:-1]
     elif created.endswith("+00:00"):
@@ -54,7 +76,7 @@ def leaf_preimage(doc: dict) -> str:
         doc["credentialSubject"]["id"],
         types[0],
         issued_at,
-        doc["proof"]["proofValue"],
+        proof["proofValue"],
     ])
 
 

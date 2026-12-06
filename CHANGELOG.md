@@ -4,6 +4,30 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with its deploy — hybrid credential proof on request (`proof_format`)
+
+- `POST /credentials/issue` and `POST /skill/endorse` accept an optional body
+  field `proof_format`: `"ed25519"` (default) or `"hybrid"`. Without the field,
+  or with `"ed25519"`, the credential is unchanged, byte for byte: one
+  `Ed25519Signature2020` proof object.
+- `"hybrid"` returns a credential whose `proof` is a list of two objects, the
+  same Ed25519 proof plus a `DilithiumSignature2026` proof (ML-DSA-65,
+  verificationMethod `did:web:api.moltrust.ch#key-dilithium`). Both sign the
+  credential body plus both proof entries, so neither can be removed without
+  breaking the other.
+- If the issuer cannot sign the ML-DSA proof (native liboqs or the key not
+  installed), `"hybrid"` answers `503` with
+  `{"error":"hybrid_proof_unavailable","detail":"<reason>"}`. Nothing is
+  signed, stored or charged, and no Ed25519-only credential is returned in its
+  place. Until the key is installed this is the answer to every hybrid request.
+- Any other `proof_format` value answers `422`.
+- `POST /credentials/verify` checks the ML-DSA proof against the key the issuer
+  DID document (`/.well-known/did.json`) publishes. If the server cannot run
+  ML-DSA verification it answers `503` with `"error":"verification_unavailable"`
+  instead of `valid: false`.
+- `/.well-known/did.json` lists `#key-dilithium` as soon as the public key is
+  configured. Today it lists only the two Ed25519 keys.
+
 ## Live with its deploy — `/identity/verify` without a DID says how to call it
 
 - `GET /identity/verify` and `GET /identity/verify/` answer `400` instead of

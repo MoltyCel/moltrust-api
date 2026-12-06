@@ -38,13 +38,21 @@ async def issue_endorsement(
     evidence_hash: str,
     evidence_timestamp: str,
     vertical: str,
-    conn: asyncpg.Connection
+    conn: asyncpg.Connection,
+    *,
+    hybrid: bool = False,
 ) -> dict:
     """
     Stellt SkillEndorsementCredential aus.
     Returns W3C VC als dict.
     Raises ValueError bei Validierungsfehlern.
+    hybrid=True only on the caller's explicit request (ops PQC-LIVE-W2); raises
+    app.crypto.hybrid.HybridUnavailable before any row is written if the
+    ML-DSA leg cannot be signed.
     """
+    if hybrid:
+        from app.crypto.hybrid import require_hybrid_available
+        require_hybrid_available()
 
     # 1. Endorser via API Key auflösen
     endorser = await conn.fetchrow(
@@ -151,11 +159,11 @@ async def issue_endorsement(
         }
     }
 
-    # 11. Dual signature (Ed25519 + Dilithium if configured) via JCS
+    # 11. Ed25519 via JCS; Ed25519 + ML-DSA-65 only on request (ops PQC-LIVE-W2)
     from app.credentials import get_signing_key
     from app.crypto.hybrid import dual_sign
     signing_key = get_signing_key()
-    vc = dual_sign(vc, signing_key)
+    vc = dual_sign(vc, signing_key, hybrid=hybrid)
 
     # VC JWT in DB speichern
     await conn.execute(

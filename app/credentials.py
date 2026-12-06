@@ -5,14 +5,16 @@ Verification: dual-accept — recognises v2 (validFrom/validUntil) AND legacy
 v1 (issuanceDate/expirationDate) so previously-issued credentials still
 verify until the dataset is fully rotated.
 
-Signing: dual-signature (Ed25519 + ML-DSA-65/Dilithium3) when Dilithium keys
-are configured, Ed25519-only otherwise. JCS (RFC 8785) canonicalization.
+Signing: Ed25519-only by default. A dual signature (Ed25519 + ML-DSA-65/
+Dilithium3) only when the caller asks for it (`hybrid=True`, ops PQC-LIVE-W2,
+decision "Weg 2", Lars 06.12.2026). JCS (RFC 8785) canonicalization.
 See app/crypto/hybrid.py for the composite-signature verification contract.
 """
 import os, json, datetime, hashlib
 from nacl.signing import SigningKey
 from app.crypto.kms_signer import get_decrypted_signing_key_hex
 from app.crypto.hybrid import dual_sign, verify_proof
+from app.crypto.issuer_did import build_issuer_did_document
 
 ISSUER_DID = "did:web:api.moltrust.ch"
 
@@ -36,7 +38,10 @@ def vc_valid_until(vc: dict) -> str:
     return vc.get("validUntil") or vc.get("expirationDate", "") or ""
 
 
-def issue_credential(subject_did: str, credential_type: str, claims: dict) -> dict:
+def issue_credential(subject_did: str, credential_type: str, claims: dict,
+                     *, hybrid: bool = False) -> dict:
+    """Sign a credential. `hybrid=True` only on the caller's explicit request;
+    raises app.crypto.hybrid.HybridUnavailable if it cannot be honoured."""
     now = datetime.datetime.utcnow()
     credential = {
         "@context": [
@@ -54,7 +59,7 @@ def issue_credential(subject_did: str, credential_type: str, claims: dict) -> di
     }
 
     signing_key = get_signing_key()
-    credential = dual_sign(credential, signing_key)
+    credential = dual_sign(credential, signing_key, hybrid=hybrid)
     return credential
 
 
@@ -139,7 +144,9 @@ def _verify_signed(credential: dict) -> dict:
         signing_key = get_signing_key()
         verify_key = signing_key.verify_key
 
-        result = verify_proof(credential, verify_key)
+        # The ML-DSA key, if any, from the issuer DID document as published.
+        result = verify_proof(credential, verify_key,
+                              issuer_did_document=build_issuer_did_document())
         if not result["valid"]:
             # verify_proof may set an explicit error (e.g. PQC policy violation,
             # "No proof found", "credential is not a dict") without a checks
@@ -151,9 +158,12 @@ def _verify_signed(credential: dict) -> dict:
                     c.get("error", "check failed")
                     for c in result.get("checks", []) if not c.get("valid")
                 )
-            return {"valid": False, "error": error,
-                    "checks": result.get("checks", []),
-                    "pqc_policy": result.get("pqc_policy")}
+            out = {"valid": False, "error": error,
+                   "checks": result.get("checks", []),
+                   "pqc_policy": result.get("pqc_policy")}
+            if result.get("unavailable"):
+                out["unavailable"] = result["unavailable"]
+            return out
 
         exp = vc_valid_until(credential)
         if exp:

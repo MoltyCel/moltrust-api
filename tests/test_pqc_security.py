@@ -73,15 +73,56 @@ def sample_credential():
     }
 
 
+#: A syntactically valid ML-DSA-65 public key (1952 bytes). The signature
+#: backend is stubbed here; tests/test_pqc_live_w2.py runs real liboqs.
+FAKE_PK_HEX = "ab" * 1952
+
+_STATE = {"hybrid": False, "doc": None}
+
+
+def _did_doc(pk_hex):
+    """An issuer DID document, with the ML-DSA key if pk_hex is given."""
+    doc = {
+        "id": "did:web:api.moltrust.ch",
+        "verificationMethod": [],
+        "assertionMethod": ["did:web:api.moltrust.ch#key-ed25519",
+                            "did:web:api.moltrust.ch#key-1"],
+    }
+    if pk_hex:
+        doc["verificationMethod"].append({
+            "id": "did:web:api.moltrust.ch#key-dilithium",
+            "type": "DilithiumVerificationKey2026",
+            "controller": "did:web:api.moltrust.ch",
+            "publicKeyHex": pk_hex,
+        })
+        doc["assertionMethod"].append("did:web:api.moltrust.ch#key-dilithium")
+    return doc
+
+
 def _setup_pqc(available=True, dil_sig=b"FAKE_DIL_SIG_3309_bytes__" + b"\x00" * 3280,
-               dil_pk="deadbeef", dil_verify=True):
-    """Configure dilithium stubs. dil_sig must be > 0 bytes."""
+               dil_pk=FAKE_PK_HEX, dil_verify=True):
+    """Configure dilithium stubs. available=True also means: the next _sign()
+    requests a hybrid proof, and _verify() gets a DID document with the key.
+    dil_sig must be > 0 bytes."""
     from app.crypto import dilithium
+    dilithium.backend_available = lambda: available
     dilithium.is_available = lambda: available
-    dilithium.public_key_configured = lambda: bool(dil_pk) if available else False
+    dilithium.signing_unavailable_reason = (
+        lambda: None if available else "ML-DSA key not configured on the issuer")
     dilithium.sign = lambda p: dil_sig if available else None
-    dilithium.get_public_key_hex = lambda: dil_pk if available else None
     dilithium.verify = lambda p, s, pk: dil_verify
+    _STATE["hybrid"] = available
+    _STATE["doc"] = _did_doc(dil_pk if available else None)
+
+
+def _sign(sample_credential, ed25519_key):
+    from app.crypto import hybrid
+    return hybrid.dual_sign(dict(sample_credential), ed25519_key, hybrid=_STATE["hybrid"])
+
+
+def _verify(credential, verify_key):
+    from app.crypto import hybrid
+    return hybrid.verify_proof(credential, verify_key, issuer_did_document=_STATE["doc"])
 
 
 # ===========================================================================
@@ -96,7 +137,7 @@ class TestDowngradeAttack:
         from app.crypto import hybrid
         _setup_pqc(available=True)
 
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        dual = _sign(sample_credential, ed25519_key)
         assert isinstance(dual["proof"], list)
         assert len(dual["proof"]) == 2
 
@@ -104,7 +145,7 @@ class TestDowngradeAttack:
         attack = copy.deepcopy(dual)
         attack["proof"] = dual["proof"][0]
 
-        result = hybrid.verify_proof(attack, ed25519_key.verify_key)
+        result = _verify(attack, ed25519_key.verify_key)
         assert result["valid"] is False, (
             "DOWNGRADE ATTACK: stripping Dilithium leg must invalidate "
             "the credential (PQC policy + skeleton binding)"
@@ -116,14 +157,14 @@ class TestDowngradeAttack:
         from app.crypto import hybrid
         _setup_pqc(available=True)
 
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        dual = _sign(sample_credential, ed25519_key)
         attack = copy.deepcopy(dual)
         attack["proof"] = dual["proof"][0]  # strip Dilithium
 
         # Verify with PQC OFF so the policy check doesn't short-circuit;
         # the Ed25519 signature must still fail because the skeleton changed.
         _setup_pqc(available=False)
-        result = hybrid.verify_proof(attack, ed25519_key.verify_key)
+        result = _verify(attack, ed25519_key.verify_key)
         assert result["valid"] is False, (
             "Skeleton binding: stripping Dilithium must break the Ed25519 "
             "signature even without PQC policy enforcement"
@@ -140,11 +181,11 @@ class TestDowngradeAttack:
         from app.crypto import hybrid
         _setup_pqc(available=True, dil_verify=True)
 
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        dual = _sign(sample_credential, ed25519_key)
         swapped = copy.deepcopy(dual)
         swapped["proof"] = [dual["proof"][1], dual["proof"][0]]
 
-        result = hybrid.verify_proof(swapped, ed25519_key.verify_key)
+        result = _verify(swapped, ed25519_key.verify_key)
         assert result["valid"] is False, "Reordering proofs must break signatures"
 
     def test_add_fake_dilithium_to_ed25519_only(self, ed25519_key, sample_credential):
@@ -156,7 +197,7 @@ class TestDowngradeAttack:
         _setup_pqc(available=False)
         from app.crypto import dilithium
         dilithium.is_available = lambda: False
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         assert isinstance(ed_only["proof"], dict)
 
         # Attacker adds a fake Dilithium proof
@@ -172,7 +213,7 @@ class TestDowngradeAttack:
                 "proofValue": "bb" * 2420,
             },
         ]
-        result = hybrid.verify_proof(attack, ed25519_key.verify_key)
+        result = _verify(attack, ed25519_key.verify_key)
         assert result["valid"] is False, (
             "Adding a fake leg to an Ed25519-only credential must break "
             "the original Ed25519 signature"
@@ -190,12 +231,12 @@ class TestAndLogic:
         from app.crypto import hybrid
         _setup_pqc(available=True, dil_verify=True)
 
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        dual = _sign(sample_credential, ed25519_key)
 
         # Now make Dilithium verify return False (simulated bad sig)
         _setup_pqc(available=True, dil_verify=False)
 
-        result = hybrid.verify_proof(dual, ed25519_key.verify_key)
+        result = _verify(dual, ed25519_key.verify_key)
         assert result["valid"] is False, "Broken Dilithium leg must fail whole cred"
         # Ed25519 should still pass; only Dilithium should fail
         checks = {c["type"]: c["valid"] for c in result.get("checks", [])}
@@ -213,8 +254,8 @@ class TestLegitimateCredentials:
     def test_ed25519_only_legit(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        ed_only = _sign(sample_credential, ed25519_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
         assert result["checks"][0]["type"] == "Ed25519"
         assert result["checks"][0]["valid"] is True
@@ -222,8 +263,8 @@ class TestLegitimateCredentials:
     def test_dual_signed_legit(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=True, dil_verify=True)
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
-        result = hybrid.verify_proof(dual, ed25519_key.verify_key)
+        dual = _sign(sample_credential, ed25519_key)
+        result = _verify(dual, ed25519_key.verify_key)
         assert result["valid"] is True
         types = {c["type"] for c in result["checks"]}
         assert "Ed25519" in types
@@ -232,20 +273,20 @@ class TestLegitimateCredentials:
     def test_body_tamper_rejected(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         tampered = copy.deepcopy(ed_only)
         tampered["credentialSubject"]["id"] = "did:web:attacker"
-        result = hybrid.verify_proof(tampered, ed25519_key.verify_key)
+        result = _verify(tampered, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_extra_field_in_proof_rejected(self, ed25519_key, sample_credential):
         """Adding a field to a proof changes the skeleton, signature fails."""
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         attack = copy.deepcopy(ed_only)
         attack["proof"]["evil"] = "attacker"
-        result = hybrid.verify_proof(attack, ed25519_key.verify_key)
+        result = _verify(attack, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_legacy_sort_keys_backward_compat(self, ed25519_key, sample_credential):
@@ -260,7 +301,7 @@ class TestLegitimateCredentials:
             "proofPurpose": "assertionMethod",
             "proofValue": sig.hex(),
         }
-        result = hybrid.verify_proof(legacy, ed25519_key.verify_key)
+        result = _verify(legacy, ed25519_key.verify_key)
         assert result["valid"] is True
 
 
@@ -275,7 +316,7 @@ class TestInputValidation:
     def valid_cred(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        return hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        return _sign(sample_credential, ed25519_key)
 
     @pytest.mark.parametrize("bad_cred", [
         None,
@@ -288,7 +329,7 @@ class TestInputValidation:
     ])
     def test_non_dict_credential_rejected(self, ed25519_key, bad_cred):
         from app.crypto import hybrid
-        result = hybrid.verify_proof(bad_cred, ed25519_key.verify_key)
+        result = _verify(bad_cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     @pytest.mark.parametrize("bad_proof", [
@@ -302,7 +343,7 @@ class TestInputValidation:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"] = bad_proof
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     @pytest.mark.parametrize("bad_vm", [None, 42, "", [], {}])
@@ -310,7 +351,7 @@ class TestInputValidation:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["verificationMethod"] = bad_vm
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     @pytest.mark.parametrize("bad_pv", [None, 42, 3.14, [], {}, b"\xaa" * 32, ""])
@@ -318,21 +359,21 @@ class TestInputValidation:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["proofValue"] = bad_pv
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_non_hex_proofvalue_rejected(self, ed25519_key, valid_cred):
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["proofValue"] = "not_hex_zzz"
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_short_proofvalue_rejected(self, ed25519_key, valid_cred):
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["proofValue"] = "aa" * 10  # 10 bytes, not 64
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_very_long_proofvalue_rejected(self, ed25519_key, valid_cred):
@@ -340,7 +381,7 @@ class TestInputValidation:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["proofValue"] = "aa" * 50_000  # 100k hex chars
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
         assert "too long" in result["checks"][0]["error"]
 
@@ -356,7 +397,7 @@ class TestTypeConfusion:
     def valid_cred(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        return hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        return _sign(sample_credential, ed25519_key)
 
     @pytest.mark.parametrize("bad_type", [
         "EvilEd25519NotReally",
@@ -368,15 +409,15 @@ class TestTypeConfusion:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["type"] = bad_type
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False
 
     def test_exact_type_still_works(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         assert ed_only["proof"]["type"] == "Ed25519Signature2020"
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
 
 
@@ -391,7 +432,7 @@ class TestVerificationMethodBinding:
     def valid_cred(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        return hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        return _sign(sample_credential, ed25519_key)
 
     @pytest.mark.parametrize("bad_vm", [
         "did:web:api.moltrust.ch#key-ed25519-attacker",
@@ -403,7 +444,7 @@ class TestVerificationMethodBinding:
         from app.crypto import hybrid
         cred = copy.deepcopy(valid_cred)
         cred["proof"]["verificationMethod"] = bad_vm
-        result = hybrid.verify_proof(cred, ed25519_key.verify_key)
+        result = _verify(cred, ed25519_key.verify_key)
         assert result["valid"] is False, (
             f"verificationMethod suffix/prefix attack must be rejected: {bad_vm}"
         )
@@ -411,9 +452,9 @@ class TestVerificationMethodBinding:
     def test_exact_key_ed25519_works(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         assert ed_only["proof"]["verificationMethod"] == "did:web:api.moltrust.ch#key-ed25519"
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
 
     def test_legacy_key_1_still_works(self, ed25519_key, sample_credential):
@@ -427,7 +468,7 @@ class TestVerificationMethodBinding:
             "proofPurpose": "assertionMethod",
             "proofValue": sig.hex(),
         }
-        result = hybrid.verify_proof(legacy, ed25519_key.verify_key)
+        result = _verify(legacy, ed25519_key.verify_key)
         assert result["valid"] is True
 
 
@@ -454,7 +495,7 @@ class TestVerifyCredentialWrapper:
     def valid_cred(self, ed25519_key, sample_credential):
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        return hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        return _sign(sample_credential, ed25519_key)
 
     @pytest.mark.parametrize("bad_cred", [None, "string", 42, [1, 2]])
     def test_non_dict_credential_rejected(self, bad_cred):
@@ -489,28 +530,28 @@ class TestVerifyCredentialWrapper:
         result = verify_credential(legacy)
         assert result["valid"] is True
 
-    def test_pqc_advisory_default_accepts(self, ed25519_key, sample_credential, monkeypatch):
-        """Default (PQC_ENFORCE off): Ed25519-only JCS from a PQC-capable
-        issuer is ACCEPTED, with pqc_policy marked "would_reject"."""
-        from app.credentials import verify_credential
-        from app.crypto import hybrid
+    def test_ed25519_only_from_pqc_issuer_accepted_without_flag(self, ed25519_key, sample_credential, monkeypatch):
+        """Weg 2 (Lars 06.12.2026): Ed25519-only is the default proof, also
+        from an issuer whose DID document lists an ML-DSA key. Accepted, and
+        not flagged: the advisory "would_reject" of the earlier policy is gone."""
         monkeypatch.delenv("PQC_ENFORCE", raising=False)
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         _setup_pqc(available=True, dil_verify=True)
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
-        assert result.get("pqc_policy") == "would_reject"
+        assert result.get("pqc_policy") is None
 
     def test_pqc_enforce_rejects(self, ed25519_key, sample_credential, monkeypatch):
-        """PQC_ENFORCE on: the same credential is REJECTED, and the explicit
-        error is preserved through verify_credential (the f3817d4 fix)."""
+        """PQC_ENFORCE on (operator choice): an Ed25519-only JCS credential from
+        an issuer that publishes an ML-DSA key is REJECTED, and the explicit
+        error is preserved through verify_credential (the f3817d4 fix). The
+        key comes from the issuer DID document, built from the published key."""
         from app.credentials import verify_credential
-        from app.crypto import hybrid
         monkeypatch.setenv("PQC_ENFORCE", "true")
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
-        _setup_pqc(available=True, dil_verify=True)
+        ed_only = _sign(sample_credential, ed25519_key)
+        monkeypatch.setenv("DILITHIUM_PUBLIC_KEY_HEX", FAKE_PK_HEX)
         result = verify_credential(ed_only)
         assert result["valid"] is False
         assert result["error"], "error field must not be empty"
@@ -604,8 +645,9 @@ class TestDilithiumKeyLoading:
 # ===========================================================================
 
 class TestPQCVerifyPolicy:
-    """The 3-model review's blocker: a PQC-capable issuer must not be able to
-    emit Ed25519-only JCS credentials. The verify path must reject them."""
+    """PQC_ENFORCE (operator choice, default off): an issuer that publishes an
+    ML-DSA key in its DID document must dual-sign JCS credentials. Off by
+    default under Weg 2, where Ed25519-only is the normal proof."""
 
     def test_pqc_issuer_ed25519_only_jcs_rejected(self, ed25519_key, sample_credential, monkeypatch):
         """PQC_ENFORCE on: PQC available + JCS + only Ed25519 proof -> rejected."""
@@ -613,12 +655,12 @@ class TestPQCVerifyPolicy:
         monkeypatch.setenv("PQC_ENFORCE", "true")
         # Issue Ed25519-only (PQC not configured at sign time)
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
         assert isinstance(ed_only["proof"], dict)  # single proof
 
         # Now verifier has PQC configured
         _setup_pqc(available=True, dil_verify=True)
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is False
         assert "PQC policy" in result["error"]
 
@@ -626,21 +668,21 @@ class TestPQCVerifyPolicy:
         """PQC available + JCS credential + dual proof → accepted."""
         from app.crypto import hybrid
         _setup_pqc(available=True, dil_verify=True)
-        dual = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        dual = _sign(sample_credential, ed25519_key)
         assert isinstance(dual["proof"], list)
 
-        result = hybrid.verify_proof(dual, ed25519_key.verify_key)
+        result = _verify(dual, ed25519_key.verify_key)
         assert result["valid"] is True
 
     def test_non_pqc_verifier_ed25519_only_jcs_accepted(self, ed25519_key, sample_credential):
         """Non-PQC verifier accepts Ed25519-only JCS credential."""
         from app.crypto import hybrid
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
+        ed_only = _sign(sample_credential, ed25519_key)
 
         # Verifier also has no PQC
         _setup_pqc(available=False)
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
 
     def test_pqc_verifier_legacy_sort_keys_exempt(self, ed25519_key, sample_credential):
@@ -656,31 +698,19 @@ class TestPQCVerifyPolicy:
             "proofPurpose": "assertionMethod",
             "proofValue": sig.hex(),
         }
-        result = hybrid.verify_proof(legacy, ed25519_key.verify_key)
+        result = _verify(legacy, ed25519_key.verify_key)
         assert result["valid"] is True
 
-    def test_policy_fires_when_public_key_configured_but_kms_down(self, ed25519_key, sample_credential, monkeypatch):
-        """Policy fires on public key config alone, independent of is_available().
-
-        Scenario: the Dilithium public key is configured (issuer is PQC-capable)
-        but the secret key / KMS is temporarily unavailable. The policy must
-        still fire — the issuer is PQC-capable by declaration, and accepting
-        Ed25519-only JCS credentials would be a policy downgrade.
-        """
+    def test_policy_fires_when_key_published_but_backend_down(self, ed25519_key, sample_credential, monkeypatch):
+        """Under PQC_ENFORCE the policy follows the DID document, not the
+        signing backend: the key is published, liboqs or KMS is down, and an
+        Ed25519-only JCS credential is still rejected."""
         from app.crypto import hybrid
-        from app.crypto import dilithium
-
         monkeypatch.setenv("PQC_ENFORCE", "true")
-        # Issue an Ed25519-only JCS credential
         _setup_pqc(available=False)
-        ed_only = hybrid.dual_sign(dict(sample_credential), ed25519_key)
-
-        # Simulate "KMS down" — is_available() returns False, but the public
-        # key is still configured (issuer is PQC-capable by declaration).
-        dilithium.is_available = lambda: False
-        dilithium.public_key_configured = lambda: True
-
-        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key)
+        ed_only = _sign(sample_credential, ed25519_key)
+        result = hybrid.verify_proof(ed_only, ed25519_key.verify_key,
+                                     issuer_did_document=_did_doc(FAKE_PK_HEX))
         assert result["valid"] is False
         assert "PQC policy" in result["error"]
 
