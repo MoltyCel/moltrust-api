@@ -133,7 +133,8 @@ this phase).
 | License | MIT | (a) |
 | FIPS status | not FIPS 140 validated. The ML-DSA algorithm is standardised (FIPS 204); liboqs lists ML-DSA as Tier 2 (Supported). The upstream README states: "WE DO NOT CURRENTLY RECOMMEND RELYING ON THIS LIBRARY IN A PRODUCTION ENVIRONMENT OR TO PROTECT ANY SENSITIVE DATA." | (a) open-quantum-safe/liboqs README |
 | Install in a hash-checked venv | done on the test system above (Python 3.12, `--require-hashes`), import OK, `ML-DSA-65` enabled | (a) |
-| Install in the deploy venv | **not done.** The session had no shell access to the production host. Open. | – |
+| Install on the production host (2026-12-06) | Run in a separate venv built from the deploy interpreter (`/usr/bin/python3.12`, 3.12.3, Ubuntu 24.04.5, x86_64). The live venv was not touched and still has no `oqs` module. `pip install --require-hashes` of the wheel: **OK**, downloaded wheel sha256 matches the hash above. `import oqs`: **fails**. No liboqs is installed, and the automatic build stops at `FileNotFoundError: 'cmake'`. | (a) |
+| Prerequisite for a working install | A native liboqs. Ubuntu 24.04 ships no liboqs package (`apt-cache policy liboqs-dev`: none); `cmake` 3.28.3 is available from apt. Both installing cmake and installing a system liboqs need root, so they are a privileged-deploy handoff. The automatic path also fetches liboqs source from GitHub at first import, with no hash pin, and compiles it on the API host (2 cores, 3.8 GB RAM). | (a) apt/host facts; (c) build behaviour from the PyPI description |
 
 ## Overlaps
 
