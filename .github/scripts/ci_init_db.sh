@@ -161,3 +161,5 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_class
 # no migration adds. POST /identity/agent-type/{did} writes them
 # (tests/test_agent_class_ownership.py).
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_version TEXT, ADD COLUMN IF NOT EXISTS publisher TEXT, ADD COLUMN IF NOT EXISTS agent_class_updated_at TIMESTAMP;"
+# usage_daily_dids, the daily summary per DID (ops ADOPT-DATA-90 K4).
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
