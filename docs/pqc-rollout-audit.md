@@ -157,4 +157,10 @@ decision, not taken:
   proof hits the same code.
 - moltrust-sdk and moltrust-mcp-server are published packages; their fixes need a release,
   and a release tag needs Lars' go.
-- Decision: open, label `needs-lars` in the coordination issue.
+- Decision: **Weg 2 (option 2), Lars 06.12.2026, 16:52Z.** Ed25519 stays the default
+  proof. The hybrid proof (Ed25519 + ML-DSA-65) is issued only when the caller asks for
+  it explicitly. Hybrid as the default and ML-KEM are out of scope. The consumer fixes
+  above and the verify-only key path are done before anyone can request a hybrid proof
+  in production. Follow-up job: PQC-LIVE-W2 (MoltyCel/moltrust-security issue #14).
+  Order against #691: this audit first, then the PQC-LIVE-W2 code PR; #691 stays at
+  `lars-go` and is rebased onto both when Lars releases it.
