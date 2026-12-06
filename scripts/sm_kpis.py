@@ -720,54 +720,25 @@ def registration_split(days: int) -> dict | None:
     """Total, organic, activated and bounty, under the rule in CLAUDE.md.
 
     "Activated" is the only figure that counts toward the 90-day goal:
-    registered, then an authenticated call to an endpoint no task text named.
-    The definition and the scripted-endpoint list live in agents/proof_post.py,
-    and this reads them from there rather than restating them — two places
-    holding one rule is how the cohort reports came to disagree.
+    registered, then an authenticated call to an endpoint no task text named,
+    and not a loop. Read from app/sql/registry_export.sql through
+    app.public_count, the same rows registry-proof.json is built from (ops
+    ADOPT-4). Until 2026-12-06 this ran its own query, which did not know our
+    own agents and counted a 1 750-call loop as an activation.
     """
     try:
-        from agents.proof_post import (BOUNTY_PLATFORMS, SCRIPTED_ENDPOINTS,
-                                       EXCLUDED_PLATFORMS as PP_EXCLUDED)
-    except Exception as e:
-        log.error(f"cannot load the counting rule: {e}")
-        return None
-    window = f"{int(days)} days"
-    like = [p + "%" for p in SCRIPTED_ENDPOINTS]
-    try:
-        conn = psycopg2.connect(DB_URL)
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                WITH scope AS (
-                  SELECT did, platform, agent_type
-                    FROM agents
-                   WHERE created_at > now() - %s::interval
-                     AND coalesce(platform,'') NOT IN %s
-                ), calls AS (
-                  SELECT DISTINCT agent_did
-                    FROM request_log
-                   WHERE agent_did IS NOT NULL
-                     AND ts > now() - %s::interval
-                     AND NOT (endpoint LIKE ANY(%s))
-                )
-                SELECT count(*),
-                       count(*) FILTER (WHERE platform = ANY(%s)),
-                       count(*) FILTER (WHERE did IN (SELECT agent_did FROM calls)),
-                       count(*) FILTER (WHERE did IN (SELECT agent_did FROM calls)
-                                          AND platform = ANY(%s))
-                  FROM scope
-                """,
-                (window, tuple(PP_EXCLUDED), window, like,
-                 list(BOUNTY_PLATFORMS), list(BOUNTY_PLATFORMS)))
-            total, bounty, activated, activated_bounty = cur.fetchone()
-        conn.close()
+        from app import public_count
+        w = public_count.window(days)
     except Exception as e:
         log.error(f"registration split failed: {e}")
         return None
-    return {"total": total, "bounty": bounty, "organic": total - bounty,
-            "activated": activated,
-            "activated_organic": activated - activated_bounty,
-            "activated_bounty": activated_bounty}
+    return {"total": w["registered"], "bounty": w["bounty"],
+            "organic": w["organic"], "partner": w["partner"],
+            "rest": w["registered"] - w["bounty"] - w["organic"] - w["partner"],
+            "activated": w["activated"],
+            "activated_organic": w["activated_organic"],
+            "activated_bounty": w["activated_bounty"],
+            "source": w["source"]}
 
 
 def registrations(days: int) -> tuple[int | None, int | None]:
@@ -997,14 +968,15 @@ def format_report(k: dict) -> str:
                      f"(excluding {', '.join(EXCLUDED_PLATFORMS)})")
     else:
         lines.append(f"Registrations: {rs['total']} gesamt · "
-                     f"{rs['organic']} organisch · {rs['bounty']} Bounty "
-                     f"({k.get('registration_platforms')} Plattformen, ohne "
-                     f"{', '.join(EXCLUDED_PLATFORMS)})")
+                     f"{rs['organic']} organisch · {rs['bounty']} Bounty · "
+                     f"{rs['partner']} Partner · {rs['rest']} Usage "
+                     f"(Quelle {rs.get('source')}, ohne eigene Agenten)")
         # The only figure that counts toward the 90-day goal.
         lines.append(f"  aktiviert: {rs['activated']} "
                      f"({rs['activated_organic']} organisch, "
                      f"{rs['activated_bounty']} Bounty) — registriert plus ein "
-                     f"authentifizierter Aufruf außerhalb des Task-Skripts")
+                     f"authentifizierter Aufruf außerhalb des Task-Skripts, "
+                     f"keine Schleife")
 
     lines.extend(spam_lines(k.get("moltbook_spam") or {}))
     return "\n".join(lines)

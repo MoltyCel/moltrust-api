@@ -1,0 +1,32 @@
+id: e-registry-own-agents-not-counted
+titel: Kein eigener Agent und kein agent_type system in einem gezaehlten Eimer der Registry-Zaehlung
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -c '
+    from datetime import datetime, timezone
+    from app import registry_export as r
+    rows = r._psql(datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat())
+    bad = [x for x in rows if x["bucket"] in r.COUNTED
+           and (x.get("own_reason") or (x.get("agent_type") or "") == "system")]
+    print(len(bad))'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  06.12.2026, Adoptionsanalyse (ops ADOPT-4): registry-proof.json fuehrte
+  TrustScout (did:moltrust:d34ed796a4dc4698, Framework moltrust-swarm) und
+  moltrust-vet (did:moltrust:157224190be24072, agent_type system) im Eimer
+  organic, dazu unser Moltbook-Konto und eine Registrierung vom Betreiber-/24.
+  Ursache: app/sql/registry_export.sql bestimmte den Eimer allein aus dem
+  Plattform-String und las agent_type nie. Seitdem stehen eigene Agenten als
+  Positivliste in der SQL-Datei (CTE own_agents) und landen mit agent_type
+  system in own_test. app/registry_export.py bricht den Export ab, wenn einer
+  davon in einem gezaehlten Eimer steht (OwnAgentCounted). Diese Pruefung
+  liest die Rohzeilen an der Abfrage vorbei an der Pruefung, damit sie auch
+  dann eine Zahl liefert, wenn der Export selbst abbricht.

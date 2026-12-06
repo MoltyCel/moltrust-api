@@ -224,7 +224,7 @@ def block(as_of: str | None = None, since: dt.date | None = None,
     """The cohort block for /rounds/dauer/<KW>/result.json."""
     as_of = as_of or dt.datetime.now(dt.timezone.utc).replace(
         second=0, microsecond=0).isoformat()
-    raw = registry_export._psql(as_of)
+    raw = registry_export.rows(as_of)
     return {
         "stichtag": as_of,
         "quelle": SOURCE,

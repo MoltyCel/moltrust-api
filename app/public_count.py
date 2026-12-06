@@ -12,12 +12,14 @@ Anything that wants the rows themselves calls `registry_export.build` directly.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app import registry_export
 from app.registry_export import IncompleteRead  # re-exported for callers
 
-__all__ = ["read", "IncompleteRead"]
+SOURCE = "app/sql/registry_export.sql"
+
+__all__ = ["read", "window", "IncompleteRead"]
 
 
 def read(as_of: str | None = None) -> dict:
@@ -64,6 +66,72 @@ def read(as_of: str | None = None) -> dict:
         "rate7": round(recent / 7.0, 2),
         "as_of": doc["as_of"],
         "generated_at": doc["generated_at"],
+    }
+
+
+def window(days: int | None = 7, *, since: str | None = None,
+           as_of: str | None = None) -> dict:
+    """Registrations in a window, by bucket, with the activation figure.
+
+    The Weekly Proof, the daily report (scripts/sm_kpis.py) and the admin
+    funnel used to run their own queries with their own platform lists and
+    their own idea of "activated". On 2026-12-06 that meant three definitions
+    beside the registry proof: none knew our own agents, none knew loops
+    (ops ADOPT-4). They now read this, which reads the same query rows the
+    registry proof is built from, after the same own-agent check.
+
+    The window is either the last `days` days before `as_of` or everything
+    registered on or after `since` (a date). Agents count by the day they
+    registered; activation is as of `as_of`, under the rule in
+    app/sql/registry_export.sql. The query only returns agents with an
+    anchored credential, so an agent registered in the last hours before the
+    next anchoring batch shows up one run later. That is the price of one
+    definition, and the registry proof has always paid it.
+    """
+    as_of = as_of or datetime.now(timezone.utc).replace(
+        second=0, microsecond=0).isoformat()
+    if since is None:
+        since = (date.fromisoformat(as_of[:10]) - timedelta(days=int(days))).isoformat()
+    raw = registry_export.rows(as_of)
+
+    in_window = [r for r in raw if (r.get("registered") or "") >= since]
+    by_bucket: dict[str, dict] = {}
+    for r in in_window:
+        slot = by_bucket.setdefault(r["bucket"], {"dids": 0, "authenticated": 0,
+                                                  "activated": 0, "loops": 0})
+        slot["dids"] += 1
+        slot["authenticated"] += 1 if r.get("authenticated") else 0
+        slot["activated"] += 1 if r.get("activated") else 0
+        slot["loops"] += 1 if r.get("loop_reason") else 0
+
+    def total(key: str, buckets) -> int:
+        return sum(by_bucket.get(b, {}).get(key, 0) for b in buckets)
+
+    counted = registry_export.COUNTED
+    # Registered on their own or through one of our packages: counted, and
+    # neither paid for (bounty) nor a partner's own population.
+    reach = tuple(b for b in counted if b not in ("bounty", "partner"))
+    platforms = Counter(r.get("platform") or "" for r in in_window
+                        if r["bucket"] in reach)
+    return {
+        "source": SOURCE,
+        "as_of": as_of,
+        "since": since,
+        "registered": total("dids", counted),
+        "bounty": total("dids", ("bounty",)),
+        "partner": total("dids", ("partner",)),
+        "organic": total("dids", ("organic",)),
+        "reach": total("dids", reach),
+        "own_test": total("dids", ("own_test",)),
+        "authenticated": total("authenticated", counted),
+        "authenticated_bounty": total("authenticated", ("bounty",)),
+        "activated": total("activated", counted),
+        "activated_bounty": total("activated", ("bounty",)),
+        "activated_organic": total("activated", ("organic",)),
+        "loops": total("loops", counted),
+        "platforms_reach": len(platforms),
+        "top_platforms_reach": platforms.most_common(3),
+        "by_bucket": {b: by_bucket[b] for b in sorted(by_bucket)},
     }
 
 
