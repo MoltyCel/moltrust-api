@@ -157,6 +157,12 @@ DISC404=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/discovery_404.py"
 RETKEYS=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/returning_keys.py" 2>/dev/null)
 [ -n "$RETKEYS" ] || RETKEYS="Returning keys: not available"
 
+# Free x402 calls yesterday, foreign wallets with a free call and how many paid
+# later, foreign DIDs, gate discount rate (ops ADOPT-2-FREETIER K6). The script
+# defines all four; a failed read says so.
+FREETIER=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/free_tier_report.py" 2>/dev/null)
+[ -n "$FREETIER" ] || FREETIER="Free x402 calls: not available"
+
 # --- Moltbook ---
 MB_POSTS="n/a"
 MB_UPVOTED="n/a"
@@ -230,6 +236,7 @@ MCP Traffic (12h):
   A2A Discovery: $A2A_CALLS
   $DISC404
   $RETKEYS
+  $FREETIER
   Top profiles:
 $TOP_CALLERS
 
