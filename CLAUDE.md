@@ -789,6 +789,28 @@ Geskriptete Endpoints (aus den Task-Texten, nicht geschätzt): `/identity/verify
 `/skill/trust-score/`, `/identity/erc8004/register`. Die Liste steht als
 `SCRIPTED_ENDPOINTS` in `agents/proof_post.py` und wächst mit jeder künftigen Bounty.
 
+**Seit 06.12.2026 (ops ADOPT-4) gilt für die Aktivierungszahl zusätzlich:**
+
+- **Eigene Agenten zählen nie als organisch.** Sie stehen als Positivliste in
+  `app/sql/registry_export.sql` (CTE `own_agents`, je DID ein Grund), und jeder
+  Agent mit `agent_type='system'` landet in `own_test`, gleich welche Plattform
+  er angegeben hat. Wer einen eigenen Agenten registriert, trägt ihn dort ein.
+  `app/registry_export.py` bricht den Export ab (`OwnAgentCounted`), wenn einer
+  davon in einem gezählten Eimer steht; die Invariante
+  `docs/invariants/e-registry-own-agents-not-counted.yaml` prüft das täglich.
+- **Eine Schleife ist keine Aktivierung.** Mehr als 95 % der authentifizierten
+  Aufrufe einer DID auf einem Endpunkt (ab 20 Aufrufen), oder Pausen zwischen
+  den Aufrufen, die einen festen Takt halten (mindestens 5 Pausen ab 60 s, davon
+  80 % innerhalb 2 % des Medians). Die Werte stehen in derselben SQL-Datei
+  (`loop_rule`), Negativ- und Positivfall in `tests/test_adopt4_count.py`.
+- **Eine Quelle für die Zahl.** registry-proof.json, Weekly Proof
+  (`agents/proof_post.py`), Tagesbericht (`scripts/sm_kpis.py`) und
+  `/admin/funnel` lesen dieselben Zeilen aus `app/sql/registry_export.sql`,
+  die drei letzten über `app/public_count.py::window`. Die Liste der
+  geskripteten Endpunkte für die Zählung ist die in der SQL-Datei;
+  `SCRIPTED_ENDPOINTS` bleibt für `scripts/task_watch.py` stehen, ein Test
+  prüft, dass die SQL-Liste sie abdeckt.
+
 **Die Zahlen kommen aus `app/sql/taskmarket_cohort.sql`, aus keiner zweiten
 Abfrage.** Blog, Weekly Proof und Telegram ziehen dieselbe Datei, damit nicht
 zwei Reports unter demselben Wort zwei Fragen beantworten. Genau das war der
@@ -803,7 +825,19 @@ jede Null-Zahl darüber ein Artefakt der Aufbewahrungsfrist.
 ### Basiswert der Gate-Messung (festgeschrieben 21.09.2026, 20:55 UTC)
 
 **Organisch aktiviert: 0.** Bei 242 Registrierungen insgesamt. Das ist der
-Vergleichswert, gegen den jede spätere Messung läuft.
+Vergleichswert, gegen den jede spätere Messung läuft.[^adopt4]
+
+[^adopt4]: Korrigierter Wert, nachgerechnet am 06.12.2026 (ops ADOPT-4) mit
+    `app/sql/registry_export.sql` am Schnitt 21.09.2026 20:55 UTC auf dem
+    heutigen Datenbestand: **16 organische DIDs statt 19** nach der alten
+    Regel derselben Datei. Heraus fallen TrustScout (`did:moltrust:d34ed796a4dc4698`),
+    moltrust-vet (`did:moltrust:157224190be24072`) und eine Registrierung vom
+    Betreiber-/24 (`did:moltrust:72fcfe1ef51748a2`). Organisch aktiviert
+    bleibt 0. Die 18 der Tabelle stammen aus der Handaufschlüsselung der 242
+    Registrierungen. Die SQL-Datei zählt nur nicht widerrufene DIDs mit
+    verankertem Credential, deshalb ergibt die alte Regel dort 19. Die
+    Aktivierung vom September lässt sich heute nicht nachrechnen, weil
+    `request_log` 30 Tage aufbewahrt wird.
 
 | Eimer | DIDs | Key gebunden | auth. Call | aktiviert |
 |---|---:|---:|---:|---:|

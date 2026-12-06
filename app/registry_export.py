@@ -72,6 +72,46 @@ class IncompleteRead(RuntimeError):
     """The export ran but could not prove it saw a coherent set."""
 
 
+class OwnAgentCounted(RuntimeError):
+    """One of our own agents landed in a counted bucket."""
+
+
+# Invariant (ops ADOPT-4, adoption analysis 2026-12-06): no agent with
+# agent_type 'system' and no DID of the own-agent list in
+# app/sql/registry_export.sql (`own_agents`) sits in a counted bucket. On that
+# date TrustScout and moltrust-vet were both in `organic`, because the bucket
+# came from the platform string alone. The query now puts them in own_test;
+# this check is the guard that fails the export if it ever stops doing so.
+OWN_SOURCE = "app/sql/registry_export.sql, CTE own_agents and agent_type 'system'"
+
+
+def check_own_agents(raw: list[dict]) -> None:
+    """Raise OwnAgentCounted if an own agent is in a counted bucket.
+
+    The message names each DID, the bucket it landed in and why it is ours,
+    so the failure says where the rule lives and which row broke it.
+    """
+    bad = [r for r in raw
+           if r.get("bucket") in COUNTED
+           and (r.get("own_reason") or (r.get("agent_type") or "").strip().lower() == "system")]
+    if bad:
+        detail = "; ".join(
+            f"{r['did']} in {r['bucket']} ({r.get('own_reason') or 'agent_type system'})"
+            for r in bad)
+        raise OwnAgentCounted(f"own agents in a counted bucket, rule: {OWN_SOURCE}: {detail}")
+
+
+def rows(as_of: str, sql_path: str | None = None) -> list[dict]:
+    """The query rows at `as_of`, after the own-agent invariant.
+
+    Every caller that needs the rows themselves goes through here rather than
+    through `_psql`, so no figure can be built from rows the check has not seen.
+    """
+    raw = _psql(as_of, sql_path) if sql_path else _psql(as_of)
+    check_own_agents(raw)
+    return raw
+
+
 def _psql(as_of: str, sql_path: str | None = None, timeout: int = 300) -> list[dict]:
     out = subprocess.run(
         ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
@@ -118,9 +158,9 @@ def build_with_row_buckets(as_of: str | None = None,
     """
     as_of = as_of or datetime.now(timezone.utc).replace(
         second=0, microsecond=0).isoformat()
-    raw = _psql(as_of, sql_path)
+    raw = rows(as_of, sql_path)
 
-    rows, row_buckets, totals, by_bucket = [], [], {}, {}
+    rows_out, row_buckets, totals, by_bucket = [], [], {}, {}
     agg_anchors: dict[str, list] = {b: [] for b in AGGREGATED}
     agg_dids = {b: 0 for b in AGGREGATED}
     agg_activated = {b: 0 for b in AGGREGATED}
@@ -170,7 +210,7 @@ def build_with_row_buckets(as_of: str | None = None,
             "brought_activated": referrals["activated"],
             "anchors": anchors,
         }
-        rows.append(row)
+        rows_out.append(row)
         row_buckets.append(bucket)
 
     for bucket in AGGREGATED:
@@ -184,7 +224,7 @@ def build_with_row_buckets(as_of: str | None = None,
         for a in shuffled:
             a.pop("credential_id", None)
             a.pop("issued_at", None)
-        rows.append({
+        rows_out.append({
             "kind": "aggregate",
             "bucket": bucket,
             "dids": agg_dids[bucket],
@@ -200,7 +240,7 @@ def build_with_row_buckets(as_of: str | None = None,
     counted_anchors = sum(by_bucket.get(b, {}).get("anchors", 0) for b in COUNTED)
     activated = sum(by_bucket.get(b, {}).get("activated", 0) for b in COUNTED)
     roots, txs = set(), set()
-    for r in rows:
+    for r in rows_out:
         for a in r.get("anchors") or []:
             root = (a.get("merkle_proof") or {}).get("root")
             if root:
@@ -215,7 +255,7 @@ def build_with_row_buckets(as_of: str | None = None,
         "anchors": counted_anchors,
         "roots": len(roots),
         "transactions": len(txs),
-        "rows": len(rows),
+        "rows": len(rows_out),
     }
 
     body = {
@@ -226,7 +266,13 @@ def build_with_row_buckets(as_of: str | None = None,
             "activated_definition":
                 "registered, not revoked, at least one anchored credential, and at "
                 "least one authenticated call to an endpoint no bounty task text "
-                "prescribed",
+                "prescribed; a DID whose authenticated calls are a loop does not "
+                "count: more than 95 percent of them on one endpoint (from 20 "
+                "calls), or pauses between calls that keep a fixed beat",
+            "own_agents":
+                "agents with agent_type system and the DIDs listed in "
+                "app/sql/registry_export.sql (own_agents) are in own_test, "
+                "whatever platform they registered with",
             "counted_buckets": list(COUNTED),
             "aggregated_buckets": list(AGGREGATED),
             "platform_universe": "allow-list in app/sql/registry_export.sql; a "
@@ -244,7 +290,7 @@ def build_with_row_buckets(as_of: str | None = None,
                              "last_independent_call_day",
                              "brought", "brought_activated"],
         "not_recomputable_note": NOT_RECOMPUTABLE_NOTE,
-        "rows": rows,
+        "rows": rows_out,
     }
 
     # Completeness. The four buckets have to account for every row the query

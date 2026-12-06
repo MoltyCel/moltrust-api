@@ -29,6 +29,7 @@ from app import referral as _referral
 from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import board as _board
+from app import public_count as _public_count
 from app import agent_profile as _agent_profile
 from app import geo_lang as _geo_lang
 from app import spiffe_proof as _spiffe_proof
@@ -935,7 +936,7 @@ from app.credits import (
 from app.usage import bounded_endpoint_key, key_fingerprint
 from app.funnel import (
     BUCKET_ORDER, FUNNEL_EPOCH, REGISTRATION_VC_GRACE_SECONDS,
-    canonical_platform, goal_progress, telegram_line, split_paid_and_organic,
+    canonical_platform, goal_progress, telegram_line,
     is_partner_platform, pools_telegram_line,
 )
 
@@ -11544,6 +11545,27 @@ async def admin_usage(request: Request, days: int = 30):
     }
 
 
+def _acquisition_from(count_rule: dict) -> dict:
+    """The acquisition split, read off the registry export's window figures.
+
+    paid is the bounty bucket, internal is own_test (our agents, test DIDs and
+    the positive list in app/sql/registry_export.sql), organic is the organic
+    bucket. Partner and usage are named beside them so the parts add up to the
+    total. A failed read passes the error through instead of a zero.
+    """
+    if "error" in count_rule:
+        return {"error": count_rule["error"], "source": count_rule.get("source")}
+    return {
+        "total": count_rule["registered"] + count_rule["own_test"],
+        "paid": count_rule["bounty"],
+        "internal": count_rule["own_test"],
+        "partner": count_rule["partner"],
+        "usage": count_rule["reach"] - count_rule["organic"],
+        "organic": count_rule["organic"],
+        "source": count_rule["source"],
+    }
+
+
 @app.get("/admin/funnel")
 async def admin_funnel(request: Request):
     """Acquisition funnel since the epoch: registrations, then what followed.
@@ -11649,16 +11671,6 @@ async def admin_funnel(request: Request):
         # /stats endpoint and the nightly digest already use. The count is
         # reported so the exclusion is visible rather than a silent shortfall
         # against the target.
-        # Ours. Either the operator host's /24 or a reserved platform string —
-        # funnel_is_internal() is the same predicate the cluster panel and the
-        # nightly digest use, so the three cannot disagree about what counts.
-        internal_total = await conn.fetchval(
-            "SELECT count(*) FROM agents "
-            "WHERE created_at >= $1::date AND revoked_at IS NULL "
-            "  AND funnel_is_internal(platform, registration_ip)",
-            epoch,
-        )
-
         revoked = await conn.fetchval(
             "SELECT count(*) FROM agents "
             "WHERE created_at >= $1::date AND revoked_at IS NOT NULL",
@@ -11669,6 +11681,19 @@ async def admin_funnel(request: Request):
         # the epoch the first-call column would be censored, so it is checked
         # rather than assumed.
         keys_start = await conn.fetchval("SELECT min(day) FROM usage_daily_keys")
+
+    # Organic and activated come from app/sql/registry_export.sql, the query
+    # behind registry-proof.json, the Weekly Proof and the daily report (ops
+    # ADOPT-4). The panel's own "activated" below is "made a call" and is
+    # labelled so on the page; the goal figure is this one. A failed read is
+    # reported as an error in the block, not as a zero.
+    try:
+        count_rule = await asyncio.to_thread(
+            _public_count.window, None, since=epoch.isoformat())
+    except Exception as e:  # noqa: BLE001 - shown in the response, not swallowed
+        logger.error("admin funnel: registry export read failed: %s", e)
+        count_rule = {"error": f"{type(e).__name__}: {e}",
+                      "source": _public_count.SOURCE}
 
     today = _dt.date.today()
 
@@ -11788,13 +11813,15 @@ async def admin_funnel(request: Request):
         # it was worth.
         "conversion": _chain(agents_out),
         "conversion_by_platform": by_bucket_chain,
-        # Paid, internal and organic. Split for the first time here: the
-        # function existed and nothing called it, so every figure above has
-        # until now counted a funded bounty and our own operator host as reach.
-        "acquisition": split_paid_and_organic(
-            {b: v["registrations"] for b, v in buckets.items()},
-            internal=int(internal_total or 0),
-        ),
+        # Paid, internal and organic since the epoch. Until 2026-12-06 this
+        # was split from the platform buckets plus the operator /24, a second
+        # definition of "organic" beside the registry proof that counted
+        # our Moltbook account as reach (ops ADOPT-4). Now the same figures as
+        # count_rule, regrouped under the keys this block always had.
+        "acquisition": _acquisition_from(count_rule),
+        # The counting rule's figures since the epoch, from the registry
+        # export: organic without our own agents, activated without loops.
+        "count_rule": count_rule,
         "totals": {
             "registrations": total,
             "activated": activated,

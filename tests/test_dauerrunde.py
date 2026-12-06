@@ -78,7 +78,8 @@ def test_vorgeschrieben_kommt_aus_der_sql_datei():
     """One list of prescribed endpoints, shared with the cohort figure."""
     assert "/identity/verify/%" in MUSTER
     assert "/skill/trust-score/%" in MUSTER
-    assert len(MUSTER) == 6
+    assert "/auth/signup-did%" in MUSTER  # ops ADOPT-4, from proof_post
+    assert len(MUSTER) == 7
 
 
 def test_eine_datei_ohne_liste_bricht_ab(tmp_path):

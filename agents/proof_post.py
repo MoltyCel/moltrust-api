@@ -40,7 +40,7 @@ import httpx
 import psycopg2
 
 from app import notify
-from app import tagesbericht_eingang
+from app import public_count, tagesbericht_eingang
 from agents import digest_card, voice_gate, x_meter, x_post
 
 DATA_DIR = os.path.expanduser("~/moltstack/data")
@@ -173,59 +173,30 @@ def measure() -> dict:
     """Everything the post can claim, read fresh. Missing pieces stay None so a
     failed source is visible rather than silently reported as zero."""
     m: dict = {"errors": []}
+    # Registrations and activation come from app/sql/registry_export.sql, the
+    # query behind registry-proof.json, through app.public_count (ops ADOPT-4).
+    # This function ran its own SQL until 2026-12-06, with a platform list that
+    # did not know our own agents and an activation test that counted a
+    # 1 750-call loop. One definition now, for the file, this post, the daily
+    # report and the admin funnel.
+    try:
+        w = public_count.window(7)
+        m["organic_agents"] = w["reach"]
+        m["platforms_week"] = w["platforms_reach"]
+        m["top_platforms"] = [(p, n) for p, n in w["top_platforms_reach"]]
+        m["bounty_agents"] = w["bounty"]
+        m["made_a_call"] = w["authenticated"]
+        m["calls_from_bounty"] = w["authenticated_bounty"]
+        m["activated"] = w["activated"]
+        m["activated_from_bounty"] = w["activated_bounty"]
+        m["count_source"] = w["source"]
+    except Exception as e:
+        log.error(f"registry export read failed: {e}")
+        m["errors"].append(f"registry export: {e}")
+
     try:
         conn = psycopg2.connect(DB_URL)
         cur = conn.cursor()
-        # psycopg2 adapts a tuple straight into the IN list, so the statement
-        # stays a constant and no SQL is assembled from strings.
-        cur.execute(
-            """SELECT count(*), count(DISTINCT platform)
-                 FROM agents
-                WHERE created_at > now() - interval '7 days'
-                  AND coalesce(platform,'') NOT IN %s
-                  AND coalesce(platform,'') NOT IN %s""",
-            (EXCLUDED_PLATFORMS, BOUNTY_PLATFORMS))
-        m["organic_agents"], m["platforms_week"] = cur.fetchone()
-
-        cur.execute(
-            """SELECT count(*) FROM agents
-                WHERE created_at > now() - interval '7 days'
-                  AND coalesce(platform,'') IN %s
-                  AND created_at >= %s::date""",
-            (BOUNTY_PLATFORMS, BOUNTY_EPOCH))
-        m["bounty_agents"] = cur.fetchone()[0]
-
-        # Authenticated calls, and of those the ones the task script did not
-        # dictate. The second number is the activation figure.
-        cur.execute(
-            """SELECT count(DISTINCT r.agent_did),
-                      count(DISTINCT r.agent_did) FILTER (
-                          WHERE NOT (r.endpoint LIKE ANY (%s))),
-                      count(DISTINCT r.agent_did) FILTER (
-                          WHERE coalesce(a.platform,'') IN %s),
-                      count(DISTINCT r.agent_did) FILTER (
-                          WHERE NOT (r.endpoint LIKE ANY (%s))
-                            AND coalesce(a.platform,'') IN %s)
-                 FROM agents a
-                 JOIN request_log r ON r.agent_did = a.did
-                WHERE a.created_at > now() - interval '7 days'
-                  AND coalesce(a.platform,'') NOT IN %s""",
-            ([p + "%" for p in SCRIPTED_ENDPOINTS], BOUNTY_PLATFORMS,
-             [p + "%" for p in SCRIPTED_ENDPOINTS], BOUNTY_PLATFORMS,
-             EXCLUDED_PLATFORMS))
-        (m["made_a_call"], m["activated"], m["calls_from_bounty"],
-         m["activated_from_bounty"]) = cur.fetchone()
-
-        cur.execute(
-            """SELECT platform, count(*)
-                 FROM agents
-                WHERE created_at > now() - interval '7 days'
-                  AND coalesce(platform,'') NOT IN %s
-                  AND coalesce(platform,'') NOT IN %s
-                GROUP BY 1 ORDER BY 2 DESC LIMIT 3""",
-            (EXCLUDED_PLATFORMS, BOUNTY_PLATFORMS))
-        m["top_platforms"] = [(p, n) for p, n in cur.fetchall()]
-
         cur.execute(
             """SELECT count(DISTINCT platform) FROM agents
                 WHERE coalesce(platform,'') NOT IN %s""",
@@ -301,12 +272,12 @@ def tiles_for(m: dict) -> list[dict]:
 def facts_block(m: dict) -> str:
     """The figures the drafter may use, and what gate 2 (g) checks against."""
     lines = [
-        f"Registrations in the last 7 days, excluding the bounty: {m.get('organic_agents')}",
-        f"Registrations driven by our own taskmarket bounty: {m.get('bounty_agents')}",
+        f"Registrations in the last 7 days, excluding the bounty, partners and our own agents: {m.get('organic_agents')}",
+        f"Registrations driven by our own paid bounty rounds: {m.get('bounty_agents')}",
         f"Made an authenticated call: {m.get('made_a_call')}"
         f" (of those, from the bounty cohort: {m.get('calls_from_bounty')})",
-        f"Activated — authenticated call to an endpoint no task text named: "
-        f"{m.get('activated')} (of those, from the bounty cohort: "
+        f"Activated — authenticated call to an endpoint no task text named, "
+        f"not a loop: {m.get('activated')} (of those, from the bounty cohort: "
         f"{m.get('activated_from_bounty')}). This is the figure the 90-day goal counts.",
         f"Platforms the non-bounty registrations came from: {m.get('platforms_week')}"
         + (" — " + ", ".join(f"{p} {n}" for p, n in (m.get('top_platforms') or []))
@@ -317,7 +288,9 @@ def facts_block(m: dict) -> str:
         f"in {m.get('anchor_txs')} transactions",
         f"ClawHub installs of moltrust-vet: {m.get('clawhub_installs')}, "
         f"downloads: {m.get('clawhub_downloads')}",
-        "Registrations exclude the platforms ownify and test.",
+        "Registrations and activation follow the registry proof "
+        "(app/sql/registry_export.sql): partner agents, test DIDs and our own "
+        "agents are excluded.",
         "The taskmarket figure is bounty-driven: we posted two paid tasks on "
         "2026-09-20 and those agents registered in order to claim them.",
     ]

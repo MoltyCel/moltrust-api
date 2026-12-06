@@ -265,10 +265,13 @@ class TestEndpoint:
         This is a tripwire, not a fact: the number goes up when a population
         query is added and the point is to look at the new query rather than
         to bump the constant. Five as of 2026-09-20 — daily, by_platform,
-        cohort, recent, internal_total. The sixth query in the endpoint counts
-        revocations and uses IS NOT NULL by design.
+        cohort, recent, internal_total. Four since 2026-12-06 (ops ADOPT-4):
+        internal_total went, because the acquisition split now comes from
+        the registry export, which excludes revoked agents itself. The fifth
+        query in the endpoint counts revocations and uses IS NOT NULL by
+        design.
         """
-        assert CODE.count("revoked_at IS NULL") == 5
+        assert CODE.count("revoked_at IS NULL") == 4
 
     def test_the_revoked_exclusion_is_counted_not_silent(self):
         assert "revoked_excluded" in CODE
