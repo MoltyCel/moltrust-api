@@ -153,7 +153,8 @@ def test_the_prescribed_list_comes_from_the_counting_query():
     patterns = trs.scripted_endpoint_patterns()
     assert "/credentials/track-record%" in patterns
     assert "/identity/verify/%" in patterns
-    assert len(patterns) == 6
+    assert "/auth/signup-did%" in patterns  # ops ADOPT-4, from proof_post
+    assert len(patterns) == 7
 
 
 # --- The growing curve -------------------------------------------------------
