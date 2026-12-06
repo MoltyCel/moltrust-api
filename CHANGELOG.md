@@ -4,6 +4,17 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the moltguard deploy — free calls on /guard x402 routes (ops ADOPT-2-FREETIER)
+
+- `/guard/*` priced read routes: 10 free calls per proven identity (signed
+  wallet request, MolTrust gate proof, or the `X-API-Key` of a registered
+  agent) and calendar month; never credential issuance. Every 402 body there
+  carries `freeTier` with `remaining_free`, `reset_at`, `attestation_url`. The
+  `PAYMENT-REQUIRED` header is unchanged. Implemented in MoltyCel/moltguard.
+- Daily stats: one line from `scripts/free_tier_report.py` (free calls
+  yesterday, foreign wallets with a free call and how many paid later,
+  foreign DIDs, gate discount rate).
+
 ## Live with its deploy — change subscriptions for your own DID
 
 - New: `POST /caep/subscriptions` with `X-API-Key` subscribes to changes of the
