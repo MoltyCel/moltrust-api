@@ -242,6 +242,14 @@ def isolated_app(*names: str, module=None):
 
 
 # --- database -------------------------------------------------------------------------
+async def new_pool():
+    """A fresh pool against the CI database (not installed anywhere)."""
+    import asyncpg
+    return await asyncpg.create_pool(
+        host=os.getenv("DB_HOST", "localhost"), database=os.environ["DB_NAME"],
+        user="moltstack", password=os.environ["MOLTSTACK_DB_PW"], min_size=1, max_size=4)
+
+
 async def start_pool():
     """Open app.main's pool against the CI database, as its startup would."""
     import asyncpg
@@ -259,4 +267,4 @@ def client(app):
 
 
 __all__ = ["ChainStub", "EgressBlocked", "chain_stub", "client", "extract_handler",
-           "isolated_app", "no_egress", "start_pool"]
+           "isolated_app", "new_pool", "no_egress", "start_pool"]

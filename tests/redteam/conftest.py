@@ -23,9 +23,19 @@ def chain(_sealed):
 
 
 @pytest_asyncio.fixture
-async def pool():
-    """app.main's pool against the CI database."""
-    return await _lab.start_pool()
+async def pool(monkeypatch):
+    """A pool against the CI database, set as app.main.db_pool for this test.
+
+    One per test: pytest-asyncio gives every test its own event loop, and an
+    asyncpg pool belongs to the loop that made it.
+    """
+    import app.main as main
+    p = await _lab.new_pool()
+    monkeypatch.setattr(main, "db_pool", p)
+    try:
+        yield p
+    finally:
+        await p.close()
 
 
 @pytest.fixture
