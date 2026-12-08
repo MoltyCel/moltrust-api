@@ -108,7 +108,8 @@ def test_existing_signatures_are_stripped_before_signing():
 
 
 # ---------------------------------------------------------------------------
-# 5. Protected header sanity — alg=EdDSA, kid=REGISTRY_KID, typ=a2a-card+jws
+# 5. Protected header sanity — alg=EdDSA, kid=REGISTRY_KID, typ=a2a-card+jws,
+#    jku=the published key set (ops CARD-JKU-1208)
 # ---------------------------------------------------------------------------
 
 def test_protected_header_shape():
@@ -118,6 +119,10 @@ def test_protected_header_shape():
     assert header["alg"] == "EdDSA", "Ed25519 is EdDSA in JOSE"
     assert header["kid"] == REGISTRY_KID, f"kid must be {REGISTRY_KID}"
     assert header["typ"] == "a2a-card+jws", "A2A spec media type"
+    assert header["jku"] == "https://api.moltrust.ch/.well-known/jwks.json", (
+        "jku must name the key set that holds kid, so a verifier needs only the card"
+    )
+    assert set(header) == {"alg", "jku", "kid", "typ"}
 
 
 # ---------------------------------------------------------------------------

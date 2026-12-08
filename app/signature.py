@@ -5,6 +5,11 @@ import jcs
 from app import safe_integers as _safe_integers
 from app.registry_keys import REGISTRY_KID, get_private_key
 
+# Where a verifier finds the key named by `kid` (RFC 7515 §4.1.2). The A2A card
+# signature header carries it so that a verifier holding only the card can
+# locate the key set without out-of-band configuration.
+REGISTRY_JWKS_URL = "https://api.moltrust.ch/.well-known/jwks.json"
+
 
 def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -129,7 +134,9 @@ def build_gate_payload(
     return payload
 
 
-def sign_agent_card(card: dict, kid: str = REGISTRY_KID) -> dict:
+def sign_agent_card(
+    card: dict, kid: str = REGISTRY_KID, jku: str = REGISTRY_JWKS_URL
+) -> dict:
     """Return `card` augmented with an A2A v1.0.1 `signatures[]` entry.
 
     Per the A2A spec, AgentCardSignature is `{protected, signature}` —
@@ -139,11 +146,14 @@ def sign_agent_card(card: dict, kid: str = REGISTRY_KID) -> dict:
 
     The payload is the AgentCard with any existing `signatures` field
     stripped — otherwise the signature would cover itself recursively.
+
+    The protected header names the key set via `jku` (RFC 7515 §4.1.2) next
+    to `kid`, so a verifier needs nothing but the card to find the key.
     """
     card_to_sign = {k: v for k, v in card.items() if k != "signatures"}
     payload_b64 = _b64url_encode(canonicalize(card_to_sign))
 
-    header = {"alg": "EdDSA", "kid": kid, "typ": "a2a-card+jws"}
+    header = {"alg": "EdDSA", "jku": jku, "kid": kid, "typ": "a2a-card+jws"}
     protected_b64 = _b64url_encode(canonicalize(header))
 
     signing_input = f"{protected_b64}.{payload_b64}".encode("ascii")
