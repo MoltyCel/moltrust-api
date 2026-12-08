@@ -116,12 +116,12 @@
     },
     {
       "id": "C009",
-      "statement": "POST /enforce/check-with-evidence must base its verdict only on evidence supplied as DSSE envelopes whose signatures verify against the stated source keys; evidence with a missing or invalid signature must not count towards an allow.",
+      "statement": "POST /enforce/check-with-evidence binds every evidence envelope as supplied into the receipt bundle, so that moltrust-verify, checking evidence signatures against the verifier's own trust list (V2), rejects a receipt whose evidence is not signed by a source key the verifier trusts.",
       "routes": [
         "POST /enforce/check-with-evidence"
       ],
-      "attack": "Submit evidence with a tampered payload or a signature from a different key and check whether the verdict still allows.",
-      "silence": "Correctly signed evidence from the declared source produces the verdict the mandate dictates.",
+      "attack": "Submit evidence signed by a key outside the verifier's trust list, or with a tampered payload, and run moltrust-verify on the returned receipt with a trust list holding only the real source key.",
+      "silence": "Evidence correctly signed by the trusted source key yields a receipt that moltrust-verify accepts.",
       "test": null
     },
     {
@@ -341,18 +341,6 @@
       ],
       "attack": "Issue a track-record credential that is not yet anchored and read the attestation.",
       "silence": "An anchored track-record credential appears with its anchor_tx.",
-      "test": null
-    },
-    {
-      "id": "C030",
-      "statement": "A request authenticated with X-MolTrust-DID must be rejected unless it carries a valid per-request Ed25519 signature by the DID's key over the five moltrust-gate/v1 lines.",
-      "routes": [
-        "GET /extendedAgentCard",
-        "POST /enforce/check-with-evidence",
-        "POST /enforce/ratify"
-      ],
-      "attack": "Send the DID headers with no proof, with a proof signed by another key, and with a proof replayed for a different method or path.",
-      "silence": "A freshly signed proof over the correct lines by the DID's key is accepted.",
       "test": null
     },
     {
@@ -11255,8 +11243,8 @@
       "source": "developers",
       "location": "moltrust-web:developers.html:747",
       "wording": "Two headers carry the claim and one carries the proof that this request is yours.",
-      "kind": "claim",
-      "claim": "C030"
+      "kind": "not_a_claim",
+      "reason": "Describes the moltrust-gate/v1 proof an operator checks offline (@moltrust/x402, moltrust_enforce.gate); no route of this inventory verifies it."
     },
     {
       "key": "9e961898bca82eaa",
@@ -11264,8 +11252,8 @@
       "source": "developers",
       "location": "moltrust-web:developers.html:747",
       "wording": "The proof you build per request, and it is one Ed25519 signature over five lines: text Copy moltrust-gate/v1 GET",
-      "kind": "claim",
-      "claim": "C030"
+      "kind": "not_a_claim",
+      "reason": "Describes the moltrust-gate/v1 proof an operator checks offline (@moltrust/x402, moltrust_enforce.gate); no route of this inventory verifies it."
     },
     {
       "key": "b02bdacfed292934",
