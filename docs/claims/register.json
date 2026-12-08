@@ -1478,7 +1478,7 @@
     },
     {
       "id": "C130",
-      "statement": "For a revoked DID, none of the routes that speak about a DID (GET /identity/verify/{did}, GET /identity/badge/{did}, GET /skill/trust-score/{did}, GET /trust/gate/{did}, GET /x402/verify, GET /wallet/{address}, the ERC-8004 lookups and the others listed) may report verified or active true, a letter grade, a numeric score other than null or 0, or an allowing decision.",
+      "statement": "For a revoked DID, every route that prints a grade, a score, a badge, a verification status or a decision for that DID (GET /identity/verify/{did}, GET /identity/badge/{did}, GET /skill/trust-score/{did}, GET /trust/gate/{did}, GET /x402/verify, GET /wallet/{address}, the ERC-8004 lookups and the others listed) reports verified/active false, grade REVOKED, score null (or 0.0 where a number was already promised), revoked {at, reason}, and a refusing decision. Figures about the wallet's own on-chain activity are not covered by app/revocation.py.",
       "routes": [
         "GET /a2a/agent-card/{did}",
         "GET /agents/{did}/erc8004",
