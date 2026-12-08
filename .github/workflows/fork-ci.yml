@@ -154,6 +154,37 @@ jobs:
         run: |
           python -c "from app.main import app; print('app.main imported OK, FastAPI app:', type(app).__name__)"
 
+  redteam-gate:
+    # ops REDTEAM-1, criterion 5. A change to a route in docs/claims/routes.json
+    # or to a claim in docs/claims/register.json brings an attack test under
+    # tests/redteam/, or a commit trailer "Redteam-Test: <file>::<test>" naming
+    # an existing one. Also red when the route inventory or the claim register
+    # no longer matches the code. No database: both lists are read from the
+    # imported app and the source. The attack tests themselves run in the
+    # whole-suite job, which has Postgres. Rationale: scripts/redteam/gate.py.
+    name: redteam gate (route or claim changed needs an attack test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: install requirements
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: gate
+        env:
+          MOLTRUST_ENV: 'ci'
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base="${BASE_SHA:-origin/main}"
+          python scripts/redteam/gate.py --base "$base"
+
   pytest-collect:
     name: pytest --collect-only
     runs-on: ubuntu-latest
