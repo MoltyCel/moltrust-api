@@ -23,10 +23,13 @@ def unrelated():
 '''
 
 
-def _fake(monkeypatch, diff, log="", changed_test=None, files=None):
+def _fake(monkeypatch, diff, log="", changed_test=None, files=None, registers=None):
     files = files or {}
     store = {("BASE", "docs/claims/routes.json"): ROUTES, ("HEAD", "docs/claims/routes.json"): ROUTES,
              ("BASE", "app/x.py"): BASE_SRC, ("HEAD", "app/x.py"): BASE_SRC}
+    for side, text in (registers or {}).items():
+        if text is not None:
+            store[(side, "docs/claims/register.json")] = text
 
     def git(*args):
         if args[0] == "diff":
@@ -96,3 +99,26 @@ def test_path_parameters_match_concrete_paths():
     p = gate._path_literal("/trust/gate/{did:path}")
     assert p.search('c.get("/trust/gate/did:moltrust:abc")')
     assert not p.search('c.get("/trust/gates/x")')
+
+
+def _register(*claims):
+    return json.dumps({"entries": [{"key": f"k{c}", "kind": "claim", "claim": c, "route": "GET /x",
+                                    "source": "docstring"} for c in claims]})
+
+
+def test_new_claim_without_test_is_red(monkeypatch, capsys):
+    rc, out = _run(monkeypatch, capsys, diff=DIFF_OUTSIDE,
+                   registers={"BASE": _register("C001"), "HEAD": _register("C001", "C002")})
+    assert rc == 1 and "claim C002" in out and "C001" not in out.split("claim C002")[0]
+
+
+def test_register_introduced_by_the_pr_is_bootstrap(monkeypatch, capsys):
+    rc, out = _run(monkeypatch, capsys, diff=DIFF_OUTSIDE,
+                   registers={"BASE": None, "HEAD": _register("C001", "C002")})
+    assert rc == 0 and "bootstrap" in out
+
+
+def test_bootstrap_still_checks_routes(monkeypatch, capsys):
+    rc, out = _run(monkeypatch, capsys, diff=DIFF_IN_HANDLER,
+                   registers={"BASE": None, "HEAD": _register("C001")})
+    assert rc == 1 and "NO ATTACK TEST" in out

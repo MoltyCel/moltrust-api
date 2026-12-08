@@ -19,6 +19,13 @@ at head: the wording moved, so the promise did.
     change that is covered by a test already in place; the trailer says which,
     and the gate checks that the test exists and is about this route.
 
+Bootstrap: when the base has no docs/claims/register.json, this PR
+introduces the register, and every claim in it is "new at head". The claim
+check then starts with the next PR. A claim whose attack fails against the
+code at bootstrap is a finding; its test is held back until the fix (see
+docs/claims/README.md), so demanding it here would either keep the gate red
+for good or publish the finding. Routes are checked as usual.
+
 The two generated files are checked as well, because the gate is only as good
 as its lists: docs/claims/routes.json must match the code
 (scripts/redteam/inventory.py --check) and every claim candidate must have a
@@ -110,11 +117,14 @@ def touched_routes(base: str, diff) -> list[dict]:
     return list(uniq.values())
 
 
-def touched_claims(base: str) -> list[dict]:
-    def keyed(ref):
-        text = show(ref, REGISTER)
+def touched_claims(base: str) -> list[dict] | None:
+    """Claims added or reworded by the PR; None when the base has no register (bootstrap)."""
+    def keyed(text):
         return {e["key"]: e for e in json.loads(text)["entries"]} if text else {}
-    old, new = keyed(base), keyed("HEAD")
+    base_text = show(base, REGISTER)
+    if base_text is None:
+        return None
+    old, new = keyed(base_text), keyed(show("HEAD", REGISTER))
     out = []
     for k in set(old) ^ set(new):
         e = old.get(k) or new.get(k)
@@ -193,7 +203,11 @@ def main() -> int:
         print(f"gate: route changed: {label} -> {how or 'NO ATTACK TEST'}")
         if not how:
             missing.append(label)
-    for e in touched_claims(args.base):
+    claims = touched_claims(args.base)
+    if claims is None:
+        print(f"gate: {REGISTER} is introduced by this PR (bootstrap); the claim check starts with the next PR")
+        claims = []
+    for e in claims:
         label = f"claim {e['claim']} ({e['route']}, {e['source']})"
         how = covered(e["claim"], None, changed_text, trailers)
         print(f"gate: claim changed: {label} -> {how or 'NO ATTACK TEST'}")
