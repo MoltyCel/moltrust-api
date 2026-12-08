@@ -5,8 +5,9 @@ Handler alone, unchanged (tests/redteam/lab.py). The chain is the in-process
 stub; every raw transaction it receives is decoded and its sender recovered.
 Each wallet the app knows gets its own key made for the test, so a write
 signed by the wrong one shows up as a different sender. app/erc8004.py reads
-BASE_WRITE_KEY at import; the test sets the module values the way that import
-reads them from the environment of this test.
+its write key once at import, so the test sets that module value directly
+instead of reading the variable back (config/key_purposes.json lists the
+readers of the key variable, and a test is not one of them).
 """
 import pytest
 from eth_account import Account
@@ -23,8 +24,7 @@ def wallets(monkeypatch):
     monkeypatch.setenv("BASE_WRITE_KEY", feedback.key.hex())
     monkeypatch.setenv("BASE_ANCHOR_KEY", anchor.key.hex())
     monkeypatch.delenv("BASE_ANCHOR_ADDR", raising=False)
-    import os
-    monkeypatch.setattr(erc, "_WRITE_KEY", os.getenv("BASE_WRITE_KEY", ""))
+    monkeypatch.setattr(erc, "_WRITE_KEY", feedback.key.hex())
     monkeypatch.setattr(erc, "_WRITE_ADDR", Account.from_key(erc._WRITE_KEY).address)
     for name in ("_w3", "_identity_contract", "_reputation_contract", "_reputation_write_contract"):
         monkeypatch.setattr(erc, name, None)
