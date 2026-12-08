@@ -2,7 +2,8 @@
 # One command for the red-team lab (ops REDTEAM-1, criterion 3).
 #
 #   scripts/redteam/lab.sh run <handler> <METHOD> <path> [--json ...]   one handler, unchanged
-#   scripts/redteam/lab.sh test [pytest args]                            the red-team suite
+#   scripts/redteam/lab.sh test [file ...] [pytest args]                 the red-team suite, or the
+#                                                                        named files, sealed
 #
 # Uses the CI database if one answers on localhost (as in the CI job). If none
 # does and Postgres binaries are on PATH, starts a throwaway cluster in a
@@ -35,6 +36,12 @@ cmd=${1:-test}; [ $# -gt 0 ] && shift
 # (seen on the first try, 08.12.2026).
 case "$cmd" in
   run)  "$PY" -m tests.redteam.run "$@" ;;
-  test) "$PY" -m pytest -q --timeout 120 tests/redteam "$@" ;;
+  test)
+    # Named files run sealed wherever they are (-p tests.redteam.plugin);
+    # without a file the whole red-team suite runs.
+    has_path=no
+    for a in "$@"; do case "$a" in -*) ;; *) [ -e "$a" ] && has_path=yes ;; esac; done
+    [ "$has_path" = yes ] || set -- tests/redteam "$@"
+    "$PY" -m pytest -q --timeout 120 -p tests.redteam.plugin "$@" ;;
   *)    echo "usage: $0 run <handler> <METHOD> <path> [...] | test [pytest args]" >&2; exit 2 ;;
 esac
