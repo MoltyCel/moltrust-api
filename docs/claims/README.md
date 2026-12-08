@@ -16,10 +16,8 @@ Each claim has attack tests under `tests/redteam/` (`test_cNNN_...`), run by
 `scripts/redteam/lab.sh test`: the handler runs unchanged against the CI
 database with outbound network refused.
 
-When an attack succeeds against the code, the test is not committed here. It
-is reported through the private ops channel and is added in the PR that fixes
-the claim. A claim without a test in this directory is therefore either new or
-open.
+When an attack succeeds against the code, it is reported through the private
+ops channel, and the test is added with the change that addresses it.
 
 `scripts/redteam/gate.py` (CI job `redteam gate`) keeps this current: a PR that
 changes a listed route or a claim needs an attack test that names it.
