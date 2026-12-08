@@ -79,6 +79,12 @@ VERDICT_KEYS = {
     "verdict", "passed", "pass", "eligible", "trusted", "score", "trust_score",
     "chain_valid", "signature_valid", "proof_valid", "result",
 }
+# Routes whose verdict-looking keys are something else, each with the reason.
+# Only for the verdict category: a sink found on such a route still counts.
+NOT_A_VERDICT = {
+    "/api/search": "score is the relevance of a site-search hit over the static pages, "
+                   "not a decision about an agent, a credential or a payment",
+}
 VERDICT_PATH = re.compile(
     r"/(verify|verification|gate|check|evaluate|validate|score|trust|reputation|enforce)(\b|/|-|_|$)"
 )
@@ -270,7 +276,9 @@ def analyse(route, graph: Graph, path: str | None = None, include_deps=()) -> di
     if "payment" not in categories and m:
         categories["payment"] = ["text:" + " ".join(m.group(0).split())]
     vkeys = sorted(dict_keys & VERDICT_KEYS)
-    if vkeys:
+    if path in NOT_A_VERDICT:
+        pass
+    elif vkeys:
         categories["verdict"] = ["keys:" + ",".join(vkeys)]
     elif VERDICT_PATH.search(path):
         categories["verdict"] = ["path"]

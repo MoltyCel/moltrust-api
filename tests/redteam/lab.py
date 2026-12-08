@@ -33,6 +33,8 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import asyncpg
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # --- environment -----------------------------------------------------------------
@@ -268,3 +270,56 @@ def client(app):
 
 __all__ = ["ChainStub", "EgressBlocked", "chain_stub", "client", "extract_handler",
            "isolated_app", "new_pool", "no_egress", "start_pool"]
+
+
+# --- schema the app builds at startup ---------------------------------------------
+def startup_schema_calls() -> list[str]:
+    """The table-building statements of app.main.startup, read from its source.
+
+    The CI database comes from .github/scripts/ci_init_db.sh. Every table the
+    app creates for itself at startup (CREATE TABLE IF NOT EXISTS in an
+    ensure_* function) is missing there until the app has started once. A
+    handler run alone never starts the app, so the lab replays those calls:
+    every ``from x import y``, every ``await f(conn)`` and every
+    ``await conn.execute(...)`` inside startup, in
+    source order. Read from the source, so a new ensure_* call is picked up
+    without touching this file.
+    """
+    import app.main as main
+    tree = ast.parse(textwrap.dedent(inspect.getsource(main.startup)))
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            out.append((node.lineno, ast.unparse(node)))
+        elif isinstance(node, ast.Await) and isinstance(node.value, ast.Call) and (
+                any(isinstance(a, ast.Name) and a.id == "conn" for a in node.value.args)
+                or (isinstance(node.value.func, ast.Attribute)
+                    and isinstance(node.value.func.value, ast.Name)
+                    and node.value.func.value.id == "conn"
+                    and node.value.func.attr == "execute")):
+            out.append((node.lineno, ast.unparse(node)))
+    return [s for _, s in sorted(out)]
+
+
+async def ensure_startup_schema() -> list[str]:
+    """Run startup's schema calls against the CI database; returns the ones that failed."""
+    import app.main as main
+    failed = []
+    conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"),
+                                 database=os.getenv("DB_NAME", "moltstack_sandbox"),
+                                 user="moltstack", password=os.environ["MOLTSTACK_DB_PW"])
+    try:
+        for stmt in startup_schema_calls():
+            if stmt.startswith("from "):
+                exec(stmt, main.__dict__)
+                continue
+            src = f"async def _lab_step(conn):\n    {stmt}\n"
+            ns: dict = {}
+            exec(compile(src, "<startup>", "exec"), main.__dict__, ns)
+            try:
+                await ns["_lab_step"](conn)
+            except Exception as e:  # report, the test that needs the table will fail by name
+                failed.append(f"{stmt}: {type(e).__name__}: {e}")
+    finally:
+        await conn.close()
+    return failed

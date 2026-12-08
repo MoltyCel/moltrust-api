@@ -1,7 +1,7 @@
 {
   "generated_by": "scripts/redteam/inventory.py",
   "scope": "routes whose handler reaches a verdict, payment, signature or onchain sink",
-  "count": 74,
+  "count": 73,
   "routes": [
     {
       "methods": [
@@ -105,21 +105,6 @@
           "anchor_single_calldata",
           "sign_transaction",
           "sign_digest"
-        ]
-      }
-    },
-    {
-      "methods": [
-        "GET"
-      ],
-      "path": "/api/search",
-      "handler": "site_search",
-      "location": "app/main.py:12401",
-      "public": true,
-      "auth": [],
-      "categories": {
-        "verdict": [
-          "keys:score"
         ]
       }
     },

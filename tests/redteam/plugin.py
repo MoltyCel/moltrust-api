@@ -14,6 +14,16 @@ import pytest_asyncio
 from tests.redteam import lab as _lab
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _startup_schema():
+    """Tables the app creates at startup, built once per session (see lab.ensure_startup_schema)."""
+    import asyncio
+    failed = asyncio.run(_lab.ensure_startup_schema())
+    for f in failed:
+        print(f"lab: startup schema step failed: {f}")
+    yield failed
+
+
 @pytest.fixture(autouse=True)
 def _sealed():
     with _lab.no_egress(), _lab.chain_stub() as stub:
