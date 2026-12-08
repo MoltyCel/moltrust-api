@@ -1,0 +1,1341 @@
+{
+  "generated_by": "scripts/redteam/inventory.py",
+  "scope": "routes whose handler reaches a verdict, payment, signature or onchain sink",
+  "count": 74,
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/a2a/agent-card/{did}",
+      "handler": "a2a_trust_card",
+      "location": "app/main.py:7235",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/aae/evaluations/{did:path}",
+      "handler": "get_agent_aae_evaluations",
+      "location": "app/main.py:8870",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:verdict"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/admin/reseller/tenant/{payer_ref}/agents",
+      "handler": "admin_assign_agent",
+      "location": "app/reseller_admin.py:413",
+      "public": false,
+      "auth": [
+        "require_reseller_admin"
+      ],
+      "categories": {
+        "verdict": [
+          "keys:result"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/admin/reseller/tenant/{payer_ref}/invoice",
+      "handler": "admin_draft_invoice",
+      "location": "app/reseller_admin.py:449",
+      "public": false,
+      "auth": [
+        "require_reseller_admin"
+      ],
+      "categories": {
+        "payment": [
+          "create_reseller_invoice"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/agents/{did}/erc8004",
+      "handler": "erc8004_registration_file",
+      "location": "app/main.py:7529",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/anchors/batch",
+      "handler": "anchors_batch",
+      "location": "app/main.py:9805",
+      "public": false,
+      "auth": [
+        "call:require_bound_key",
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_calldata_for_agents",
+          "anchor_single_calldata",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "anchor_calldata_for_agents",
+          "anchor_single_calldata",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/search",
+      "handler": "site_search",
+      "location": "app/main.py:12401",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/billing/checkout",
+      "handler": "create_checkout",
+      "location": "app/billing.py:310",
+      "public": false,
+      "auth": [
+        "header:x_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "_ads_checkout"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/billing/portal",
+      "handler": "customer_portal",
+      "location": "app/billing.py:523",
+      "public": false,
+      "auth": [
+        "call:_require_key",
+        "header:x_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "text:stripe.billing_portal.Session.create("
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/billing/webhook",
+      "handler": "stripe_webhook",
+      "location": "app/billing.py:607",
+      "public": false,
+      "auth": [
+        "call:construct_event",
+        "header:stripe_signature"
+      ],
+      "categories": {
+        "payment": [
+          "_log_payment"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/caep/subscriptions/{subscription_id}/test",
+      "handler": "test_subscription",
+      "location": "app/agent_watch_routes.py:162",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "signature": [
+          "attempt",
+          "sign"
+        ],
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/canary/enforce-hook",
+      "handler": "canary_enforce_hook",
+      "location": "app/leak_canary.py:783",
+      "public": false,
+      "auth": [
+        "_require_api_key"
+      ],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/canary/issue",
+      "handler": "canary_issue",
+      "location": "app/leak_canary.py:609",
+      "public": false,
+      "auth": [
+        "_require_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "issue_and_store_vc"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/canary/trust-list",
+      "handler": "canary_trust_list",
+      "location": "app/leak_canary.py:806",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/compliance/declaration",
+      "handler": "compliance_declaration",
+      "location": "app/main.py:5945",
+      "public": false,
+      "auth": [
+        "call:_require_did_owner_or_admin",
+        "verify_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "issue_credential"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/compliance/report/{did}",
+      "handler": "compliance_report",
+      "location": "app/main.py:6005",
+      "public": false,
+      "auth": [
+        "call:_require_did_owner_or_admin",
+        "verify_api_key"
+      ],
+      "categories": {
+        "verdict": [
+          "keys:score,trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credentials/issue",
+      "handler": "issue_vc",
+      "location": "app/main.py:5443",
+      "public": false,
+      "auth": [
+        "call:_require_did_owner_or_admin",
+        "call:is_admin",
+        "verify_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "issue_and_store_vc"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credentials/renew",
+      "handler": "renew_credential",
+      "location": "app/main.py:5708",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "issue_credential"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credentials/track-record",
+      "handler": "issue_track_record",
+      "location": "app/main.py:5568",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "issue_credential"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credentials/verify",
+      "handler": "verify_vc",
+      "location": "app/main.py:5803",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:valid"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credentials/verify-chain",
+      "handler": "verify_delegation_chain_endpoint",
+      "location": "app/main.py:8921",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credits/deposit",
+      "handler": "credits_deposit",
+      "location": "app/main.py:6611",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "ensure_balance_row"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/credits/transfer",
+      "handler": "credits_transfer",
+      "location": "app/main.py:6550",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "transfer_credits"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/delegation/create",
+      "handler": "delegation_create",
+      "location": "app/main.py:9665",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "signature": [
+          "mint_ucan",
+          "sign"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/delegation/verify",
+      "handler": "delegation_verify",
+      "location": "app/main.py:9709",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/enforce/check",
+      "handler": "enforce_check_endpoint",
+      "location": "app/main.py:10457",
+      "public": false,
+      "auth": [
+        "verify_api_key_or_did"
+      ],
+      "categories": {
+        "verdict": [
+          "keys:verdict"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/enforce/check-with-evidence",
+      "handler": "enforce_check_with_evidence_endpoint",
+      "location": "app/main.py:10507",
+      "public": false,
+      "auth": [
+        "verify_api_key_or_did"
+      ],
+      "categories": {
+        "signature": [
+          "issue",
+          "sign_receipt"
+        ],
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/enforce/ratify",
+      "handler": "enforce_ratify_endpoint",
+      "location": "app/main.py:10552",
+      "public": false,
+      "auth": [
+        "verify_api_key_or_did"
+      ],
+      "categories": {
+        "verdict": [
+          "keys:decision"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/enforce/trust-list",
+      "handler": "enforce_trust_list",
+      "location": "app/main.py:10540",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/extendedAgentCard",
+      "handler": "extended_agent_card",
+      "location": "app/main.py:7171",
+      "public": false,
+      "auth": [
+        "verify_api_key_or_did"
+      ],
+      "categories": {
+        "signature": [
+          "sign_agent_card"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/badge/{did}",
+      "handler": "get_identity_badge",
+      "location": "app/main.py:2947",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score,trust_score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/bind",
+      "handler": "bind_wallet",
+      "location": "app/main.py:4382",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "create_interaction_proof",
+          "anchor_on_chain",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "create_interaction_proof",
+          "anchor_on_chain",
+          "anchor_to_base",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/erc8004/register",
+      "handler": "erc8004_dual_register",
+      "location": "app/main.py:7678",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_registration",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "payment": [
+          "ensure_balance_row"
+        ],
+        "signature": [
+          "issue_credential"
+        ],
+        "verdict": [
+          "keys:score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/erc8004/validate",
+      "handler": "erc8004_validate",
+      "location": "app/main.py:7778",
+      "public": false,
+      "auth": [
+        "call:require_bound_key",
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "reputation_feedback_for_agents",
+          "post_reputation_feedback",
+          "build_transaction"
+        ],
+        "signature": [
+          "issue_credential"
+        ],
+        "verdict": [
+          "keys:trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/erc8004/{address}",
+      "handler": "erc8004_resolve_by_address",
+      "location": "app/main.py:7739",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/register",
+      "handler": "register_agent",
+      "location": "app/main.py:1978",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_registration",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "payment": [
+          "ensure_balance_row"
+        ],
+        "signature": [
+          "issue_credential"
+        ],
+        "verdict": [
+          "keys:score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/register-batch",
+      "handler": "register_batch",
+      "location": "app/main.py:5234",
+      "public": false,
+      "auth": [
+        "call:compare_digest"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_registration",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "payment": [
+          "ensure_balance_row"
+        ],
+        "signature": [
+          "anchor_registration",
+          "anchor_to_base",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/register-pop",
+      "handler": "register_agent_pop",
+      "location": "app/main.py:2311",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "onchain": [
+          "anchor_registration",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "payment": [
+          "ensure_balance_row"
+        ],
+        "signature": [
+          "issue_credential"
+        ],
+        "verdict": [
+          "keys:score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/identity/register-usage",
+      "handler": "register_on_use",
+      "location": "app/main.py:2542",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "payment": [
+          "ensure_balance_row"
+        ],
+        "signature": [
+          "refresh_quietly",
+          "refresh",
+          "issue_credential"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/spiffe/{spiffe_uri:path}",
+      "handler": "spiffe_lookup",
+      "location": "app/main.py:9384",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "DELETE",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "path": "/identity/verify",
+      "handler": "verify_agent_wrong_method",
+      "location": "app/main.py:2658",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/verify",
+      "handler": "verify_agent_without_did",
+      "location": "app/main.py:2651",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "DELETE",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "path": "/identity/verify/",
+      "handler": "verify_agent_wrong_method",
+      "location": "app/main.py:2658",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/verify/",
+      "handler": "verify_agent_without_did",
+      "location": "app/main.py:2651",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "DELETE",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "path": "/identity/verify/{did}",
+      "handler": "verify_agent_wrong_method",
+      "location": "app/main.py:2658",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/identity/verify/{did}",
+      "handler": "verify_agent",
+      "location": "app/main.py:2667",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/interaction/validate-signing",
+      "handler": "validate_signing_endpoint",
+      "location": "app/main.py:9900",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:valid"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/molcheck/verify",
+      "handler": "molcheck_verify",
+      "location": "app/molcheck.py:85",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/music/verify/{credential_id}",
+      "handler": "verify_music_credential",
+      "location": "app/main.py:10179",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:valid"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/proof/verify",
+      "handler": "proof_verify",
+      "location": "app/molcheck.py:85",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/reputation/batch-sync",
+      "handler": "reputation_batch_sync",
+      "location": "app/main.py:9772",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/reputation/query/{did}",
+      "handler": "get_reputation",
+      "location": "app/main.py:3032",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/reputation/rate",
+      "handler": "rate_agent",
+      "location": "app/main.py:3048",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "reputation_feedback_for_agents",
+          "post_reputation_feedback",
+          "build_transaction"
+        ],
+        "signature": [
+          "reputation_feedback_for_agents",
+          "post_reputation_feedback",
+          "sign_transaction",
+          "sign_digest"
+        ],
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/resolve/erc8004/{agent_id}",
+      "handler": "erc8004_resolve",
+      "location": "app/main.py:7580",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/skill/endorse",
+      "handler": "endorse_skill_endpoint",
+      "location": "app/main.py:3119",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "signature": [
+          "issue_endorsement"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/skill/interaction-proof",
+      "handler": "create_interaction_proof_endpoint",
+      "location": "app/main.py:3092",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "onchain": [
+          "create_interaction_proof",
+          "anchor_on_chain",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "create_interaction_proof",
+          "anchor_on_chain",
+          "anchor_to_base",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/skill/trust-score/{did:path}",
+      "handler": "get_trust_score",
+      "location": "app/main.py:3154",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "signature": [
+          "sign_payload"
+        ],
+        "verdict": [
+          "keys:trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/sports/fantasy/lineups/commit",
+      "handler": "fantasy_lineup_commit",
+      "location": "app/main.py:8330",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_for_agents",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "issue_fantasy_lineup_credential"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "PATCH"
+      ],
+      "path": "/sports/fantasy/lineups/settle/{commitment_hash}",
+      "handler": "fantasy_lineup_settle",
+      "location": "app/main.py:8469",
+      "public": false,
+      "auth": [
+        "call:_require_did_owner_or_admin",
+        "verify_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "settle_lineup"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/sports/fantasy/lineups/verify/{commitment_hash}",
+      "handler": "fantasy_lineup_verify",
+      "location": "app/main.py:8405",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:result,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/sports/predictions/commit",
+      "handler": "sports_predict_commit",
+      "location": "app/main.py:7889",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_for_agents",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "anchor_for_agents",
+          "anchor_to_base",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "PATCH"
+      ],
+      "path": "/sports/predictions/settle/{commitment_hash}",
+      "handler": "sports_predict_settle_admin",
+      "location": "app/main.py:8053",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "payment": [
+          "_settle_prediction_fn"
+        ],
+        "verdict": [
+          "keys:result,score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/sports/predictions/verify/{commitment_hash}",
+      "handler": "sports_predict_verify",
+      "location": "app/main.py:7955",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/sports/signals/register",
+      "handler": "signal_provider_register",
+      "location": "app/main.py:8118",
+      "public": false,
+      "auth": [
+        "verify_api_key"
+      ],
+      "categories": {
+        "onchain": [
+          "anchor_for_agents",
+          "anchor_to_base",
+          "send_raw_transaction"
+        ],
+        "signature": [
+          "anchor_for_agents",
+          "anchor_to_base",
+          "sign_transaction",
+          "sign_digest"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/sports/signals/verify/{provider_id}",
+      "handler": "signal_provider_verify",
+      "location": "app/main.py:8181",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "path"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/swarm/graph/{did:path}",
+      "handler": "get_swarm_graph",
+      "location": "app/main.py:3727",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/swarm/propagate/{did:path}",
+      "handler": "propagate_trust",
+      "location": "app/main.py:3907",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/swarm/stats",
+      "handler": "get_swarm_stats",
+      "location": "app/main.py:3823",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/trust/gate/{did:path}",
+      "handler": "trust_gate",
+      "location": "app/main.py:3368",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:decision,trust_score"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/vc/aae/evaluate",
+      "handler": "aae_evaluate",
+      "location": "app/main.py:10337",
+      "public": false,
+      "auth": [
+        "verify_api_key_or_signature"
+      ],
+      "categories": {
+        "signature": [
+          "evaluate_envelope",
+          "sign_verdict"
+        ],
+        "verdict": [
+          "keys:verdict"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/vc/ipr/verify",
+      "handler": "ipr_verify",
+      "location": "app/main.py:10781",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/wallet/{address}",
+      "handler": "wallet_shadow_score",
+      "location": "app/main.py:13044",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:trust_score,verified"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "path": "/webhooks/payment",
+      "handler": "payment_webhook",
+      "location": "app/main.py:4674",
+      "public": false,
+      "auth": [
+        "call:compare_digest"
+      ],
+      "categories": {
+        "payment": [
+          "text:INSERT INTO payment_events"
+        ]
+      }
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "path": "/x402/verify",
+      "handler": "x402_verify",
+      "location": "app/main.py:4495",
+      "public": true,
+      "auth": [],
+      "categories": {
+        "verdict": [
+          "keys:trust_score,verified"
+        ]
+      }
+    }
+  ]
+}
