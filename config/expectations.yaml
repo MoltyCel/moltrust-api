@@ -658,3 +658,41 @@ pipelines:
       min: 0.0
       max: 0.0
     fix: none
+
+  - name: redteam_weekly
+    # Ops REDTEAM-1 K6 (08.12.2026): the weekly red-team run. A fresh Claude
+    # session without write access to main reads docs/claims/register.json and
+    # the code and tries to get a positive answer a written promise says must
+    # not be given; every finding is re-run in the lab (scripts/redteam/lab.sh)
+    # before it counts. Runs on the Mac, not on this server: launchd job
+    # ch.moltrust.redteam-weekly, Mondays 04:37 local, wrapper and report in
+    # MoltyCel/moltrust-security ops/redteam-weekly.sh and
+    # ops/redteam_weekly_report.py (private: confirmed findings and their
+    # tests stay there until the fix is merged).
+    #
+    # host: mac. agents/supervision.py on the server skips blocks whose host is
+    # not its own, because it cannot read a file on another machine and would
+    # report the run missing every hour. The heartbeat path is relative to
+    # ~/moltstack on the Mac. Who watches it there is named in the job's
+    # completion report (REDTEAM-1), not assumed.
+    host: mac
+    launchd: "ch.moltrust.redteam-weekly  Weekday=1 Hour=4 Minute=37 (local)"
+    evidence: heartbeat
+    heartbeat: ops/logs/redteam-weekly.json
+    ok_status: [ok]
+    # Weekly; seven days plus a day of margin for a Mac that was asleep.
+    max_silence_minutes: 11520
+    min_output: []
+    silence_ok:
+      # The session examined claims and the lab confirmed none of its findings,
+      # or it reported none. The run itself is the result.
+      no_new_findings: "^keine neuen Befunde$"
+    # Not silence, failures; listed so the strings are declared in one place.
+    # Each one is a heartbeat with status fail:
+    #   "Klon fehlgeschlagen", "Lab nicht startbar: ...", "claude nicht angemeldet",
+    #   "kein Ergebnis der Sitzung (rc N)", "Ergebnis der Sitzung unlesbar",
+    #   "Melden fehlgeschlagen: ..."
+    kosten_erwartung:
+      min: 0.0
+      max: 0.0
+    fix: none

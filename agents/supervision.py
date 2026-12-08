@@ -1302,6 +1302,11 @@ def families(now: datetime.datetime | None = None,
                         f"{type(e).__name__}: {e}", fix=None)]
     out: list[dict] = []
     for pl in spec.get("pipelines") or []:
+        # A block for another machine (host: mac, ops REDTEAM-1) names a file
+        # this server cannot read; checking it here would report the run
+        # missing every hour. No host means this server, as before.
+        if pl.get("host", "server") != "server":
+            continue
         try:
             out.extend(check_pipeline(pl, now))
         except Exception as e:
