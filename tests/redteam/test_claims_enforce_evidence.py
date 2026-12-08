@@ -1,4 +1,4 @@
-"""Attack tests for POST /enforce/check-with-evidence and GET /enforce/trust-list (claims C010, C011).
+"""Attack tests for POST /enforce/check-with-evidence and GET /enforce/trust-list (claims C009, C010, C011).
 
 Handlers alone, unchanged (tests/redteam/lab.py), with the auth dependency
 (verify_api_key_or_did). The receipt key is made for this test process. The
@@ -11,6 +11,7 @@ handler does not carry; that part runs against the full application.
 import base64
 import copy
 import datetime
+import json
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -76,6 +77,37 @@ def _app():
 async def _api_key(pool):
     async with pool.acquire() as conn:
         return await factory.key_for(conn, await factory.agent(conn))
+
+
+# ------------------------------------------------------------------ C009
+
+def _verifier_trust(trust):
+    mine = copy.deepcopy(trust)
+    mine["sources"][SHOP] = {"keys": [{"algorithm": "ed25519", "keyid": SHOP_KID,
+                                       "public_key": base64.b64encode(_raw(SHOP_KEY)).decode()}]}
+    return mine
+
+
+@pytest.mark.asyncio
+async def test_c009_receipt_with_untrusted_evidence_fails_v2_at_the_verifier(pool):
+    """C009: the receipt binds the evidence as supplied, so moltrust-verify with the verifier's trust list rejects evidence signed by another key or altered after signing (V2); silence: evidence signed by the trusted source key verifies."""
+    key = await _api_key(pool)
+    forged = _ev(RETURN_Q, True, key=Ed25519PrivateKey.generate())
+    altered = copy.deepcopy(_ev(RETURN_Q, False))
+    statement = json.loads(base64.b64decode(altered["payload"]))
+    statement["value"] = True
+    altered["payload"] = base64.b64encode(sdk.evidence_payload_bytes(statement)).decode()
+    async with lab.client(_app()) as c:
+        trust = _verifier_trust((await c.get("/enforce/trust-list")).json())
+        for ev in (forged, altered):
+            r = await c.post("/enforce/check-with-evidence", json=_body(evidence=[ev]), headers={"X-API-Key": key})
+            assert r.status_code == 200, r.text
+            rc = r.json()["receipt"]
+            res = verify_record(rc["record"], rc["bundle"], rc["mandate"], rc["transaction"], trust)
+            assert not res.ok and any(f.startswith("V2") for f in res.failures), res.failures
+        r = await c.post("/enforce/check-with-evidence", json=_body(), headers={"X-API-Key": key})
+    rc = r.json()["receipt"]
+    assert verify_record(rc["record"], rc["bundle"], rc["mandate"], rc["transaction"], trust).ok
 
 
 # ------------------------------------------------------------------ C010

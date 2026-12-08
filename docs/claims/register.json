@@ -1639,7 +1639,7 @@
     },
     {
       "id": "C142",
-      "statement": "POST /skill/interaction-proof and POST /interaction/validate-signing must refuse an interaction proof whose signing sequence is not valid.",
+      "statement": "POST /skill/interaction-proof and POST /interaction/validate-signing refuse an interaction proof whose signing sequence is structurally invalid per Tech Spec v0.2.2 (the proof members the sequence requires are present); the helper checks presence, not the signatures themselves.",
       "routes": [
         "POST /interaction/validate-signing",
         "POST /skill/interaction-proof"
@@ -1909,7 +1909,7 @@
     },
     {
       "id": "C159",
-      "statement": "Admin actions reached from POST /credentials/issue must require the admin key tier they belong to (READ, WRITE, DESTROY); a lower-tier key must not perform them.",
+      "statement": "app/admin_rbac.verify_admin grants an admin action only to a key of the tier the action belongs to (READ, WRITE, DESTROY), and a lower-tier key cannot perform a higher-tier action; on POST /credentials/issue a key below the admin tier gets no admin issuance.",
       "routes": [
         "POST /credentials/issue"
       ],
