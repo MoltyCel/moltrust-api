@@ -20,6 +20,14 @@ without someone deciding what it promises and how it is attacked.
 Sources, per inventoried route:
   docstring   the handler's docstring
   comment     comments inside the handler body
+  helper      docstrings and comments of the functions in app/ the handler
+              calls, up to HELPER_DEPTH hops; the comment above each module
+              constant those functions read; the module docstring and head
+              comment of the files they live in. The ANCHOR_DAILY_BUDGET
+              comment (finding of 01.12.2026) and the head of
+              app/swarm/anti_collusion.py (07.12.2026) sit there, not in a
+              handler. A helper sentence is one candidate however many routes
+              reach it; ``routes`` lists them.
   openapi     summary and description in the generated OpenAPI document
   agent-card  skills in .well-known/agent-card.json that name the route
   llms        lines of api-llms.txt / llms.txt that name the route    (moltrust-web)
@@ -56,6 +64,15 @@ ROUTES = CLAIMS_DIR / "routes.json"
 CANDIDATES = CLAIMS_DIR / "candidates.json"
 REGISTER = CLAIMS_DIR / "register.json"
 AGENT_CARD = ROOT / ".well-known" / "agent-card.json"
+HELPER_DEPTH = 2
+# Plumbing every handler reaches. Their docstrings describe the plumbing, not a
+# promise about the route that calls them, and they would attach to all of them.
+HELPER_SKIP = {"get", "set", "execute", "fetch", "fetchrow", "fetchval", "acquire", "json",
+               "dumps", "loads", "info", "warning", "error", "debug", "exception", "append",
+               "items", "keys", "values", "format", "join", "split", "strip", "lower", "upper",
+               "replace", "startswith", "endswith", "isoformat", "now", "utcnow", "with_hint",
+               "JSONResponse", "HTTPException", "Response", "len", "str", "int", "float",
+               "dict", "list", "isinstance", "getattr", "hasattr", "min", "max", "sorted"}
 WEB_SOURCES = {"llms": ("api-llms.txt", "llms.txt"), "developers": ("developers.html",)}
 
 # A sentence is a candidate when it says what is checked, required, refused,
@@ -168,6 +185,120 @@ def in_repo_candidates(routes: list[dict], openapi: dict | None) -> list[dict]:
     return out
 
 
+# --- helpers reached by the handler -----------------------------------------------------
+class _Index:
+    """name -> [(path, FunctionDef)] over app/, plus per-file constants and heads."""
+
+    def __init__(self) -> None:
+        self.defs: dict[str, list] = {}
+        self.consts: dict[Path, dict[str, int]] = {}
+        self.trees: dict[Path, ast.Module] = {}
+        self.lines: dict[Path, list[str]] = {}
+        for p in sorted((ROOT / "app").rglob("*.py")):
+            if "test_harness" in p.parts:
+                continue
+            text = p.read_text(encoding="utf-8")
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            self.trees[p], self.lines[p] = tree, text.splitlines()
+            self.consts[p] = {}
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name) and t.id.isupper():
+                            self.consts[p][t.id] = node.lineno
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    self.defs.setdefault(node.name, []).append((p, node))
+
+    def calls(self, node) -> set[str]:
+        out = set()
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call):
+                f = sub.func
+                n = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+                if n and n not in HELPER_SKIP:
+                    out.add(n)
+        return out
+
+    def comment_above(self, path: Path, line: int) -> tuple[int, str] | None:
+        lines, i, block = self.lines[path], line - 2, []
+        while i >= 0 and lines[i].lstrip().startswith("#"):
+            block.insert(0, lines[i].lstrip().lstrip("#").strip())
+            i -= 1
+        return (i + 2, " ".join(block)) if block else None
+
+    def head(self, path: Path) -> list[tuple[int, str]]:
+        out = []
+        doc = ast.get_docstring(self.trees[path])
+        if doc:
+            out.append((1, doc))
+        lines, block, start = self.lines[path], [], None
+        for i, l in enumerate(lines[:80]):
+            if l.startswith("#") and not l.startswith("#!"):
+                block.append(l.lstrip("#").strip())
+                start = start or i + 1
+            elif block and not l.strip():
+                continue
+            elif block:
+                break
+        if block:
+            out.append((start, " ".join(block)))
+        return out
+
+
+def helper_candidates(routes: list[dict]) -> list[dict]:
+    idx = _Index()
+    found: dict[tuple, dict] = {}
+
+    def add(path, line, wording, rk):
+        rel = str(path.relative_to(ROOT))
+        k = (rel, line, wording)
+        if k not in found:
+            found[k] = dict(source="helper", location=f"{rel}:{line}", wording=wording, routes=set())
+        found[k]["routes"].add(rk)
+
+    for r in routes:
+        rk = _route_key(r)
+        hpath, hnode = _handler(r["location"])
+        if hnode is None:
+            continue
+        frontier, seen = idx.calls(hnode), {hnode.name}
+        for _ in range(HELPER_DEPTH):
+            nxt = set()
+            for name in sorted(frontier - seen):
+                seen.add(name)
+                for path, node in idx.defs.get(name, []):
+                    doc = ast.get_docstring(node) or ""
+                    if doc:
+                        for s_ in _sentences(doc):
+                            add(path, node.body[0].lineno, s_, rk)
+                    for ln, text in _comments(path, node):
+                        for s_ in _sentences(text):
+                            add(path, ln, s_, rk)
+                    used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+                    for cname in sorted(used & set(idx.consts[path])):
+                        c = idx.comment_above(path, idx.consts[path][cname])
+                        if c:
+                            for s_ in _sentences(c[1]):
+                                add(path, c[0], s_, rk)
+                    if path.name != "main.py":
+                        for ln, text in idx.head(path):
+                            for s_ in _sentences(text):
+                                add(path, ln, s_, rk)
+                    nxt |= idx.calls(node)
+            frontier = nxt
+    out = []
+    for c in found.values():
+        rs = sorted(c.pop("routes"))
+        c["route"] = rs[0] if len(rs) == 1 else f"{len(rs)} routes"
+        c["routes"] = rs
+        out.append(c)
+    return out
+
+
 # --- moltrust-web sources ---------------------------------------------------------
 _TAG = re.compile(r"<[^>]+>")
 
@@ -211,12 +342,15 @@ def build(web: Path | None) -> list[dict]:
     except Exception as e:  # noqa: BLE001 — reported, and the check then fails on the missing source
         sys.stderr.write(f"openapi not available: {type(e).__name__}: {e}\n")
         raise
-    cands = in_repo_candidates(routes, openapi)
+    cands = in_repo_candidates(routes, openapi) + helper_candidates(routes)
     if web is not None:
         cands += web_candidates(routes, web)
     seen, uniq = set(), []
     for c in cands:
-        c["key"] = _key(c["route"], c["source"], c["wording"])
+        # A helper sentence is keyed by where it stands, not by which routes reach it:
+        # a new caller must not turn an already decided sentence into a new candidate.
+        anchor = c["location"].rsplit(":", 1)[0] if c["source"] == "helper" else c["route"]
+        c["key"] = _key(anchor, c["source"], c["wording"])
         if c["key"] in seen:
             continue
         seen.add(c["key"])
