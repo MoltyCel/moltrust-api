@@ -186,6 +186,16 @@ async def publish_verdict(conn, kind: str, subject: str, agent_id: int, value: f
     if not execute:
         return {"status": "dry-run", "detail": "pass execute=True to send", "would_send": preview}
 
+    # A verdict about one of our own probes (platform=test) is never written
+    # with the productive key. No route stands in front of this function, so
+    # it checks itself; a database error propagates and nothing is signed.
+    from app.anchor_guard import ANCHOR_SKIPPED_TEST, any_test_agent, is_test_erc8004_agent
+    if await any_test_agent(conn, [subject]) or await is_test_erc8004_agent(conn, agent_id):
+        logger.info("erc8004 verdict skipped: platform=test kind=%s agent=%s", kind, agent_id)
+        return {"status": ANCHOR_SKIPPED_TEST,
+                "detail": "subject is a platform=test agent; nothing is signed",
+                "would_send": preview}
+
     if not await claim_budget(conn):
         return {"status": "budget-exhausted",
                 "detail": f"daily cap of {daily_cap()} writes is used up",
