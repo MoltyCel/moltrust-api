@@ -321,7 +321,7 @@ def test_the_invariant_pins_one_key_per_usage_did():
 
 def test_the_usage_platform_list_is_the_same_in_all_three_places():
     counts = (ROOT / "app" / "sql" / "agent_counts.sql").read_text()
-    in_counts = counts.split("AS revoked,", 1)[1]
+    in_counts = counts.split("AS revoked,", 1)[1].split("AS usage,", 1)[0]
     assert set(re.findall(r"'([a-z0-9-]+)'", in_counts)) == set(usage_register.USAGE_PLATFORMS)
 
     export = (ROOT / "app" / "sql" / "registry_export.sql").read_text()
@@ -330,12 +330,13 @@ def test_the_usage_platform_list_is_the_same_in_all_three_places():
     assert usage == set(usage_register.USAGE_PLATFORMS)
 
 
-def test_usage_is_the_last_column_of_agent_counts():
-    """Appended, not inserted: daily_stats.sh reads the row by position."""
+def test_usage_is_appended_after_the_older_columns_of_agent_counts():
+    """Appended, not inserted: daily_stats.sh reads the row by position.
+    active_agents (ops WM-3-STATS) came after usage, the same way."""
     counts = (ROOT / "app" / "sql" / "agent_counts.sql").read_text()
     aliases = re.findall(r"\)\s+AS\s+([a-z_]+)", counts)
-    assert aliases[-7:] == ["registered", "active", "active_window_days", "test",
-                            "partner_test", "revoked", "usage"]
+    assert aliases[-8:] == ["registered", "active", "active_window_days", "test",
+                            "partner_test", "revoked", "usage", "active_agents"]
     sh = (ROOT / "scripts" / "daily_stats.sh").read_text()
     assert ("read -r REGISTERED ACTIVE ACTIVE_WINDOW TEST_AGENTS PARTNER_TEST "
-            "REVOKED USAGE_AGENTS") in sh
+            "REVOKED USAGE_AGENTS ACTIVE_AGENTS") in sh

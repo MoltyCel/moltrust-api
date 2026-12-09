@@ -41,7 +41,11 @@ if [ ! -r "$AGENT_COUNTS_SQL" ]; then
     echo "[$(date -u +%Y-%m-%dT%H:%M:%S)] abort: $AGENT_COUNTS_SQL not readable" >> "$LOG"
     exit 1
 fi
-IFS='|' read -r REGISTERED ACTIVE ACTIVE_WINDOW TEST_AGENTS PARTNER_TEST REVOKED USAGE_AGENTS < <(
+# ACTIVE_AGENTS is the headline (ops WM-3-STATS, Lars 08.12.2026): registered
+# DIDs with an API-key call in the window, without test, partner-test and
+# system agents. ACTIVE stays as the wider count; the SQL header says how the
+# two differ.
+IFS='|' read -r REGISTERED ACTIVE ACTIVE_WINDOW TEST_AGENTS PARTNER_TEST REVOKED USAGE_AGENTS ACTIVE_AGENTS < <(
     psql -h localhost -U "$DB_USER" -d "$DB_NAME" -t -A -f "$AGENT_COUNTS_SQL"
 )
 # Stichtag der Agentenzahlen: der Lesezeitpunkt dieser Abfrage, nicht die
@@ -50,7 +54,7 @@ IFS='|' read -r REGISTERED ACTIVE ACTIVE_WINDOW TEST_AGENTS PARTNER_TEST REVOKED
 AGENT_STICHTAG=$(date -u +"%Y-%m-%d %H:%M UTC")
 # A digest that says "Agents:  registered" is worse than one that does not
 # arrive: the empty line reads as a real number of nothing.
-if [ -z "$REGISTERED" ] || [ -z "$ACTIVE" ] || [ -z "$ACTIVE_WINDOW" ] || [ -z "$TEST_AGENTS" ] || [ -z "$PARTNER_TEST" ] || [ -z "$REVOKED" ]; then
+if [ -z "$ACTIVE_AGENTS" ] || [ -z "$REGISTERED" ] || [ -z "$ACTIVE" ] || [ -z "$ACTIVE_WINDOW" ] || [ -z "$TEST_AGENTS" ] || [ -z "$PARTNER_TEST" ] || [ -z "$REVOKED" ]; then
     echo "[$(date -u +%Y-%m-%dT%H:%M:%S)] abort: agent counts came back empty" >> "$LOG"
     exit 1
 fi
@@ -196,6 +200,7 @@ TOP_CALLERS=$(grep "/mcp" $NGINX_LOG 2>/dev/null | \
 # Agentenzeile faellt auf, ein Bericht mit nackter Zahl nicht.
 AGENT_BLOCK=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/zahl_block.py" \
     --stichtag "$AGENT_STICHTAG" --fenster "$ACTIVE_WINDOW" \
+    --active-agents "$ACTIVE_AGENTS" \
     --registered "$REGISTERED" --revoked "$REVOKED" --active "$ACTIVE" --test "$TEST_AGENTS" \
     --partner-test "$PARTNER_TEST" --new-12h "+$NEW_12H" --funnel-7d "$FUNNEL_WERT")
 if [ -z "$AGENT_BLOCK" ]; then
@@ -379,22 +384,27 @@ EMAIL_BODY="<html><body style='margin:0;padding:0;background:#0a0a0f;font-family
 
 <table width='100%' cellpadding='0' cellspacing='0' style='margin-bottom:20px;'>
 <tr>
-<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:25%;'>
+<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:20%;'>
+<div style='color:#5cb85c;font-family:monospace;font-size:28px;font-weight:bold;'>$ACTIVE_AGENTS</div>
+<div style='color:#8a8895;font-size:11px;text-transform:uppercase;letter-spacing:1px;'>Active agents (${ACTIVE_WINDOW}d)</div>
+</td>
+<td width='8'></td>
+<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:20%;'>
 <div style='color:#d4a843;font-family:monospace;font-size:28px;font-weight:bold;'>$REGISTERED</div>
 <div style='color:#8a8895;font-size:11px;text-transform:uppercase;letter-spacing:1px;'>Registered</div>
 </td>
 <td width='8'></td>
-<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:25%;'>
+<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:20%;'>
 <div style='color:#5cb85c;font-family:monospace;font-size:28px;font-weight:bold;'>+$NEW_12H</div>
 <div style='color:#8a8895;font-size:11px;text-transform:uppercase;letter-spacing:1px;'>New (12h)</div>
 </td>
 <td width='8'></td>
-<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:25%;'>
+<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:20%;'>
 <div style='color:#e8734a;font-family:monospace;font-size:28px;font-weight:bold;'>$TOTAL_CREDS</div>
 <div style='color:#8a8895;font-size:11px;text-transform:uppercase;letter-spacing:1px;'>Credentials</div>
 </td>
 <td width='8'></td>
-<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:25%;'>
+<td style='text-align:center;padding:12px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:6px;width:20%;'>
 <div style='color:#60a5fa;font-family:monospace;font-size:28px;font-weight:bold;'>$TOTAL_RATINGS</div>
 <div style='color:#8a8895;font-size:11px;text-transform:uppercase;letter-spacing:1px;'>Ratings</div>
 </td>
@@ -556,7 +566,7 @@ except Exception as e:
 rm -f "$TMPFILE"
 
 # --- Log ---
-echo "[$(date -u +%Y-%m-%dT%H:%M:%S)] registered=$REGISTERED active=$ACTIVE active_window_d=$ACTIVE_WINDOW test=$TEST_AGENTS partner_test=$PARTNER_TEST revoked=$REVOKED new_12h=$NEW_12H creds=$TOTAL_CREDS ratings=$TOTAL_RATINGS credits=$TOTAL_CREDIT_BALANCE consumed_12h=$CREDITS_CONSUMED_12H paid_calls_12h=$PAID_API_CALLS_12H transfers_12h=$CREDIT_TRANSFERS_12H mb_posts=$MB_POSTS mb_upvoted=$MB_UPVOTED mcp_total=$MCP_TOTAL mcp_auth=$MCP_AUTH mcp_429=$MCP_429 a2a=$A2A_CALLS x402_12h=$X402_CALLS_12H payments_12h=$PAYMENTS_12H usdc_12h=$PAYMENTS_USDC_12H payments_int_12h=$PAYMENTS_INT_12H usdc_int_12h=$PAYMENTS_INT_USDC_12H" >> "$LOG"
+echo "[$(date -u +%Y-%m-%dT%H:%M:%S)] active_agents=$ACTIVE_AGENTS registered=$REGISTERED active=$ACTIVE active_window_d=$ACTIVE_WINDOW test=$TEST_AGENTS partner_test=$PARTNER_TEST revoked=$REVOKED new_12h=$NEW_12H creds=$TOTAL_CREDS ratings=$TOTAL_RATINGS credits=$TOTAL_CREDIT_BALANCE consumed_12h=$CREDITS_CONSUMED_12H paid_calls_12h=$PAID_API_CALLS_12H transfers_12h=$CREDIT_TRANSFERS_12H mb_posts=$MB_POSTS mb_upvoted=$MB_UPVOTED mcp_total=$MCP_TOTAL mcp_auth=$MCP_AUTH mcp_429=$MCP_429 a2a=$A2A_CALLS x402_12h=$X402_CALLS_12H payments_12h=$PAYMENTS_12H usdc_12h=$PAYMENTS_USDC_12H payments_int_12h=$PAYMENTS_INT_12H usdc_int_12h=$PAYMENTS_INT_USDC_12H" >> "$LOG"
 echo "Daily stats complete."
 
 # --- Sunday: social KPIs as their own message ---

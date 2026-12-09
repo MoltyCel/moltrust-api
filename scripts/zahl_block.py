@@ -26,6 +26,8 @@ def main() -> int:
                    help="Lesezeitpunkt der Abfrage, Form 2026-10-17 07:00 UTC")
     p.add_argument("--fenster", required=True,
                    help="gemessene Breite des Aktivitaetsfensters in Tagen")
+    p.add_argument("--active-agents", dest="active_agents",
+                   help="Hauptzahl: aktive Agenten (agent_counts.sql active_agents)")
     p.add_argument("--registered")
     p.add_argument("--revoked")
     p.add_argument("--active")

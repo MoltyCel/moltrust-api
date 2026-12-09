@@ -139,6 +139,7 @@ async def test_digest_block_shows_registered_and_revoked(counts_schema):
     r = subprocess.run(
         [sys.executable, os.path.join(ROOT, "scripts", "zahl_block.py"),
          "--stichtag", "2026-11-02 07:00 UTC", "--fenster", werte["ACTIVE_WINDOW"],
+         "--active-agents", werte["ACTIVE_AGENTS"],
          "--registered", werte["REGISTERED"], "--revoked", werte["REVOKED"],
          "--active", werte["ACTIVE"], "--test", werte["TEST_AGENTS"],
          "--partner-test", werte["PARTNER_TEST"]],
@@ -177,4 +178,4 @@ async def test_usage_column_counts_the_usage_origin_group(counts_schema):
         row = await conn.fetchrow(m.AGENT_COUNTS_SQL)
     assert row["usage"] == 2, dict(row)
     assert row["registered"] == 4, dict(row)
-    assert list(row.keys())[-1] == "usage"
+    assert list(row.keys())[-2:] == ["usage", "active_agents"]

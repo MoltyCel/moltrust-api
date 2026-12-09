@@ -34,8 +34,20 @@
 --                        USAGE_PLATFORMS in app/usage_register.py; a test checks
 --                        all three agree. Appended last, so a reader that takes
 --                        the columns by position keeps working.
+--   active_agents        the headline of the daily stats (ops WM-3-STATS, Lars
+--                        08.12.2026): registered DIDs with at least one
+--                        API-key-authenticated call in the same window as
+--                        `active`, minus our own test surface (`test`: platform
+--                        'test' plus the system agents) and minus `partner_test`
+--                        (display name heuristic). `active` above keeps counting
+--                        every DID in the rollup, revoked ones and our own test
+--                        and system agents included; on 09.12.2026 that was 14
+--                        against 2 here. NULL platform or display name counts as
+--                        not matching, the same way `test` and `partner_test`
+--                        treat them. Appended last, after `usage`.
 --
--- test, partner_test and usage are subsets of registered; they do not sum with it.
+-- test, partner_test, usage and active_agents are subsets of registered; they
+-- do not sum with it.
 -- registered + revoked is every row in agents.
 WITH active_window AS (
     SELECT COALESCE(LEAST(30, GREATEST(1, current_date - MIN(day))), 30)::int AS days
@@ -68,4 +80,14 @@ SELECT
     (SELECT COUNT(*) FROM agents
       WHERE revoked_at IS NULL
         AND platform IN ('usage-x402', 'usage-enforce', 'usage-mcp',
-                         'paperclip', 'usage-api')) AS usage;
+                         'paperclip', 'usage-api')) AS usage,
+
+    (SELECT COUNT(DISTINCT k.did) FROM usage_daily_keys k
+       JOIN agents a ON a.did = k.did
+      WHERE k.day > current_date - (SELECT days FROM active_window)
+        AND a.revoked_at IS NULL
+        AND NOT (COALESCE(a.platform, '') = 'test'
+              OR COALESCE(a.agent_type, '') = 'system')
+        AND NOT (COALESCE(lower(a.display_name), '') LIKE '%test%'
+              OR COALESCE(lower(a.display_name), '') LIKE '%probe%'
+              OR COALESCE(lower(a.display_name), '') LIKE '%ambassador%')) AS active_agents;
