@@ -18,6 +18,7 @@ from app import zahl_deklaration as zd
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 WERTE = {
+    "active_agents": 2,
     "registered": 602,
     "active": 341,
     "test": 23,
@@ -132,6 +133,47 @@ def test_fehlendes_registered_wird_rot():
     assert any("'registered' nicht" in b for b in befunde), befunde
 
 
+# --- Hauptzahl aktive Agenten (ops WM-3-STATS, Lars 08.12.2026) ----------
+
+def _zahlzeilen(block: str) -> list[str]:
+    return [z for z in block.splitlines()[1:] if z.startswith("  ") and re.search(r"\d", z)]
+
+
+def test_hauptzahl_steht_vorn_und_registered_bleibt_sichtbar():
+    """Schweigeprobe: der gerenderte Block fuehrt mit aktive-agenten, registered folgt."""
+    block = zd.block(WERTE, STICHTAG, FENSTER)
+    zeilen = _zahlzeilen(block)
+    assert zeilen[0].startswith("  aktive-agenten 2 — "), block
+    assert any(z.startswith("  registered 602 — ") for z in zeilen), block
+    assert zd.undeklarierte(nachricht(block)) == []
+
+
+def test_alte_reihenfolge_ohne_hauptzahl_wird_rot():
+    """Ausloeseprobe: der Block vom 09.12.2026, registered vorn, keine Hauptzahl."""
+    ohne = {k: v for k, v in WERTE.items() if k != "active_agents"}
+    befunde = zd.undeklarierte(nachricht(zd.block(ohne, STICHTAG, FENSTER)))
+    assert any("erste Zahl" in b and "aktive-agenten" in b for b in befunde), befunde
+
+
+def test_hauptzahl_an_zweiter_stelle_wird_rot():
+    """Ausloeseprobe: die Zahl ist da, aber nicht vorn."""
+    block = zd.block(WERTE, STICHTAG, FENSTER).splitlines()
+    kopf, haupt, zweite, *rest = block
+    vertauscht = "\n".join([kopf, zweite, haupt, *rest])
+    befunde = zd.undeklarierte(nachricht(vertauscht))
+    assert any("erste Zahl" in b for b in befunde), befunde
+
+
+def test_tagesbericht_reicht_die_hauptzahl_durch():
+    """Eine Spalte, die gelesen und nicht weitergegeben wird, sendet nichts."""
+    with open(os.path.join(ROOT, "scripts", "daily_stats.sh"), encoding="utf-8") as f:
+        sh = f.read()
+    assert '--active-agents "$ACTIVE_AGENTS"' in sh
+    assert '[ -z "$ACTIVE_AGENTS" ]' in sh
+    # Die E-Mail fuehrt mit derselben Zahl: erste Kachel vor Registered.
+    assert sh.index(">$ACTIVE_AGENTS</div>") < sh.index(">$REGISTERED</div>")
+
+
 # --- Der Renderer und der Pruefer sind eine Datei --------------------------
 
 def test_jede_zahl_der_reihenfolge_hat_eine_deklaration():
@@ -202,6 +244,7 @@ def test_block_renderer_als_skript(tmp_path):
     r = subprocess.run(
         [sys.executable, os.path.join(ROOT, "scripts", "zahl_block.py"),
          "--stichtag", STICHTAG, "--fenster", str(FENSTER),
+         "--active-agents", "2",
          "--registered", "602", "--active", "341", "--test", "23",
          "--partner-test", "31", "--new-12h", "+0"],
         check=False, capture_output=True, text=True, cwd=ROOT)

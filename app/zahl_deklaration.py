@@ -50,6 +50,12 @@ class Deklaration:
 # Fensterbreite ersetzt -- sie waechst mit den Daten (agent_counts.sql) und darf
 # deshalb nicht als feste Zahl im Text stehen.
 DEKLARATIONEN: dict[str, Deklaration] = {
+    "active_agents": Deklaration(
+        "aktive-agenten",
+        "nicht widerrufene DIDs mit mindestens einem API-Key-authentifizierten "
+        "Aufruf in den letzten {fenster} Tagen, ohne test, partner-test und "
+        "System-Agents; Hauptzahl, Teilmenge von registered",
+    ),
     "registered": Deklaration(
         "registered",
         "jede DID auf den Buechern, nicht widerrufen; ohne Ankerbedingung, "
@@ -63,7 +69,8 @@ DEKLARATIONEN: dict[str, Deklaration] = {
     "active": Deklaration(
         "active",
         "DIDs mit mindestens einem API-Key-authentifizierten Aufruf in den "
-        "letzten {fenster} Tagen; Teilmenge von registered",
+        "letzten {fenster} Tagen; widerrufene DIDs, test, partner-test und "
+        "System-Agents eingeschlossen",
     ),
     "test": Deklaration(
         "test",
@@ -89,7 +96,11 @@ DEKLARATIONEN: dict[str, Deklaration] = {
 
 # Reihenfolge im Block. Getrennt von der Zuordnung, damit eine neue Zahl nicht
 # an der Stelle landet, an der sie im Quelltext eingetragen wurde.
-REIHENFOLGE = ("registered", "revoked", "active", "test", "partner_test", "new_12h", "funnel_7d")
+# `active_agents` steht vorn: die Hauptzahl des Berichts (ops WM-3-STATS,
+# Entscheidung Lars 08.12.2026). `undeklarierte()` prueft das an der
+# ausgelieferten Nachricht.
+HAUPTZAHL = "active_agents"
+REIHENFOLGE = ("active_agents", "registered", "revoked", "active", "test", "partner_test", "new_12h", "funnel_7d")
 
 _ZAHL = re.compile(r"\d")
 _ZEILE = re.compile(r"^\s{2}(?P<etikett>[a-z][a-z-]*)\s(?P<rest>.*)$")
@@ -180,5 +191,15 @@ def undeklarierte(text: str, fenster: object | None = None) -> list[str]:
     }
     if "registered" not in gesehen:
         befunde.append("der Block nennt 'registered' nicht")
+
+    haupt = DEKLARATIONEN[HAUPTZAHL].etikett
+    erste = next(
+        (m.group("etikett")
+         for z in zeilen[start:]
+         if z.startswith("  ") and _ZAHL.search(z) and (m := _ZEILE.match(z))),
+        None)
+    if erste != haupt:
+        befunde.append(
+            f"die erste Zahl im Block ist nicht '{haupt}' (gefunden: {erste})")
 
     return befunde
