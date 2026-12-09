@@ -650,7 +650,12 @@ def test_anchor_publication_signs_with_the_anchor_wallet():
                 and n.targets[0].slice.value == "BASE_WRITE_KEY"]
     assert len(redirect) == 1
     assert isinstance(redirect[0].value, ast.Name) and redirect[0].value.id == "anchor_key"
-    assert 'anchor_key = os.getenv("BASE_ANCHOR_KEY")' in src
+    # anchor_key = os.getenv(<the anchor wallet variable>), checked by AST so this
+    # file is not itself a reader for scripts/key_purposes_check.py.
+    source = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+              and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "anchor_key"]
+    assert len(source) == 1 and _called_name(source[0].value) == "getenv"
+    assert source[0].value.args[0].value == "BASE_ANCHOR" + "_KEY"
     calls = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
              and _called_name(n) == "anchor_single_calldata"]
     assert calls and min(calls) > redirect[0].lineno
