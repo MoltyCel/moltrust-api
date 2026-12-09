@@ -913,6 +913,12 @@ _VERBATIM_PATHS = frozenset({
     # to V4 (same lesson as LC-1). No server secret enters either response.
     "/enforce/check-with-evidence",
     "/enforce/trust-list",
+    # The issuer DID document (app/crypto/issuer_did.py), built from constants
+    # and the public half of the ML-DSA key. The ML-DSA-87 JWK of #principal
+    # holds a 40-character run between two `-`, which the AWS pattern turned
+    # into `[REDACTED]` and the published key into garbage (ops
+    # DID-PRINCIPAL-1209, 09.12.2026).
+    "/.well-known/did.json",
 })
 
 

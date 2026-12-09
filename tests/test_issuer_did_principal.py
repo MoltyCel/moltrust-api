@@ -57,3 +57,23 @@ def test_builder_does_not_share_the_constant():
     vm = next(m for m in d["verificationMethod"] if m["id"].endswith("#principal"))
     vm["publicKeyJwk"]["pub"] = "x"
     assert issuer_did.PRINCIPAL_VERIFICATION_METHOD["publicKeyJwk"]["pub"] == issuer_did.PRINCIPAL_PUB
+
+
+def test_did_document_leaves_the_content_filter_verbatim():
+    import app.main as main
+    d = _doc()
+    # The scrubber would corrupt the published key ...
+    assert main.scrub_secrets(d) != d
+    # ... so the route is exempt from it.
+    assert "/.well-known/did.json" in main._VERBATIM_PATHS
+
+
+def test_did_json_served_byte_for_byte():
+    from starlette.testclient import TestClient
+    import app.main as main
+    with mock.patch.object(issuer_did.dilithium, "public_key_hex_from_env", return_value=None):
+        r = TestClient(main.app).get("/.well-known/did.json")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/json")
+    vm = next(m for m in r.json()["verificationMethod"] if m["id"].endswith("#principal"))
+    assert vm["publicKeyJwk"]["pub"] == issuer_did.PRINCIPAL_PUB
