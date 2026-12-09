@@ -6931,6 +6931,29 @@ async def well_known_glama_json():
     )
 
 
+_WELL_KNOWN_TXT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+@app.api_route("/.well-known/{name}.txt", methods=["GET", "HEAD"], include_in_schema=False)
+async def well_known_web_root_txt(name: str):
+    """Any .txt file directly in the moltrust-web .well-known directory, byte for byte.
+    Covers domain-claim and verification tokens without one nginx location per file.
+    Registered after the named routes above, so security.txt keeps its own handler."""
+    if not _WELL_KNOWN_TXT_NAME.fullmatch(name):
+        raise HTTPException(status_code=404, detail="Not Found")
+    base = os.path.realpath(_WEB_ROOT_WELL_KNOWN)
+    path = os.path.realpath(os.path.join(base, name + ".txt"))
+    if os.path.dirname(path) != base or not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Not Found")
+    with open(path, "rb") as f:
+        body = f.read()
+    return Response(
+        content=body,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
 _MCP_SERVER_CARD = os.path.expanduser("~/moltstack/data/mcp-server-card.json")
 
 
