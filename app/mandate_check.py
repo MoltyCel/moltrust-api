@@ -30,7 +30,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 # --- register record (normalised, one shape for every source) ----------------
 
@@ -47,10 +47,17 @@ class RegisterPerson:
     signature: str                     # one of SIGNATURE_MODES
     signature_text: str                # verbatim wording from the publication
     function: str = ""
-    entered: Optional[dt.date] = None
+    entered: dt.date | None = None
     entered_ref: str = ""              # e.g. "SHAB 1005512345, 28.09.2026"
-    removed: Optional[dt.date] = None
+    removed: dt.date | None = None
     removed_ref: str = ""
+    last_change: dt.date | None = None
+    last_change_ref: str = ""
+
+    @property
+    def entered_exact(self) -> bool:
+        """False when the register history only shows the mode as already held."""
+        return self.entered is not None and not self.entered_ref.startswith("on or before")
 
 
 @dataclass
@@ -59,17 +66,19 @@ class RegisterRecord:
     company_id: str                    # normalised register identifier
     name: str
     status: str                        # "active" | "deleted" | "in_liquidation" | "unknown"
-    status_since: Optional[dt.date]
+    status_since: dt.date | None
     status_ref: str
     url: str                           # the page or JSON document that was read
     retrieved_at: str                  # RFC 3339 UTC
     persons: list[RegisterPerson] = field(default_factory=list)
+    persons_complete: bool = True      # False: publication history does not reach the first entry
+    history_from: str | None = None # date of the oldest publication read
 
 
 # --- company identifiers ------------------------------------------------------
 
-_CHE = re.compile(r"^CHE[-.\s]?(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})$", re.I)
-_HR_DE = re.compile(r"^(HRA|HRB|GnR|PR|VR)\s*(\d{1,6})\s*([A-Z]{0,2})\s*[,/@\s]\s*(.{3,60})$", re.I)
+_CHE = re.compile(r"^CHE[-.\s]?(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})$", re.IGNORECASE)
+_HR_DE = re.compile(r"^(HRA|HRB|GnR|PR|VR)\s*(\d{1,6})\s*([A-Z]{0,2})\s*[,/@\s]\s*(.{3,60})$", re.IGNORECASE)
 
 
 def che_checksum_ok(digits: str) -> bool:
@@ -123,7 +132,7 @@ def _b64url_json(part: str) -> Any:
 @dataclass
 class Envelope:
     vc: dict
-    signature_count: Optional[int]     # None = a bare VC without JWS, count unknown
+    signature_count: int | None     # None = a bare VC without JWS, count unknown
     form: str                          # "jws_compact" | "jws_json" | "vc"
 
 
@@ -165,11 +174,11 @@ def _get(d: Any, path: str) -> Any:
     return cur
 
 
-def _date(value: Any) -> Optional[dt.date]:
+def _date(value: Any) -> dt.date | None:
     if not isinstance(value, str):
         return None
     try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).date()  # noqa: FURB162 - also on 3.10
     except ValueError:
         try:
             return dt.date.fromisoformat(value[:10])
@@ -179,8 +188,11 @@ def _date(value: Any) -> Optional[dt.date]:
 
 # --- comparison ---------------------------------------------------------------
 
+_TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
+
+
 def _fold(name: str) -> str:
-    n = unicodedata.normalize("NFKD", name or "")
+    n = unicodedata.normalize("NFKD", unicodedata.normalize("NFC", name or "").translate(_TRANSLIT))
     n = "".join(c for c in n if not unicodedata.combining(c)).lower()
     return " ".join(sorted(re.findall(r"[a-z0-9]+", n)))
 
@@ -208,7 +220,7 @@ _NOT_COMPARABLE = (
 )
 
 
-def compare(rec: RegisterRecord, env: Envelope, signatory: Optional[str] = None) -> dict:
+def compare(rec: RegisterRecord, env: Envelope, signatory: str | None = None) -> dict:
     """Differences between `rec` and `env`. `signatory` is the person who
     issued the envelope for the company, as named by the caller."""
     vc = env.vc
@@ -254,7 +266,12 @@ def compare(rec: RegisterRecord, env: Envelope, signatory: Optional[str] = None)
                            "reason": "no signatory given; per-person comparisons skipped"})
     else:
         matches = [p for p in rec.persons if _fold(p.name) == _fold(signatory)]
-        if not matches:
+        if not matches and not rec.persons_complete:
+            unresolved.append({"field": "signatory",
+                               "reason": ("signatory not among the persons in the publications read; "
+                                          "the publication history starts at "
+                                          f"{rec.history_from} and does not reach the first entry")})
+        elif not matches:
             deviations.append(_deviation(
                 "signatory_not_in_register", "signatory", "request.signatory", signatory, rec,
                 None, "persons with an entry in the register publications read"))
@@ -264,7 +281,7 @@ def compare(rec: RegisterRecord, env: Envelope, signatory: Optional[str] = None)
                 deviations.append(_deviation(
                     "signatory_without_signature", "signatory.signature", "request.signatory",
                     signatory, rec, {"signature": p.signature, "text": p.signature_text}, ref_entry))
-            if p.entered and start and p.entered > start:
+            if p.entered_exact and start and p.entered > start:
                 deviations.append(_deviation(
                     "signatory_entered_after_start", "signatory.entered", start_path,
                     start.isoformat(), rec, {"entered": p.entered.isoformat()}, ref_entry))
@@ -307,7 +324,9 @@ def build_response(company_id: str, rec: RegisterRecord, env: Envelope, result: 
         "company_id": company_id,
         "register": {"source": rec.source, "name": rec.name, "status": rec.status,
                      "url": rec.url, "retrieved_at": rec.retrieved_at,
-                     "persons_read": len(rec.persons)},
+                     "persons_read": len(rec.persons),
+                     "persons_history_complete": rec.persons_complete,
+                     "history_from": rec.history_from},
         "envelope": {"form": env.form, "id": env.vc.get("id"),
                      "signature_count": env.signature_count, "signature_verified": False},
         "deviation_count": len(result["deviations"]),
