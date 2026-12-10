@@ -25,9 +25,14 @@ Two kinds of route reach the productive signer:
   up with `any_test_agent`: if any agent the transaction would be for is a test
   agent, nothing is signed.
 
-tests/test_test_platform_no_anchor.py pins that no function in app/ reaches a
-productive signer except through one of these doors (or a listed, justified
-exception), and docs/invariants/c-test-platform-never-anchored.yaml checks the
+Two signers have no route and so no door; each refuses a test agent itself:
+`erc8004_anchor.send_anchor` (platform passed in) and
+`erc8004_reputation.publish_verdict` (looks up the subject DID and the
+ERC-8004 ID with `any_test_agent` / `is_test_erc8004_agent`).
+
+tests/test_test_platform_no_anchor.py pins that no function in the repo
+reaches a productive signer except through one of these doors (or a listed,
+justified exception, including the two scripts outside app/), and docs/invariants/c-test-platform-never-anchored.yaml checks the
 tables those routes write their transaction hashes into.
 """
 
@@ -69,3 +74,16 @@ async def any_test_agent(conn, dids) -> bool:
         if await is_test_agent(conn, did):
             return True
     return False
+
+
+async def is_test_erc8004_agent(conn, agent_id) -> bool:
+    """True when the ERC-8004 `agent_id` is linked to an agent with platform `test`.
+
+    Same rules as `is_test_agent`: an unlinked ID is not a test agent, and a
+    database error reaches the caller, so nothing is signed on a guess.
+    """
+    if agent_id is None:
+        return False
+    rows = await conn.fetch(
+        "SELECT platform FROM agents WHERE erc8004_agent_id = $1", int(agent_id))
+    return any(is_test_platform(r["platform"]) for r in rows)

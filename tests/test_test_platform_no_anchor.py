@@ -450,3 +450,212 @@ def test_anchor_existing_keys_script_leaves_test_agents_out():
                and n.value.startswith("SELECT") and "FROM agents" in n.value]
     assert len(selects) == 1, selects
     assert "AND lower(btrim(coalesce(platform, ''))) <> 'test'" in selects[0]
+
+
+# --- /identity/register-batch: platform comes from external_system ------------
+
+def _register_batch(client, system):
+    return client.post("/identity/register-batch", headers={"x-admin-key": "adm"}, json={
+        "external_system": system,
+        "agents": [{"label": "ta", "external_did": f"did:key:z{uuid.uuid4().hex}"}]})
+
+
+def test_register_batch_cannot_name_platform_test(env, monkeypatch):
+    """external_system is the stored platform and the door's platform; `test`
+    is not on its allowlist, so a batch can never register a test agent and
+    nothing is signed for the attempt."""
+    pool, calls, client = env
+    monkeypatch.setenv("ADMIN_KEY", "adm")
+    r = _register_batch(client, "test")
+    assert r.status_code == 400, r.text
+    assert calls == {"anchor": [], "erc8004": []}
+
+
+def test_register_batch_for_a_partner_system_still_anchors(env, monkeypatch):
+    pool, calls, client = env
+    monkeypatch.setenv("ADMIN_KEY", "adm")
+    r = _register_batch(client, "aeoess")
+    assert r.status_code == 200, r.text
+    assert r.json()["batch_anchor_status"] == "anchored"
+    assert r.json()["batch_tx"] == FAKE_TX
+    assert len(calls["anchor"]) == 1
+    assert calls["anchor"][0].startswith("MolTrust/BatchRegister/v1/")
+
+
+# --- erc8004_reputation.publish_verdict: no route, refuses itself -------------
+
+TEST_DID = "did:moltrust:7e577e577e577e57"
+REAL_DID = "did:moltrust:a2a0a2a0a2a0a2a0"
+TEST_ERC8004_ID, REAL_ERC8004_ID = 7001, 7002
+
+
+class VerdictConn:
+    platforms = {TEST_DID: "test", REAL_DID: "a2a"}
+    erc8004 = {TEST_ERC8004_ID: "test", REAL_ERC8004_ID: "a2a"}
+
+    async def fetchval(self, sql, *args):
+        assert "FROM agents WHERE did" in sql, sql
+        return self.platforms.get(args[0])
+
+    async def fetch(self, sql, *args):
+        assert "WHERE erc8004_agent_id" in sql, sql
+        p = self.erc8004.get(args[0])
+        return [] if p is None else [{"platform": p}]
+
+
+@pytest.fixture
+def verdict_env(monkeypatch):
+    from app import erc8004_reputation as rep
+
+    signed = []
+
+    class Account:
+        @staticmethod
+        def sign_transaction(tx, key):
+            signed.append(tx)
+            return type("S", (), {"raw_transaction": b"\x01"})()
+
+    class Eth:
+        account = Account()
+        gas_price = 1
+
+        @staticmethod
+        def get_transaction_count(*a):
+            return 0
+
+        @staticmethod
+        def send_raw_transaction(raw):
+            return bytes.fromhex("ab" * 32)
+
+    class W3:
+        eth = Eth()
+
+        @staticmethod
+        def to_wei(v, unit):
+            return 1
+
+        @staticmethod
+        def to_hex(b):
+            return "0x" + b.hex()
+
+    class Fn:
+        def build_transaction(self, params):
+            return dict(params)
+
+    class Contract:
+        class functions:
+            @staticmethod
+            def giveFeedback(*a):
+                return Fn()
+
+    async def budget(conn):
+        return True
+
+    async def release(conn):
+        return None
+
+    monkeypatch.setenv("ERC8004_REPUTATION_ENABLED", "true")
+    monkeypatch.setattr(rep, "build_feedback", lambda kind, subject, agent_id, value: {
+        "agentId": int(agent_id), "value": 50, "valueDecimals": 0, "tag1": "moltrust:score",
+        "tag2": "moltrust", "endpoint": "e", "feedbackURI": "u", "feedbackHash": b"\x00" * 32})
+    monkeypatch.setattr(rep, "claim_budget", budget)
+    monkeypatch.setattr(rep, "release_budget", release)
+    monkeypatch.setattr(erc8004, "_get_w3", lambda: W3())
+    monkeypatch.setattr(erc8004, "_get_reputation_write_contract", lambda: Contract())
+    monkeypatch.setattr(erc8004, "_WRITE_ADDR", "0x" + "0" * 40)
+    monkeypatch.setattr(erc8004, "_WRITE_KEY", "not-a-key")
+    return rep, signed
+
+
+@pytest.mark.parametrize("subject,agent_id", [(TEST_DID, REAL_ERC8004_ID),
+                                              (REAL_DID, TEST_ERC8004_ID),
+                                              (TEST_DID, 9999)])
+async def test_publish_verdict_for_a_test_agent_signs_nothing(verdict_env, subject, agent_id):
+    rep, signed = verdict_env
+    out = await rep.publish_verdict(VerdictConn(), "score", subject, agent_id, 50, execute=True)
+    assert out["status"] == anchor_guard.ANCHOR_SKIPPED_TEST
+    assert signed == []
+
+
+async def test_publish_verdict_for_another_agent_still_signs(verdict_env):
+    rep, signed = verdict_env
+    out = await rep.publish_verdict(VerdictConn(), "score", REAL_DID, REAL_ERC8004_ID, 50,
+                                    execute=True)
+    assert out["status"] == "sent", out
+    assert len(signed) == 1
+
+
+async def test_publish_verdict_fails_closed_when_the_lookup_fails(verdict_env):
+    rep, signed = verdict_env
+
+    class Broken(VerdictConn):
+        async def fetchval(self, sql, *args):
+            raise RuntimeError("db down")
+
+    with pytest.raises(RuntimeError):
+        await rep.publish_verdict(Broken(), "score", REAL_DID, REAL_ERC8004_ID, 50, execute=True)
+    assert signed == []
+
+
+# --- outside app/: scripts and cron jobs --------------------------------------
+
+REPO = APP.parent
+SKIP_DIRS = {"tests", "app", "node_modules", ".git", "venv", ".venv", "__pycache__"}
+
+# Every Python file outside app/ that reaches a productive signer, and why it
+# may. A new cron script that signs with the productive key fails
+# test_signers_outside_app_are_known until it is listed here with its filter.
+OUTSIDE_APP = {
+    # Signs per agent with ipr_anchor_signer; its one SELECT leaves platform=test
+    # out (test_anchor_existing_keys_script_leaves_test_agents_out).
+    "scripts/anchor_existing_keys.py",
+    # Publications, not agents: points BASE_WRITE_KEY at BASE_ANCHOR_KEY (test
+    # wallet 0xd8f5) in its own process before it calls anchor_single_calldata
+    # (test_anchor_publication_signs_with_the_anchor_wallet).
+    "anchor_publication.py",
+}
+
+_PRODUCTIVE_REFS = SIGNERS | {"ipr_anchor_signer", "reputation_feedback_signer",
+                              "registry_write_signer", "_WRITE_KEY",
+                              "sign_transaction", "send_raw_transaction"}
+
+
+def _outside_app_files():
+    for path in sorted(REPO.rglob("*.py")):
+        rel = path.relative_to(REPO)
+        if set(rel.parts[:-1]) & SKIP_DIRS or rel.parts[0] in SKIP_DIRS:
+            continue
+        yield rel.as_posix(), path
+
+
+def test_signers_outside_app_are_known():
+    found = set()
+    for rel, path in _outside_app_files():
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        if set(_references(tree)) & _PRODUCTIVE_REFS:
+            found.add(rel)
+    assert found == OUTSIDE_APP
+
+
+def test_anchor_publication_signs_with_the_anchor_wallet():
+    """The env redirect comes before the signing call, from BASE_ANCHOR_KEY."""
+    src = (REPO / "anchor_publication.py").read_text()
+    tree = ast.parse(src)
+    redirect = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                and isinstance(n.targets[0], ast.Subscript)
+                and isinstance(n.targets[0].slice, ast.Constant)
+                and n.targets[0].slice.value == "BASE_WRITE_KEY"]
+    assert len(redirect) == 1
+    assert isinstance(redirect[0].value, ast.Name) and redirect[0].value.id == "anchor_key"
+    # anchor_key = os.getenv(<the anchor wallet variable>), checked by AST so this
+    # file is not itself a reader for scripts/key_purposes_check.py.
+    source = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+              and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "anchor_key"]
+    assert len(source) == 1 and _called_name(source[0].value) == "getenv"
+    assert source[0].value.args[0].value == "BASE_ANCHOR" + "_KEY"
+    calls = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and _called_name(n) == "anchor_single_calldata"]
+    assert calls and min(calls) > redirect[0].lineno
