@@ -13170,6 +13170,10 @@ app.include_router(caep_router)
 from app.agent_watch_routes import router as agent_watch_router
 app.include_router(agent_watch_router)
 
+# Commercial register data against an AAE envelope (ops MANDAT-CHECK-1209).
+from app.mandate_check_routes import router as mandate_check_router
+app.include_router(mandate_check_router)
+
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
 app.include_router(molcheck_router)
