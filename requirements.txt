@@ -98,7 +98,7 @@ pydantic-settings>=2.14.2  # GHSA-4xgf-cpjx-pc3j
 # something else pulls them in -- dnspython through email-validator, pyasn1
 # through pyasn1_modules and rsa. Raising them in the venv alone would be
 # undone by the next fresh install, which is why they get a floor instead.
-dnspython>=2.9.0           # pip-audit 2026-11-01
+dnspython>=2.9.2           # pip-audit 2026-11-01; GHSA-vvf4-9x63-8xvv fixed in 2.9.2 (ops DEP-1206)
 pyasn1>=0.6.5              # pip-audit 2026-11-01
 
 # --- A2A protocol: standard JSON-RPC transport for agent-registry conformance ---
@@ -142,7 +142,7 @@ oauthlib>=4.0.1           # CVE-2026-49272 fixed in 4.0.1 (pip-audit 2026-11-13,
 # them in the venv alone would not survive a fresh install. filelock is in the
 # venv with nothing requiring it; soupsieve comes in through beautifulsoup4;
 # pip is the venv's own installer.
-filelock>=4.2.1            # nine CVE-2026-1129xx advisories, all fixed by 4.2.1
+filelock>=4.3.0            # nine CVE-2026-1129xx advisories fixed by 4.2.1; 30 more (CVE-2026-1443xx/1444xx) by 4.3.0 (ops DEP-1206)
 pip>=26.2.0                # PYSEC-2026-3721
 soupsieve>=4.0.0           # CVE-2026-126190 (4.0.0) and CVE-2026-126192 (2.10.0)
 # app/main.py imports bs4 for GET /api/search and nothing declared it: the
