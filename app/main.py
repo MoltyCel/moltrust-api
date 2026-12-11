@@ -13373,7 +13373,8 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
 
 
 if _TEST_HARNESS_ENABLED:
-    app.post("/test-harness/endorse", tags=["Test Harness"])(test_harness_endorse)
+    app.add_api_route("/test-harness/endorse", test_harness_endorse,
+                      methods=["POST"], tags=["Test Harness"])
 else:
     logger.info("/test-harness/endorse not registered (MOLTRUST_ENV=production)")
 
