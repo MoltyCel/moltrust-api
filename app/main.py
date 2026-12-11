@@ -4875,6 +4875,9 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
     }
 
 
+from app import bridge_proof as _bridge_proof  # noqa: E402 - next to the bridge routes that use it
+
+
 class SimpleBridgeRequest(BaseModel):
     external_did: str = Field(max_length=256)
     label: str = Field(default="", max_length=128)
@@ -4891,7 +4894,12 @@ class SimpleBridgeRequest(BaseModel):
 @app.post("/identity/bridge-simple")
 @limiter.limit("10/minute")
 async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key: str = Depends(verify_api_key)):
-    """Lightweight DID bridge — maps external DID to caller's MolTrust DID. No wallet required."""
+    """Lightweight DID bridge — maps external DID to caller's MolTrust DID. No wallet required.
+
+    The bridge carries no control proof (control_proof: "none"). It resolves via
+    /identity/resolve-external, but a score import (/identity/import-score) and
+    test-harness endorsements do not follow it; for those use /identity/bridge.
+    """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -4927,6 +4935,7 @@ async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key
         "external_did": body.external_did,
         "moltrust_did": caller_did,
         "platform": body.platform,
+        "control_proof": "none",
     }
 
 
@@ -4982,13 +4991,19 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
         if caller_did != body.moltrust_did:
             raise HTTPException(403, "API key does not own this DID")
 
-        # Verify bridge exists
+        # Verify bridge exists and carries a control proof (app/bridge_proof.py).
+        # A bridge from /identity/bridge-simple is a label, not a proof.
         bridge = await conn.fetchrow(
-            "SELECT moltrust_did FROM did_bridges WHERE external_did = $1 AND moltrust_did = $2",
+            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1 AND moltrust_did = $2",
             body.external_did, body.moltrust_did
         )
         if not bridge:
             raise HTTPException(400, "No valid bridge between these DIDs")
+        if not _bridge_proof.has_control_proof(bridge):
+            raise HTTPException(
+                403,
+                "Bridge carries no control proof; a score import needs a bridge made via POST /identity/bridge",
+            )
 
         # Map score
         if body.external_system == "meeet":
@@ -13265,11 +13280,12 @@ async def _resolve_to_moltrust_did(did: str, conn) -> str | None:
     if did.startswith("did:moltrust:"):
         row = await conn.fetchrow("SELECT did FROM agents WHERE did = $1", did)
         return row["did"] if row else None
-    # External DID — look up bridge
+    # External DID — look up bridge. Only a proven bridge or the harness shadow
+    # DID resolves here (app/bridge_proof.py); a bridge-simple label does not.
     bridge = await conn.fetchrow(
-        "SELECT moltrust_did FROM did_bridges WHERE external_did = $1", did
+        "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1", did
     )
-    return bridge["moltrust_did"] if bridge else None
+    return _bridge_proof.resolves_for_endorsement(did, bridge)
 
 
 @app.post("/test-harness/endorse", tags=["Test Harness"])

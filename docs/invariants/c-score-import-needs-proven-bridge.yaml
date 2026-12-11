@@ -1,0 +1,44 @@
+id: c-score-import-needs-proven-bridge
+titel: No external score was imported onto a DID without a proven bridge
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # A score import is an endorsements row by did:moltrust:external_import. Two
+  # routes write one: POST /identity/import-score (needs a bridge with a control
+  # proof since ops AUTHZ-5, app/bridge_proof.py) and the admin-only
+  # POST /identity/register-batch, whose agents own an API key with the email
+  # batch-<system>@moltrust.ch and are excluded here. A proven bridge is one with
+  # wallet_address set (written only by POST /identity/bridge).
+  # Rows issued before the fix stay out of the count (cutoff below); the total
+  # comes first and ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    WITH imp AS (
+      SELECT e.endorsed_did FROM endorsements e
+       WHERE e.endorser_did = 'did:moltrust:external_import'
+         AND e.issued_at >= timestamptz '2026-12-12 00:00:00+00'
+    ), bad AS (
+      SELECT i.endorsed_did FROM imp i
+       WHERE NOT EXISTS (SELECT 1 FROM did_bridges b
+                          WHERE b.moltrust_did = i.endorsed_did
+                            AND coalesce(btrim(b.wallet_address), '') <> '')
+         AND NOT EXISTS (SELECT 1 FROM api_keys k
+                          WHERE k.owner_did = i.endorsed_did
+                            AND k.email LIKE 'batch-%@moltrust.ch')
+    )
+    SELECT 'unproven-imports=' || (SELECT count(*) FROM bad) || ';'
+           || ' imports-since-cutoff=' || (SELECT count(*) FROM imp);
+erwartung:
+  operator: contains
+  wert: "unproven-imports=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  11.12.2026 (ops AUTHZ-5). POST /identity/bridge-simple bridges an external
+  DID to the caller's DID without a proof. Since AUTHZ-5 such a bridge is a
+  label: /identity/import-score answers 403 for it, and /test-harness/endorse
+  resolves an external DID only through a proven bridge or the harness shadow
+  DID (app/bridge_proof.py). This invariant catches an import on an unproven
+  bridge if the check disappears in a rebuild. Behaviour per route:
+  tests/test_bridge_control_proof.py.
