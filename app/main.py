@@ -8053,11 +8053,19 @@ class ManualSettleRequest(BaseModel):
 @limiter.limit("30/minute")
 async def sports_predict_history(request: Request, did: str = Path(max_length=128),
                                   x_api_key: str = Depends(verify_api_key)):
-    """Get prediction history and stats for an agent."""
+    """Get prediction history and stats for the caller's own agent.
+    Owner or admin: x,
+    unless the request carries the admin key. The history lists open
+    predictions before their event starts; a single commitment stays
+    public via GET /sports/predictions/verify/{commitment_hash}."""
     did = validate_did_lookup(did)
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
+
+    # Before the existence check: the 403 is the same for a foreign and an
+    # unknown DID, so the route is no registry oracle.
+    await _require_did_owner_or_admin(request, x_api_key, did)
 
     async with db_pool.acquire() as conn:
         if not await _sp_agent_exists(conn, did):
