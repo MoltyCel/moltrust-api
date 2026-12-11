@@ -83,3 +83,12 @@ async def test_foreign_key_learns_nothing_about_unknown_dids(async_client, credi
     r = await async_client.get(
         f"/sports/predictions/history/{unknown}", headers={"X-API-Key": key})
     assert r.status_code == 403, r.text
+
+
+async def test_openapi_states_the_owner_rule(async_client):
+    """The route description is the public statement of the rule."""
+    r = await async_client.get("/openapi.json")
+    assert r.status_code == 200
+    desc = r.json()["paths"]["/sports/predictions/history/{did}"]["get"]["description"]
+    assert "the path DID must be the DID of the calling API key" in desc, desc
+    assert "/sports/predictions/verify/{commitment_hash}" in desc, desc
