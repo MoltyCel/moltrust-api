@@ -1,0 +1,28 @@
+id: c-test-harness-endorse-absent
+titel: /test-harness/endorse ist in Produktion nicht registriert
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    API=https://api.moltrust.ch
+    E=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "$API/test-harness/endorse" \
+          -H 'Content-Type: application/json' -d '{}')
+    I=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$API/test-harness/info")
+    if [ "$E" = 000 ] || [ "$I" = 000 ]; then echo "UNREADABLE: api.moltrust.ch nicht erreichbar"; exit 0; fi
+    echo "endorse=$E info=$I"
+    if [ "$E" = 404 ] && [ "$I" = 404 ]; then echo "TEST HARNESS ABSENT"; fi
+erwartung:
+  operator: contains
+  wert: "TEST HARNESS ABSENT"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  11.12.2026, ops AUTHZ-4. Der test_harness-Router ist seit FIX 3 in
+  Produktion nicht gemountet, /test-harness/endorse hing aber direkt an der App
+  und blieb erreichbar. Seit dem Fix folgt die Route derselben Schaltung
+  (MOLTRUST_ENV=production) und wird nicht registriert. Die Probe schickt einen
+  leeren POST an die Route und ein GET an /test-harness/info; vor dem Fix kam
+  fuer endorse 422, jede Antwort ausser 404 heisst, die Route ist wieder da.
+  /test-harness/info dient als Gegenprobe fuer den Router.

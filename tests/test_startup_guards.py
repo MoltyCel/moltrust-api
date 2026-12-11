@@ -105,10 +105,51 @@ def test_harness_router_is_present_outside_production():
     assert "/test-harness/invoke" in routes
 
 
-def test_endorse_endpoint_survives_in_production():
-    """/test-harness/endorse is declared on the app, not the router, and is
-    already auth'd and rate limited — it must keep working."""
+# ---------------------------------------------------------------------------
+# ops AUTHZ-4 — /test-harness/endorse follows the router out of production
+# ---------------------------------------------------------------------------
+# The route is declared on the app, not on the router, so the mount guard above
+# did not cover it. It now uses the same flag. Reversed on 2026-12-11: this
+# test used to assert the route survives in production.
+def test_endorse_endpoint_is_absent_in_production():
     result = _run(ROUTE_DUMP, MOLTRUST_ENV="production")
     assert result.returncode == 0, result.stderr[-2000:]
     routes = result.stdout.strip().splitlines()[-1]
+    assert "/test-harness/endorse" not in routes
+
+
+def test_endorse_endpoint_is_present_outside_production():
+    result = _run(ROUTE_DUMP, MOLTRUST_ENV="development")
+    assert result.returncode == 0, result.stderr[-2000:]
+    routes = result.stdout.strip().splitlines()[-1]
     assert "/test-harness/endorse" in routes
+
+
+# A request for a foreign endorser, sent with a key the app accepts, must not
+# reach the handler in production: 404 before any key or database lookup.
+ENDORSE_PROBE = (
+    "import os, app.main;"
+    "from fastapi.testclient import TestClient;"
+    "key = next(iter(app.main.API_KEYS), 'none');"
+    "c = TestClient(app.main.app);"
+    "r = c.post('/test-harness/endorse', headers={'X-API-Key': key},"
+    " json={'endorser_did': 'did:moltrust:0000000000000001',"
+    " 'target_did': 'did:moltrust:0000000000000002', 'weight': 1.0});"
+    "print('STATUS', r.status_code)"
+)
+
+
+def test_endorse_for_a_foreign_endorser_is_404_in_production():
+    result = _run(ENDORSE_PROBE, MOLTRUST_ENV="production")
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "STATUS 404" in result.stdout, result.stdout[-2000:]
+
+
+def test_endorse_probe_reaches_the_handler_outside_production():
+    """Counter-probe: outside production the same request is routed (any
+    status but 404 from the router; without a database the handler answers
+    401 or 503), so the production 404 above is the guard and not a typo."""
+    result = _run(ENDORSE_PROBE, MOLTRUST_ENV="development")
+    assert result.returncode == 0, result.stderr[-2000:]
+    line = [l for l in result.stdout.splitlines() if l.startswith("STATUS")][-1]
+    assert line != "STATUS 404", result.stdout[-2000:]

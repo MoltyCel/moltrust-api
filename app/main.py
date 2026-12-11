@@ -13159,7 +13159,9 @@ app.include_router(reseller_admin_router)
 # it is handed, and returns internal exception strings in db_status/bridge_error.
 # Its own docstring says "NOT a production skill". Mount it only outside
 # production; the deployment sets MOLTRUST_ENV=production.
-if os.getenv("MOLTRUST_ENV", "").lower() != "production":
+# The same flag governs /test-harness/endorse further down (ops AUTHZ-4).
+_TEST_HARNESS_ENABLED = os.getenv("MOLTRUST_ENV", "").lower() != "production"
+if _TEST_HARNESS_ENABLED:
     app.include_router(test_harness_router)
 else:
     logger.info("test-harness router not mounted (MOLTRUST_ENV=production)")
@@ -13272,7 +13274,10 @@ async def _resolve_to_moltrust_did(did: str, conn) -> str | None:
     return bridge["moltrust_did"] if bridge else None
 
 
-@app.post("/test-harness/endorse", tags=["Test Harness"])
+# /test-harness/endorse is test tooling like the router above and follows the
+# same flag: not registered when MOLTRUST_ENV=production (ops AUTHZ-4). The
+# handshake its 404 messages point to (/test-harness/invoke) is not mounted in
+# production either.
 @limiter.limit("60/minute")
 async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest):
     """Record an endorsement via partner test harness. Requires partner-tier API key."""
@@ -13365,6 +13370,12 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
         "recorded_at": now.isoformat(),
         "endorsement_id": endorsement_id,
     }
+
+
+if _TEST_HARNESS_ENABLED:
+    app.post("/test-harness/endorse", tags=["Test Harness"])(test_harness_endorse)
+else:
+    logger.info("/test-harness/endorse not registered (MOLTRUST_ENV=production)")
 
 
 # --- A2A JSON-RPC transport ------------------------------------------------
