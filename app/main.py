@@ -8054,7 +8054,7 @@ class ManualSettleRequest(BaseModel):
 async def sports_predict_history(request: Request, did: str = Path(max_length=128),
                                   x_api_key: str = Depends(verify_api_key)):
     """Get prediction history and stats for the caller's own agent.
-    Owner or admin: x,
+    Owner or admin: the path DID must be the DID of the calling API key,
     unless the request carries the admin key. The history lists open
     predictions before their event starts; a single commitment stays
     public via GET /sports/predictions/verify/{commitment_hash}."""
