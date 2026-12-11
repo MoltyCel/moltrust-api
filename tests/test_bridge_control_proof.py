@@ -42,10 +42,19 @@ def test_no_wallet_no_proof(row):
 
 
 def test_shadow_formula_matches_harness():
+    """bridge_proof recomputes the DID the harness mints; both must agree.
+
+    The harness keeps the only `ext_` f-string (tests/test_did_patterns.py),
+    so the formula is pinned here against its source text.
+    """
+    import hashlib
+    from pathlib import Path
     ext = "did:key:z6MkExample"
     assert bridge_proof.shadow_did_for(ext) == (
-        "did:moltrust:ext_" + __import__("hashlib").sha256(ext.encode()).hexdigest()[:16]
+        "did:moltrust:ext_" + hashlib.sha256(ext.encode()).hexdigest()[:16]
     )
+    src = (Path(__file__).resolve().parent.parent / "app" / "test_harness" / "routes.py").read_text()
+    assert 'f"did:moltrust:ext_{hashlib.sha256(req.caller_did.encode()).hexdigest()[:16]}"' in src
 
 
 def test_endorsement_resolution_by_kind():

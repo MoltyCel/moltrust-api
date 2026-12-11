@@ -114,10 +114,7 @@ async def invoke(req: InvokeRequest):
                     bridge_status = "already_bridged"
                 else:
                     did_method = req.caller_did.split(":")[1]
-                    # One formula with /test-harness/endorse, which resolves
-                    # an unproven bridge only to exactly this DID.
-                    from app.bridge_proof import shadow_did_for
-                    shadow_did = shadow_did_for(req.caller_did)
+                    shadow_did = f"did:moltrust:ext_{hashlib.sha256(req.caller_did.encode()).hexdigest()[:16]}"
                     # Register shadow agent (idempotent)
                     await conn.execute(
                         "INSERT INTO agents (did, display_name, platform, agent_type) "
