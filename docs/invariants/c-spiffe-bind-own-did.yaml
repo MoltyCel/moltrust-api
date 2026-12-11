@@ -1,0 +1,29 @@
+id: c-spiffe-bind-own-did
+titel: POST /identity/spiffe/bind bindet seit dem Fix keine SPIFFE-ID an eine fremde DID
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # Nur Zeilen ab dem Stichtag des Fixes. Bindungen davor sind gezaehlt
+  # (ops AUTHZ-2, Koordinationsissue) und werden in einem eigenen Job
+  # behandelt; sie hier mitzuzaehlen, hielte die Pruefung dauerhaft rot.
+  wert: |
+    SELECT count(*) FROM spiffe_bindings
+     WHERE created_at >= '2026-12-12T00:00:00Z'
+       AND did IS DISTINCT FROM bound_by
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  11.12.2026 (ops AUTHZ-2, Befund AUTHZ-SWEEP). POST /identity/spiffe/bind
+  pruefte den Besitz des SVID-Schluessels, aber nicht, ob body.did dem
+  Aufrufer gehoert. Jeder API-Key konnte eine eigene SPIFFE-ID an eine fremde
+  DID binden, und GET /identity/spiffe/{uri} lieferte danach Score und
+  Klasse dieser DID fuer die fremde Workload aus. Seit dem Fix antwortet die
+  Route 403 not_did_owner, ausser body.did ist die DID des Keys oder der
+  Admin-Schluessel liegt bei. Eine Admin-Bindung fuer eine andere DID loest
+  diese Pruefung bewusst aus und wird als bekannt eingetragen. Verhalten:
+  tests/test_spiffe_bind_proof.py::test_bind_to_a_foreign_did_is_refused.

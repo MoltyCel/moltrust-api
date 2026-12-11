@@ -9510,7 +9510,9 @@ async def spiffe_challenge(request: Request, body: SpiffeChallengeRequest,
 async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = Depends(verify_api_key)):
     """Bind a SPIFFE ID to an existing MolTrust DID, with proof of control of
     the SVID key: nonce from /identity/spiffe/challenge, the X.509-SVID (PEM)
-    and a signature over the challenge message with its private key."""
+    and a signature over the challenge message with its private key.
+    Owner or admin: body.did must be the DID of the caller's API key, unless
+    the request carries the admin key."""
     if not DID_PATTERN.match(body.did):
         raise HTTPException(400, "Invalid DID format")
     if not body.nonce or not body.svid or not body.signature:
@@ -9528,13 +9530,25 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
+        # Caller must own body.did or hold the admin key. A key without a DID
+        # resolves to None and is refused like a foreign one.
+        caller_did = await resolve_did_from_api_key(conn, api_key)
+        admin_key = request.headers.get("x-admin-key", "")
+        expected_admin = os.environ.get("ADMIN_KEY", "")
+        is_admin = bool(
+            expected_admin and admin_key
+            and secrets.compare_digest(admin_key, expected_admin)
+        )
+        if caller_did != body.did and not is_admin:
+            raise HTTPException(403, {
+                "code": "not_did_owner",
+                "message": "body.did must be the DID of the calling API key",
+            })
+
         # Verify agent exists
         agent = await conn.fetchrow("SELECT did FROM agents WHERE did = $1", body.did)
         if not agent:
             raise HTTPException(404, "Agent not found")
-
-        # Resolve caller
-        caller_did = await resolve_did_from_api_key(conn, api_key)
 
         # Check for existing binding
         existing = await conn.fetchrow(
