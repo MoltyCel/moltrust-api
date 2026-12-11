@@ -136,6 +136,32 @@ async def test_bind_with_valid_proof_is_stored(async_client, credit_test_agent):
         await _cleanup(uri)
 
 
+async def test_bind_to_a_foreign_did_is_refused(async_client, credit_test_agent):
+    """AUTHZ-2: a valid SVID proof for another agent's DID is refused with 403
+    and stores nothing; the same proof shape for the caller's own DID binds."""
+    own_did, api_key = await credit_test_agent()
+    foreign_did, _ = await credit_test_agent()
+    uri = _uri()
+    try:
+        ch = await _challenge(async_client, api_key, uri, foreign_did)
+        key, svid = make_svid(uri)
+        r = await async_client.post("/identity/spiffe/bind", json={
+            "spiffe_uri": uri, "did": foreign_did, "nonce": ch["nonce"], "svid": svid,
+            "signature": sign(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["code"] == "not_did_owner"
+        assert await _stored(uri) == (0, 0)
+
+        ch = await _challenge(async_client, api_key, uri, own_did)
+        r = await async_client.post("/identity/spiffe/bind", json={
+            "spiffe_uri": uri, "did": own_did, "nonce": ch["nonce"], "svid": svid,
+            "signature": sign(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
+        assert r.status_code == 200, r.text
+        assert await _stored(uri) == (1, 1)
+    finally:
+        await _cleanup(uri)
+
+
 # --- unit: app/spiffe_proof.py ---------------------------------------------
 
 SECRET = "unit-secret"
