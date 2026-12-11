@@ -23,7 +23,7 @@ herkunft: >
   12.12.2026 (ops AUTHZ-7, Befund AUTHZ-SWEEP). Die Route verlangte einen
   API-Key, pruefte aber nicht, wem die DID im Pfad gehoert. Jeder Schluessel
   las die vollstaendige Vorhersagehistorie jeder DID, offene Vorhersagen vor
-  Ereignisbeginn eingeschlossen. Seit dem Fix antwortet sie 403 not_did_owner,
+  Ereignisbeginn eingeschlossen. Seit dem Fix antwortet sie 403 (app/sign_guard.py),
   ausser die Pfad-DID ist die DID des Schluessels oder der Admin-Schluessel
   liegt bei. Ein Admin-Abruf fuer eine fremde DID loest diese Pruefung bewusst
   aus und wird als bekannt eingetragen. Eine einzelne Zusage bleibt ueber

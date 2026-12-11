@@ -2,16 +2,18 @@
 
 The history lists every prediction of an agent, open ones included, before
 their event starts. verify_api_key only says "this is a platform key", so any
-key could read any agent's open predictions. The route now resolves the DID of
-the calling key and refuses a foreign path DID with 403 not_did_owner, unless
-the admin key is present. A single commitment stays public through
-GET /sports/predictions/verify/{commitment_hash}.
+key could read any agent's open predictions. The route now goes through
+_require_did_owner_or_admin (app/sign_guard.py), like GET /sports/fantasy/history,
+and refuses a foreign path DID with 403 unless the admin key is present.
+A single commitment stays public through GET /sports/predictions/verify/{commitment_hash}.
 """
 import datetime
 import hashlib
 import uuid
 
 import pytest
+
+from app.sign_guard import NOT_OWNER_DETAIL
 
 ADMIN = "authz7-admin-" + uuid.uuid4().hex
 
@@ -50,7 +52,7 @@ async def test_history_of_a_foreign_did_is_refused(async_client, credit_test_age
     try:
         r = await async_client.get(path, headers={"X-API-Key": other_key})
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "not_did_owner"
+        assert r.json()["detail"] == NOT_OWNER_DETAIL
         assert h not in r.text
 
         r = await async_client.get(path, headers={"X-API-Key": owner_key})
