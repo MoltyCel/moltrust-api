@@ -1,0 +1,30 @@
+id: c-wallet-only-with-binding
+titel: No agent registered in the last 24 hours carries a wallet address without a signed binding
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # wallet_address is written with wallet_bound_at by POST /identity/bind,
+  # which checks a signature over a nonce. A row registered in the window with
+  # an address and no binding time came in on a path without that proof.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'wallet-unbound-24h=' || count(*) || ';'
+      FROM agents
+     WHERE coalesce(wallet_address, '') <> ''
+       AND wallet_bound_at IS NULL
+       AND created_at > now() - interval '24 hours';
+erwartung:
+  operator: contains
+  wert: "wallet-unbound-24h=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  11.12.2026 (ops AUTHZ-6). POST /identity/erc8004/register wrote the
+  wallet_address from the request body into the new agent row, with no
+  signature. Since then the route stores no address; the wallet is bound
+  through GET /identity/nonce and POST /identity/bind. Rows from before the
+  change are counted once in the ops job, not here; this check covers new
+  registrations from any route. tests/test_erc8004_register_wallet.py pins the
+  route.

@@ -7688,13 +7688,16 @@ async def well_known_agent_registration(request: Request):
 class ERC8004RegisterRequest(BaseModel):
     name: str = Field(max_length=128)
     description: str = Field(max_length=1024, default="")
-    wallet_address: str = Field(max_length=64)
+    # Accepted for compatibility, never stored: this route has no proof of
+    # control. A wallet is bound only by POST /identity/bind (signature over a
+    # nonce), which writes wallet_address together with wallet_bound_at.
+    wallet_address: str | None = Field(default=None, max_length=64)
     platform: str = Field(max_length=64, default="base")
 
     @field_validator("wallet_address")
     @classmethod
     def check_wallet(cls, v):
-        if not re.match(r"^0x[a-fA-F0-9]{40}$", v):
+        if v is not None and not re.match(r"^0x[a-fA-F0-9]{40}$", v):
             raise ValueError("Invalid Ethereum address")
         return v
 
@@ -7719,9 +7722,12 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         )
         if dup > 0:
             raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
+        # wallet_address stays empty: a claimed address without a signature
+        # would be resolvable as this agent's wallet (GET /identity/erc8004/
+        # {address}) and would block the real owner's /identity/bind (409).
         await conn.execute(
-            "INSERT INTO agents (did, display_name, platform, agent_type, wallet_address, created_at) VALUES ($1, $2, $3, 'external', $4, $5)",
-            agent_did, body.name, body.platform, body.wallet_address, datetime.datetime.utcnow()
+            "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
+            agent_did, body.name, body.platform, datetime.datetime.utcnow()
         )
 
     ts = datetime.datetime.utcnow().isoformat()
@@ -7762,6 +7768,10 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         "credential": auto_vc,
         "erc8004": erc8004_result,
         "credits": {"balance": FREE_REGISTRATION_CREDITS, "currency": "CREDITS"},
+        "wallet": {
+            "bound": False,
+            "bind_via": "GET /identity/nonce, then POST /identity/bind",
+        },
     }
 
 
