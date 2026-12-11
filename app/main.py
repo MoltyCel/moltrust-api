@@ -8053,13 +8053,33 @@ class ManualSettleRequest(BaseModel):
 @limiter.limit("30/minute")
 async def sports_predict_history(request: Request, did: str = Path(max_length=128),
                                   x_api_key: str = Depends(verify_api_key)):
-    """Get prediction history and stats for an agent."""
+    """Get prediction history and stats for the caller's own agent.
+    Owner or admin: the path DID must be the DID of the calling API key,
+    unless the request carries the admin key. The history lists open
+    predictions before their event starts; a single commitment stays
+    public via GET /sports/predictions/verify/{commitment_hash}."""
     did = validate_did_lookup(did)
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
+        # Owner check before the existence check, so a foreign key learns
+        # nothing about which DIDs are registered. A key without a DID
+        # resolves to None and is refused like a foreign one.
+        caller_did = await resolve_did_from_api_key(conn, x_api_key)
+        admin_key = request.headers.get("x-admin-key", "")
+        expected_admin = os.environ.get("ADMIN_KEY", "")
+        is_admin = bool(
+            expected_admin and admin_key
+            and secrets.compare_digest(admin_key, expected_admin)
+        )
+        if caller_did != did and not is_admin:
+            raise HTTPException(403, {
+                "code": "not_did_owner",
+                "message": "the path DID must be the DID of the calling API key",
+            })
+
         if not await _sp_agent_exists(conn, did):
             raise HTTPException(404, f"Agent {did} not registered")
 

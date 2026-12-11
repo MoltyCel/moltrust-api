@@ -1,0 +1,31 @@
+id: c-sports-history-own-did
+titel: GET /sports/predictions/history/{did} liefert seit dem Fix keine fremde Historie aus
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # request_log.agent_did ist die DID des aufrufenden Schluessels, der Pfad
+  # traegt die abgefragte DID. Nur Zeilen ab dem Stichtag des Fixes; davor
+  # war die Route fuer jeden Schluessel offen (ops AUTHZ-7).
+  wert: |
+    SELECT count(*) FROM request_log
+     WHERE ts >= '2026-12-12T00:00:00Z'
+       AND endpoint LIKE '/sports/predictions/history/%'
+       AND status_code = 200
+       AND agent_did IS DISTINCT FROM substr(endpoint, length('/sports/predictions/history/') + 1)
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  12.12.2026 (ops AUTHZ-7, Befund AUTHZ-SWEEP). Die Route verlangte einen
+  API-Key, pruefte aber nicht, wem die DID im Pfad gehoert. Jeder Schluessel
+  las die vollstaendige Vorhersagehistorie jeder DID, offene Vorhersagen vor
+  Ereignisbeginn eingeschlossen. Seit dem Fix antwortet sie 403 not_did_owner,
+  ausser die Pfad-DID ist die DID des Schluessels oder der Admin-Schluessel
+  liegt bei. Ein Admin-Abruf fuer eine fremde DID loest diese Pruefung bewusst
+  aus und wird als bekannt eingetragen. Eine einzelne Zusage bleibt ueber
+  GET /sports/predictions/verify/{commitment_hash} oeffentlich. Verhalten:
+  tests/test_sports_history_owner.py.
