@@ -167,7 +167,15 @@ async def anchor_batch(conn, anchor_fn) -> dict:
 
     # Anchor root on Base L2
     calldata = f"MolTrust/IPR/v1/{root}"
-    tx_hash = await anchor_fn(calldata)
+    from app.anchor_guard import AnchorSlotRefused
+    try:
+        tx_hash = await anchor_fn(calldata)
+    except AnchorSlotRefused as exc:
+        # No slot from today's anchor budget, nothing signed. The records stay
+        # 'pending' without a retry counted: a full budget is not a failed
+        # anchor, and the next run after midnight picks them up.
+        # batched 0 ends the loop in scripts/anchor_iprs.sh.
+        return {"batched": 0, "status": exc.reason, "pending": len(records)}
 
     if not tx_hash:
         # Increment retry counters
@@ -220,7 +228,22 @@ async def anchor_single_calldata(calldata: str) -> Optional[str]:
     """
     Anchor calldata on Base L2. Reuses anchor_to_base() pattern from main.py.
     Self-send TX with calldata.
+
+    Takes a slot from the daily anchor budget first (app/main.py
+    _claim_anchor_slot), the same one anchor_to_base takes, so both callers
+    (POST /anchors/batch and the admin IPR batch) count against
+    ANCHOR_DAILY_BUDGET. No slot: raises AnchorSlotRefused before the key is
+    read, and nothing is signed. Reported by kta1kri, 01.12.2026: this path
+    reached BASE_WRITE_KEY without the budget.
     """
+    # Imported here: app.main imports this module at load time.
+    from app import main as _main
+    from app.anchor_guard import AnchorSlotRefused, slot_refusal_reason
+
+    allowed, used = await _main._claim_anchor_slot()
+    if not allowed:
+        _main._log_refused_slot(used, "calldata anchor")
+        raise AnchorSlotRefused(slot_refusal_reason(used), used)
     try:
         from web3 import Web3
         import os

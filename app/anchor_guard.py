@@ -46,6 +46,33 @@ ANCHOR_DONE = "anchored"
 # anchor_to_base answered None: key not configured, RPC down, budget exhausted.
 ANCHOR_NOT_DONE = "not_anchored"
 
+# Why a signer of BASE_WRITE_KEY got no slot from today's anchor budget
+# (app/main.py _claim_anchor_slot). The first is a count over the limit; the
+# second is a counter that could not be read, which refuses too, because an
+# unknown count is not a count under the limit.
+ANCHOR_REASON_BUDGET = "daily_anchor_budget"
+ANCHOR_REASON_BUDGET_UNKNOWN = "anchor_budget_unavailable"
+SLOT_REFUSAL_REASONS = (ANCHOR_REASON_BUDGET, ANCHOR_REASON_BUDGET_UNKNOWN)
+
+
+def slot_refusal_reason(used) -> str:
+    """`_claim_anchor_slot` returns (False, None) when it could not count."""
+    return ANCHOR_REASON_BUDGET_UNKNOWN if used is None else ANCHOR_REASON_BUDGET
+
+
+class AnchorSlotRefused(Exception):
+    """No slot from today's anchor budget, so nothing was signed.
+
+    Raised by `anchor_single_calldata` before it reads the key. The doors that
+    call it turn it into a status (`anchor_calldata_for_agents`) or a batch
+    result (`anchor_batch`); nothing else should catch it.
+    """
+
+    def __init__(self, reason: str, used=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.used = used
+
 
 def is_test_platform(platform) -> bool:
     """True when `platform` names our own test surface."""
