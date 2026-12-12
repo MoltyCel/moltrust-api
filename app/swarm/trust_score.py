@@ -66,13 +66,9 @@ VERTICAL_TYPES = {
 # row stays in the owner's history and counts for nothing here.
 ORACLE_SETTLEMENT_SOURCES = ("api-football",)
 # Rows the oracle settled before the source was stamped carry the fixture_id
-# of the matched fixture and no source. The manual route cannot write a
-# top-level fixture_id: it builds the outcome from result, score, source and
-# a nested detail.
-ORACLE_SETTLED_SQL = (
-    "(outcome->>'source' = ANY($2::text[]) "
-    "OR (outcome->>'source' IS NULL AND outcome ? 'fixture_id'))"
-)
+# of the matched fixture and no source; the query below counts them too. The
+# manual route cannot write a top-level fixture_id: it builds the outcome from
+# result, score, source and a nested detail.
 
 
 async def compute_prediction_accuracy_bonus(conn, did: str) -> float:
@@ -89,7 +85,8 @@ async def compute_prediction_accuracy_bonus(conn, did: str) -> float:
                   SUM(CASE WHEN correct THEN 1 ELSE 0 END) as wins
            FROM sports_predictions
            WHERE agent_did = $1 AND settled_at IS NOT NULL
-             AND """ + ORACLE_SETTLED_SQL,
+             AND (outcome->>'source' = ANY($2::text[])
+                  OR (outcome->>'source' IS NULL AND outcome ? 'fixture_id'))""",
         did, list(ORACLE_SETTLEMENT_SOURCES)
     )
     if not row or row["total"] < 3:
