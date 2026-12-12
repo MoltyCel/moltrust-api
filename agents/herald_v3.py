@@ -595,6 +595,16 @@ def run_digest(dry_run: bool = False):
             log.info(f"Digest for {today} already posted. Skipping.")
             write_heartbeat("skipped", f"digest already posted {today}")
             return
+        # Credits depleted (ops DEPX-KLASSE): a known state with a declared
+        # reason, not a failure. Checked before the feed and the drafting
+        # call, so a paused day costs nothing. No alert and no attempt; the
+        # pause lifts when x_meter sees a billed read or a post succeed, not
+        # on this job's timer.
+        no_credits = x_meter.credits_paused()
+        if no_credits:
+            log.warning(f"{no_credits} — not posting the digest")
+            write_heartbeat("paused", no_credits[:200])
+            return
 
     markets = fetch_feed()
     log.info(f"Feed: {len(markets)} markets")
