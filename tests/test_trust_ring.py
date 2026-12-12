@@ -10,6 +10,7 @@ The scenario, as the report describes it:
 - four agents A..D, each with its own API key;
 - every ordered pair (X, Y) records an interaction proof with both keys and X
   endorses Y, so each agent has three endorsers;
+- each agent declares itself an orchestrator (+5, AGENT_CLASS_MODIFIER);
 - each agent commits three predictions and settles them itself through
   PATCH /sports/predictions/settle/{hash}, all "correct";
 - the gate is asked for A, B, C, D in that order (round 0);
@@ -134,6 +135,10 @@ async def _build_ring(async_client, ring_env):
     from app.main import db_pool
     agents = [await ring_env() for _ in range(4)]
     async with db_pool.acquire() as conn:
+        # Self-declared, as the owner can through POST /identity/agent-type/{did}:
+        # orchestrator adds 5 points (AGENT_CLASS_MODIFIER).
+        await conn.execute("UPDATE agents SET agent_class = 'orchestrator' "
+                           "WHERE did = ANY($1)", [d for d, _ in agents])
         for i, x in enumerate(agents):
             for j, y in enumerate(agents):
                 if i != j:
