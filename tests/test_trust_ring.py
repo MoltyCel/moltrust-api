@@ -45,6 +45,12 @@ async def ring_env(app_with_lifespan, monkeypatch):
         return None
     # No chain in a test: the proof is about who recorded it, not where.
     monkeypatch.setattr(ip, "anchor_on_chain", _no_anchor)
+    # The endorsement VC is signed; CI has no registry key (KMS), so a fixed
+    # test key, as in tests/test_compliance_ownership.py.
+    import app.credentials as _cred
+    from nacl.signing import SigningKey
+    _sk = SigningKey(bytes.fromhex("22" * 32))
+    monkeypatch.setattr(_cred, "get_signing_key", lambda: _sk)
 
     created: list[tuple[str, str]] = []
 
