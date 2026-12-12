@@ -71,13 +71,18 @@ async def test_anchor_returns_none_when_over_budget(app_with_lifespan, monkeypat
     assert result is None
 
 
-async def test_budget_survives_a_missing_pool(monkeypatch):
-    """A broken counter must not stop anchoring — it must show up in the log."""
+async def test_budget_refuses_without_a_pool(monkeypatch):
+    """No counter, no slot: an unknown count is not a count under the limit.
+
+    Until 12.12.2026 this returned (True, 0) and anchoring went on uncounted
+    (ops ANCHOR-BUDGET-BATCH). tests/test_anchor_budget_batch.py covers the
+    database errors and the routes.
+    """
     import app.main as m
     monkeypatch.setattr(m, "db_pool", None)
     allowed, count = await m._claim_anchor_slot()
-    assert allowed is True
-    assert count == 0
+    assert allowed is False
+    assert count is None
 
 
 def test_budget_default_is_two_hundred():

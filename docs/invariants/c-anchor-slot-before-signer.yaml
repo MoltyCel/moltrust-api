@@ -1,0 +1,33 @@
+id: c-anchor-slot-before-signer
+titel: Every function that signs with the IPR anchor key takes a slot from the daily anchor budget first
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_anchor_slot_before_signer.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Reported by kta1kri by mail to Lars on 01.12.2026, checked against 158a0e1
+  and on main c89a2ce (ops ANCHOR-BUDGET-BATCH). ANCHOR_DAILY_BUDGET caps the
+  transactions ipr_anchor_signer (BASE_WRITE_KEY, 0xD63f, also the x402 payTo)
+  sends a day, and the cap is _claim_anchor_slot in app/main.py. It was called
+  in anchor_to_base only. POST /anchors/batch with submit_onchain went
+  anchors_batch -> anchor_calldata_for_agents -> anchor_single_calldata and
+  signed without it, as often as the rate limit allowed; the admin IPR batch
+  reached the same function, and _anchor_music_vc signed without it too. And
+  _claim_anchor_slot answered (True, 0) with no pool and on any exception.
+  Since PR "anchor budget on every IPR signer" each of the three functions
+  takes the slot before it reads the key, and a counter that cannot be read
+  refuses. This check reads app/ and scripts/ with the AST and turns red on a
+  function that refers to ipr_anchor_signer or anchor_signer without calling
+  _claim_anchor_slot on a line above. The one exception, the manual operator
+  script scripts/anchor_existing_keys.py, stands in EXCEPTIONS with its reason.
+  Negative cases: tests/test_check_anchor_slot_before_signer.py; behaviour
+  (full budget, free budget, counter down): tests/test_anchor_budget_batch.py.
