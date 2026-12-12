@@ -44,8 +44,11 @@ def _credits_guard(what: str) -> bool:
     Checked before the request, so a known 402 is not asked again on every
     tick. The log line starts with x_meter.CREDITS_SILENCE, the reason declared
     in config/expectations.yaml.
+
+    Lars's switch comes first (ops X-PAUSE): with X_POSTING_PAUSED set, no
+    write reaches X whatever the credits flag says.
     """
-    paused = x_meter.credits_paused()
+    paused = x_meter.posting_paused() or x_meter.credits_paused()
     if paused:
         log.warning(f"{paused} — {what} not sent")
         return True

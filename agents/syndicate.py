@@ -1183,26 +1183,39 @@ def process_item(item: dict, state: dict, dry_run: bool = False) -> bool:
         return True
 
     post_guard()
-    ids = x_post.post_thread(parts, kind="syndication")
-    if not ids:
-        record["status"] = "post_failed"
-        send_telegram(f"⚠️ <b>Syndicate</b>\nX post failed:\n{item['title']}", channel=notify.ALERTS, art="pipeline-fehler")
-        return record["attempts"] >= MAX_DRAFT_ATTEMPTS
-    if len(ids) < len(parts):
+    x_off = x_meter.posting_paused()
+    if x_off:
+        # Paused by Lars (ops X-PAUSE): X is skipped, not failed. The item is
+        # done with once Bluesky and the LinkedIn draft have gone, so lifting
+        # the switch later does not post a backlog of old threads to X.
         note_post()
-        record["status"] = "partial"
-        record["tweet_ids"] = ids
-        send_telegram(f"⚠️ <b>Syndicate</b>\nThread stopped at "
-                      f"{len(ids)}/{len(parts)} tweets:\n{item['title']}\n"
-                      f"https://x.com/MolTrust/status/{ids[0]}", art="pipeline-fehler")
-        return True
+        record["status"] = "posted"
+        record["tweet_ids"] = []
+        record["x_skipped"] = x_off[:200]
+        record["posted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        thread_url = f"— (X pausiert: {x_meter.PAUSE_SILENCE})"
+        log.warning(f"{x_off} — X thread skipped; Bluesky and LinkedIn go ahead")
+    else:
+        ids = x_post.post_thread(parts, kind="syndication")
+        if not ids:
+            record["status"] = "post_failed"
+            send_telegram(f"⚠️ <b>Syndicate</b>\nX post failed:\n{item['title']}", channel=notify.ALERTS, art="pipeline-fehler")
+            return record["attempts"] >= MAX_DRAFT_ATTEMPTS
+        if len(ids) < len(parts):
+            note_post()
+            record["status"] = "partial"
+            record["tweet_ids"] = ids
+            send_telegram(f"⚠️ <b>Syndicate</b>\nThread stopped at "
+                          f"{len(ids)}/{len(parts)} tweets:\n{item['title']}\n"
+                          f"https://x.com/MolTrust/status/{ids[0]}", art="pipeline-fehler")
+            return True
 
-    note_post()
-    record["status"] = "posted"
-    record["tweet_ids"] = ids
-    record["posted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    thread_url = f"https://x.com/MolTrust/status/{ids[0]}"
-    log.info(f"Thread posted: {thread_url}")
+        note_post()
+        record["status"] = "posted"
+        record["tweet_ids"] = ids
+        record["posted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        thread_url = f"https://x.com/MolTrust/status/{ids[0]}"
+        log.info(f"Thread posted: {thread_url}")
 
     record["bluesky"] = bluesky_mirror(parts)
 
@@ -1318,20 +1331,30 @@ def post_evergreen(item: dict, reg: dict, dry_run: bool = False) -> int:
         post_guard()
     except Halt as e:
         return halt(str(e))
-    ids = x_post.post_thread(parts, kind="syndication")
-    if ids:
+    x_off = x_meter.posting_paused()
+    if x_off:
+        # Paused by Lars (ops X-PAUSE): the teaser goes to Bluesky only.
+        log.warning(f"{x_off} \u2014 X teaser skipped; Bluesky and LinkedIn go ahead")
+        ids: list[str] = []
         note_post()
-    if not ids:
-        send_telegram(f"\u26a0\ufe0f <b>Evergreen</b>: X-Post fehlgeschlagen\n"
-                      f"{html.escape(item['title'])}", channel=notify.ALERTS, art="pipeline-fehler")
-        return 1
-    url = f"https://x.com/MolTrust/status/{ids[0]}"
+        url = f"\u2014 (X pausiert: {x_meter.PAUSE_SILENCE})"
+    else:
+        ids = x_post.post_thread(parts, kind="syndication")
+        if ids:
+            note_post()
+        if not ids:
+            send_telegram(f"\u26a0\ufe0f <b>Evergreen</b>: X-Post fehlgeschlagen\n"
+                          f"{html.escape(item['title'])}", channel=notify.ALERTS, art="pipeline-fehler")
+            return 1
+        url = f"https://x.com/MolTrust/status/{ids[0]}"
     bluesky = bluesky_mirror(parts)
 
     entry = reg.setdefault(item["link"], {})
     entry.update({"last": now.isoformat(), "title": item["title"],
                   "tweet_ids": ids, "bluesky": bluesky,
                   "count": int(entry.get("count", 0)) + 1})
+    if x_off:
+        entry["x_skipped"] = x_off[:200]
     save_register(reg)
 
     bsky_url = bluesky_web_url(bluesky[0]) if bluesky else "—"
@@ -1364,7 +1387,10 @@ def run_evergreen(dry_run: bool = False, url: str | None = None) -> int:
     log.info("=" * 60)
     log.info(f"EVERGREEN — {now:%Y-%m-%d %H:%M UTC}" + ("  *** DRY RUN ***" if dry_run else ""))
     # Credits depleted (ops DEPX-KLASSE): declared silence, no draft, no alert.
-    no_credits = None if dry_run else x_meter.credits_paused()
+    # Paused by Lars (ops X-PAUSE): the teaser still goes to Bluesky, so the
+    # credits hold, which stops the whole run for X, does not apply.
+    no_credits = (None if dry_run or x_meter.posting_paused()
+                  else x_meter.credits_paused())
     if no_credits:
         log.warning(f"{no_credits} — evergreen not drafted")
         write_heartbeat("paused", no_credits[:200], path=EVERGREEN_HEARTBEAT_FILE)
@@ -1483,7 +1509,11 @@ def run(dry_run: bool = False, force_guid: str | None = None) -> int | None:
     # Credits depleted (ops DEPX-KLASSE): the item stays pending and costs no
     # draft attempt; the run says why it is quiet instead of trying and
     # alerting every half hour. The pause lifts on evidence, not on a timer.
-    no_credits = x_meter.credits_paused()
+    # Paused by Lars (ops X-PAUSE) is different: the X leg is skipped inside
+    # process_item and Bluesky and LinkedIn go ahead, so this hold, which
+    # keeps the whole item back for X, does not apply.
+    x_off = x_meter.posting_paused()
+    no_credits = None if x_off else x_meter.credits_paused()
     if no_credits:
         log.warning(f"{no_credits} — {len(pending)} pending, not drafted")
         write_heartbeat("paused", no_credits[:200])
@@ -1505,7 +1535,8 @@ def run(dry_run: bool = False, force_guid: str | None = None) -> int | None:
         remember_state_size(state)
         break  # one post per run; the next run picks up the rest
 
-    write_heartbeat("ok", f"{len(pending)} pending")
+    write_heartbeat("ok", f"{len(pending)} pending"
+                    + (f" · X skipped: {x_meter.PAUSE_SILENCE}" if x_off else ""))
     return 0
 
 

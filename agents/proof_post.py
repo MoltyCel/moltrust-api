@@ -361,6 +361,14 @@ def run(dry_run: bool = False) -> None:
         log.info(f"Proof post for {week} already sent. Skipping.")
         write_heartbeat("skipped", f"already posted {week}")
         return
+    # Paused by Lars (ops X-PAUSE): the post goes to X only, so a paused week
+    # costs no measurement, no draft and no X call. Lifted only when he
+    # removes the switch.
+    x_off = None if dry_run else x_meter.posting_paused()
+    if x_off:
+        log.warning(f"{x_off} — not posting the weekly proof")
+        write_heartbeat("paused", x_off[:200])
+        return
 
     m = measure()
     log.info(f"Measured: {json.dumps({k: v for k, v in m.items() if k != 'errors'})}")

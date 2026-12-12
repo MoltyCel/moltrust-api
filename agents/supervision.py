@@ -296,6 +296,30 @@ def not_yet_due(spec: dict, ev: dict, now: datetime.datetime) -> dict | None:
                    f"{deadline:%Y-%m-%d %H:%MZ}", fix=None)
 
 
+def x_paused(spec: dict) -> dict | None:
+    """A green 'paused' for an X-only pipeline while Lars has X paused.
+
+    ops X-PAUSE: a pipeline marked `x_only: true` in the register produces
+    nothing but X traffic, so while X_POSTING_PAUSED stands its silence, its
+    overdue ledger and its quiet sources are the declared state, with the
+    reason x_paused_by_lars, which the block also lists under silence_ok.
+    Pipelines with other channels (syndication: Bluesky, LinkedIn) are not
+    marked and keep every check; only their X leg carries the reason.
+    """
+    if not spec.get("x_only"):
+        return None
+    try:
+        from agents import x_meter
+        why = x_meter.posting_paused()
+    except ModuleNotFoundError:
+        return None
+    if not why:
+        return None
+    return finding(f"pipeline/{spec['name']}", GREEN,
+                   f"pausiert — Grund: {why}", fix=None,
+                   paused=True)
+
+
 def check_pipeline(spec: dict, now: datetime.datetime) -> list[dict]:
     name = spec["name"]
     kind = spec.get("evidence") or "log"
@@ -309,6 +333,9 @@ def check_pipeline(spec: dict, now: datetime.datetime) -> list[dict]:
     # this widens where a reason may be found and not what counts as one.
     if not ev.get("error") and not ev.get("reason") and spec.get("log"):
         ev["reason"] = (log_evidence(spec, now) or {}).get("reason")
+    paused = x_paused(spec)
+    if paused:
+        return [paused]
     early = not_yet_due(spec, ev, now)
     if early:
         return [early]
@@ -535,7 +562,19 @@ def dep_x() -> dict:
     September that endpoint answered 200 the whole time, so it proves the
     credentials parse and nothing else. A profile read returns a resource and
     is billed like one, which is exactly why it is evidence.
+
+    While Lars has X paused (ops X-PAUSE, X_POSTING_PAUSED) there is no probe:
+    the pause is his decision, not a fault, and the probe would be an X call
+    the pause is meant to stop. The finding names the switch instead.
     """
+    try:
+        from agents import x_meter
+        x_off = x_meter.posting_paused()
+    except ModuleNotFoundError:
+        x_off = None
+    if x_off:
+        return finding("dep/x", GREEN, f"nicht gemessen, pausiert: {x_off}",
+                       fix=None, paused=True)
     try:
         from agents import x_post
         auth = x_post.get_auth()

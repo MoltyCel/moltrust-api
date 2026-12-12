@@ -2376,6 +2376,16 @@ def run(dry_run: bool = False, limit: int = PER_RUN_MAX,
     log.info("=" * 60)
     log.info(f"REPLY RADAR — {now:%Y-%m-%d %H:%M UTC}" + ("  *** DRY RUN ***" if dry_run else ""))
 
+    # Paused by Lars (ops X-PAUSE): no X read and no reading list until he
+    # removes the switch. "Reads paused:" is the declared silence the register
+    # and scripts/check_radar_reading_list.py already read; the reason names
+    # the switch, so the day is not mistaken for a closed breaker.
+    x_off = x_meter.posting_paused()
+    if x_off:
+        log.warning(f"Reads paused: {x_off}")
+        write_heartbeat("paused", x_off[:200])
+        return
+
     auth = x_auth()
     if not auth:
         log.error("X credentials not available")

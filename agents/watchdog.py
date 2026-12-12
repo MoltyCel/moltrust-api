@@ -485,6 +485,12 @@ def check_radar_deadman(now: datetime.datetime, crontab: "str | None" = None) ->
         # still happens and reads, it only drafts nothing.
         return {"surface": "ReplyRadar", "ok": True,
                 "detail": f"Entwurfsweg aus — {s['off']} · letzter Lauf {s['last_run']} · {basis}"}
+    x_off = x_meter.posting_paused()
+    if x_off and run_fresh:
+        # Paused by Lars (ops X-PAUSE): the run starts, reads nothing and says
+        # why (config/expectations.yaml, x_paused_by_lars).
+        return {"surface": "ReplyRadar", "ok": True,
+                "detail": f"pausiert — {x_off} · letzter Lauf {s['last_run']} · {basis}"}
     deliver = f"Entwurfsschwelle {draft_limit:g} h · {basis}"
     if s["hours"] is not None and s["hours"] < draft_limit:
         return {"surface": "ReplyRadar", "ok": True,
@@ -2535,7 +2541,12 @@ def run():
         # tests/test_watchdog_weekly_checks.py fail to collect — the watchdog
         # stopped being testable because of an optional check inside it.
         from agents import x_post
-        xb = x_budget.check(x_post.get_auth(), now)
+        # Paused by Lars (ops X-PAUSE): no budget probe, which is an X read,
+        # and no alarm for a budget nobody is meant to spend.
+        x_off = x_meter.posting_paused()
+        xb = ({"ok": True, "surface": "XBudget", "depleted": False,
+               "detail": f"nicht geprüft, pausiert: {x_off}"} if x_off
+              else x_budget.check(x_post.get_auth(), now))
         status = _mark(xb)
         log.info(f"  {status} {xb['surface']}: {xb['detail']}")
         observe(xb["surface"], xb, f"❌ <b>{xb['surface']}</b>: {xb['detail']}")
