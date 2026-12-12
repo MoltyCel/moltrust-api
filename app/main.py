@@ -11,6 +11,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from pydantic import BaseModel, Field, ValidationError, field_validator
+from typing import Annotated
 import uuid, datetime; import datetime as _dt; import httpx, os, re, asyncpg, json, asyncio, logging, time, hashlib, secrets, urllib.parse
 
 
@@ -8665,74 +8666,135 @@ def check_delegation_depth(credential_chain: list, max_depth: int = 8):
     return True, len(credential_chain)
 
 
+# What POST /credentials/verify-chain checks, and what it does not. The answer
+# carries this map so a reader can tell a check that passed from one that never
+# ran. Until 2026-12-07 (reported by kta1kri, ops CHAIN-VERIFY-1207) the route
+# read `agents` and `agent_delegation_config` only: it never asked whether a
+# delegation between two links existed or had been revoked, and it set
+# `aaeValid: True` on every registered link without looking at an AAE.
+VERIFY_CHAIN_CHECKS = {
+    "registered": "checked",               # agents row exists
+    "agentNotRevoked": "checked",          # agents.revoked_at is null
+    "delegationRecord": "checked",         # agent_delegations row parent -> child
+    "delegationNotRevoked": "checked",     # at least one such row with revoked_at null
+    "parentPermitsDelegation": "checked",  # agent_delegation_config of the parent
+    "parentMaxDepth": "checked",           # depth <= the parent's max_depth
+    "aaeSignature": "not_checked",         # no envelope is read or verified here
+    "constraintInheritance": "not_checked",  # constraint contents are not compared
+}
+
+
+def _iso(value):
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
 async def verify_delegation_chain_full(dids: list, conn) -> dict:
-    """Full AAE-aware delegation chain verification. RSAC Gap 2."""
+    """Verify a delegation chain link by link against the registry.
+
+    `dids[0]` is the root, `dids[i]` is delegated by `dids[i-1]`. A link is
+    valid only if every check in VERIFY_CHAIN_CHECKS marked "checked" passes for
+    it; the chain is valid only if every link is. Each link names its failed
+    checks in `reasons`. Fields for checks this function does not run are null,
+    never a stand-in value. Database errors propagate; the route turns them
+    into 503 (no verdict rather than a permissive one).
+
+    Invariant: docs/invariants/c-verify-chain-reads-delegations.yaml.
+    """
     chain = []
-    valid = True
     invalid_at = None
-    max_depth_exceeded = False
+    depth_exceeded_known = False
+    depth_unknown = False
+    configs: dict = {}
 
     for i, did in enumerate(dids):
-        # Look up delegation config for this agent
+        reasons: list[str] = []
+
+        agent = await conn.fetchrow(
+            "SELECT did, revoked_at, revocation_reason FROM agents WHERE did = $1", did)
         config = await conn.fetchrow(
             "SELECT delegation_permitted, max_depth, constraint_mode "
-            "FROM agent_delegation_config WHERE did = $1", did
-        )
-        # Also check agent exists
-        agent = await conn.fetchrow("SELECT did FROM agents WHERE did = $1", did)
+            "FROM agent_delegation_config WHERE did = $1", did)
+        configs[i] = config
 
-        if not agent:
-            valid = False
-            invalid_at = did
-            chain.append({
-                "did": did, "delegationPermitted": False, "maxDepth": None,
-                "constraintMode": "none", "depth": i, "aaeValid": False,
-            })
-            break
+        registered = agent is not None
+        revoked = revocation_of(agent) if registered else None
+        if not registered:
+            reasons.append("not_registered")
+        elif revoked is not None:
+            reasons.append("agent_revoked")
 
-        delegation_permitted = config["delegation_permitted"] if config else False
-        max_depth = config["max_depth"] if config else 0
-        constraint_mode = config["constraint_mode"] if config else "none"
-
-        # For non-root agents, check delegation rules
+        delegation = None
         if i > 0:
-            # Check if parent permitted delegation
-            parent_config = await conn.fetchrow(
-                "SELECT delegation_permitted, max_depth FROM agent_delegation_config WHERE did = $1",
-                dids[i - 1]
-            )
-            parent_permitted = parent_config["delegation_permitted"] if parent_config else False
-            parent_max_depth = parent_config["max_depth"] if parent_config else 0
+            parent = dids[i - 1]
+            rows = await conn.fetch(
+                "SELECT aae_id, created_at, revoked_at FROM agent_delegations "
+                "WHERE parent_did = $1 AND child_did = $2 "
+                "ORDER BY (revoked_at IS NULL) DESC, created_at DESC",
+                parent, did)
+            active = [r for r in rows if r["revoked_at"] is None]
+            shown = active[0] if active else (rows[0] if rows else None)
+            delegation = {
+                "parentDid": parent,
+                "found": bool(rows),
+                "active": bool(active),
+                "aaeId": shown["aae_id"] if shown else None,
+                "createdAt": _iso(shown["created_at"]) if shown else None,
+                "revokedAt": _iso(shown["revoked_at"]) if shown else None,
+            }
+            if not rows:
+                reasons.append("no_delegation_record")
+            elif not active:
+                reasons.append("delegation_revoked")
 
-            if not parent_permitted:
-                valid = False
-                invalid_at = did
+            parent_config = configs[i - 1]
+            if parent_config is None:
+                reasons.append("parent_config_missing")
+                depth_unknown = True
+            else:
+                if parent_config["delegation_permitted"] is not True:
+                    reasons.append("parent_delegation_not_permitted")
+                parent_max = parent_config["max_depth"]
+                if parent_max is None:
+                    reasons.append("parent_max_depth_unset")
+                    depth_unknown = True
+                elif i > parent_max:
+                    reasons.append("parent_max_depth_exceeded")
+                    depth_exceeded_known = True
 
-            if parent_max_depth is not None and i > parent_max_depth:
-                valid = False
-                max_depth_exceeded = True
-                invalid_at = invalid_at or did
+        link_valid = not reasons
+        if not link_valid and invalid_at is None:
+            invalid_at = did
 
         chain.append({
             "did": did,
-            "delegationPermitted": delegation_permitted,
-            "maxDepth": max_depth,
-            "constraintMode": constraint_mode,
             "depth": i,
-            "aaeValid": True,
+            "valid": link_valid,
+            "reasons": reasons,
+            "registered": registered,
+            "revoked": revoked,
+            "delegation": delegation,
+            "delegationPermitted": config["delegation_permitted"] if config else None,
+            "maxDepth": config["max_depth"] if config else None,
+            "constraintMode": config["constraint_mode"] if config else None,
+            "aaeValid": None,  # not checked, see VERIFY_CHAIN_CHECKS
         })
 
-    constraints_inherited = all(
-        link["constraintMode"] == "inherit" or link["depth"] == 0
-        for link in chain
-    )
+    if depth_exceeded_known:
+        max_depth_exceeded = True
+    elif depth_unknown:
+        max_depth_exceeded = None
+    else:
+        max_depth_exceeded = False
 
     return {
-        "valid": valid,
+        "valid": bool(chain) and invalid_at is None,
         "chain": chain,
         "maxDepthExceeded": max_depth_exceeded,
-        "constraintsInherited": constraints_inherited,
+        "constraintsInherited": None,  # not checked, see VERIFY_CHAIN_CHECKS
         "invalidAt": invalid_at,
+        "checks": dict(VERIFY_CHAIN_CHECKS),
         "checkedAt": datetime.datetime.utcnow().isoformat() + "Z",
     }
 
@@ -8777,7 +8839,15 @@ class ViolationReversalRequest(BaseModel):
 
 
 class DelegationChainRequest(BaseModel):
-    credential_chain: list = Field(default_factory=list)
+    # A list of DIDs, root first; dids[i] is delegated by dids[i-1]. The name is
+    # historical: the route verifies registry state per link, not credentials.
+    # Anything other than a string used to reach the SQL as a parameter and end
+    # in a 500; it is a 422 now.
+    credential_chain: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list,
+        description="DIDs of the chain, root first; each entry is delegated by the one before it.",
+        examples=[["did:moltrust:d34ed796a4dc4698", "did:moltrust:ambassador0001"]],
+    )
 
 
 # --- Violation Record Endpoints ---
@@ -8980,10 +9050,31 @@ async def get_agent_aae_evaluations(request: Request, did: str):
 
 # --- Delegation Chain Verification Endpoint ---
 
-@app.post("/credentials/verify-chain")
+VERIFY_CHAIN_DESCRIPTION = """\
+Checks a delegation chain of up to 8 DIDs against the MolTrust registry, root first;
+each DID is delegated by the one before it. Public, no API key.
+
+Per link: the DID is registered and not revoked; for every link after the root, a
+delegation record from the previous DID to this one exists and at least one such
+record is not revoked; the previous DID's delegation config permits delegation and
+its max_depth covers this depth. `valid` is true only if every link passes all of
+these. Each link lists its failed checks in `reasons` (not_registered,
+agent_revoked, no_delegation_record, delegation_revoked, parent_config_missing,
+parent_delegation_not_permitted, parent_max_depth_unset, parent_max_depth_exceeded).
+
+Not checked: AAE envelope signatures and constraint inheritance. `aaeValid` and
+`constraintsInherited` are therefore null, and `checks` names what ran and what
+did not. Use POST /credentials/verify to verify a credential itself.
+
+400 for an empty chain or more than 8 links, 422 for entries that are not strings,
+503 when the database cannot be read (no verdict is given then).
+"""
+
+
+@app.post("/credentials/verify-chain", summary="Verify a delegation chain link by link",
+          description=VERIFY_CHAIN_DESCRIPTION)
 @limiter.limit("20/minute")
 async def verify_delegation_chain_endpoint(request: Request, body: DelegationChainRequest):
-    """Full delegation chain verification with per-agent AAE lookup. RSAC Gap 2."""
     # Basic depth check
     valid, depth = check_delegation_depth(body.credential_chain)
     if not valid:
@@ -9018,8 +9109,17 @@ async def verify_delegation_chain_endpoint(request: Request, body: DelegationCha
             503, "delegation chain verification needs the AAE store and the database "
                  "is unavailable; no verdict is given rather than a permissive one.")
 
-    async with db_pool.acquire() as conn:
-        return await verify_delegation_chain_full(body.credential_chain, conn)
+    # A database that fails half-way must not leave a verdict either: the error
+    # becomes a 503, never a partial chain and never valid=true. Named
+    # exceptions only (CLAUDE.md, "Kein Rueckfallwert in der erlaubenden Richtung").
+    try:
+        async with db_pool.acquire() as conn:
+            return await verify_delegation_chain_full(body.credential_chain, conn)
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as exc:
+        logger.warning("verify-chain: database unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            503, "delegation chain verification could not read the registry "
+                 f"({type(exc).__name__}); no verdict is given rather than a permissive one.")
 
 
 
