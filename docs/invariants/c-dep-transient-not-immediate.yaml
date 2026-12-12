@@ -1,0 +1,33 @@
+id: c-dep-transient-not-immediate
+titel: Ein einzelner Netzfehler einer dep/*-Pruefung klingelt nicht sofort, zwei Laeufe in Folge und ein inhaltlicher Fehler schon
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt die Befund- und Schweigeprobe gegen den deployten Checkout. Die
+  # Tests schreiben nur in tmp_path und senden nichts (send_now ist ersetzt).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m pytest -q -p no:cacheprovider tests/test_supervision_dep_transient.py >/tmp/inv-dep-transient.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-dep-transient.out; echo "dep-transient-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "dep-transient-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  18.11.2026, Job SUP-TIMEOUT. Um 14:47Z ging die Sofortmeldung "Selbsttest rot
+  — security, dep/telegram, ReadTimeout" raus, ueber Telegram, das also
+  erreichbar war. dep_telegram wertete die Ausnahme seines einzigen getMe-Aufrufs
+  als rot, und IMMEDIATE fuehrt dep/telegram als security. Seitdem gilt fuer jede
+  dep/*-Pruefung (agents/supervision.py, net_call und network_verdict): ein
+  Netzfehler bekommt einen Wiederholungsversuch, scheitert der, ist der Lauf gelb
+  "transient"; rot erst, wenn der vorige Supervisor-Lauf
+  (data/supervision_history.jsonl, Feld transient) fuer dieselbe Pruefung auch
+  einen Netzfehler hatte oder nicht lesbar ist. Token fehlt, HTTP 401/403 und
+  ok=false bleiben sofort rot. Die Tests pruefen beide Richtungen: Befundprobe
+  (zwei Laeufe Timeout -> rot und Sofortmeldung, 401 -> sofort rot ohne
+  Wiederholung) und Schweigeprobe (ein Timeout, danach Erfolg -> keine
+  Sofortmeldung). Wer die Schwelle aendert, aendert beide.

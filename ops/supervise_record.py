@@ -89,8 +89,14 @@ def history(path: str, origin: str = "unknown") -> int:
                "red": sum(1 for x in f if x.get("light") == "red"),
                # Only the ones that were not green. A history that stores every
                # check every hour is a log; this has to stay countable.
+               # `transient` names the network error behind a dep/* light. The
+               # next run reads it: a second network error in a row is red,
+               # a first one yellow (agents/supervision.py::network_verdict,
+               # ops SUP-TIMEOUT).
                "offenders": {x["check"]: {"light": x["light"],
-                                          "fix": x.get("fix") or None}
+                                          "fix": x.get("fix") or None,
+                                          **({"transient": x["transient"]}
+                                             if x.get("transient") else {})}
                              for x in f if x.get("light") != "green"}}
     row.update({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "run": clean_origin(origin),
