@@ -4,6 +4,14 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## 2026-11-29 — fantasy settle and history answer only to the lineup owner (ops FANT-SETTLE)
+
+- `PATCH /sports/fantasy/lineups/settle/{hash}` and
+  `GET /sports/fantasy/history/{did}` now require the `X-API-Key` of the
+  lineup's agent or an admin key; any other key gets `403`. A settle call that
+  names a different agent changes no row. Fixed in #1092 (096bb91).
+- Reported by kta1kri.
+
 ## Live with the moltguard deploy — free calls on /guard x402 routes (ops ADOPT-2-FREETIER)
 
 - `/guard/*` priced read routes: 10 free calls per proven identity (signed
