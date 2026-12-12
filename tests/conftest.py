@@ -411,3 +411,15 @@ def _leere_entscheidungen():
         except FileNotFoundError:
             pass
     yield
+
+
+# ops DEPX-KLASSE: a 402 from X writes data/x_credits_depleted.json, and every
+# X writer pauses while it stands. The data directory is shared by all tests,
+# so one test that answers 402 (failure_paths, dep/x) would pause the posting
+# tests that run after it. Each test gets its own flag path.
+@pytest.fixture(autouse=True)
+def _eigene_credits_flagge(monkeypatch, tmp_path):
+    from agents import x_meter
+    monkeypatch.setattr(x_meter, "CREDITS_FLAG",
+                        str(tmp_path / "x_credits_depleted.json"))
+    yield
