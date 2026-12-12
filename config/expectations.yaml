@@ -214,7 +214,7 @@ pipelines:
       - "0 12 * * *"
     evidence: heartbeat
     heartbeat: data/herald_heartbeat.json
-    ok_status: [ok, skipped]
+    ok_status: [ok, skipped, paused]
     log: logs/herald.log
     run_marker: "MOLTRUST HERALD v3"
     output_marker: "POSTED to X! Tweet ID:"
@@ -225,6 +225,10 @@ pipelines:
     silence_ok:
       no_flagged_markets: "No flagged markets in feed"
       already_posted_today: "(?:already posted|Digest for .* already posted)"
+      # Ops DEPX-KLASSE (12.12.2026): X answered 402 "credits depleted" and
+      # the writes pause until a billed read or a post succeeds
+      # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
+      x_credits_depleted: "X credits depleted"
     kosten_erwartung:
       min: 0.015
       max: 0.08
@@ -235,7 +239,7 @@ pipelines:
       - "*/30 * * * *"
     evidence: heartbeat
     heartbeat: data/syndicate_heartbeat.json
-    ok_status: [ok]
+    ok_status: [ok, paused]
     log: logs/syndicate.log
     run_marker: "SYNDICATE — "
     output_marker: "(?:POSTED|syndicated|Bluesky:)"
@@ -243,6 +247,10 @@ pipelines:
     min_output: []            # bounded by what the blog publishes, not by time
     silence_ok:
       no_new_posts: "(?i)no new posts"
+      # Ops DEPX-KLASSE (12.12.2026): X answered 402 "credits depleted" and
+      # the writes pause until a billed read or a post succeeds
+      # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
+      x_credits_depleted: "X credits depleted"
     quellen:
       - name: feed
         endpoint: "https://moltrust.ch/blog/feed.xml"
@@ -273,6 +281,10 @@ pipelines:
         count: 1
     silence_ok:
       nothing_evergreen_due: "0 of \\d+ posts are due"
+      # Ops DEPX-KLASSE (12.12.2026): X answered 402 "credits depleted" and
+      # the writes pause until a billed read or a post succeeds
+      # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
+      x_credits_depleted: "X credits depleted"
     kosten_erwartung:
       min: 0.0
       max: 0.45

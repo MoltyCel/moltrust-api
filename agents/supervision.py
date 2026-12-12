@@ -1332,10 +1332,22 @@ def check_watchdog(now: datetime.datetime, spec: dict) -> dict:
 #                     radar sends its own drafts and the self-test never holds
 #                     one. An exception nobody can trigger is better written
 #                     down than quietly omitted.
+#
+# dep/x is not in this table (ops DEPX-KLASSE, 12.12.2026). It stood under
+# security from the start, and from 21.11.2026 it rang with "HTTP 402 credits
+# depleted": 35 attempts to ring from 25.11. to 11.12., one delivered (03.12.)
+# and 34 held back by the throttle. A 402 is not a broken access path, it is an
+# empty prepaid balance on a posting channel, and whether to top it up is a
+# decision Lars has open. X carries our posts, no access to our systems, so
+# dep/x is the class dependency/cost: red in the collected report, never
+# straight through. While the balance is empty the writers pause on their own
+# (agents/x_meter.py, credits_paused). Invariant: c-dep-x-not-immediate.
+COLLECTED_CLASS = {
+    "dep/x": "abhaengigkeit_kosten",
+}
 IMMEDIATE = {
     "dep/github": "security",
     "dep/telegram": "security",
-    "dep/x": "security",
     "dep/bluesky": "security",
     "dep/postgres": "security",
     "dep/feed": "publicly_wrong",
@@ -1358,6 +1370,14 @@ def exception_for(check: str) -> str | None:
     return None
 
 
+def collected_class(check: str) -> str | None:
+    """The named class of a red that goes into the report, or None."""
+    for prefix in sorted(COLLECTED_CLASS, key=len, reverse=True):
+        if check == prefix or check.startswith(prefix + "/"):
+            return COLLECTED_CLASS[prefix]
+    return None
+
+
 def queue_notice(findings: list[dict], now: datetime.datetime) -> dict:
     """Route red findings: three kinds ring, the rest go in the report.
 
@@ -1374,6 +1394,7 @@ def queue_notice(findings: list[dict], now: datetime.datetime) -> dict:
         rows.append({"at": now.isoformat(), "check": f["check"],
                      "light": f["light"], "detail": f["detail"],
                      "exception": exception_for(f["check"]),
+                     "class": collected_class(f["check"]),
                      "sent_immediately": bool(exception_for(f["check"]))})
     try:
         os.makedirs(os.path.dirname(NOTICES), exist_ok=True)

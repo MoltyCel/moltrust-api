@@ -38,6 +38,25 @@ def get_auth() -> OAuth1 | None:
     return OAuth1(ck, cs, at, asec)
 
 
+def _credits_guard(what: str) -> bool:
+    """True when X writes are paused for want of credits (ops DEPX-KLASSE).
+
+    Checked before the request, so a known 402 is not asked again on every
+    tick. The log line starts with x_meter.CREDITS_SILENCE, the reason declared
+    in config/expectations.yaml.
+    """
+    paused = x_meter.credits_paused()
+    if paused:
+        log.warning(f"{paused} — {what} not sent")
+        return True
+    return False
+
+
+def _note_status(r, what: str) -> None:
+    if getattr(r, "status_code", None) == 402:
+        x_meter.note_credits_depleted(what)
+
+
 def upload_image(png_bytes: bytes, auth: OAuth1 | None = None) -> str | None:
     """Upload a PNG and return its media id, or None on failure.
 
@@ -47,6 +66,8 @@ def upload_image(png_bytes: bytes, auth: OAuth1 | None = None) -> str | None:
     auth = auth or get_auth()
     if not auth:
         log.error("X credentials not available")
+        return None
+    if _credits_guard("image upload"):
         return None
     try:
         r = requests.post(
@@ -63,6 +84,7 @@ def upload_image(png_bytes: bytes, auth: OAuth1 | None = None) -> str | None:
         mid = r.json().get("data", {}).get("id")
         log.info(f"Uploaded image, media id {mid}")
         return mid
+    _note_status(r, "POST /2/media/upload")
     log.error(f"Media upload {r.status_code}: {r.text[:300]}")
     return None
 
@@ -90,6 +112,8 @@ def upload_video(path: str, auth: OAuth1 | None = None,
     if not auth:
         log.error("X credentials not available")
         return None, 0.0
+    if _credits_guard("video upload"):
+        return None, 0.0
     try:
         data = open(path, "rb").read()
     except OSError as e:
@@ -106,6 +130,7 @@ def upload_video(path: str, auth: OAuth1 | None = None,
                             "media_category": "tweet_video",
                             "total_bytes": len(data)})
     if r.status_code not in (200, 201, 202):
+        _note_status(r, "POST /2/media/upload/initialize")
         log.error(f"media initialize {r.status_code}: {r.text[:300]}")
         return None, elapsed()
     mid = (r.json().get("data") or {}).get("id")
@@ -202,6 +227,9 @@ def post(text: str, reply_to: str | None = None, media_ids: list[str] | None = N
         log.error("X credentials not available")
         return None
 
+    if _credits_guard(f"post ({kind})"):
+        return None
+
     if len(text) > TWEET_LIMIT:
         text = text[: TWEET_LIMIT - 3] + "..."
 
@@ -223,7 +251,9 @@ def post(text: str, reply_to: str | None = None, media_ids: list[str] | None = N
         # A post carrying a URL costs $0.200 against $0.015 — thirteen times — so
         # the meter has to see the text, not just that something was posted.
         x_meter.record_write(tid, text, source=kind)
+        x_meter.note_credits_back(f"POST /2/tweets ({kind})")
         return tid
+    _note_status(r, f"POST /2/tweets ({kind})")
     log.error(f"X API {r.status_code}: {r.text[:300]}")
     return None
 

@@ -571,16 +571,118 @@ def get(url: str, params: dict | None = None, auth=None, source: str = "",
     """
     import requests
     r = requests.get(url, params=params, auth=auth, timeout=timeout, **kwargs)
-    if getattr(r, "status_code", None) == 200:
+    status = getattr(r, "status_code", None)
+    path = url.split("://", 1)[-1].split("/", 1)[-1]
+    if status == 402:
+        note_credits_depleted(f"GET /{path.split('?')[0]}", source=source)
+    if status == 200:
         # The meter must never cost a call that worked (see _write).
         try:
             body = r.json()
         except Exception:
             body = None
-        path = url.split("://", 1)[-1].split("/", 1)[-1]
         record_read(body, source=source or path.split("?")[0].rsplit("/", 1)[-1],
                     users_in_data=is_user_lookup(url), origin=origin)
+        if isinstance(body, dict) and body.get("data"):
+            note_credits_back(f"GET /{path.split('?')[0]}", url=url)
     return r
+
+
+# ── Credits depleted: one flag, every writer pauses (ops DEPX-KLASSE) ──
+#
+# X answers 402 "credits depleted" when the prepaid balance is gone. From
+# 21.11.2026 the herald digest tried every day and failed every day (attempt
+# #20 on 11.12.), the weekly proof post and the evergreen run did the same, and
+# each failure sent its own alert. Nothing was learned from the second attempt
+# that the first had not said. Topping up is Lars's decision; until it is made,
+# a writer that tries again only repeats a known answer.
+#
+# So the first 402 writes a flag, and while it stands every write path in
+# agents/x_post.py refuses before the request and the writers record a
+# declared silence reason (CREDITS_SILENCE, declared in config/expectations.yaml)
+# instead of an error. No writer retries on a timer. The flag is lifted only by
+# evidence that credits are back: a 200 that returned a billed resource (the
+# hourly dep/x probe in agents/supervision.py reads a profile, so the pause
+# ends within the hour after a top-up) or a post that went through.
+#
+# /2/users/me does not count as evidence. Through the September outage it
+# answered 200 the whole time (see supervision.dep_x).
+#
+# A flag that cannot be read is read as paused: a guard that fails open on an
+# unreadable file is not a guard.
+
+CREDITS_FLAG: str | None = None
+CREDITS_SILENCE = "X credits depleted"
+
+
+def credits_flag_path() -> str:
+    return CREDITS_FLAG or paths.data("x_credits_depleted.json")
+
+
+def _now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def note_credits_depleted(where: str, source: str = "") -> None:
+    """Record a 402. Never raises: the caller is already handling a failure."""
+    p = credits_flag_path()
+    try:
+        try:
+            with open(p) as f:
+                flag = json.load(f)
+        except (OSError, ValueError):
+            flag = {}
+        flag.setdefault("since", _now_iso())
+        flag.setdefault("first_where", where)
+        flag["last_402"] = _now_iso()
+        flag["last_where"] = where
+        flag["last_source"] = source
+        flag["count"] = int(flag.get("count", 0)) + 1
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(flag, f, sort_keys=True)
+        os.replace(tmp, p)
+        if flag["count"] == 1:
+            log.warning(f"{CREDITS_SILENCE}: 402 on {where} — X writes paused "
+                        f"until a billed read or a post succeeds")
+    except Exception as e:  # noqa: BLE001 - the flag must never cost the caller
+        log.error(f"could not write the credits flag: {type(e).__name__}: {e}")
+
+
+def note_credits_back(where: str, url: str = "") -> None:
+    """Lift the pause on evidence that credits are back."""
+    if url and re.search(r"/2/users/me/?(?:\?|$)", url):
+        return
+    p = credits_flag_path()
+    if not os.path.exists(p):
+        return
+    try:
+        os.remove(p)
+        log.info(f"X credits back ({where}) — X writes resume")
+    except OSError as e:
+        log.error(f"could not remove the credits flag: {type(e).__name__}: {e}")
+
+
+def credits_paused() -> str | None:
+    """Why X writes are paused for want of credits, or None.
+
+    The returned string starts with CREDITS_SILENCE, which is the reason the
+    writers' logs and heartbeats carry.
+    """
+    p = credits_flag_path()
+    if not os.path.exists(p):
+        return None
+    try:
+        with open(p) as f:
+            flag = json.load(f)
+    except (OSError, ValueError) as e:
+        return (f"{CREDITS_SILENCE}: flag unreadable ({type(e).__name__}), "
+                f"read as paused")
+    return (f"{CREDITS_SILENCE} since {flag.get('since', '?')[:16]}Z "
+            f"({flag.get('count', '?')}x 402, last {str(flag.get('last_402', '?'))[:16]}Z "
+            f"on {flag.get('last_where', '?')}) — paused until a billed read "
+            f"or a post succeeds")
 
 
 def _cli(argv: list[str]) -> int:

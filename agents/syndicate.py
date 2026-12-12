@@ -1363,6 +1363,12 @@ def run_evergreen(dry_run: bool = False, url: str | None = None) -> int:
     now = datetime.datetime.now(datetime.timezone.utc)
     log.info("=" * 60)
     log.info(f"EVERGREEN — {now:%Y-%m-%d %H:%M UTC}" + ("  *** DRY RUN ***" if dry_run else ""))
+    # Credits depleted (ops DEPX-KLASSE): declared silence, no draft, no alert.
+    no_credits = None if dry_run else x_meter.credits_paused()
+    if no_credits:
+        log.warning(f"{no_credits} — evergreen not drafted")
+        write_heartbeat("paused", no_credits[:200], path=EVERGREEN_HEARTBEAT_FILE)
+        return 0
     items = fetch_feed()
     if not items:
         log.error("feed empty or unreadable")
@@ -1472,6 +1478,15 @@ def run(dry_run: bool = False, force_guid: str | None = None) -> int | None:
     if not pending:
         log.info("No new posts")
         write_heartbeat("ok", "no new posts")
+        return 0
+
+    # Credits depleted (ops DEPX-KLASSE): the item stays pending and costs no
+    # draft attempt; the run says why it is quiet instead of trying and
+    # alerting every half hour. The pause lifts on evidence, not on a timer.
+    no_credits = x_meter.credits_paused()
+    if no_credits:
+        log.warning(f"{no_credits} — {len(pending)} pending, not drafted")
+        write_heartbeat("paused", no_credits[:200])
         return 0
 
     # Oldest first, so a burst of posts syndicates in publication order.

@@ -1,0 +1,69 @@
+id: c-dep-x-not-immediate
+titel: dep/x geht nicht als Sofortmeldung raus, und die X-Schreiber versuchen bei leerem Guthaben nicht bei jedem Takt neu
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python - <<'PY'
+    import json, os, sys
+    sys.path.insert(0, ".")
+    from agents import supervision
+    # Ab dem Tag nach dem Fix: die 35 Zeilen vom 25.11. bis 11.12. sind der
+    # Vorfall selbst.
+    AB = "2026-12-13"
+    if supervision.exception_for("dep/x") is not None:
+        print(f"dep/x steht wieder unter {supervision.exception_for('dep/x')}")
+        raise SystemExit
+    n = 0
+    try:
+        for z in open(os.path.expanduser("~/selftest/telegram-sent.jsonl"), errors="replace"):
+            try:
+                d = json.loads(z)
+            except ValueError:
+                continue
+            if (d.get("ts") or "") < AB or d.get("art") != "selftest-ausnahme":
+                continue
+            if "<code>dep/x</code>" in (d.get("text_anfang") or ""):
+                n += 1
+    except OSError as e:
+        print(f"telegram-sent.jsonl nicht lesbar: {type(e).__name__}")
+        raise SystemExit
+    if n:
+        print(f"{n} Sofortmeldung(en) zu dep/x seit {AB}")
+        raise SystemExit
+    # Herald versucht bei leerem Guthaben nicht mehr taeglich: zwei 402 an
+    # zwei Tagen in Folge im herald.log heisst, die Pause greift nicht.
+    tage = set()
+    try:
+        for z in open("logs/herald.log", errors="replace"):
+            if z.startswith("[") and z[1:11] >= AB and "X API 402" in z:
+                tage.add(z[1:11])
+    except OSError as e:
+        print(f"herald.log nicht lesbar: {type(e).__name__}")
+        raise SystemExit
+    if len(tage) > 1:
+        print(f"Herald hat an {len(tage)} Tagen seit {AB} 402 bekommen: {sorted(tage)[-3:]}")
+        raise SystemExit
+    print(f"DEPX OK, keine Sofortmeldung zu dep/x seit {AB}, Herald-402 an {len(tage)} Tag(en)")
+    PY
+erwartung:
+  operator: contains
+  wert: "DEPX OK"
+schweregrad: fail
+detail_aus_wert: true
+autofix: none
+deckel: 0
+herkunft: >
+  21.11. bis 11.12.2026: dep/x stand in agents/supervision.py unter der
+  Sofort-Ausnahme security und klingelte mit "HTTP 402 credits depleted".
+  ~/selftest/telegram-sent.jsonl zeigt ab 25.11. 35 Versuche, einer
+  zugestellt (03.12. 14:07Z), 34 gedrosselt. Gleichzeitig versuchte der
+  Herald-Digest jeden Tag zu posten und scheiterte jeden Tag (Heartbeat 11.12.:
+  "attempt #20"), Proof-Post und Evergreen ebenso. Ein leeres X-Guthaben ist
+  kein kaputter Zugang, sondern eine offene Kostenentscheidung von Lars. Seit
+  ops DEPX-KLASSE steht dep/x in COLLECTED_CLASS (abhaengigkeit_kosten) und
+  geht in den Sammelbericht; der erste 402 setzt data/x_credits_depleted.json,
+  und agents/x_post.py sendet nichts mehr, bis ein bezahlter Lesezugriff oder
+  ein Post gelingt. Kein Autofix: ob Guthaben nachgeladen wird, entscheidet
+  Lars.

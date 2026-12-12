@@ -417,6 +417,15 @@ def run(dry_run: bool = False) -> None:
 
     # Same condition as syndication (2026-10-08, WORKFLOW 0.1): when the X
     # breaker has closed the day, the standing pipelines wait too.
+    # Credits depleted (ops DEPX-KLASSE): a known state with a declared reason,
+    # not a failure. No alert and no attempt; the pause lifts when
+    # x_meter sees a billed read or a post succeed, not on this job's timer.
+    no_credits = x_meter.credits_paused()
+    if no_credits:
+        log.warning(f"{no_credits} — not posting the weekly proof")
+        write_heartbeat("paused", no_credits[:200])
+        return
+
     paused = x_meter.reads_paused()
     if paused:
         msg = f"X breaker closed: {paused} — not posting"
