@@ -6344,11 +6344,19 @@ from app.chain_keys import ChainKeyNotConfigured, ipr_anchor_signer
 from app import anchor_guard as _anchor_guard
 
 # Every anchor is an on-chain transaction paid for out of the IPR anchor key
-# (app/chain_keys.py, one accessor per purpose — ops job S5). The
-# endpoints that anchor are reachable by any registered agent within its rate
-# limit, so without a ceiling the wallet is drained by whoever calls most. The
-# cap sits inside anchor_to_base rather than at one endpoint because it guards
-# the wallet, and eight call sites reach it.
+# (app/chain_keys.py ipr_anchor_signer = BASE_WRITE_KEY, 0xD63f, which is also
+# the x402 payTo). The endpoints that anchor are reachable by any registered
+# agent within its rate limit, so without a ceiling the wallet is drained by
+# whoever calls most. The cap is _claim_anchor_slot below, and it sits in each
+# function that signs with ipr_anchor_signer, before the key is read:
+# anchor_to_base (register and sports routes), anchor_single_calldata in
+# app/provenance/anchor.py (POST /anchors/batch with submit_onchain, and the
+# admin IPR batch /vc/ipr/admin/anchor) and _anchor_music_vc. It is not at an
+# endpoint because it guards the wallet. Until 12.12.2026 it sat only in
+# anchor_to_base, and /anchors/batch reached the wallet without it (reported
+# by kta1kri, 01.12.2026). scripts/check_anchor_slot_before_signer.py turns red
+# on a signing function without the slot (docs/invariants/
+# c-anchor-slot-before-signer.yaml).
 ANCHOR_DAILY_BUDGET = int(os.getenv("ANCHOR_DAILY_BUDGET", "200"))
 
 
@@ -6363,16 +6371,22 @@ async def ensure_anchor_budget_table(conn) -> None:
     )
 
 
-async def _claim_anchor_slot() -> tuple[bool, int]:
+async def _claim_anchor_slot() -> tuple[bool, int | None]:
     """Take one slot from today's anchor budget.
 
     Returns (allowed, count_after). The counter is incremented even when the
     budget is exhausted, so the logs show how far over demand ran.
-    Fails open on a database problem: a broken counter should not stop
-    anchoring, it should be visible in the logs.
+
+    Closed on a database problem: no pool, or a database or connection error,
+    returns (False, None) and logs why. An unknown count is not a count under
+    the limit, and a slot handed out on a guess is a signature from 0xD63f
+    nobody can bound (CLAUDE.md, "Kein Rückfallwert in der erlaubenden
+    Richtung"). Until 12.12.2026 both cases returned (True, 0). Anything else
+    raises: the caller's request fails and nothing is signed.
     """
     if not db_pool:
-        return True, 0
+        logger.warning("anchor budget: no database pool, refusing anchor")
+        return False, None
     try:
         async with db_pool.acquire() as conn:
             count = await conn.fetchval(
@@ -6382,19 +6396,27 @@ async def _claim_anchor_slot() -> tuple[bool, int]:
                 RETURNING count
                 """
             )
-        return count <= ANCHOR_DAILY_BUDGET, count
-    except Exception as e:
-        logger.warning("anchor budget check failed, allowing anchor: %s", e)
-        return True, 0
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as e:
+        logger.warning("anchor budget check failed, refusing anchor: %s", type(e).__name__)
+        return False, None
+    if count is None:
+        logger.warning("anchor budget: counter returned no row, refusing anchor")
+        return False, None
+    return count <= ANCHOR_DAILY_BUDGET, count
+
+
+def _log_refused_slot(used, what: str) -> None:
+    if used is None:
+        logger.warning("anchor budget unreadable — %s without on-chain anchor", what)
+    else:
+        logger.warning("anchor budget exhausted (%s/%s today) — %s without on-chain anchor",
+                       used, ANCHOR_DAILY_BUDGET, what)
 
 
 async def anchor_to_base(agent_did: str, timestamp: str) -> str:
     allowed, used = await _claim_anchor_slot()
     if not allowed:
-        logger.warning(
-            "anchor budget exhausted (%s/%s today) — storing without on-chain anchor",
-            used, ANCHOR_DAILY_BUDGET,
-        )
+        _log_refused_slot(used, "storing")
         return None
     try:
         BASE_KEY, BASE_ADDR = ipr_anchor_signer()
@@ -6474,10 +6496,17 @@ async def anchor_for_agents(conn, dids, payload: str, timestamp: str) -> tuple:
 
 
 async def anchor_calldata_for_agents(conn, dids, calldata: str) -> tuple:
-    """`anchor_single_calldata` for an existing agent. Returns (tx_hash, status)."""
+    """`anchor_single_calldata` for an existing agent. Returns (tx_hash, status).
+
+    With no slot from today's budget the status is the refusal reason
+    (app/anchor_guard.py SLOT_REFUSAL_REASONS) and nothing was signed.
+    """
     if await _skip_for_test_agents(conn, dids):
         return None, _anchor_guard.ANCHOR_SKIPPED_TEST
-    tx_hash = await anchor_single_calldata(calldata)
+    try:
+        tx_hash = await anchor_single_calldata(calldata)
+    except _anchor_guard.AnchorSlotRefused as exc:
+        return None, exc.reason
     return tx_hash, (_anchor_guard.ANCHOR_DONE if tx_hash else _anchor_guard.ANCHOR_NOT_DONE)
 
 
@@ -9893,7 +9922,7 @@ async def anchors_batch(request: Request, body: AnchorsBatchRequest, api_key: st
     proofs = [{"leaf": body.hashes[i], "index": i, "siblings": _mp(leaves, i), "root": root}
               for i in range(len(leaves))]
     resp = {"merkle_root": root, "leaf_count": len(leaves), "proofs": proofs,
-            "tx_hash": None, "anchor_status": "computed"}
+            "tx_hash": None, "anchor_status": "computed", "anchor_reason": None}
     if body.submit_onchain:
         # Existing anchoring key only. Locked ERC-8004 wallet 0x9068 is NOT touched.
         # The hashes belong to the caller, so the caller's platform decides: a
@@ -9906,8 +9935,14 @@ async def anchors_batch(request: Request, body: AnchorsBatchRequest, api_key: st
             tx, status = await anchor_calldata_for_agents(
                 conn, [caller_did], f"MolTrust/anchors/v1/{root}")
         resp["tx_hash"] = tx
-        resp["anchor_status"] = {_anchor_guard.ANCHOR_DONE: "anchored",
-                                 _anchor_guard.ANCHOR_NOT_DONE: "submit_unavailable"}.get(status, status)
+        if status in _anchor_guard.SLOT_REFUSAL_REASONS:
+            # No slot from today's anchor budget: nothing was signed, and the
+            # caller is told why rather than only that it did not happen.
+            resp["anchor_status"] = "submit_unavailable"
+            resp["anchor_reason"] = status
+        else:
+            resp["anchor_status"] = {_anchor_guard.ANCHOR_DONE: "anchored",
+                                     _anchor_guard.ANCHOR_NOT_DONE: "submit_unavailable"}.get(status, status)
     return resp
 
 
@@ -10082,6 +10117,10 @@ async def schedule_music_anchor(conn, dids, track_hash: str, credential_id: str)
 
 async def _anchor_music_vc(track_hash: str, credential_id: str):
     """Anchor music VC on Base L2 in background."""
+    allowed, used = await _claim_anchor_slot()
+    if not allowed:
+        _log_refused_slot(used, "music credential " + credential_id)
+        return
     try:
         base_key, _ = ipr_anchor_signer()
     except ChainKeyNotConfigured:
