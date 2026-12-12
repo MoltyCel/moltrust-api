@@ -163,3 +163,8 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_class
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_version TEXT, ADD COLUMN IF NOT EXISTS publisher TEXT, ADD COLUMN IF NOT EXISTS agent_class_updated_at TIMESTAMP;"
 # usage_daily_dids, the daily summary per DID (ops ADOPT-DATA-90 K4).
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
+# agent_delegation_config, which live has since April 2026 and 016 writes down.
+# POST /credentials/verify-chain reads it for every link; without it the chain
+# tests (tests/test_verify_chain_full.py, ops CHAIN-VERIFY-1207) could not
+# build a chain at all, and the suites that need it skipped instead of running.
+q -v ON_ERROR_STOP=1 -f app/migrations/016_agent_delegation_config.sql
