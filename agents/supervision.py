@@ -47,6 +47,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -414,6 +415,118 @@ def check_source(pipeline: str, src: dict, now: datetime.datetime) -> dict | Non
 #
 # §4.1a2: a field that exists is not proof. Each of these resolves a resource
 # and reports what it answered, so "configured" can never pass for "working".
+#
+# Network errors are the one answer that says nothing about the dependency.
+# On 18.11.2026 14:47Z dep/telegram read "ReadTimeout" once, went red, and the
+# red rang straight through as "security" — over Telegram, which was evidently
+# reachable. The checks caught every exception themselves and returned red, so
+# the retry check_dependencies already had never saw one (ops SUP-TIMEOUT).
+#
+# The rule, in one place for every dep/* check:
+#   - a network error gets one retry after RETRY_PAUSE seconds (net_call);
+#   - fails it again, the run is yellow, "transient", and goes to the report;
+#   - red when the previous supervisor run had a network error on the same
+#     check as well, or when that run cannot be read;
+#   - a content error (no token, HTTP 401/403, ok=false) is red at once, as
+#     before: only the network path changes.
+# Invariant: docs/invariants/c-dep-transient-not-immediate.yaml.
+
+RETRY_PAUSE = 5.0
+HISTORY = os.path.join(BASE, "data", "supervision_history.jsonl")
+
+
+def _network_errors() -> tuple[type[BaseException], ...]:
+    errs: list[type[BaseException]] = [
+        httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError,
+        subprocess.TimeoutExpired, TimeoutError, ConnectionError]
+    try:
+        import requests
+        errs += [requests.exceptions.Timeout, requests.exceptions.ConnectionError]
+    except ModuleNotFoundError:
+        pass
+    return tuple(errs)
+
+
+NETWORK_ERRORS = _network_errors()
+
+# First-attempt errors of the check now running, so a green that needed the
+# retry still says so in its detail. Reset by check_dependencies per check.
+RETRIED: list[str] = []
+
+
+class NetworkFailure(Exception):
+    """A dependency call failed on the network twice, RETRY_PAUSE apart."""
+
+    def __init__(self, first: BaseException, second: BaseException):
+        self.first = type(first).__name__
+        self.kind = type(second).__name__
+        super().__init__(redact(f"{self.first}, nach {RETRY_PAUSE:g} s erneut "
+                                f"{self.kind}: {second}")[:200])
+
+
+def redact(text: str) -> str:
+    """A Telegram bot token sits in the URL path; it never reaches a detail."""
+    return re.sub(r"bot\d+:[\w-]+", "bot<token>", text)
+
+
+def net_call(fn, *args, **kwargs):
+    """fn(*args, **kwargs), retried once after a network error.
+
+    Anything that is not a network error passes through untouched, on the
+    first attempt — a 401 is an answer and is never retried.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except NETWORK_ERRORS as e:
+        first = e
+    log.warning(f"{getattr(fn, '__name__', fn)}: {type(first).__name__}, "
+                f"retry in {RETRY_PAUSE:g} s")
+    RETRIED.append(type(first).__name__)
+    time.sleep(RETRY_PAUSE)
+    try:
+        return fn(*args, **kwargs)
+    except NETWORK_ERRORS as e:
+        raise NetworkFailure(first, e) from e
+
+
+def previous_run(check: str) -> tuple[bool, dict | None]:
+    """(readable, the last supervisor run's entry for `check`, if not green).
+
+    The history is written by ops/supervise_record.py after every run; this
+    module only reads it. Each row lists the checks that were not green, with
+    `transient` set when the light came from a network error.
+    """
+    try:
+        lines = [l for l in tail(HISTORY, 50) if l.strip()]
+    except OSError:
+        return False, None
+    if not lines:
+        return True, None
+    try:
+        row = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return False, None
+    return True, (row.get("offenders") or {}).get(check)
+
+
+def network_verdict(name: str, e: NetworkFailure) -> dict:
+    readable, prev = previous_run(name)
+    detail = f"Netzfehler: {e}"
+    if not readable:
+        # No proof that the last run was clean, so no proof this is a single
+        # hiccup. The strict answer, as before this rule existed.
+        return finding(name, RED, f"{detail} · Vorlauf nicht lesbar "
+                                  f"({os.path.basename(HISTORY)})",
+                       fix=None, transient=e.kind)
+    if prev and prev.get("transient"):
+        return finding(name, RED, f"{detail} · auch im Lauf davor "
+                                  f"({prev['transient']}), zwei Läufe in Folge",
+                       fix=None, transient=e.kind)
+    return finding(name, YELLOW, f"transient — {detail} · Lauf davor ohne "
+                                 f"Netzfehler; wiederholt der nächste Lauf ihn, "
+                                 f"ist er rot",
+                   fix=None, transient=e.kind)
+
 
 def dep_x() -> dict:
     """Our own account by handle — a profile read, $0.010, deduplicated daily.
@@ -441,9 +554,12 @@ def dep_x() -> dict:
         # AttributeError on .body, which is how this check first came back red
         # for a reason that had nothing to do with X.
         from agents import x_meter
-        r = x_meter.get("https://api.twitter.com/2/users/by/username/moltrust",
-                        params={"user.fields": "public_metrics"},
-                        auth=auth, timeout=TIMEOUT, source="supervision")
+        r = net_call(x_meter.get,
+                     "https://api.twitter.com/2/users/by/username/moltrust",
+                     params={"user.fields": "public_metrics"},
+                     auth=auth, timeout=TIMEOUT, source="supervision")
+    except NetworkFailure:
+        raise
     except Exception as e:
         return finding("dep/x", RED, f"{type(e).__name__}: {e}", fix=None)
     if r.status_code == 402:
@@ -472,10 +588,10 @@ def dep_bluesky() -> dict:
     except Exception as e:
         return finding("dep/bluesky", RED,
                        f"post_video nicht importierbar: {type(e).__name__}", fix=None)
-    sess = post_video.bsky_login()
+    sess = net_call(post_video.bsky_login)
     if not sess:
         return finding("dep/bluesky", RED, "Login fehlgeschlagen", fix=None)
-    ok, why = post_video.bsky_can_upload(sess)
+    ok, why = net_call(post_video.bsky_can_upload, sess)
     return finding("dep/bluesky", GREEN if ok else YELLOW,
                    f"canUpload={ok} · {why[:160]}", fix=None)
 
@@ -486,10 +602,14 @@ def dep_telegram() -> dict:
         return finding("dep/telegram", RED, "TELEGRAM_BOT_TOKEN nicht gesetzt",
                        fix=None)
     try:
-        r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=TIMEOUT)
+        r = net_call(httpx.get, f"https://api.telegram.org/bot{token}/getMe",
+                     timeout=TIMEOUT)
         body = r.json()
+    except NetworkFailure:
+        raise
     except Exception as e:
-        return finding("dep/telegram", RED, f"{type(e).__name__}: {e}", fix=None)
+        return finding("dep/telegram", RED, redact(f"{type(e).__name__}: {e}"),
+                       fix=None)
     if r.status_code != 200 or not body.get("ok"):
         # The token itself never goes into the detail, which is why only the
         # status and the description are read out.
@@ -515,10 +635,12 @@ def dep_github() -> dict:
     if not token:
         return finding("dep/github", RED, "kein GitHub-Token gesetzt", fix=None)
     try:
-        r = httpx.get("https://api.github.com/user",
-                      headers={"Authorization": f"Bearer {token}",
-                               "Accept": "application/vnd.github+json"},
-                      timeout=TIMEOUT)
+        r = net_call(httpx.get, "https://api.github.com/user",
+                     headers={"Authorization": f"Bearer {token}",
+                              "Accept": "application/vnd.github+json"},
+                     timeout=TIMEOUT)
+    except NetworkFailure:
+        raise
     except Exception as e:
         return finding("dep/github", RED, f"{type(e).__name__}: {e}", fix=None)
     if r.status_code != 200:
@@ -550,10 +672,13 @@ def dep_rpc() -> dict:
     if not url:
         return finding("dep/rpc", RED, "BASE_RPC nicht gesetzt", fix=None)
     try:
-        r = httpx.post(url, json={"jsonrpc": "2.0", "id": 1,
-                                  "method": "eth_blockNumber", "params": []},
-                       timeout=TIMEOUT)
+        r = net_call(httpx.post, url, json={"jsonrpc": "2.0", "id": 1,
+                                            "method": "eth_blockNumber",
+                                            "params": []},
+                     timeout=TIMEOUT)
         body = r.json()
+    except NetworkFailure:
+        raise
     except Exception as e:
         return finding("dep/rpc", RED, f"{type(e).__name__}: {e}", fix=None)
     raw = (body or {}).get("result")
@@ -572,8 +697,11 @@ def dep_rpc() -> dict:
 
 def dep_postgres() -> dict:
     try:
-        r = subprocess.run(["psql", "-tA", "-d", "moltstack", "-c", "select 1"],
-                           capture_output=True, text=True, timeout=TIMEOUT)
+        r = net_call(subprocess.run,
+                     ["psql", "-tA", "-d", "moltstack", "-c", "select 1"],
+                     capture_output=True, text=True, timeout=TIMEOUT)
+    except NetworkFailure:
+        raise
     except Exception as e:
         return finding("dep/postgres", RED, f"{type(e).__name__}: {e}", fix=None)
     if r.returncode != 0:
@@ -614,7 +742,9 @@ def dep_feed() -> dict:
     the only check that notices — the feed answered 200 the whole time.
     """
     try:
-        r = httpx.get(FEED_URL, timeout=TIMEOUT, follow_redirects=True)
+        r = net_call(httpx.get, FEED_URL, timeout=TIMEOUT, follow_redirects=True)
+    except NetworkFailure:
+        raise
     except Exception as e:
         return finding("dep/feed", RED, f"{type(e).__name__}: {e}", fix=None)
     if r.status_code != 200:
@@ -661,55 +791,45 @@ DEPENDENCIES = (dep_x, dep_bluesky, dep_telegram, dep_github, dep_rpc,
                 dep_postgres, dep_feed)
 
 
-# Timeouts get one retry. A probe that times out has not found anything out,
-# and on 2026-10-03 a single 20-second read timeout against the Bluesky video
-# service turned a healthy run red — which, through the supervisor, is a failed
-# workflow and a Telegram alarm for a network hiccup. One retry distinguishes a
-# slow moment from a dependency that is down; two would start hiding the latter.
-RETRY_ON = ("Timeout", "ConnectError", "ReadError", "RemoteProtocolError")
-
-
-def _is_transient(e: BaseException) -> bool:
-    return any(name in type(e).__name__ for name in RETRY_ON)
-
-
 def check_dependencies() -> list[dict]:
+    """Each dep/* check once. Network errors are retried inside net_call;
+    on 2026-10-03 a single Bluesky read timeout turned a healthy run red, and
+    on 2026-11-18 a single Telegram one did (see network_verdict)."""
     out = []
     for fn in DEPENDENCIES:
         name = f"dep/{fn.__name__[4:]}"
+        RETRIED.clear()
         try:
-            out.append(fn())
-            continue
+            # The outer net_call catches a network error a check lets escape
+            # without its own net_call; one that used net_call raises
+            # NetworkFailure, which passes through here unretried.
+            f = net_call(fn)
+            if RETRIED:
+                # Said out loud: a green that needed a second attempt is still
+                # a green, and still worth seeing in the report.
+                f = {**f, "detail": f"{f['detail']} · beim ersten Versuch "
+                                    f"{RETRIED[0]}, zweiter ging durch"}
+            out.append(f)
+        except NetworkFailure as e:
+            out.append(network_verdict(name, e))
+        except ModuleNotFoundError as e:
+            # Not a dependency outage: a dependency we cannot reach the
+            # library for. On 2026-10-03 a hand-run under the system
+            # python3 reported dep/x and dep/bluesky red, because
+            # requests_oauthlib and atproto live in the venv. Both were
+            # green the whole time. Red here would page for our own
+            # interpreter, so this is yellow and says which module.
+            out.append(finding(name, YELLOW,
+                               f"nicht gemessen: {e.name} fehlt in diesem "
+                               f"Interpreter ({sys.executable}) — kein "
+                               f"Befund über die Abhängigkeit", fix=None,
+                               unverifiable=True))
         except Exception as e:
-            if isinstance(e, ModuleNotFoundError):
-                # Not a dependency outage: a dependency we cannot reach the
-                # library for. On 2026-10-03 a hand-run under the system
-                # python3 reported dep/x and dep/bluesky red, because
-                # requests_oauthlib and atproto live in the venv. Both were
-                # green the whole time. Red here would page for our own
-                # interpreter, so this is yellow and says which module.
-                out.append(finding(name, YELLOW,
-                                   f"nicht gemessen: {e.name} fehlt in diesem "
-                                   f"Interpreter ({sys.executable}) — kein "
-                                   f"Befund über die Abhängigkeit", fix=None,
-                                   unverifiable=True))
-                continue
-            if not _is_transient(e):
-                # An unknown deviation is red by definition, and a checker that
-                # throws is the most unknown of all.
-                out.append(finding(name, RED, f"Prüfung selbst gescheitert: "
-                                              f"{type(e).__name__}: {e}", fix=None))
-                continue
-            first = f"{type(e).__name__}"
-        try:
-            f = fn()
-            # Said out loud: a green that needed a second attempt is still a
-            # green, and still worth seeing in the report.
-            out.append({**f, "detail": f"{f['detail']} · beim ersten Versuch "
-                                       f"{first}, zweiter ging durch"})
-        except Exception as e:
-            out.append(finding(name, RED,
-                               f"zweimal {type(e).__name__}: {e}", fix=None))
+            # An unknown deviation is red by definition, and a checker that
+            # throws is the most unknown of all.
+            out.append(finding(name, RED, redact(f"Prüfung selbst gescheitert: "
+                                                 f"{type(e).__name__}: {e}"),
+                               fix=None))
     return out
 
 

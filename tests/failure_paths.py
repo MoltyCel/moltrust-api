@@ -714,6 +714,7 @@ def test_a_timeout_gets_one_retry_and_a_green_second_try(monkeypatch):
     """A 20-second hiccup turned a healthy run red on 03.10, which through the
     supervisor is a failed workflow and an alarm for a network blip."""
     import httpx
+    monkeypatch.setattr(supervision, "RETRY_PAUSE", 0)
     calls = []
 
     def flaky():
@@ -731,15 +732,26 @@ def test_a_timeout_gets_one_retry_and_a_green_second_try(monkeypatch):
         "a green that needed a retry must still say so")
 
 
-def test_two_timeouts_are_red(monkeypatch):
+def test_two_timeouts_in_one_run_are_yellow_two_runs_red(tmp_path, monkeypatch):
+    """Since 18.11.2026 (ops SUP-TIMEOUT): two failed attempts in one run are
+    yellow, "transient"; red needs the previous run to have had one too."""
     import httpx
 
     def dead():
         raise httpx.ConnectError("connection refused")
 
+    hist = tmp_path / "supervision_history.jsonl"
+    hist.write_text("")
+    monkeypatch.setattr(supervision, "HISTORY", str(hist))
+    monkeypatch.setattr(supervision, "RETRY_PAUSE", 0)
     monkeypatch.setattr(supervision, "DEPENDENCIES", (dead,))
     out = supervision.check_dependencies()
-    assert out[0]["light"] == supervision.RED and "zweimal" in out[0]["detail"]
+    assert out[0]["light"] == supervision.YELLOW
+    assert out[0]["detail"].startswith("transient")
+    hist.write_text(json.dumps({"offenders": {"dep/": {
+        "light": "yellow", "transient": "ConnectError"}}}) + "\n")
+    out = supervision.check_dependencies()
+    assert out[0]["light"] == supervision.RED and "zwei Läufe" in out[0]["detail"]
 
 
 def test_a_non_transient_failure_is_not_retried(monkeypatch):
