@@ -18,6 +18,45 @@ import asyncpg
 
 PROOF_VALIDITY_HOURS = 72
 
+# Who recorded which interaction proof (ops TRUST-RING-1207, kta1kri
+# 07.12.2026). One row per party: an endorsement needs the row of the endorser
+# and the row of the endorsed agent for the same evidence_hash, so both have
+# submitted the same interaction with their own key. Created here, not by a
+# migration, like sports_predictions (app/sports.py).
+ENSURE_PARTIES_SQL = """
+CREATE TABLE IF NOT EXISTS interaction_proof_parties (
+    evidence_hash    VARCHAR(64) NOT NULL,
+    party_did        TEXT        NOT NULL,
+    counterparty_did TEXT        NOT NULL,
+    recorded_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (evidence_hash, party_did)
+);
+CREATE INDEX IF NOT EXISTS idx_ipp_counterparty
+    ON interaction_proof_parties(counterparty_did);
+"""
+
+
+async def ensure_parties_table(conn) -> None:
+    await conn.execute(ENSURE_PARTIES_SQL)
+
+
+async def has_mutual_proof(conn, evidence_hash: str, did_a: str, did_b: str,
+                           max_age_hours: int = PROOF_VALIDITY_HOURS) -> bool:
+    """True when both agents recorded this evidence_hash, each naming the other,
+    and the later of the two records is at most max_age_hours old."""
+    await ensure_parties_table(conn)
+    n = await conn.fetchval(
+        """
+        SELECT count(*) FROM interaction_proof_parties
+         WHERE evidence_hash = $1
+           AND ((party_did = $2 AND counterparty_did = $3)
+             OR (party_did = $3 AND counterparty_did = $2))
+           AND recorded_at > now() - make_interval(hours => $4)
+        """,
+        evidence_hash, did_a, did_b, max_age_hours,
+    )
+    return n == 2
+
 
 def compute_evidence_hash(interaction_payload: dict) -> str:
     """
@@ -81,8 +120,31 @@ async def create_interaction_proof(
     if interaction_payload["agent_a"] == interaction_payload["agent_b"]:
         raise ValueError("agent_a and agent_b must be different")
 
+    # The caller must be one of the two parties. Before this, any key could
+    # create a proof for any pair, and the proof bound nobody.
+    caller = agent["did"]
+    if caller not in (interaction_payload["agent_a"], interaction_payload["agent_b"]):
+        raise ValueError("The API key's agent must be agent_a or agent_b")
+    counterparty = (interaction_payload["agent_b"]
+                    if caller == interaction_payload["agent_a"]
+                    else interaction_payload["agent_a"])
+
     # Hash berechnen
     evidence_hash = compute_evidence_hash(interaction_payload)
+
+    # Record this party. The counterparty records the same payload with its
+    # own key; only then can either of them endorse the other.
+    await ensure_parties_table(conn)
+    await conn.execute(
+        "INSERT INTO interaction_proof_parties "
+        "(evidence_hash, party_did, counterparty_did) VALUES ($1, $2, $3) "
+        "ON CONFLICT (evidence_hash, party_did) DO NOTHING",
+        evidence_hash, caller, counterparty,
+    )
+    parties = await conn.fetchval(
+        "SELECT count(*) FROM interaction_proof_parties WHERE evidence_hash = $1",
+        evidence_hash,
+    )
 
     # Auf Base L2 ankern
     base_tx_hash = await anchor_on_chain(evidence_hash)
@@ -96,4 +158,7 @@ async def create_interaction_proof(
         "anchored_at": now.isoformat(),
         "valid_for_endorsement_until": valid_until.isoformat(),
         "agent_did": agent["did"],
+        "counterparty_did": counterparty,
+        # Both parties recorded this interaction: an endorsement may cite it.
+        "mutual": parties >= 2,
     }

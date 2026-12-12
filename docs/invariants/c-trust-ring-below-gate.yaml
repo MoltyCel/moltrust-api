@@ -1,0 +1,46 @@
+id: c-trust-ring-below-gate
+titel: No peer endorsement of the last 24 hours lacks an interaction proof recorded by both agents
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # issue_endorsement (app/swarm/endorsement.py) writes a peer endorsement only
+  # when interaction_proof_parties holds a row for the endorser and one for the
+  # endorsed agent under the same evidence_hash. A row of the window without
+  # both came in on a path that skips the check. The platform's score imports
+  # (endorser did:moltrust:external_import, POST /identity/import-score and the
+  # admin batch registration) are no peer endorsements and stay outside; the
+  # test-harness route is not registered in production.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'endorse-without-mutual-proof-24h=' || count(*) || ';'
+      FROM endorsements e
+     WHERE e.issued_at > now() - interval '24 hours'
+       AND e.endorser_did <> 'did:moltrust:external_import'
+       AND e.evidence_hash NOT LIKE 'test-harness:%'
+       AND NOT (
+             EXISTS (SELECT 1 FROM interaction_proof_parties p
+                      WHERE p.evidence_hash = e.evidence_hash
+                        AND p.party_did = e.endorser_did
+                        AND p.counterparty_did = e.endorsed_did)
+         AND EXISTS (SELECT 1 FROM interaction_proof_parties p
+                      WHERE p.evidence_hash = e.evidence_hash
+                        AND p.party_did = e.endorsed_did
+                        AND p.counterparty_did = e.endorser_did));
+erwartung:
+  operator: contains
+  wert: "endorse-without-mutual-proof-24h=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  07.12.2026, reported by kta1kri (ops TRUST-RING-1207). Four fresh agents
+  endorsed each other and settled their own predictions through
+  PATCH /sports/predictions/settle/{hash}; at min_score=50 the fourth passed
+  /trust/gate (26.7 / 40.6 / 47.9 / 51.8, after three rounds up to 74.3).
+  Fixed by three changes: circular endorsers carry no weight
+  (app/swarm/anti_collusion.py), only oracle-settled predictions count toward
+  the prediction bonus (app/swarm/trust_score.py), and an endorsement needs an
+  interaction proof both agents recorded. This check watches the third on live
+  data. The ring itself is the standing test tests/test_trust_ring.py, which
+  runs in the whole-suite CI job on every pull request.

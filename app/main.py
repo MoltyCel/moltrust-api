@@ -294,6 +294,15 @@ async def startup():
             print("Sports table ready")
         except Exception as e:
             print(f"Sports table warning: {e}")
+        # Interaction proof parties (ops TRUST-RING-1207): at startup too, so
+        # the daily invariant c-trust-ring-below-gate finds the table before
+        # the first proof is recorded.
+        try:
+            from app.swarm.interaction_proof import ensure_parties_table
+            async with db_pool.acquire() as conn:
+                await ensure_parties_table(conn)
+        except Exception as e:
+            print(f"Interaction proof parties table warning: {e}")
         try:
             async with db_pool.acquire() as conn:
                 await ensure_anchor_budget_table(conn)
@@ -3098,7 +3107,10 @@ async def list_skills(request: Request, limit: int = Query(default=20, ge=1, le=
 @app.post("/skill/interaction-proof")
 @limiter.limit("30/minute")
 async def create_interaction_proof_endpoint(request: Request, req: InteractionProofRequest):
-    """Interaction Proof: hash payload + anchor on Base L2. Required before endorsement."""
+    """Interaction Proof: hash payload + anchor on Base L2. Required before endorsement.
+    The key's agent must be agent_a or agent_b. Both agents submit the same
+    payload with their own key; the response says "mutual": true once both
+    have, and only then can either endorse the other (ops TRUST-RING-1207)."""
     # Feature 3: Sequential Signing Validation (Tech Spec v0.2.2)
     # Only validate signing if payload contains signing-related fields
     payload = req.interaction_payload
@@ -3125,7 +3137,8 @@ async def create_interaction_proof_endpoint(request: Request, req: InteractionPr
 @app.post("/skill/endorse", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was written"}})
 @limiter.limit("20/minute")
 async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
-    """Issue SkillEndorsementCredential (W3C VC). Requires valid interaction proof."""
+    """Issue SkillEndorsementCredential (W3C VC). Requires an interaction proof
+    that both agents recorded via POST /skill/interaction-proof ("mutual": true)."""
     from app.swarm.endorsement import issue_endorsement
     hybrid = _hybrid_requested(req.proof_format)
     if hybrid:
@@ -8118,7 +8131,13 @@ async def sports_predict_settle_admin(request: Request,
                                        commitment_hash: str = Path(max_length=64),
                                        body: ManualSettleRequest = None,
                                        x_api_key: str = Depends(verify_api_key)):
-    """Admin endpoint: manually settle a prediction (for polymarket or manual events)."""
+    """Owner endpoint: settle the caller's own prediction by hand (polymarket or
+    manual events; run_settlement_cycle skips polymarket). Despite the
+    function name this is not admin-only: the caller must own the prediction.
+    The result comes from the request and is stored with source "manual". It
+    shows in the owner's history and does not count toward the trust score:
+    compute_prediction_accuracy_bonus counts oracle-settled rows only
+    (ops TRUST-RING-1207, kta1kri 07.12.2026)."""
     if not re.match(r"^[a-f0-9]{64}$", commitment_hash):
         raise HTTPException(400, "Invalid hash format")
 

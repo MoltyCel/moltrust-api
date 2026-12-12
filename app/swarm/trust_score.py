@@ -17,7 +17,9 @@ import asyncpg
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional
-from app.swarm.anti_collusion import compute_sybil_penalty
+from app.swarm.anti_collusion import (
+    circular_endorsers, compute_sybil_penalty, seed_scores,
+)
 from app.swarm.violation_penalty import compute_violation_penalty
 
 DB_CONFIG = {
@@ -57,9 +59,26 @@ VERTICAL_TYPES = {
     "SkillEndorsementCredential",
 }
 
+# Who may settle a prediction that counts toward the score (ops TRUST-RING-1207,
+# kta1kri 07.12.2026). A positive list: the result oracle that
+# run_settlement_cycle reads. PATCH /sports/predictions/settle/{hash} lets the
+# owner settle with a result from the request body (source "manual"); such a
+# row stays in the owner's history and counts for nothing here.
+ORACLE_SETTLEMENT_SOURCES = ("api-football",)
+# Rows the oracle settled before the source was stamped carry the fixture_id
+# of the matched fixture and no source. The manual route cannot write a
+# top-level fixture_id: it builds the outcome from result, score, source and
+# a nested detail.
+ORACLE_SETTLED_SQL = (
+    "(outcome->>'source' = ANY($2::text[]) "
+    "OR (outcome->>'source' IS NULL AND outcome ? 'fixture_id'))"
+)
+
+
 async def compute_prediction_accuracy_bonus(conn, did: str) -> float:
     """
     Prediction accuracy bonus/malus for trust score.
+    Counts only predictions the result oracle settled (ORACLE_SETTLEMENT_SOURCES).
     Requires >= 3 settled predictions to activate.
     Accuracy >= 60% → bonus up to +10
     Accuracy < 40% → malus down to -10
@@ -69,8 +88,9 @@ async def compute_prediction_accuracy_bonus(conn, did: str) -> float:
         """SELECT COUNT(*) as total,
                   SUM(CASE WHEN correct THEN 1 ELSE 0 END) as wins
            FROM sports_predictions
-           WHERE agent_did = $1 AND settled_at IS NOT NULL""",
-        did
+           WHERE agent_did = $1 AND settled_at IS NOT NULL
+             AND """ + ORACLE_SETTLED_SQL,
+        did, list(ORACLE_SETTLEMENT_SOURCES)
     )
     if not row or row["total"] < 3:
         return 0.0
@@ -265,9 +285,20 @@ async def compute_phase2_score(
     # 1. Direct score (Phase 1 formula)
     sybil_penalty = await compute_sybil_penalty(did, unique_endorsers, conn)
 
+    # Circular endorsers (anti_collusion.circular_endorsers): their score
+    # depends on this DID, so they get the bootstrap weight, or a seed's
+    # base_score, and stay out of the propagated score.
+    circular = await circular_endorsers(did, unique_endorsers, conn)
+    endorser_seeds = await seed_scores(conn, unique_endorsers)
+
     direct_score = 0.0
     for e in endorsements:
-        w_i = await get_endorser_weight(e["endorser_did"], conn, depth)
+        if e["endorser_did"] in circular:
+            seed_base = endorser_seeds.get(e["endorser_did"])
+            w_i = (min(seed_base / MAX_SCORE, 1.0) if seed_base is not None
+                   else DEFAULT_ENDORSER_WEIGHT)
+        else:
+            w_i = await get_endorser_weight(e["endorser_did"], conn, depth)
         e_i = 1.0  # Phase 1: direct interactions only
         issued_at = e["issued_at"]
         if issued_at.tzinfo is None:
@@ -285,6 +316,10 @@ async def compute_phase2_score(
     if endorser_dids:
         endorser_scores = []
         for endorser_did in endorser_dids:
+            if endorser_did in circular:
+                if endorser_did in endorser_seeds:
+                    endorser_scores.append(endorser_seeds[endorser_did])
+                continue
             # Check cache first
             cached_e = await conn.fetchrow(
                 "SELECT score FROM trust_score_cache "
@@ -428,6 +463,7 @@ async def compute_phase2_score(
         "inactivity_penalty": inactivity_penalty,
         "agent_class_modifier": agent_class_modifier,
         "endorser_count": len(unique_endorsers),
+        "circular_endorser_count": len(circular),
         "computation_method": "phase2",
         "withheld": False,
     }

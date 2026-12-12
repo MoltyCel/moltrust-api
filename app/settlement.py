@@ -293,6 +293,9 @@ async def run_settlement_cycle(db_pool) -> dict:
             if not result.get("finished"):
                 continue
 
+            # The source marks the row as oracle-settled; only such rows
+            # count toward the trust score (trust_score.ORACLE_SETTLEMENT_SOURCES).
+            result = {**result, "source": "api-football"}
             async with db_pool.acquire() as conn:
                 ok = await settle_prediction(conn, commitment_hash, result)
                 if ok:
