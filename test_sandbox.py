@@ -405,16 +405,19 @@ def test_endorse_creates_vc():
         conn = await _sandbox_conn()
         key1, did1, key2, did2 = await _get_two_api_keys(conn)
         await conn.close()
+        payload = {
+            "type": "skill_verification",
+            "agent_a": did1, "agent_b": did2,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "outcome": "verified"
+        }
         proof_r = httpx.post(f"{BASE}/skill/interaction-proof", json={
-            "api_key": key1,
-            "interaction_payload": {
-                "type": "skill_verification",
-                "agent_a": did1, "agent_b": did2,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "outcome": "verified"
-            }
-        })
+            "api_key": key1, "interaction_payload": payload})
         assert proof_r.status_code == 200
+        # Both parties record the interaction (ops TRUST-RING-1207).
+        other = httpx.post(f"{BASE}/skill/interaction-proof", json={
+            "api_key": key2, "interaction_payload": payload})
+        assert other.status_code == 200 and other.json()["mutual"] is True
         evidence = proof_r.json()
         r = httpx.post(f"{BASE}/skill/endorse", json={
             "api_key": key1, "endorsed_did": did2,
@@ -460,14 +463,15 @@ def test_endorse_duplicate_evidence_hash_rejected():
         conn = await _sandbox_conn()
         key1, did1, key2, did2 = await _get_two_api_keys(conn)
         await conn.close()
+        payload = {
+            "type": "dup_test", "agent_a": did1, "agent_b": did2,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "outcome": "ok"
+        }
         proof_r = httpx.post(f"{BASE}/skill/interaction-proof", json={
-            "api_key": key1,
-            "interaction_payload": {
-                "type": "dup_test", "agent_a": did1, "agent_b": did2,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "outcome": "ok"
-            }
-        })
+            "api_key": key1, "interaction_payload": payload})
+        httpx.post(f"{BASE}/skill/interaction-proof", json={
+            "api_key": key2, "interaction_payload": payload})
         evidence = proof_r.json()
         r1 = httpx.post(f"{BASE}/skill/endorse", json={
             "api_key": key1, "endorsed_did": did2, "skill": "python",
