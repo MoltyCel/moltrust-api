@@ -600,7 +600,9 @@ def run_digest(dry_run: bool = False):
         # call, so a paused day costs nothing. No alert and no attempt; the
         # pause lifts when x_meter sees a billed read or a post succeed, not
         # on this job's timer.
-        no_credits = x_meter.credits_paused()
+        # Paused by Lars (ops X-PAUSE) comes first: his decision, not a
+        # measurement, and it lifts only when he removes the switch.
+        no_credits = x_meter.posting_paused() or x_meter.credits_paused()
         if no_credits:
             log.warning(f"{no_credits} — not posting the digest")
             write_heartbeat("paused", no_credits[:200])

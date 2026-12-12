@@ -181,6 +181,13 @@ pipelines:
       # 03.12. to 07.12., the drafting step is off; reads and the filter count
       # go on (agents/reply_radar.py, CQ_OFF_REASON).
       drafting_off: "Drafting off:"
+      # Ops X-PAUSE (Lars 03.12.2026, "Pausieren"): X_POSTING_PAUSED=1 in
+      # ~/.moltrust_secrets stops every X call until Lars removes it
+      # (agents/x_meter.py, PAUSE_SILENCE).
+      x_paused_by_lars: "x_paused_by_lars"
+    # X traffic only: while the switch stands, the whole block is the
+    # declared pause (agents/supervision.py, x_paused).
+    x_only: true
     quellen:
       - name: list
         endpoint: "/2/lists/:id/tweets"
@@ -229,6 +236,10 @@ pipelines:
       # the writes pause until a billed read or a post succeeds
       # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
       x_credits_depleted: "X credits depleted"
+      # Ops X-PAUSE (Lars 03.12.2026, "Pausieren"): X_POSTING_PAUSED=1 in
+      # ~/.moltrust_secrets; the digest posts to X only.
+      x_paused_by_lars: "x_paused_by_lars"
+    x_only: true
     kosten_erwartung:
       min: 0.015
       max: 0.08
@@ -251,6 +262,9 @@ pipelines:
       # the writes pause until a billed read or a post succeeds
       # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
       x_credits_depleted: "X credits depleted"
+      # Ops X-PAUSE (Lars 03.12.2026): the X leg is skipped, Bluesky and the
+      # LinkedIn draft go ahead, so this block is not x_only.
+      x_paused_by_lars: "x_paused_by_lars"
     quellen:
       - name: feed
         endpoint: "https://moltrust.ch/blog/feed.xml"
@@ -285,6 +299,9 @@ pipelines:
       # the writes pause until a billed read or a post succeeds
       # (agents/x_meter.py, CREDITS_SILENCE). Topping up is Lars's decision.
       x_credits_depleted: "X credits depleted"
+      # Ops X-PAUSE (Lars 03.12.2026): the X teaser is skipped, Bluesky and
+      # the LinkedIn draft go ahead, so this block is not x_only.
+      x_paused_by_lars: "x_paused_by_lars"
     kosten_erwartung:
       min: 0.0
       max: 0.45
@@ -416,6 +433,12 @@ pipelines:
         count: 1
     silence_ok:
       breaker_closed: "Reads paused:"
+      # Ops X-PAUSE (Lars 03.12.2026): with X_POSTING_PAUSED=1 no writer, no
+      # radar and no supervisor probe calls X, and the empty credits leave
+      # the metrics readers without a billed row, so an empty ledger is the
+      # declared state.
+      x_paused_by_lars: "x_paused_by_lars"
+    x_only: true
     kosten_erwartung:
       min: 0.05
       max: 1.50

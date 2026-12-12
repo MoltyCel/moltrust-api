@@ -685,6 +685,63 @@ def credits_paused() -> str | None:
             f"or a post succeeds")
 
 
+# ── Paused by Lars: one named switch, every X writer stands (ops X-PAUSE) ──
+#
+# Lars decided on 03.12.2026, 16:12Z: "Pausieren". The X API credits are empty
+# (dep/x HTTP 402) and will not be topped up. The credits flag above is the
+# machine's view and lifts itself on evidence; this switch is the owner's
+# decision and lifts only when he removes it. So it is a line in
+# ~/.moltrust_secrets, not a file the code can delete:
+#
+#     X_POSTING_PAUSED=1
+#
+# While it stands, nothing in this repo calls api.x.com or api.twitter.com to
+# write: agents/x_post.py refuses before the request, the scheduled writers
+# (herald digest, weekly proof, reply radar) stop before their first X call and
+# record PAUSE_SILENCE as their declared reason (config/expectations.yaml), and
+# syndication skips its X leg while Bluesky and the LinkedIn draft go ahead.
+# The supervisor does not probe X either; dep/x reports the pause, not a red.
+#
+# Read from the environment first (every cron line sources the secrets), then
+# from the secrets file itself, for the scripts that never export it. A file
+# that exists and cannot be read counts as paused: a switch that fails open is
+# no switch. A missing file is not paused, and carries no X credentials either.
+
+PAUSE_SWITCH = "X_POSTING_PAUSED"
+PAUSE_SILENCE = "x_paused_by_lars"
+_OFF = ("", "0", "false", "no", "off")
+
+
+def _switch_value() -> str | None:
+    v = os.environ.get(PAUSE_SWITCH)
+    if v is not None:
+        return v.strip()
+    path = os.environ.get("MOLTRUST_SECRETS_FILE",
+                          os.path.expanduser("~/.moltrust_secrets"))
+    try:
+        with open(path) as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[len("export "):].lstrip()
+                if line.startswith(PAUSE_SWITCH + "="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        return f"unreadable ({type(e).__name__})"
+    return ""
+
+
+def posting_paused() -> str | None:
+    """Why X is paused by Lars, or None. The string starts with PAUSE_SILENCE."""
+    v = _switch_value()
+    if v is None or v.lower() in _OFF:
+        return None
+    return (f"{PAUSE_SILENCE}: {PAUSE_SWITCH}={v[:40]} "
+            f"(Pause Lars 03.12.2026) — no X call until the switch is removed")
+
+
 def _cli(argv: list[str]) -> int:
     """python -m agents.x_meter get <url> [key=value ...] [--source NAME]
 
