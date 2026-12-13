@@ -29,6 +29,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -54,12 +55,21 @@ GOVERNED = {
 # every outflow to a budget before it can say what is left of either.
 #
 # The attribution comes from `pool_spend.purpose`: a booking whose purpose
-# starts with "defect-bounty" belongs to the defect pot, everything else to the
-# original test/bounty budget. An outflow with no booking at all is attributed
+# starts with "defect-bounty" belongs to a defect pot (autumn 2026 or 2027, by
+# the month in the purpose, see budget_of), everything else to the original
+# test/bounty budget. An outflow with no booking at all is attributed
 # to the original budget, which is the stricter of the two — an unattributed
 # spend is already the alarm, and guessing it into the roomier pot would soften
 # the one number that must not be soft.
 DEFECT_BOUNTY_PREFIX = "defect-bounty"
+
+# The second defect pot, January to March 2027 (Freigabe Lars 2026-12-10,
+# "Topf 2027 ja"). Same purpose prefix, so the pot is chosen by the month in
+# the purpose: `defect-bounty 2027-01` is the new pot, `defect-bounty 2026-12`
+# stays in the autumn pot even when it is paid in January. A December find
+# settled late is still December money.
+DEFECT_BOUNTY_2027 = "defect-bounty-2027"
+DEFECT_BOUNTY_2027_FROM = "2027-01"
 
 BUDGETS = {
     # Cumulative ceiling, raised from 16 to 21 on 2026-09-21 (Freigabe Lars)
@@ -77,7 +87,18 @@ BUDGETS = {
     DEFECT_BOUNTY_PREFIX: {
         "cap": 30.0,
         "monthly": 10.0,
+        "period": ("2026-10", "2026-12"),
         "note": "Monatsrest verfaellt",
+    },
+    # 20 USDC a month, January to March 2027, cap 60, 1 to 10 USDC per
+    # reproduced find (Freigabe Lars 2026-12-10). No carry-over. Reviewed on
+    # 2027-03-31; after March the pot has no monthly allowance until Lars
+    # extends it.
+    DEFECT_BOUNTY_2027: {
+        "cap": 60.0,
+        "monthly": 20.0,
+        "period": (DEFECT_BOUNTY_2027_FROM, "2027-03"),
+        "note": "Monatsrest verfaellt, Ueberpruefung 31.03.2027",
     },
 }
 
@@ -226,7 +247,10 @@ def chain_outflows(wallet: str) -> list[dict]:
     return out
 
 
-def budget_of(purpose: str) -> str:
+_PURPOSE_MONTH = re.compile(r"(\d{4})-(\d{2})")
+
+
+def budget_of(purpose: str, ts: str | None = None) -> str:
     """Which pot a booking belongs to, by its purpose.
 
     Lars fixed the wording: `defect-bounty YYYY-MM`. Matching the prefix rather
@@ -241,10 +265,21 @@ def budget_of(purpose: str) -> str:
     budget, and a looser match on "defekt" or "bonus" would have moved 5.25
     USDC of spent money into a pot that has not paid out a cent. Only the
     exact ASCII prefix counts.
+
+    Which of the two defect pots: the month written in the purpose decides,
+    because that is the month the find was paid for. Only a purpose without a
+    month falls back to the booking date `ts`. Without either, the booking
+    stays in the autumn pot — the older pot is the one whose rules are already
+    settled, and an undated payout must not quietly open the new one.
     """
-    return (DEFECT_BOUNTY_PREFIX
-            if (purpose or "").strip().lower().startswith(DEFECT_BOUNTY_PREFIX)
-            else "test/bounty-r1")
+    text = (purpose or "").strip().lower()
+    if not text.startswith(DEFECT_BOUNTY_PREFIX):
+        return "test/bounty-r1"
+    m = _PURPOSE_MONTH.search(text[len(DEFECT_BOUNTY_PREFIX):])
+    month = f"{m.group(1)}-{m.group(2)}" if m else (ts or "")[:7]
+    if month and month >= DEFECT_BOUNTY_2027_FROM:
+        return DEFECT_BOUNTY_2027
+    return DEFECT_BOUNTY_PREFIX
 
 
 def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
@@ -267,7 +302,7 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
             unattributed += row["usdc"]
             name = "test/bounty-r1"
         else:
-            name = budget_of(purpose)
+            name = budget_of(purpose, row.get("ts"))
         totals[name] += row["usdc"]
         if (row.get("ts") or "")[:7] == month:
             this_month[name] += row["usdc"]
@@ -283,10 +318,18 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
         }
         if spec["monthly"] is not None:
             used = round(this_month[name], 6)
-            entry["monthly"] = spec["monthly"]
+            # Outside its period a pot has no allowance for the month. The
+            # autumn pot does not hand out another 10 in January, and the
+            # 2027 pot does not start early in December.
+            first, last = spec.get("period") or (month, month)
+            allowance = spec["monthly"] if first <= month <= last else 0.0
+            entry["monthly"] = allowance
             entry["month"] = month
             entry["month_spent"] = used
-            entry["month_remaining"] = round(spec["monthly"] - used, 6)
+            entry["month_remaining"] = round(allowance - used, 6)
+            # A pot whose period is over is not headroom any more; what was
+            # not spent has expired with it.
+            entry["expired"] = month > last
         out[name] = entry
     out["_unattributed"] = round(unattributed, 6)
     return out
@@ -376,7 +419,7 @@ def main() -> int:
             for name, b in (w.get("budgets") or {}).items():
                 if name.startswith("_"):
                     continue
-                detail = (f"             {name:<16} Deckel {b['cap']:>5.1f}  "
+                detail = (f"             {name:<18} Deckel {b['cap']:>5.1f}  "
                           f"verbraucht {b['spent']:>7.4f}  Rest {b['remaining']:>7.4f}")
                 if "monthly" in b:
                     detail += (f"  | {b['month']}: {b['month_spent']:.4f} von "
@@ -393,7 +436,7 @@ def main() -> int:
             budgets = w.get("budgets") or {}
             if budgets and w["balance"] is not None:
                 headroom = sum(b["remaining"] for n, b in budgets.items()
-                               if not n.startswith("_"))
+                               if not n.startswith("_") and not b.get("expired"))
                 if w["balance"] > headroom + 0.0001:
                     print(f"             Kontostand liegt {w['balance'] - headroom:.4f} USDC ueber der "
                           f"Summe beider Deckel-Reste. Eine Aufstockung hebt keinen Deckel — "
@@ -402,11 +445,12 @@ def main() -> int:
                 print(f"             {budgets['_unattributed']:.4f} USDC ohne Buchung und damit ohne "
                       f"Zweck — dem geschlossenen Topf zugeschlagen, weil ein nicht "
                       f"zuzuordnender Abfluss ohnehin der Alarm ist.")
-            defect = budgets.get(DEFECT_BOUNTY_PREFIX)
-            if defect and defect["spent"] > 0.0001 and DEFECT_BOUNTY_RELEASED_ON is None:
-                print(f"             REGELBRUCH: {defect['spent']:.4f} USDC aus dem Defekt-Topf "
-                      f"gezahlt, bevor die Regeln-Seite freigegeben ist. Ein Bounty ohne "
-                      f"veroeffentlichte Regeln laedt dazu ein, sie nachher zu bestreiten.")
+            for pot in (DEFECT_BOUNTY_PREFIX, DEFECT_BOUNTY_2027):
+                defect = budgets.get(pot)
+                if defect and defect["spent"] > 0.0001 and DEFECT_BOUNTY_RELEASED_ON is None:
+                    print(f"             REGELBRUCH: {defect['spent']:.4f} USDC aus dem Topf {pot} "
+                          f"gezahlt, bevor die Regeln-Seite freigegeben ist. Ein Bounty ohne "
+                          f"veroeffentlichte Regeln laedt dazu ein, sie nachher zu bestreiten.")
         print(f"\nKette gesamt : {result['chain_total']:.4f} USDC")
         print(f"pool_spend   : {result['booked_total']:.4f} USDC")
         print(f"Differenz    : {result['difference']:+.4f} USDC")
