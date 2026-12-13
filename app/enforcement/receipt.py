@@ -1,8 +1,9 @@
 """AER receipts from the service: POST /enforce/check-with-evidence (job BELEG-ENDPUNKT).
 
 The caller brings mandate, transaction and the evidence as DSSE envelopes that
-their sources signed (courier pattern). The service fetches nothing, holds no
-state and writes nothing. It sets the decision timestamp from its own clock, to
+their sources signed (courier pattern). This module fetches nothing, holds no
+state and writes nothing; the route in app/main.py counts an ads verdict
+against the key's plan before it gets here. It sets the decision timestamp from its own clock, to
 the second, builds the evidence bundle with `build_bundle`, decides with `f_ext`
 from the SDK (no third copy of the kernel) and returns a receipt in the shape of
 the Coinbase adapter receipts:
