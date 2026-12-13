@@ -3,6 +3,11 @@ SkillEndorsementCredential — Whitepaper v4, Section 4.1
 
 Regeln:
 - Endorsement NUR mit gültigem evidence_hash (max 72h alt)
+- evidence_hash muss ein Interaction Proof sein, den BEIDE Agenten mit
+  eigenem Key über POST /skill/interaction-proof erfasst haben
+  (interaction_proof_parties; ops TRUST-RING-1207, kta1kri 07.12.2026).
+  Bestehende Endorsements bleiben stehen bis zum Ablauf (90 Tage); ihr
+  Gewicht wird mit anti_collusion.circular_endorsers neu berechnet.
 - Kein Self-Endorsement
 - evidence_hash muss einmalig sein (UNIQUE constraint)
 - Credential als W3C VC mit Ed25519 Signatur
@@ -94,6 +99,15 @@ async def issue_endorsement(
         raise ValueError(
             "Invalid evidence_hash format. "
             "Expected sha256:<64-char-hex>"
+        )
+
+    # 6b. Gemeinsame Interaktion: beide Agenten haben diesen Proof erfasst.
+    from app.swarm.interaction_proof import has_mutual_proof
+    if not await has_mutual_proof(conn, clean_hash, endorser_did, endorsed_did):
+        raise ValueError(
+            "No mutual interaction proof for this evidence_hash. Both agents "
+            "submit the same interaction payload via POST /skill/interaction-proof "
+            "with their own API key; then either may endorse the other."
         )
 
     # 7. evidence_timestamp max 72h alt

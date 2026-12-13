@@ -20,7 +20,10 @@ Was im Probelauf NICHT trug, und was das fuer die Pruefung heisst:
 - `interaction-proof` nimmt beliebige `agent_a`/`agent_b` an, auch zwei
   fremde DIDs (200). Der Nachweis bezeugt also keine Zusammenarbeit und wird
   hier nicht gezaehlt. Gezaehlt wird das Endorsement: es haengt am API-Key des
-  Endorsers und verbietet Selbst-Endorsement.
+  Endorsers und verbietet Selbst-Endorsement. Seit 12.12.2026 (ops
+  TRUST-RING-1207) nimmt die Route nur noch einen Key an, dessen Agent
+  agent_a oder agent_b ist, und ein Endorsement verlangt, dass beide
+  denselben Nachweis erfasst haben.
 - `operator_did` laesst sich auf eine fremde DID setzen (200). Es ist eine
   Erklaerung, kein Beweis. Eine Kollision schliesst aus; Verschiedenheit
   beweist nichts. Genau so steht es auch im Aufgabentext.

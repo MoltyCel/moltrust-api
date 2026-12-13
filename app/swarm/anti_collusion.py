@@ -1,19 +1,40 @@
 """
-Anti-Collusion Mechanism — Whitepaper v4, Section 4.3
+Anti-collusion for the Phase 2 trust score (Whitepaper v4, Section 4.3).
 
-Zwei Mechanismen:
-1. Jaccard Cluster Detection (threshold 0.8)
-   Gegenseitige Endorsements in dichten Clustern -> Penalty
-2. Vertical Diversity Requirement (min 3 distinct verticals)
-   Alle Endorsements aus < 3 Verticals -> Penalty
+What is in force (ops TRUST-RING-1207, reported by kta1kri 07.12.2026):
 
-Bekannte Limitation (ehrlich dokumentiert per Whitepaper):
-Resistent gegen kleine Sybil-Cluster (< ~10 Agents) und
-naive gegenseitige Endorsement-Ringe. Nicht resistent gegen
-gut-finanzierte Angreifer mit diversen, langjährigen Identitäten.
+1. Circular endorsers carry no weight. An endorser whose own score depends on
+   the target, because the target appears among its endorsers within
+   MAX_RECURSION_DEPTH hops, is "circular". Its endorsement counts with the
+   bootstrap weight (0.1) and it adds nothing to the propagated score. A seed
+   agent counts with its base_score, the part of its score that does not
+   depend on the target. Without this, the score of a closed ring was fed
+   from the ring itself and rose with every cache refresh (four agents:
+   26.7 / 40.6 / 47.9 / 51.8, after three rounds 74.3).
+2. Jaccard penalty, bounded (TechSpec v0.10, VD1): 20 * max(0, jaccard - 0.7),
+   so at most 6 points for an all-mutual endorser set.
+3. Outside this file, in the same job: an endorsement needs an interaction
+   proof that both agents recorded (app/swarm/endorsement.py), and only
+   predictions settled by the result oracle count toward the prediction bonus
+   (app/swarm/trust_score.py).
+
+Limits, stated so nobody reads more into this:
+- The cycle check looks MAX_RECURSION_DEPTH (3) hops upstream. A ring whose
+  cycle is longer than four edges is not recognised as circular; its members
+  still need three endorsers each, mutual proofs for every edge, and get no
+  prediction bonus from their own settlements.
+- An attacker holding all keys of a ring can record the mutual proofs. The
+  proof shows that both keys took part, not that two independent operators
+  did. What stops the four-agent ring at the gate is item 1, not the proof.
+- Not resistant against a well-funded attacker with diverse, long-lived
+  identities that are endorsed by agents outside the attacker's control.
 """
 import asyncpg
-from typing import Set
+from typing import Dict, Set
+
+# Same depth as get_endorser_weight in trust_score.py: beyond it the score
+# recursion stops at the bootstrap weight, so no dependency is carried further.
+CYCLE_DEPTH = 3
 
 
 async def _get_endorsed_by(
@@ -28,21 +49,51 @@ async def _get_endorsed_by(
     return {r["endorsed_did"] for r in rows}
 
 
-async def _get_verticals(
+async def circular_endorsers(
+    did: str,
+    endorsers: Set[str],
     conn: asyncpg.Connection,
-    endorsed_did: str
+    depth: int = CYCLE_DEPTH,
 ) -> Set[str]:
-    """Alle Verticals aus denen endorsements kommen."""
+    """Endorsers of `did` whose own score depends on `did`.
+
+    E is circular when `did` is among the endorsers of E, or among the
+    endorsers of those, up to `depth` hops. One recursive query for all
+    endorsers together.
+    """
+    if not endorsers:
+        return set()
     rows = await conn.fetch(
         """
-        SELECT DISTINCT vertical
-        FROM endorsements
-        WHERE endorsed_did = $1
-          AND expires_at > NOW()
+        WITH RECURSIVE up(origin, did, hop) AS (
+            SELECT e.endorsed_did, e.endorser_did, 1
+              FROM endorsements e
+             WHERE e.endorsed_did = ANY($1::text[])
+               AND e.expires_at > NOW()
+            UNION
+            SELECT up.origin, e.endorser_did, up.hop + 1
+              FROM endorsements e
+              JOIN up ON e.endorsed_did = up.did
+             WHERE up.hop < $3
+               AND up.did <> $2
+               AND e.expires_at > NOW()
+        )
+        SELECT DISTINCT origin FROM up WHERE did = $2
         """,
-        endorsed_did
+        list(endorsers), did, depth,
     )
-    return {r["vertical"] for r in rows}
+    return {r["origin"] for r in rows}
+
+
+async def seed_scores(conn: asyncpg.Connection, dids: Set[str]) -> Dict[str, float]:
+    """base_score of every seed among `dids`."""
+    if not dids:
+        return {}
+    rows = await conn.fetch(
+        "SELECT did, base_score FROM swarm_seeds WHERE did = ANY($1::text[])",
+        list(dids),
+    )
+    return {r["did"]: float(r["base_score"]) for r in rows}
 
 
 async def compute_sybil_penalty(
@@ -52,7 +103,7 @@ async def compute_sybil_penalty(
 ) -> float:
     """
     Vollständiger Graph-Check per Whitepaper Section 4.3.
-    Returns sybil_penalty [0, inf).
+    Returns sybil_penalty [0, 6].
     Unter normalen Bedingungen: 0.0.
     """
     endorser_list = list(endorsers)
