@@ -270,6 +270,10 @@ SHELL=/bin/bash
 # X-Verbrauch je Woche vor und nach der Radar-Abschaltung — einmalig, 25.10.2026 07:00 UTC (Lars, CJ5).
 # x_spend_after_radar.py traegt diese drei Zeilen nach dem Versand selbst aus (CJ7).
 0 7 25 10 * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/x_spend_after_radar.py --send >> /home/moltstack/moltstack/logs/x_spend.log 2>&1
+# ADOPT-7-MEASURE: 30-Tage-Vergleich der Adoptionskennzahlen, einmalig 08.01.2027 06:00 UTC.
+# --scheduled laesst das Skript an jedem anderen Tag ohne Wirkung enden; die Seite
+# legt der Koordinator nach ops/analysen/adopt-vergleich/ in moltrust-security.
+0 6 8 1 * cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/adopt_compare.py --scheduled 2027-01-08 --write >> /home/moltstack/moltstack/logs/adopt_compare.log 2>&1
 # Zwanzig Minuten nach jedem Evergreen-Slot: ein Post, und sitzt die Sperre.
 20 9 * * 2,4 set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/evergreen_verify.py --send >> /home/moltstack/moltstack/logs/evergreen_verify.log 2>&1
 # LinkedIn hat keine API. Sonntags 07:05 die Nachfrage, direkt nach dem
