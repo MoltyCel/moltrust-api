@@ -4425,9 +4425,21 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
             raise HTTPException(403, "API key does not own this DID")
 
         # Check DID exists
-        agent = await conn.fetchrow("SELECT did, wallet_address FROM agents WHERE did = $1", body.did)
+        agent = await conn.fetchrow(
+            "SELECT did, wallet_address, wallet_bound_at FROM agents WHERE did = $1", body.did)
         if not agent:
             raise HTTPException(404, "DID not found")
+
+        # A nonce binds once: a bind made at or after the nonce was issued has
+        # consumed it (and every older one), so an earlier nonce and signature
+        # cannot be sent again to put an earlier wallet back.
+        if agent["wallet_bound_at"] is not None:
+            bound_at = agent["wallet_bound_at"]
+            if bound_at.tzinfo is not None:
+                bound_at = bound_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            issued_at = datetime.datetime.utcfromtimestamp(int(body.nonce.split(":")[0]))
+            if bound_at >= issued_at:
+                raise HTTPException(409, "Nonce already used: request a new one from /identity/nonce")
 
         # Check wallet not already bound to another DID
         existing = await conn.fetchval(
