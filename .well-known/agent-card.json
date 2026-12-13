@@ -589,8 +589,8 @@
   },
   "signatures": [
     {
-      "protected": "eyJhbGciOiJFZERTQSIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "NlvbrG15UEB8NtoNRlH7VbDcDYGG2T3WUM6wiPte2lGY4TMkhRsg3NLEBoKSu2BYurBWpdqsanfqqGiUB9iuBQ"
+      "protected": "eyJhbGciOiJFZERTQSIsImprdSI6Imh0dHBzOi8vYXBpLm1vbHRydXN0LmNoLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
+      "signature": "bSAXeOy4yPKimrxZcGlpv_UFvdpJgLbg7iYG63-tuREvlgISqAUPCnAWp-nJ5btWbxM5xy1UwqtTfmTmqN2aCA"
     }
   ]
 }
