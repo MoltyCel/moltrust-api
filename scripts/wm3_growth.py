@@ -14,7 +14,8 @@ The lines:
    name a platform differently. A platform the export does not list is shown
    as `other` rather than dropped; one that starts with `usage-` is `usage`,
    so a new client value is counted before the export learns it. System agents
-   are own_test whatever their platform.
+   and the DIDs of the own-agent list (`own_agents` in the same file, read
+   through app.funnel.own_agent_dids) are own_test whatever their platform.
 2. A forecast date for registered = 1,000: linear on the trailing 14-day
    registration rate, without platform test and system agents. `registered`
    is the definition of app/sql/agent_counts.sql (not revoked). Rate 0 prints
@@ -48,6 +49,11 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.funnel import is_own_agent, own_agent_dids  # noqa: E402
+
 EXPORT_SQL = ROOT / "app" / "sql" / "registry_export.sql"
 
 TARGET = 1000
@@ -55,20 +61,30 @@ RATE_DAYS = 14
 BOUNTY_PREFIX = "wm3-bounty"
 GROUP_ORDER = ("usage", "organic", "bounty", "partner", "own_test", "other")
 
-Q_GROUPS_7D = """
-SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), COUNT(*)
+def _own_did_sql() -> str:
+    """The own-agent DIDs as a SQL list. Each DID matched did:moltrust:<16 hex>
+    when it was parsed, so the literal holds no quote."""
+    return ", ".join(f"'{d}'" for d in sorted(own_agent_dids()))
+
+
+# The third column is the DID for an agent on the own-agent list and '' for
+# every other row, so the grouping stays one row per class.
+_OWN_COL = f"CASE WHEN did IN ({_own_did_sql()}) THEN did ELSE '' END"
+
+Q_GROUPS_7D = f"""
+SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), {_OWN_COL}, COUNT(*)
   FROM agents
  WHERE revoked_at IS NULL AND created_at > now() - interval '7 days'
- GROUP BY 1, 2"""
+ GROUP BY 1, 2, 3"""
 
 # The previous ISO week, Monday 00:00 to Monday 00:00 UTC.
-Q_GROUPS_LAST_WEEK = """
-SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), COUNT(*)
+Q_GROUPS_LAST_WEEK = f"""
+SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), {_OWN_COL}, COUNT(*)
   FROM agents
  WHERE revoked_at IS NULL
    AND created_at >= date_trunc('week', now() AT TIME ZONE 'UTC') - interval '7 days'
    AND created_at <  date_trunc('week', now() AT TIME ZONE 'UTC')
- GROUP BY 1, 2"""
+ GROUP BY 1, 2, 3"""
 
 Q_REGISTERED = "SELECT COUNT(*) FROM agents WHERE revoked_at IS NULL"
 
@@ -117,8 +133,8 @@ def bucket_map(sql_text: str) -> dict[str, str]:
     return dict(re.findall(r"\('([^']*)','([^']*)'\)", body))
 
 
-def origin_group(platform: str, agent_type: str, bmap: dict[str, str]) -> str:
-    if agent_type == "system":
+def origin_group(platform: str, agent_type: str, bmap: dict[str, str], did: str = "") -> str:
+    if agent_type == "system" or is_own_agent(did):
         return "own_test"
     p = (platform or "").strip().lower()
     if p in bmap:
@@ -130,8 +146,8 @@ def origin_group(platform: str, agent_type: str, bmap: dict[str, str]) -> str:
 
 def group_counts(rows, bmap) -> dict[str, int]:
     out: dict[str, int] = {}
-    for platform, agent_type, n in rows:
-        g = origin_group(platform, agent_type, bmap)
+    for platform, agent_type, did, n in rows:
+        g = origin_group(platform, agent_type, bmap, did)
         out[g] = out.get(g, 0) + int(n)
     return out
 

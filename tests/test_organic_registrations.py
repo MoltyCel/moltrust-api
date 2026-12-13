@@ -150,3 +150,49 @@ def test_the_epoch_is_unchanged():
     """The organic count and the 100-in-90-days goal are the same population
     seen over different windows; a silent epoch move would decouple them."""
     assert (FUNNEL_EPOCH.year, FUNNEL_EPOCH.month, FUNNEL_EPOCH.day) == (2026, 9, 19)
+
+
+# --- own agents by DID (ops ADOPT-KLEIN-1210) ---------------------------------
+#
+# TrustScout and our Moltbook account registered as 'moltbook' with
+# agent_type 'external'. Neither the platform nor the type nor the /24 marks
+# them, so until the own-agent list of app/sql/registry_export.sql reached
+# is_organic both counted as reach.
+
+TRUSTSCOUT = "did:moltrust:d34ed796a4dc4698"
+MOLTBOOK_ACCOUNT = "did:moltrust:9ada2a270a234ba9"
+
+
+def test_an_own_agent_does_not_count_whatever_its_platform():
+    """Negative case: same platform and type as a stranger, but ours."""
+    assert is_organic("moltbook", agent_type="external", did=TRUSTSCOUT) is False
+    assert is_organic("moltbook", agent_type="external", did=MOLTBOOK_ACCOUNT) is False
+
+
+def test_a_stranger_on_the_same_platform_still_counts():
+    assert is_organic("moltbook", agent_type="external", did="did:moltrust:0123456789abcdef") is True
+    assert is_organic("moltbook", agent_type="external") is True
+
+
+def test_the_list_is_the_one_in_registry_export_sql():
+    import re
+    from app import funnel
+    from tests.test_adopt4_count import _own_agents
+    assert funnel.own_agent_dids() == frozenset(_own_agents())
+    assert funnel.OWN_AGENTS_SQL.name == "registry_export.sql"
+    assert re.search(r"own_agents\(did, why\) AS \(VALUES", funnel.OWN_AGENTS_SQL.read_text())
+
+
+def test_an_unreadable_list_fails_instead_of_counting_everyone():
+    import pytest
+    from app.funnel import parse_own_agent_dids
+    with pytest.raises(ValueError):
+        parse_own_agent_dids("WITH bucket_map(platform, bucket) AS (VALUES ('x','organic'))")
+
+
+def test_the_ambassador_hands_the_own_did_to_is_organic():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parent.parent / "agent" / "ambassador.py").read_text()
+    assert "did = ANY($1::text[]) THEN did END AS own_did" in src
+    assert src.count('did=r["own_did"]') == 2
+    assert src.count("conn.fetch(_MIX_SQL, sorted(own_agent_dids()))") == 2

@@ -1,0 +1,35 @@
+id: c-organic-reads-own-agents
+titel: Kein eigener Agent zaehlt in is_organic oder im WM-3-Ursprungseimer organic
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Zaehlt eigene DIDs aus registry_export.sql, die is_organic als organisch
+  # oder wm3_growth.origin_group nicht als own_test einordnet. Plattform
+  # moltbook und agent_type external sind die Werte, mit denen TrustScout und
+  # unser Moltbook-Konto registriert sind.
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -c '
+    from app import funnel
+    from scripts import wm3_growth as g
+    bmap = g.bucket_map(g.EXPORT_SQL.read_text())
+    own = funnel.own_agent_dids()
+    bad = [d for d in own if funnel.is_organic("moltbook", "external", did=d)
+           or g.origin_group("moltbook", "external", bmap, d) != "own_test"]
+    print(len(bad) if own else -1)'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  13.12.2026 (ops ADOPT-KLEIN-1210, Console-Bericht ADOPT-Runde 10.12.2026).
+  app.funnel.is_organic und scripts/wm3_growth.py lasen die Positivliste der
+  eigenen Agenten (CTE own_agents in app/sql/registry_export.sql) nicht.
+  TrustScout und unser Moltbook-Konto, beide platform moltbook und agent_type
+  external, zaehlten deshalb in der Ambassador-Meilensteinzahl als organisch:
+  288 statt 286 am 13.12.2026 06:08 UTC. Seitdem lesen beide die Liste ueber
+  app.funnel.own_agent_dids. Verhalten:
+  tests/test_organic_registrations.py::test_an_own_agent_does_not_count_whatever_its_platform,
+  tests/test_wm3_growth.py::test_an_own_agent_is_never_organic.
