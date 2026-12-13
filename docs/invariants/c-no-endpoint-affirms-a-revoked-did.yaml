@@ -106,3 +106,13 @@ herkunft: >
   check says so. `/identity/erc8004/<address>` accepts only an EVM address and
   answered 422 for the one revoked DID with a Solana wallet; it is asked only
   for EVM wallets now. Tests: tests/test_check_no_endpoint_affirms_revoked.py.
+
+  Extended 2026-12-13 (ops ADOPT-7-MEASURE). /trust/gate writes a gate_events
+  row for every call, and this check asks it once per revoked DID in each of
+  its 25 daily runs (hourly plus the daily run at 04:00). Since 20.10.2026 that
+  was 1,625 DENY "revoked" rows a day, 65 DIDs x 25, every one from our own /24
+  with User-Agent Python-urllib/3.12. The adoption analysis of 06.12.2026 read
+  them as traffic before it could tell they were ours. The check keeps asking
+  (it is the only guard against the six-month defect above) and now sends
+  `context=selftest:c-no-endpoint-affirms-a-revoked-did`, which gate_events
+  stores; gate figures leave out rows with that context and rows from our /24.

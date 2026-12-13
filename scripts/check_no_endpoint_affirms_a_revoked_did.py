@@ -67,6 +67,14 @@ BASE = "https://api.moltrust.ch"
 # Jeder Eintrag: (Name, URL-Vorlage). `{did}` wird eingesetzt, `{wallet}` und
 # `{erc8004}` nur, wenn die widerrufene DID eine gebundene Wallet bzw. eine
 # ERC-8004-ID hat; sonst wird der Eintrag fuer diese DID uebersprungen.
+# Ops ADOPT-7-MEASURE (13.12.2026): /trust/gate writes one gate_events row per
+# call, and this check asks it for every revoked DID 25 times a day. Since
+# 20.10.2026 that was 1,625 DENY "revoked" rows a day, all of them ours, and the
+# adoption analysis of 06.12.2026 had to find that out before it could read the
+# table. The check marks its calls with this context, which gate_events stores;
+# every gate figure leaves these rows out (and our own /24 with them).
+SELFTEST_CONTEXT = "selftest:c-no-endpoint-affirms-a-revoked-did"
+
 ENDPOINTS = (
     ("/identity/verify/<did>", "/identity/verify/{did}"),
     ("/identity/badge/<did>", "/identity/badge/{did}"),
@@ -75,7 +83,7 @@ ENDPOINTS = (
     ("/skill/trust-score/<did>", "/skill/trust-score/{did}"),
     ("/a2a/agent-card/<did>", "/a2a/agent-card/{did}"),
     ("/swarm/graph/<did>", "/swarm/graph/{did}"),
-    ("/trust/gate/<did>", "/trust/gate/{did}"),
+    ("/trust/gate/<did>", "/trust/gate/{did}?context=" + SELFTEST_CONTEXT),
     ("/x402/verify?did=<did>", "/x402/verify?did={did}"),
     ("/agents/<did>/erc8004", "/agents/{did}/erc8004"),
     ("/wallet/<address>", "/wallet/{wallet}"),
