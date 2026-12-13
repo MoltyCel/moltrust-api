@@ -398,11 +398,17 @@ def test_without_kms_writes_binary_0600_under_umask_077(backend, tmp_path, capsy
     assert stat.S_IMODE(out.stat().st_mode) == 0o700
     # umask 077 holds for every file the run created, the public one too
     assert stat.S_IMODE((out / gen.PUBLIC_FILE).stat().st_mode) == 0o600
-    # never on stdout or stderr, in any encoding
+    # never on stdout or stderr, in any encoding. The head of an ML-DSA secret
+    # key repeats public material (rho is the first 32 bytes of both halves,
+    # and the stub carries the whole public key), so the probe windows start
+    # past the public key's length.
     captured = capsys.readouterr()
     sk = sk_file.read_bytes()
-    for form in (sk.hex(), base64.b64encode(sk).decode()):
-        assert form[:64] not in captured.out + captured.err
+    printed = captured.out + captured.err
+    assert sk[PK_BYTES:PK_BYTES + 32].hex() not in printed
+    b64 = base64.b64encode(sk).decode()
+    start = (PK_BYTES // 3) * 4 + 4
+    assert b64[start:start + 64] not in printed
     # a second run must not overwrite the key
     assert gen.main(["--out-dir", str(out)]) == gen.EXIT_SETUP
     assert sk_file.read_bytes() == sk
