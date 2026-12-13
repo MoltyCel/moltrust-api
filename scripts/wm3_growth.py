@@ -71,16 +71,14 @@ def _own_did_sql() -> str:
 # every other row, so the grouping stays one row per class.
 _OWN_COL = f"CASE WHEN did IN ({_own_did_sql()}) THEN did ELSE '' END"
 
-Q_GROUPS_7D = f"""
-SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), {_OWN_COL}, COUNT(*)
-  FROM agents
+_GROUPS_SELECT = f"\nSELECT COALESCE(platform, ''), COALESCE(agent_type, ''), {_OWN_COL}, COUNT(*)\n  FROM agents"  # nosec B608 - own DIDs are regex-checked constants
+
+Q_GROUPS_7D = _GROUPS_SELECT + """
  WHERE revoked_at IS NULL AND created_at > now() - interval '7 days'
  GROUP BY 1, 2, 3"""
 
 # The previous ISO week, Monday 00:00 to Monday 00:00 UTC.
-Q_GROUPS_LAST_WEEK = f"""
-SELECT COALESCE(platform, ''), COALESCE(agent_type, ''), {_OWN_COL}, COUNT(*)
-  FROM agents
+Q_GROUPS_LAST_WEEK = _GROUPS_SELECT + """
  WHERE revoked_at IS NULL
    AND created_at >= date_trunc('week', now() AT TIME ZONE 'UTC') - interval '7 days'
    AND created_at <  date_trunc('week', now() AT TIME ZONE 'UTC')
