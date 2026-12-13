@@ -25,6 +25,9 @@ a surprising number later:
 """
 
 import datetime as _dt
+import functools as _functools
+import pathlib as _pathlib
+import re as _re
 
 # 19.09.2026 is the day the first listing-sourced registration arrived. Counting
 # from it keeps the funnel about acquisition rather than about the back catalogue.
@@ -215,7 +218,40 @@ def is_internal(platform=None, registration_ip=None) -> bool:
     return is_internal_platform(platform) or is_internal_ip(registration_ip)
 
 
-def is_organic(platform=None, agent_type=None, registration_ip=None) -> bool:
+# Our own agents by DID (ops ADOPT-4). The list lives once, in the CTE
+# `own_agents` of app/sql/registry_export.sql, the source CLAUDE.md names for the
+# count rule ("Eigene Agenten zählen nie als organisch"). Read from there, not
+# copied, so the registry proof, the digests and this function cannot disagree
+# about whose agent a DID is (ops ADOPT-KLEIN-1210: until then `is_organic`
+# counted TrustScout and our Moltbook account as organic).
+OWN_AGENTS_SQL = _pathlib.Path(__file__).resolve().parent / "sql" / "registry_export.sql"
+_OWN_BLOCK = _re.compile(r"own_agents\(did, why\) AS \(VALUES(.*?)\n\),", _re.S)
+_OWN_DID = _re.compile(r"\('(did:moltrust:[0-9a-f]{16})'")
+
+
+def parse_own_agent_dids(sql_text: str) -> frozenset:
+    """The DIDs of the `own_agents` CTE. Raises if the list cannot be read.
+
+    No empty fallback: an unreadable list would count every own agent as
+    organic, which is the permissive direction.
+    """
+    block = _OWN_BLOCK.search(sql_text)
+    dids = frozenset(_OWN_DID.findall(block.group(1))) if block else frozenset()
+    if not dids:
+        raise ValueError(f"own_agents not found in {OWN_AGENTS_SQL}")
+    return dids
+
+
+@_functools.lru_cache(maxsize=1)
+def own_agent_dids() -> frozenset:
+    return parse_own_agent_dids(OWN_AGENTS_SQL.read_text())
+
+
+def is_own_agent(did) -> bool:
+    return bool(did) and str(did).strip() in own_agent_dids()
+
+
+def is_organic(platform=None, agent_type=None, registration_ip=None, did=None) -> bool:
     """True if this registration is evidence that reach worked.
 
     The per-row counterpart to `split_paid_and_organic`, which does the same
@@ -224,6 +260,8 @@ def is_organic(platform=None, agent_type=None, registration_ip=None) -> bool:
     the definitions live once, above.
 
     Excluded: what we paid for, what is ours, and a partner's own population.
+    Ours includes every DID of the own-agent list (`own_agent_dids`), whatever
+    platform it registered under; pass `did` wherever the caller has it.
     Those are the three ways a row can exist without anyone having found us.
 
     `agent_type == 'system'` is checked on top of the platform value because
@@ -240,6 +278,8 @@ def is_organic(platform=None, agent_type=None, registration_ip=None) -> bool:
     worked.
     """
     if str(agent_type or "").strip().lower() == "system":
+        return False
+    if is_own_agent(did):
         return False
     if is_paid_acquisition(canonical_platform(platform)):
         return False

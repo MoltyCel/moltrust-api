@@ -76,9 +76,9 @@ def test_bounty_cost_per_valid_and_error_rate():
 
 
 def test_daily_lines_end_to_end():
-    lines = g.daily_lines(run=runner(groups=[("usage-api", "external", "2"),
-                                             ("moltbook", "external", "1"),
-                                             ("test", "external", "5")]),
+    lines = g.daily_lines(run=runner(groups=[("usage-api", "external", "", "2"),
+                                             ("moltbook", "external", "", "1"),
+                                             ("test", "external", "", "5")]),
                           today=TODAY)
     assert lines[0] == "New registrations 7d by origin: +8 (usage 2, organic 1, own_test 5)"
     assert lines[1].startswith("Forecast registered 1000: 2027-10-23 ")
@@ -93,7 +93,7 @@ def test_a_quiet_week_says_plus_zero_and_na():
 
 
 def test_weekly_lines_name_the_previous_iso_week():
-    lines = g.weekly_lines(run=runner(groups=[("a2a", "external", "3")]), today=TODAY)
+    lines = g.weekly_lines(run=runner(groups=[("a2a", "external", "", "3")]), today=TODAY)
     assert lines[0] == "New registrations week 2026-W47 by origin: +3 (bounty 3)"
 
 
@@ -119,3 +119,29 @@ def test_the_literal_sql_matches_the_constants():
     assert f"interval '{g.RATE_DAYS} days'" in g.Q_RATE
     assert f"LIKE '{g.BOUNTY_PREFIX}%'" in g.Q_BOUNTY_COST
     assert f"LIKE '{g.BOUNTY_PREFIX}%'" in g.Q_BOUNTY_COHORT
+
+
+# --- own agents (ops ADOPT-KLEIN-1210) ----------------------------------------
+
+TRUSTSCOUT = "did:moltrust:d34ed796a4dc4698"   # own_agents, platform moltbook
+
+
+def test_an_own_agent_is_never_organic():
+    """Negative case: TrustScout registered as 'moltbook', which maps to organic.
+    The own-agent list of registry_export.sql puts it in own_test."""
+    assert g.origin_group("moltbook", "external", BMAP, TRUSTSCOUT) == "own_test"
+    assert g.origin_group("moltbook", "external", BMAP, "did:moltrust:0123456789abcdef") == "organic"
+
+
+def test_the_digest_line_moves_an_own_agent_out_of_organic():
+    rows = [("moltbook", "external", TRUSTSCOUT, "1"), ("moltbook", "external", "", "2")]
+    line = g.daily_lines(run=runner(groups=rows), today=TODAY)[0]
+    assert line == "New registrations 7d by origin: +3 (organic 2, own_test 1)"
+
+
+def test_the_group_queries_carry_every_own_agent():
+    from app.funnel import own_agent_dids
+    for q in (g.Q_GROUPS_7D, g.Q_GROUPS_LAST_WEEK):
+        for did in own_agent_dids():
+            assert f"'{did}'" in q
+        assert "GROUP BY 1, 2, 3" in q

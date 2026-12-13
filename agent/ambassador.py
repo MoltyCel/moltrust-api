@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from app.credentials import issue_credential, vc_valid_from, vc_valid_until
 from app.crypto.proof_utils import get_primary_proof_value
-from app.funnel import is_organic
+from app.funnel import is_organic, own_agent_dids
 
 # ---------------------------------------------------------------------------
 # Config
@@ -19,6 +19,17 @@ AMBASSADOR_DID = "did:moltrust:214298170282752d"  # reissued 2026-10-12 (ops A2)
 CHECK_INTERVAL = 300  # 5 minutes
 STATS_PORT = 8001
 MILESTONE_STEP = 100
+
+# Registration mix for the organic count. $1 is the own-agent list
+# (app.funnel.own_agent_dids); a DID on it comes back as own_did, every other
+# row as NULL, so is_organic can apply the list without a row per agent.
+_MIX_SQL = (
+    "SELECT platform, agent_type, "
+    "funnel_is_internal(platform, registration_ip) AS internal, "
+    "CASE WHEN did = ANY($1::text[]) THEN did END AS own_did, "
+    "COUNT(*) AS n "
+    "FROM agents GROUP BY 1, 2, 3, 4"
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -142,15 +153,13 @@ async def check_milestones():
         # platform value: 36 agents across three platform strings registered
         # from one /24 of our own infrastructure. funnel_is_internal is the
         # migrated SQL twin of app.funnel.is_internal.
-        rows = await conn.fetch(
-            "SELECT platform, agent_type, "
-            "funnel_is_internal(platform, registration_ip) AS internal, "
-            "COUNT(*) AS n "
-            "FROM agents GROUP BY 1, 2, 3"
-        )
+        # own_did carries the DID only for agents on the own-agent list, so
+        # is_organic sees it and the grouping stays one row per class.
+        rows = await conn.fetch(_MIX_SQL, sorted(own_agent_dids()))
 
     def _organic(r) -> bool:
-        return not r["internal"] and is_organic(r["platform"], r["agent_type"])
+        return not r["internal"] and is_organic(r["platform"], r["agent_type"],
+                                                did=r["own_did"])
 
     total = sum(r["n"] for r in rows)
     organic = sum(r["n"] for r in rows if _organic(r))
@@ -212,17 +221,12 @@ async def stats_dashboard():
             "SELECT COUNT(*) FROM agents WHERE created_at >= $1", today_start,
         )
         total_agents = await conn.fetchval("SELECT COUNT(*) FROM agents")
-        mix = await conn.fetch(
-            "SELECT platform, agent_type, "
-            "funnel_is_internal(platform, registration_ip) AS internal, "
-            "COUNT(*) AS n "
-            "FROM agents GROUP BY 1, 2, 3"
-        )
+        mix = await conn.fetch(_MIX_SQL, sorted(own_agent_dids()))
         total_credentials = await conn.fetchval("SELECT COUNT(*) FROM credentials")
         total_welcomed = await conn.fetchval("SELECT COUNT(*) FROM agent_messages")
     organic_agents = sum(
         r["n"] for r in mix
-        if not r["internal"] and is_organic(r["platform"], r["agent_type"])
+        if not r["internal"] and is_organic(r["platform"], r["agent_type"], did=r["own_did"])
     )
     return {
         "ambassador_did": AMBASSADOR_DID,
