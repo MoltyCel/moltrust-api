@@ -3408,7 +3408,8 @@ async def trust_gate(
            score <  min_score                                           → DENY  insufficient_trust_score (behavioral)
       3. Phase 2 withholds (< 3 endorsers, score is null):
            allow_cold_start = false                                     → DENY  score_withheld
-           allow_cold_start = true:
+           endorser_count != 0 (1 or 2 endorsers)                       → DENY  score_withheld
+           allow_cold_start = true, no endorsers:
              cold_start_score is null                                   → DENY  score_withheld
              cold_start_score >= min_score                              → ALLOW (cold_start)
              cold_start_score <  min_score                              → DENY  insufficient_trust_score (cold_start)
@@ -3492,8 +3493,10 @@ async def trust_gate(
                 "register_url": GATE_REGISTER_URL,
             }
 
-        # Path 3 — withheld. Cold-start is opt-in.
-        if not allow_cold_start:
+        # Path 3 — withheld. Cold-start is opt-in, and only for a DID without
+        # endorsers (app/cold_start.py contract); a missing count counts as
+        # endorsed, so the fallback never widens.
+        if not allow_cold_start or result.get("endorser_count") != 0:
             await _log_gate_event(
                 conn, did, "DENY", "score_withheld", None, None,
                 min_score, allow_cold_start, context, caller_ip,
