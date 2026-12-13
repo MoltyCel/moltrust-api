@@ -8,12 +8,18 @@ would otherwise download and compile liboqs at first import, unpinned, on the
 API host (ops PQC-LIVE audit, K4). backend_available() checks for the shared
 library first and imports oqs only when it is there.
 
-Key storage mirrors the Ed25519 pattern in app/crypto/kms_signer.py:
-  - Primary: AWS KMS-encrypted blob  (env: DILITHIUM_PRIVATE_KEY_ENCRYPTED;
-    the KMS plaintext is the secret key as hex text, like the Ed25519 key)
+Key storage:
+  - Primary: AWS KMS-encrypted blob  (env: DILITHIUM_PRIVATE_KEY_ENCRYPTED).
+    The KMS plaintext is the RAW secret key, exactly SECRET_KEY_BYTES (4032)
+    bytes. Unlike the 32-byte Ed25519 key it is not stored as hex text: hex
+    would be 8064 bytes, and KMS Encrypt takes at most 4096 bytes of
+    plaintext. Any other length, and a 4032-byte plaintext that is hex text,
+    is refused with a reason (ops PQC-KMS-RAW). There is no hex fallback on
+    this path.
   - Fallback (dev only): hex env vars (DILITHIUM_PRIVATE_KEY_HEX +
     DILITHIUM_PUBLIC_KEY_HEX). Disabled when MOLTRUST_ENV=production, the same
-    gate the Ed25519 signer uses.
+    gate the Ed25519 signer uses, and never consulted when the KMS blob is
+    set.
   - Public key: env DILITHIUM_PUBLIC_KEY_HEX, read only to PUBLISH it in the
     issuer DID document. Verifiers take the key from that document
     (app/crypto/hybrid.py), never from their own environment.
@@ -29,6 +35,7 @@ the Ed25519 KMS cache. It is never written to disk or logs.
 import os
 import logging
 import base64
+import binascii
 import ctypes.util
 import pathlib
 import time
@@ -40,25 +47,96 @@ ALGORITHM = "ML-DSA-65"
 #: FIPS 204 sizes for ML-DSA-65, used to reject a malformed key before liboqs
 #: sees it.
 PUBLIC_KEY_BYTES = 1952
+SECRET_KEY_BYTES = 4032
 SIGNATURE_BYTES = 3309
+
+#: Largest plaintext AWS KMS Encrypt accepts with a symmetric key
+#: (https://docs.aws.amazon.com/kms/latest/APIReference/API_Encrypt.html).
+KMS_ENCRYPT_MAX_BYTES = 4096
+
+_HEX_ALPHABET = frozenset(b"0123456789abcdefABCDEF")
 
 _cached_keypair = None          # (secret_key_bytes, public_key_bytes) or None
 _cache_expiry = 0
 _CACHE_TTL = 300                # 5 minutes, matches kms_signer.CACHE_TTL
+_load_error: str | None = None  # why the last load returned None; no key material
+
+
+class SecretKeyFormatError(ValueError):
+    """The decrypted secret key is not a raw ML-DSA-65 secret key."""
 
 
 def _is_production() -> bool:
     return os.environ.get("MOLTRUST_ENV", "").lower() == "production"
 
 
+def raw_secret_key(plaintext: bytes) -> bytes:
+    """Accept a KMS plaintext only as the raw 4032-byte ML-DSA-65 secret key.
+
+    Raises SecretKeyFormatError with a message that names the length and the
+    likely cause, never the content. Hex text is refused, not decoded: the
+    old flow encrypted the hex file, and a loader that decodes hex here would
+    hide that the key in KMS is not the one this module documents.
+    """
+    if not isinstance(plaintext, (bytes, bytearray)):
+        raise SecretKeyFormatError(
+            f"KMS plaintext is {type(plaintext).__name__}, expected bytes")
+    n = len(plaintext)
+    stripped = bytes(plaintext).strip()
+    if stripped and all(b in _HEX_ALPHABET for b in stripped):
+        raise SecretKeyFormatError(
+            f"KMS plaintext is hex text ({n} bytes), not the raw secret key; "
+            f"encrypt the {SECRET_KEY_BYTES}-byte binary file "
+            "(fileb://.../dilithium_secret_key.bin, scripts/generate_dilithium_keys.py)")
+    if n != SECRET_KEY_BYTES:
+        raise SecretKeyFormatError(
+            f"KMS plaintext is {n} bytes, an ML-DSA-65 secret key is "
+            f"{SECRET_KEY_BYTES} bytes")
+    return bytes(plaintext)
+
+
+def _kms_errors() -> tuple[type[BaseException], ...]:
+    """The exceptions a KMS decrypt call is expected to raise."""
+    errors: tuple[type[BaseException], ...] = (binascii.Error, KeyError, ImportError)
+    try:
+        from botocore.exceptions import BotoCoreError, ClientError
+    except ImportError:
+        return errors
+    return errors + (BotoCoreError, ClientError)
+
+
+def _decrypt_kms(encrypted: str) -> bytes:
+    import boto3
+    kms = boto3.client("kms", region_name=os.environ.get("AWS_REGION", "eu-central-1"))
+    response = kms.decrypt(
+        KeyId=os.environ.get("KMS_KEY_ID"),
+        CiphertextBlob=base64.b64decode(encrypted, validate=True),
+    )
+    return response["Plaintext"]
+
+
+def _fail(reason: str) -> None:
+    global _load_error
+    _load_error = reason
+    logger.error("Dilithium key not loaded: %s", reason)
+    return None
+
+
+def load_error() -> str | None:
+    """Why the last _load_keypair() returned None (no key material), or None."""
+    return _load_error
+
+
 def _load_keypair() -> tuple[bytes, bytes] | None:
     """Load the Dilithium keypair. Returns (secret_key, public_key) or None.
 
-    None means "PQC not configured" -> caller falls back to Ed25519-only.
-    A configured-but-broken state (e.g. KMS failure) is logged and also
-    returns None so issuance degrades safely rather than crashing.
+    None means "cannot sign the ML-DSA leg". A caller that was asked for a
+    hybrid proof answers 503 with signing_unavailable_reason(); it never
+    issues an Ed25519-only credential instead. A configured-but-broken state
+    (KMS failure, wrong key format) is logged with its reason and kept in
+    load_error().
     """
-    global _cached_keypair, _cache_expiry
+    global _cached_keypair, _cache_expiry, _load_error
 
     now = time.time()
     if _cached_keypair is not None and now < _cache_expiry:
@@ -67,46 +145,49 @@ def _load_keypair() -> tuple[bytes, bytes] | None:
     pk_hex = os.environ.get("DILITHIUM_PUBLIC_KEY_HEX", "").strip()
     if not pk_hex:
         # No public key configured -> PQC is simply off.
+        _load_error = None
         return None
+    try:
+        pk = bytes.fromhex(pk_hex)
+    except ValueError:
+        return _fail("DILITHIUM_PUBLIC_KEY_HEX is not valid hex")
 
-    encrypted = os.environ.get("DILITHIUM_PRIVATE_KEY_ENCRYPTED")
+    encrypted = os.environ.get("DILITHIUM_PRIVATE_KEY_ENCRYPTED", "").strip()
     if encrypted:
+        # KMS path: raw bytes only. No hex decoding, and no fall-through to
+        # DILITHIUM_PRIVATE_KEY_HEX when this fails.
         try:
-            import boto3
-            kms = boto3.client("kms", region_name=os.environ.get("AWS_REGION", "eu-central-1"))
-            response = kms.decrypt(
-                KeyId=os.environ.get("KMS_KEY_ID"),
-                CiphertextBlob=base64.b64decode(encrypted),
-            )
-            sk_hex = response["Plaintext"].decode("utf-8").strip()
-            if not sk_hex:
-                logger.error("KMS decrypted to an empty Dilithium secret key")
-                return None
-            _cached_keypair = (bytes.fromhex(sk_hex), bytes.fromhex(pk_hex))
-            _cache_expiry = now + _CACHE_TTL
-            return _cached_keypair
-        except Exception as e:
-            logger.error("Dilithium KMS decryption failed: %s", e)
-            return None
+            plaintext = _decrypt_kms(encrypted)
+        except _kms_errors() as e:
+            return _fail(f"KMS decryption failed ({type(e).__name__})")
+        try:
+            sk = raw_secret_key(plaintext)
+        except SecretKeyFormatError as e:
+            return _fail(str(e))
+        _cached_keypair = (sk, pk)
+        _cache_expiry = now + _CACHE_TTL
+        _load_error = None
+        return _cached_keypair
 
     # Plaintext hex fallback — dev/local only, gated off in production.
     if _is_production():
-        logger.error(
-            "Plaintext DILITHIUM_PRIVATE_KEY_HEX fallback disabled in production"
-        )
-        return None
+        return _fail("DILITHIUM_PRIVATE_KEY_ENCRYPTED is not set; the plaintext "
+                     "DILITHIUM_PRIVATE_KEY_HEX fallback is disabled in production")
 
     sk_hex = os.environ.get("DILITHIUM_PRIVATE_KEY_HEX", "").strip()
     if not sk_hex:
-        logger.error("DILITHIUM_PUBLIC_KEY_HEX set but no private key configured")
-        return None
+        return _fail("DILITHIUM_PUBLIC_KEY_HEX set but no private key configured")
 
     try:
-        _cached_keypair = (bytes.fromhex(sk_hex), bytes.fromhex(pk_hex))
-    except ValueError as e:
-        logger.error("Dilithium key hex parsing failed: %s", e)
-        return None
+        sk = bytes.fromhex(sk_hex)
+    except ValueError:
+        return _fail("DILITHIUM_PRIVATE_KEY_HEX is not valid hex")
+    if len(sk) != SECRET_KEY_BYTES:
+        return _fail(f"DILITHIUM_PRIVATE_KEY_HEX is {len(sk)} bytes, an ML-DSA-65 "
+                     f"secret key is {SECRET_KEY_BYTES} bytes")
+    _cached_keypair = (sk, pk)
     _cache_expiry = now + _CACHE_TTL
+    _load_error = None
     return _cached_keypair
 
 
@@ -168,6 +249,9 @@ def signing_unavailable_reason() -> str | None:
     if not public_key_hex_from_env():
         return "ML-DSA key not configured on the issuer"
     if _load_keypair() is None:
+        detail = load_error()
+        if detail:
+            return f"ML-DSA private key could not be loaded on the issuer: {detail}"
         return "ML-DSA private key could not be loaded on the issuer"
     return None
 
@@ -273,6 +357,7 @@ def generate_keypair() -> tuple[bytes, bytes]:
 
 def clear_cache() -> None:
     """Drop the cached keypair (used during key rotation)."""
-    global _cached_keypair, _cache_expiry
+    global _cached_keypair, _cache_expiry, _load_error
     _cached_keypair = None
     _cache_expiry = 0
+    _load_error = None

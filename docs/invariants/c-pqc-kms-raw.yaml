@@ -1,0 +1,39 @@
+id: c-pqc-kms-raw
+titel: Der ML-DSA-65-Geheimschluessel geht als 4032 Rohbytes durch KMS, und der Loader nimmt nichts anderes an
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt tests/test_pqc_kms_raw.py gegen den deployten Checkout. Kein Netz,
+  # kein KMS, kein Produktivschluessel: der aws-Aufruf und boto3 sind
+  # nachgebildet, der Schluessel entsteht im Temp-Verzeichnis und wird dort
+  # wieder entfernt. Geprueft wird:
+  #  - Rundweg erzeugen -> Groessenpruefung -> fileb:// -> laden -> signieren
+  #    -> gegen das DID-Dokument pruefen;
+  #  - jede Laenge ausser 4032 und jeder Hex-Text aus KMS wird mit Grund
+  #    abgelehnt, ein hybrider Auftrag endet dann in 503, nie Ed25519-only;
+  #  - in Produktion kein Rueckfall auf DILITHIUM_PRIVATE_KEY_HEX;
+  #  - der Generator prueft die Groesse vor dem Aufruf und entfernt den
+  #    Klartext in jedem Fehlerfall.
+  # Mit installierter nativer liboqs laufen die real_liboqs-Varianten mit;
+  # die Zeile "skipped" zeigt, ob sie uebersprungen wurden.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider -rs tests/test_pqc_kms_raw.py >/tmp/inv-pqc-kms-raw.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-pqc-kms-raw.out; echo "pqc-kms-raw-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "pqc-kms-raw-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  13.12.2026, Job PQC-KMS-RAW (Entscheidung Lars 09.12.2026 10:51Z: Rohbytes).
+  app/crypto/dilithium.py las den KMS-Klartext als Hex, und Generator wie
+  docs/pqc-liboqs-install.md verschluesselten die Hex-Datei. Der
+  ML-DSA-65-Geheimschluessel hat 4032 Byte (liboqs 0.16.0,
+  OQS_SIG_ml_dsa_65_length_secret_key), als Hex 8064; KMS Encrypt nimmt
+  hoechstens 4096 Byte Klartext. Ein Produktivschluessel liess sich auf
+  diesem Weg also weder verschluesseln noch laden, und der Befund fiel erst
+  beim Vorbereiten der Schluesselerzeugung auf.
