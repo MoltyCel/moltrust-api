@@ -163,21 +163,29 @@ class TestDelegationChainDepth:
     def setup(self, client):
         self.client = client
 
-    def test_delegation_chain_depth_limit(self):
-        chain = [{"credential": f"vc-{i}"} for i in range(5)]
+    # The chain is a list of DIDs. Until ops CHAIN-VERIFY-1207 (2026-12) these
+    # tests sent credential objects and expected valid=true for them, a verdict
+    # on a chain nobody had checked. Unregistered DIDs give valid=false now, an
+    # empty chain 400, and non-string entries 422. The four reported cases run
+    # against Postgres in tests/test_verify_chain_full.py.
+
+    @staticmethod
+    def _dids(n):
+        return [f"did:moltrust:{uuid.uuid4().hex[:16]}" for _ in range(n)]
+
+    def test_delegation_chain_unregistered_dids_are_invalid(self):
         resp = self.client.post("/credentials/verify-chain", json={
-            "credential_chain": chain,
+            "credential_chain": self._dids(5),
         })
         assert resp.status_code == 200
         data = resp.json()
-        assert data["valid"] is True
-        assert data["depth"] == 5
-        assert data["max_depth"] == 8
+        assert data["valid"] is False
+        assert len(data["chain"]) == 5
+        assert data["chain"][0]["reasons"] == ["not_registered"]
 
     def test_delegation_chain_depth_exceeded(self):
-        chain = [{"credential": f"vc-{i}"} for i in range(12)]
         resp = self.client.post("/credentials/verify-chain", json={
-            "credential_chain": chain,
+            "credential_chain": self._dids(12),
         })
         assert resp.status_code == 400
         data = resp.json()
@@ -186,19 +194,23 @@ class TestDelegationChainDepth:
         assert data["actual_depth"] == 12
 
     def test_delegation_chain_exactly_8(self):
-        chain = [{"credential": f"vc-{i}"} for i in range(8)]
         resp = self.client.post("/credentials/verify-chain", json={
-            "credential_chain": chain,
+            "credential_chain": self._dids(8),
         })
         assert resp.status_code == 200
-        assert resp.json()["valid"] is True
+        assert len(resp.json()["chain"]) == 8
 
     def test_delegation_chain_empty(self):
         resp = self.client.post("/credentials/verify-chain", json={
             "credential_chain": [],
         })
-        assert resp.status_code == 200
-        assert resp.json()["depth"] == 0
+        assert resp.status_code == 400
+
+    def test_delegation_chain_credential_objects_rejected(self):
+        resp = self.client.post("/credentials/verify-chain", json={
+            "credential_chain": [{"credential": "vc-0"}],
+        })
+        assert resp.status_code == 422
 
 
 # ── Feature 3: Sequential Signing Validation ─────────────────────────────────

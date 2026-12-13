@@ -1,0 +1,44 @@
+id: c-verify-chain-reads-delegations
+titel: POST /credentials/verify-chain bejaht keine Kette ohne bestehende, nicht widerrufene Delegation je Stufe
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt den Regressionstest gegen den deployten Checkout und die Sandbox-
+  # Datenbank (tests/conftest.py setzt DB_NAME=moltstack_sandbox). Die
+  # Testagenten tragen platform='test' und werden nach jedem Test geloescht.
+  # Ein uebersprungener Test zaehlt nicht als gruen: der Test kennt keinen
+  # Skip, eine fehlende Tabelle endet als Fehler und damit als rc != 0.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_verify_chain_full.py >/tmp/inv-verify-chain.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-verify-chain.out; echo "verify-chain-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "verify-chain-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Gemeldet von kta1kri per Mail an Lars am 07.12.2026 (Teil 1, geprueft gegen
+  e32d7d0), im Chat am selben Tag auf f483580 nachgelesen; Job CHAIN-VERIFY-1207.
+
+  verify_delegation_chain_full las nur `agents` und `agent_delegation_config`.
+  `agent_delegations` las es nie, `revoked_at` auch nicht: zwei registrierte
+  Agenten ergaben eine gueltige Kette, sobald der erste Delegation erlaubte,
+  ohne dass zwischen ihnen je eine Delegation bestand, und eine widerrufene
+  Delegation aenderte am Urteil nichts. `aaeValid` stand als Literal True auf
+  jedem registrierten Glied, ohne dass ein AAE gelesen wurde. Die Route ist
+  oeffentlich ohne Schluessel und in der Agent-Card genannt.
+
+  Der Test stellt die vier Faelle der Meldung gegen Postgres nach: Kette mit
+  Delegationszeile (gueltig, Schweigeprobe), ohne Zeile, nicht registrierte
+  DID, widerrufene Delegation (alle drei ungueltig mit Grund je Stufe). Dazu:
+  Felder fuer Pruefungen, die die Route nicht faehrt (AAE-Signatur,
+  Constraint-Vererbung), sind null und in `checks` als not_checked benannt;
+  ein Datenbankfehler ergibt 503 und nie valid=true.
+
+  Wer die Pruefung entfernt oder abschwaecht, nimmt der Route den einzigen
+  Beleg, dass ihr Urteil auf den Delegationen beruht und nicht auf der
+  Konfiguration allein.
