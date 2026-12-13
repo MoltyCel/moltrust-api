@@ -74,30 +74,30 @@ def _discovery():
     return list(NOT_AGENT), _paths()
 
 
-_OWN_DIDS = ("SELECT did FROM agents WHERE agent_type = 'system' "
-             "OR coalesce(platform, '') = ANY(%(own_platforms)s)")
+# Our own agents, spelled out in each query below: agent_type 'system' or a
+# platform in OWN_PLATFORMS. Literal strings only, no concatenation (bandit B608).
 
 QUERIES = {
     "activated_keys": (
         "Aktivierte Schlüssel",
         "SELECT count(DISTINCT key_fp) FROM usage_daily_keys "
         "WHERE day BETWEEN %(a)s AND %(b)s AND calls > 0 "
-        "AND (did IS NULL OR did NOT IN (" + _OWN_DIDS + "))"),
+        "AND (did IS NULL OR did NOT IN (SELECT did FROM agents WHERE agent_type = 'system' OR coalesce(platform, '') = ANY(%(own_platforms)s)))"),
     "keys_7_days": (
         "Schlüssel mit mindestens 7 aktiven Tagen",
         "SELECT count(*) FROM (SELECT key_fp FROM usage_daily_keys "
         "WHERE day BETWEEN %(a)s AND %(b)s AND calls > 0 "
-        "AND (did IS NULL OR did NOT IN (" + _OWN_DIDS + ")) "
+        "AND (did IS NULL OR did NOT IN (SELECT did FROM agents WHERE agent_type = 'system' OR coalesce(platform, '') = ANY(%(own_platforms)s))) "
         "GROUP BY 1 HAVING count(DISTINCT day) >= 7) k"),
     "subscriptions_new": (
         "Abos neu (Watch)",
         "SELECT count(*) FROM agent_watch_subscriptions "
         "WHERE created_at::date BETWEEN %(a)s AND %(b)s "
-        "AND did NOT IN (" + _OWN_DIDS + ")"),
+        "AND did NOT IN (SELECT did FROM agents WHERE agent_type = 'system' OR coalesce(platform, '') = ANY(%(own_platforms)s))"),
     "subscriptions_active": (
         "Abos aktiv am Fensterende",
         "SELECT count(*) FROM agent_watch_subscriptions "
-        "WHERE created_at::date <= %(b)s AND did NOT IN (" + _OWN_DIDS + ") "
+        "WHERE created_at::date <= %(b)s AND did NOT IN (SELECT did FROM agents WHERE agent_type = 'system' OR coalesce(platform, '') = ANY(%(own_platforms)s)) "
         "AND (disabled_at IS NULL OR disabled_at::date > %(b)s) AND active"),
     "free_calls": (
         "Gratisaufrufe (x402 Freetier)",
