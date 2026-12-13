@@ -138,6 +138,8 @@ q -v ON_ERROR_STOP=1 -f app/migrations/007_cold_start_score.sql
 # exist". gen_random_bytes comes from pgcrypto.
 q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
 q -v ON_ERROR_STOP=1 -f migrations/2026-05-09_caep_events.sql
+# The event types the identity routes raise (agent_revoked, key_rotated, ...).
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-13_caep_event_types.sql
 # api_keys.email_normalized and email_path_registrations (signup dedup).
 q -v ON_ERROR_STOP=1 -f app/migrations/2026-07-11_email_path_sybil_cost.sql
 # Content-Scout review queue, in migration order.

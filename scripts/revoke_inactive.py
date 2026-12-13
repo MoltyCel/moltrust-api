@@ -136,12 +136,23 @@ async def main(apply_changes: bool, days: int) -> int:
                              f"Nothing was revoked.")
 
     if will_revoke:
-        await conn.executemany(
-            "UPDATE agents SET revoked_at = now(), revocation_reason = $2 "
-            "WHERE did = $1 AND revoked_at IS NULL",
-            [(r["did"], REASON) for r in rows],
-        )
-        report["revoked"] = len(rows)
+        from app.caep import emit_caep_event_logged
+        now = _dt.datetime.now(_dt.timezone.utc).isoformat()
+        revoked = 0
+        for r in rows:
+            done = await conn.execute(
+                "UPDATE agents SET revoked_at = now(), revocation_reason = $2 "
+                "WHERE did = $1 AND revoked_at IS NULL",
+                r["did"], REASON,
+            )
+            if done == "UPDATE 1":
+                revoked += 1
+                # Same event the revoke route raises, so subscribers hear of it.
+                await emit_caep_event_logged(conn, r["did"], "agent_revoked", {
+                    "type": "agent_revoked", "did": r["did"], "reason": REASON,
+                    "cascade": False, "cascade_depth": 0, "revoked_by": "revoke_inactive",
+                    "timestamp": now})
+        report["revoked"] = revoked
 
     await conn.close()
     print(json.dumps(report, indent=1))

@@ -1,0 +1,27 @@
+id: c-caep-single-writer
+titel: CAEP-Ereignisse schreibt nur app/caep.py
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest app/, scripts/ und agents/ im Checkout (= deployter Stand) per AST,
+  # fuehrt nichts aus und schreibt nichts. Zaehlt INSERTs in caep_events
+  # ausserhalb von app/caep.py.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_caep_single_writer.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  13.12.2026 (ops CAEP-EXPIRES). caep_events.expires_at ist NOT NULL ohne
+  Default, event_type hat einen CHECK mit fester Liste. emit_caep_event in
+  app/caep.py setzt expires_at, die Liste steht dort als EVENT_TYPES. Ein
+  INSERT an anderer Stelle laesst expires_at weg und scheitert. Alle
+  Schreiber gehen deshalb ueber emit_caep_event_logged, das einen Fehler mit
+  ERROR loggt statt ihn zu verschlucken. Ob die Ereignisse ankommen, prueft
+  c-caep-revocations-have-events an der Datenbank. Beide Proben fuer diesen
+  Pruefer: tests/test_caep_emitters.py.
