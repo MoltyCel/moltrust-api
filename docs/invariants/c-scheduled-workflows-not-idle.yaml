@@ -1,0 +1,30 @@
+id: c-scheduled-workflows-not-idle
+titel: Kein öffentliches MoltyCel-Repo mit aktivem geplantem Workflow steht über 50 Tagen ohne Aktivität
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_scheduled_workflows_idle.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  GitHub-Mail an MoltyCel vom 05.12.2026: "The "conformance" workflow in
+  MoltyCel/did-moltrust-conformance will be disabled soon". GitHub schaltet
+  geplante Workflows in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität
+  ab; der letzte Push dort war der 12.10.2026. Ein Enable-Aufruf am 05.12.
+  (PUT /actions/workflows/376688689/enable, 204) setzte das updated_at des
+  Workflows, und der Workflow lief am 12.12. weiter, einen Tag nach der
+  Grenze vom 11.12. Gemessen wird deshalb max(pushed_at, updated_at des
+  Workflows). Den Enable-Aufruf macht ab 45 Tagen der launchd-Job
+  ops/wf-keepalive.py in moltrust-security auf dem Mac (ops WF-KEEPALIVE).
+  Schläft der Mac, fehlt die gh-Anmeldung oder bricht der Job, merkt auf dem
+  Mac niemand etwas. Diese Prüfung meldet ab 50 Tagen, dann bleiben zehn
+  Tage. warn, weil der Workflow bei 50 Tagen noch läuft; fehlender Token
+  oder unvollständige Liste ist UNREADABLE. Auslöser und Schweigeprobe:
+  tests/test_check_scheduled_workflows_idle.py.
