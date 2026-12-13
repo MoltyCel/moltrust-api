@@ -159,6 +159,18 @@ def check_url(url: str, host_allowlist: tuple[str, ...] | None = None) -> tuple[
     return host_lower, port, path, addresses
 
 
+def _pinned_connection(http_client, host: str, ip: str, port: int, context: ssl.SSLContext):
+    """HTTPS connection whose TCP socket goes to `ip`, while SNI, certificate
+    check and Host header use `host`. connect() never resolves the name."""
+
+    class _Pinned(http_client.HTTPSConnection):
+        def connect(self):
+            sock = socket.create_connection((ip, self.port), self.timeout)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+    return _Pinned(host, port, timeout=REQUEST_TIMEOUT_SECONDS, context=context)
+
+
 def fetch_json(url: str, host_allowlist: tuple[str, ...] | None = None) -> dict:
     """GET a JSON document with every defence in the module docstring applied.
 
@@ -180,10 +192,7 @@ def fetch_json(url: str, host_allowlist: tuple[str, ...] | None = None) -> dict:
             # certificate against the name. This is what closes the rebinding
             # window — a second lookup between check and connect cannot
             # redirect us.
-            conn = http.client.HTTPSConnection(
-                ip, port, timeout=REQUEST_TIMEOUT_SECONDS, context=context,
-            )
-            conn.host = host  # SNI and certificate verification use the name
+            conn = _pinned_connection(http.client, host, ip, port, context)
             conn.request("GET", path, headers={
                 "Host": host,
                 "Accept": "application/json",
