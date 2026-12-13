@@ -64,7 +64,21 @@
         "params": {
           "chain": "eip155:8453",
           "currency": "USDC",
-          "facilitator": "https://api.cdp.coinbase.com/platform/v2/x402"
+          "facilitator": "https://api.cdp.coinbase.com/platform/v2/x402",
+          "free_tier": {
+            "monthly_free_calls": 10,
+            "per": "proven identity and UTC calendar month",
+            "routes": "MoltGuard read routes (agent score, agent detail, sybil scan, market check, molcheck check, prediction integrity, radar market); issuance routes are not covered",
+            "identity_proofs": [
+              "wallet signature: headers x-moltrust-wallet, x-moltrust-wallet-timestamp, x-moltrust-wallet-signature (EIP-191 personal_sign over \"moltrust-free/v1\\nMETHOD\\nPATH\\nADDRESS\\nTIMESTAMP\", 300 s window)",
+              "MolTrust gate attestation headers x-moltrust-attestation, x-moltrust-timestamp, x-moltrust-proof",
+              "X-API-Key of a registered, unrevoked agent"
+            ],
+            "anonymous": "no allowance; ordinary 402",
+            "remaining": "every 402 names remaining_free and reset_at in its freeTier body field",
+            "attestation_endpoint": "https://api.moltrust.ch/skill/trust-score/{did}",
+            "price": "free"
+          }
         }
       },
       {
@@ -95,6 +109,7 @@
           ],
           "webhook_signature": "X-MolTrust-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.\" + raw body>",
           "scope": "own DID of the API key only",
+          "repeat_lookup_hint": "From the third keyless GET /identity/verify/{did} or /skill/trust-score/{did} for the same DID from the same source on the same UTC day, the answer carries Link: <https://moltrust.ch/developers.html#change-subscriptions>; rel=\"https://moltrust.ch/rel/watch\" and X-MolTrust-Hint: watch. The body and the verdict are unchanged.",
           "price": "free"
         }
       },
