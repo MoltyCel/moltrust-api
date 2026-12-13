@@ -352,6 +352,29 @@ def tick_ratio(days: int = 7) -> dict | None:
         return {"error": "Antwort war kein JSON"}
 
 
+def mcp_week(days: int = 7) -> dict:
+    """Tool calls at the hosted MCP endpoint, apart from the handshake.
+
+    Ops ADOPT-7-MEASURE (13.12.2026): nginx counted 51,098 requests to /mcp in
+    14 days and could not tell a tool call from a ping. scripts/mcp_calls_week.py
+    reads the per-message log of services/mcp_call_log.py; monitors and self are
+    counted apart, by the rule in app.usage.TRAFFIC_CLASS_SQL.
+    """
+    try:
+        r = subprocess.run(
+            [os.path.join(BASE, "venv", "bin", "python"),
+             os.path.join(BASE, "scripts", "mcp_calls_week.py"),
+             "--days", str(days), "--json"],
+            capture_output=True, text=True, timeout=120, cwd=BASE)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"error": f"{type(e).__name__}: {e}"[:140]}
+    try:
+        return json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return {"error": (r.stderr or "").strip().splitlines()[-1][:140]
+                if r.stderr else f"exit {r.returncode}"}
+
+
 def collect(days: int = 7) -> dict:
     hist = rows(days)
     lights = collections.Counter(r.get("light") for r in hist)
@@ -371,6 +394,7 @@ def collect(days: int = 7) -> dict:
             "named": [n for n in NAMED_FINDINGS if n["week"] == iso_week],
             "activation": activation(),
             "gate": gate_usage(days),
+            "mcp": mcp_week(days),
             "green": lights.get("green", 0), "yellow": lights.get("yellow", 0),
             "red": lights.get("red", 0), "broken": lights.get("broken", 0),
             "offenders": offenders.most_common(8), "fixes": fixes,
@@ -482,6 +506,19 @@ def format_report(k: dict) -> str:
             L += [f"Fußnote: {g.get('attestat_ohne_did')} Aufrufe legten ein "
                   f"Attestat vor, das an Form oder Signatur scheiterte; sie "
                   f"tragen keine DID und stecken in keiner Agentenzahl."]
+
+    m = k.get("mcp") or {}
+    L += ["", "<b>MCP-Werkzeugaufrufe</b>"]
+    if m.get("error"):
+        L += [f"Nicht gemessen: {html.escape(m['error'])}"]
+    else:
+        L += [f"tools/call in {k.get('days')} Tagen: <b>{m.get('tool_calls')}</b> "
+              f"(2xx) von {m.get('clients')} Clients, ohne Monitore und eigene "
+              f"Aufrufe · nicht 2xx: {m.get('tool_calls_not_2xx')} · "
+              f"initialize/ping/tools/list: {m.get('handshake')} · "
+              f"Monitore und eigene: {m.get('monitor_lines')}."]
+        for t in (m.get("tools") or [])[:5]:
+            L.append(f"· <code>{html.escape(t['tool'])}</code> — {t['n']}×")
 
     if k.get("autofixes"):
         L += ["", "<b>Invarianten-Autofix (GRÜN), je Ausführung</b>"]
