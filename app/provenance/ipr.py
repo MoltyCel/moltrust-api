@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS interaction_proof_records (
   outcome_at       TIMESTAMPTZ
 );
 
+-- Set at intake once agent_signature verified against the agent's registered
+-- key. NULL on rows from before the check: those were never verified.
+ALTER TABLE interaction_proof_records ADD COLUMN IF NOT EXISTS signature_verified_at TIMESTAMPTZ;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ipr_agent_output
   ON interaction_proof_records(agent_did, output_hash);
 CREATE INDEX IF NOT EXISTS idx_ipr_agent_did
@@ -96,6 +100,55 @@ def build_canonical_payload(data: dict) -> bytes:
     }
     require_safe_integers(payload)  # app/safe_integers.py: jcs rounds beyond 2**53-1
     return jcs.canonicalize(payload)
+
+
+class SignatureRefused(ValueError):
+    """agent_signature does not verify against the agent's registered key."""
+
+
+def decode_signature(sig: str) -> bytes | None:
+    """A 64-byte Ed25519 signature, as 128 hex characters or base64/base64url
+    (padding optional). None for anything else."""
+    import base64
+    import binascii
+    s = sig.strip()
+    if re.fullmatch(r"[0-9a-fA-F]{128}", s):
+        return bytes.fromhex(s)
+    if re.fullmatch(r"[A-Za-z0-9+/_-]{86}={0,2}", s):
+        try:
+            raw = base64.urlsafe_b64decode(s.replace("+", "-").replace("/", "_").rstrip("=") + "==")
+        except (binascii.Error, ValueError):
+            return None
+        return raw if len(raw) == 64 else None
+    return None
+
+
+def verify_agent_signature(data: dict, produced_at_as_sent: str, public_key_hex: str | None) -> None:
+    """Check agent_signature: Ed25519 over build_canonical_payload, with
+    produced_at exactly as the agent sent it, under the agent's registered key
+    (agents.public_key_hex). Raises SignatureRefused with the reason.
+
+    No key on file means nothing can show the agent signed, so that refuses too.
+    """
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if not public_key_hex:
+        raise SignatureRefused("agent has no registered Ed25519 key; register one before submitting an IPR")
+    try:
+        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
+    except ValueError:
+        raise SignatureRefused("registered key is not a 32-byte Ed25519 key")
+    sig = decode_signature(data.get("agent_signature") or "")
+    if sig is None:
+        raise SignatureRefused("agent_signature must be a 64-byte Ed25519 signature, hex or base64url")
+    message = build_canonical_payload({**data, "produced_at": produced_at_as_sent})
+    try:
+        key.verify(sig, message)
+    except InvalidSignature:
+        raise SignatureRefused(
+            "agent_signature does not verify: Ed25519 over the JCS payload (aae_ref, agent_did, "
+            "confidence, confidence_basis, output_hash, output_type, produced_at, schema_version, "
+            "source_hashes sorted) with the agent's registered key")
 
 
 def compute_payload_hash(data: dict) -> str:
@@ -215,13 +268,14 @@ async def insert_ipr(conn, data: dict) -> dict:
         """INSERT INTO interaction_proof_records
            (id, schema_version, agent_did, output_hash, output_type,
             source_hashes, source_refs, confidence, confidence_basis,
-            aae_ref, agent_signature, produced_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
+            aae_ref, agent_signature, produced_at, signature_verified_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                   CASE WHEN $13 THEN now() END)""",
         ipr_id, SCHEMA_VERSION, data["agent_did"], data["output_hash"],
         data["output_type"], json.dumps(data["source_hashes"]),
         json.dumps(data["source_refs"]), data["confidence"],
         data["confidence_basis"], data["aae_ref"], data["agent_signature"],
-        data["produced_at"],
+        data["produced_at"], bool(data.get("signature_verified")),
     )
     return {
         "ipr_id": str(ipr_id),
@@ -309,7 +363,7 @@ def _row_to_dict(row) -> dict:
     d["source_hashes"] = json.loads(d["source_hashes"]) if isinstance(d["source_hashes"], str) else d["source_hashes"]
     d["source_refs"] = json.loads(d["source_refs"]) if isinstance(d["source_refs"], str) else d["source_refs"]
     d["merkle_proof"] = json.loads(d["merkle_proof"]) if isinstance(d["merkle_proof"], str) else d["merkle_proof"]
-    for k in ("produced_at", "created_at", "outcome_at"):
+    for k in ("produced_at", "created_at", "outcome_at", "signature_verified_at"):
         if d.get(k):
             d[k] = d[k].isoformat()
     return d
@@ -357,6 +411,8 @@ async def supersede_ipr(conn, ipr_id: str, changes: dict, reason: str) -> dict:
         row["output_type"], row["source_hashes"], row["source_refs"], row["confidence"],
         row["confidence_basis"], row["aae_ref"], row["agent_signature"],
         row["produced_at"], row["chain"], old["id"], (old["record_version"] or 1) + 1, reason)
+    # signature_verified_at stays NULL on the copy: every leaf field is also in
+    # the signed payload, so the agent's signature does not cover the correction.
 
     # superseded_by is not a leaf field, so the trigger lets it through on an
     # anchored row — the original's leaf stays exactly as it was anchored.

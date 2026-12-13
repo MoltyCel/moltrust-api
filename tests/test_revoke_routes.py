@@ -95,10 +95,30 @@ async def test_submit_refuses_revoked_did(async_client, credit_test_agent, own_r
     assert await _ipr_state(did) == 0
 
 
+async def _signed_ipr(did):
+    """An IPR the agent really signed: a fresh Ed25519 key goes on the agent's
+    row, and agent_signature covers the JCS payload of the submitted fields."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from app.provenance.ipr import build_canonical_payload, validate_ipr_input
+    sk = Ed25519PrivateKey.generate()
+    pub = sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    conn = await _conn()
+    try:
+        await conn.execute("UPDATE agents SET public_key_hex = $2 WHERE did = $1", did, pub)
+    finally:
+        await conn.close()
+    body = _ipr(did)
+    clean = validate_ipr_input(body)
+    body["agent_signature"] = sk.sign(
+        build_canonical_payload({**clean, "produced_at": body["produced_at"]})).hex()
+    return body
+
+
 async def test_submit_lets_active_did_through(async_client, credit_test_agent, own_rows):
     did, key = await credit_test_agent()
     own_rows.append(did)
-    r = await async_client.post("/vc/ipr/submit", json=_ipr(did), headers={"X-API-Key": key})
+    r = await async_client.post("/vc/ipr/submit", json=await _signed_ipr(did), headers={"X-API-Key": key})
     assert r.status_code == 200, r.text
     assert r.json()["accepted"] is True
     assert await _ipr_state(did) == 1
