@@ -40,6 +40,8 @@ from app import path_hints as _path_hints
 from app.revocation import (
     REVOKED_GRADE, revocation_of, revocation_for_did, revoked_among, revalidated_response,
 )
+# Every CAEP event goes through app/caep.py, which sets expires_at.
+from app.caep import emit_caep_event_logged
 from app.settlement import run_settlement_cycle, settle_prediction as _settle_prediction_fn
 from app.signals import (
     ensure_signal_table, generate_provider_id, compute_credential_hash,
@@ -5189,15 +5191,7 @@ async def set_agent_class(request: Request, did: str, body: AgentClassRequest, a
                 "CAEP agent_class_changed: %s %s -> %s",
                 did, old_class, body.agent_class,
             )
-            # Store in caep_events table if it exists
-            try:
-                await conn.execute(
-                    """INSERT INTO caep_events (did, event_type, payload, created_at)
-                       VALUES ($1, $2, $3, NOW())""",
-                    did, "agent_class_changed", json.dumps(caep_event),
-                )
-            except Exception:
-                pass  # Table may not exist yet
+            await emit_caep_event_logged(conn, did, "agent_class_changed", caep_event)
 
     return {
         "did": did,
@@ -9126,13 +9120,7 @@ async def _revoke(request: Request, did: str, body: RevokeRequest, api_key: str)
                 "revoked_by": did,
                 "timestamp": datetime.datetime.utcnow().isoformat() + "Z",
             }
-            try:
-                await conn.execute(
-                    "INSERT INTO caep_events (did, event_type, payload, created_at) VALUES ($1, $2, $3, NOW())",
-                    target_did, "agent_revoked", json.dumps(caep_payload),
-                )
-            except Exception:
-                pass
+            await emit_caep_event_logged(conn, target_did, "agent_revoked", caep_payload)
 
             # Fetch children BEFORE revoking delegation records
             children_to_cascade = []
@@ -9245,19 +9233,12 @@ async def rotate_key(
             )
             await conn.execute(
                 "UPDATE agents SET public_key_hex = $1 WHERE did = $2", new_hex, body.did)
-            try:
-                # A savepoint, so a failed event write cannot abort the rotation.
-                async with conn.transaction():
-                    await conn.execute(
-                        "INSERT INTO caep_events (did, event_type, payload, created_at) VALUES ($1, $2, $3, NOW())",
-                        body.did, "key_rotated",
-                        json.dumps({"type": "key_rotated", "did": body.did,
-                                    "retired_key": f"{body.did}#key-{retired_index}",
-                                    "key_in_force": f"{body.did}#key-{retired_index + 1}",
-                                    "timestamp": datetime.datetime.utcnow().isoformat() + "Z"}),
-                    )
-            except Exception:
-                logger.warning("key_rotated event for %s not written", body.did)
+            # Its own savepoint, so a failed event write cannot abort the rotation.
+            await emit_caep_event_logged(conn, body.did, "key_rotated", {
+                "type": "key_rotated", "did": body.did,
+                "retired_key": f"{body.did}#key-{retired_index}",
+                "key_in_force": f"{body.did}#key-{retired_index + 1}",
+                "timestamp": datetime.datetime.utcnow().isoformat() + "Z"})
 
     logger.info("ROTATE %s key-%d retired", body.did, retired_index)
     return {
@@ -9303,16 +9284,9 @@ async def unrevoke_agent(
             "DELETE FROM trust_score_cache WHERE did = $1", did
         )
 
-        # CAEP event
-        try:
-            await conn.execute(
-                "INSERT INTO caep_events (did, event_type, payload, created_at) VALUES ($1, $2, $3, NOW())",
-                did, "agent_unrevoked",
-                json.dumps({"type": "agent_unrevoked", "did": did,
-                            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"}),
-            )
-        except Exception:
-            pass
+        await emit_caep_event_logged(conn, did, "agent_unrevoked", {
+            "type": "agent_unrevoked", "did": did,
+            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"})
 
     return {"did": did, "status": "reinstated"}
 
@@ -9596,17 +9570,10 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
                 datetime.datetime.fromisoformat(proof["svid_not_after"]),
             )
 
-        # CAEP event
-        try:
-            await conn.execute(
-                "INSERT INTO caep_events (did, event_type, payload, created_at) VALUES ($1, $2, $3, NOW())",
-                body.did, "spiffe_bound",
-                json.dumps({"type": "spiffe_bound", "spiffe_uri": body.spiffe_uri,
-                            "did": body.did, "bound_by": caller_did,
-                            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"}),
-            )
-        except Exception:
-            pass
+        await emit_caep_event_logged(conn, body.did, "spiffe_bound", {
+            "type": "spiffe_bound", "spiffe_uri": body.spiffe_uri,
+            "did": body.did, "bound_by": caller_did,
+            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"})
 
     logger.info("SPIFFE bind: %s -> %s by %s", body.spiffe_uri, body.did, caller_did)
     return {"status": "bound", "spiffe_uri": body.spiffe_uri, "did": body.did,
@@ -9630,22 +9597,16 @@ async def spiffe_unbind(request: Request, spiffe_uri: str, api_key: str = Depend
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        result = await conn.execute(
-            "DELETE FROM spiffe_bindings WHERE spiffe_uri = $1", full_uri
+        unbound_did = await conn.fetchval(
+            "DELETE FROM spiffe_bindings WHERE spiffe_uri = $1 RETURNING did", full_uri
         )
-        if result == "DELETE 0":
+        if unbound_did is None:
             raise HTTPException(404, f"No binding found for: {full_uri}")
 
-        # CAEP event
-        try:
-            await conn.execute(
-                "INSERT INTO caep_events (did, event_type, payload, created_at) VALUES ($1, $2, $3, NOW())",
-                "system", "spiffe_unbound",
-                json.dumps({"type": "spiffe_unbound", "spiffe_uri": full_uri,
-                            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"}),
-            )
-        except Exception:
-            pass
+        # Raised for the DID that was bound, so its subscribers hear of it.
+        await emit_caep_event_logged(conn, unbound_did, "spiffe_unbound", {
+            "type": "spiffe_unbound", "spiffe_uri": full_uri, "did": unbound_did,
+            "timestamp": datetime.datetime.utcnow().isoformat() + "Z"})
 
     return {"status": "unbound", "spiffe_uri": full_uri}
 

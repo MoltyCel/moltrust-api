@@ -1,0 +1,27 @@
+id: c-caep-revocations-have-events
+titel: Jeder Widerruf der letzten 7 Tage hat sein agent_revoked-Ereignis
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # Widerrufe im Fenster der letzten 7 Tage (fruehestens ab 13.12.2026), zu
+  # denen caep_events kein agent_revoked fuer die DID hat. Bestaetigte
+  # Ereignisse werden erst nach 90 Tagen geloescht, das Fenster liegt also
+  # immer vollstaendig in der Tabelle.
+  wert: |
+    SELECT count(*) FROM agents a
+     WHERE a.revoked_at >= greatest(now() - interval '7 days', timestamp '2026-12-13 12:00')
+       AND NOT EXISTS (SELECT 1 FROM caep_events e
+                        WHERE e.did = a.did AND e.event_type = 'agent_revoked')
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  13.12.2026 (ops CAEP-EXPIRES). Widerrufsroute und scripts/revoke_inactive.py
+  schreiben agent_revoked ueber app/caep.py. Diese Pruefung sieht an der
+  Datenbank, ob zu jedem Widerruf das Ereignis vorliegt, auch wenn ein neuer
+  Widerrufsweg an beiden vorbei schreibt. Die statische Seite deckt
+  c-caep-single-writer ab.

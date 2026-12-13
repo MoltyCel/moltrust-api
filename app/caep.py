@@ -3,8 +3,14 @@
 Proprietary event protocol, name-inspired by OpenID-CAEP. NOT a SET/RFC 8417
 implementation.
 
-Event types: trust_score_change, flag_added, flag_removed, did_revoked.
+Event types: see EVENT_TYPES. The table's CHECK constraint carries the same
+list (migrations/2026-12-13_caep_event_types.sql); tests/test_caep_emitters.py
+keeps the two equal.
 Soft-ack model with 90d retention before hard-delete.
+
+Every write goes through emit_caep_event (or emit_caep_event_logged). A direct
+INSERT elsewhere skips expires_at, which is NOT NULL, and fails;
+scripts/check_caep_single_writer.py refuses one.
 """
 import json
 import logging
@@ -23,6 +29,19 @@ logger = logging.getLogger("caep")
 DEFAULT_TTL_HOURS = 24
 SCORE_CHANGE_THRESHOLD = 10.0
 PENDING_LIMIT_MAX = 200
+
+EVENT_TYPES = (
+    "trust_score_change",
+    "flag_added",
+    "flag_removed",
+    "did_revoked",
+    "agent_class_changed",
+    "agent_revoked",
+    "agent_unrevoked",
+    "key_rotated",
+    "spiffe_bound",
+    "spiffe_unbound",
+)
 
 router = APIRouter(tags=["caep"])
 
@@ -47,6 +66,33 @@ async def emit_caep_event(
         did, event_type, json.dumps(payload), expires_at,
     )
     return row["event_id"]
+
+
+async def emit_caep_event_logged(
+    conn: asyncpg.Connection,
+    did: str,
+    event_type: str,
+    payload: dict,
+    ttl_hours: int = DEFAULT_TTL_HOURS,
+) -> Optional[str]:
+    """Emit a CAEP event from a route whose own work must not fail with it.
+
+    Runs in its own transaction, which is a savepoint when the caller is
+    already in one, so a failed write neither aborts the caller's transaction
+    nor leaves the connection in an aborted state. A failure is logged at
+    ERROR with the DID, the event type and the database error, and the
+    function returns None. It is not swallowed: the event is lost to the
+    subscriber, and the log is the only place that says so.
+    """
+    try:
+        async with conn.transaction():
+            return await emit_caep_event(conn, did, event_type, payload, ttl_hours)
+    except asyncpg.PostgresError as e:
+        logger.error(
+            "CAEP %s for %s not written: %s: %s",
+            event_type, did, type(e).__name__, e,
+        )
+        return None
 
 
 async def get_pending_events(
