@@ -137,6 +137,71 @@ def test_the_caps_are_what_lars_set():
     assert wr.BUDGETS[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 10.0
 
 
+# ---------------------------------------------------------------------------
+# The 2027 pot (Freigabe Lars 2026-12-10: 20 a month, Jan-Mar, cap 60)
+# ---------------------------------------------------------------------------
+
+def test_a_january_booking_lands_in_the_2027_pot():
+    assert wr.budget_of("defect-bounty 2027-01") == wr.DEFECT_BOUNTY_2027
+    assert wr.budget_of("Defect-Bounty 2027-03 FANT-SETTLE") == wr.DEFECT_BOUNTY_2027
+
+
+def test_a_december_booking_does_not_land_in_the_2027_pot():
+    """Paid in January, booked for December: still the autumn pot. The month
+    in the purpose is the month of the find, not of the transfer."""
+    assert wr.budget_of("defect-bounty 2026-12") == wr.DEFECT_BOUNTY_PREFIX
+    assert wr.budget_of("defect-bounty 2026-12", "2027-01-04T10:00:00") == wr.DEFECT_BOUNTY_PREFIX
+
+
+def test_a_purpose_without_month_falls_back_to_the_booking_date():
+    assert wr.budget_of("defect-bounty", "2027-02-01T00:00:00") == wr.DEFECT_BOUNTY_2027
+    assert wr.budget_of("defect-bounty", "2026-12-31T23:59:00") == wr.DEFECT_BOUNTY_PREFIX
+    assert wr.budget_of("defect-bounty") == wr.DEFECT_BOUNTY_PREFIX
+
+
+def test_the_2027_prefix_does_not_widen_the_match():
+    """The German round-1 purposes stay out of both defect pots, even with a
+    2027 date next to them."""
+    assert wr.budget_of("Defekt-Bonus 2027-01") == "test/bounty-r1"
+    assert wr.budget_of("bounty-zusatz 2027-01") == "test/bounty-r1"
+
+
+def test_january_and_december_split_into_two_pots():
+    out = wr.split_by_budget(
+        [flow("0xjan", 4.0, "2027-01-10T12:00:00"),
+         flow("0xdec", 8.0, "2027-01-02T09:00:00")],
+        [booking("0xjan", "defect-bounty 2027-01"),
+         booking("0xdec", "defect-bounty 2026-12")],
+        "2027-01",
+    )
+    new, old = out[wr.DEFECT_BOUNTY_2027], out[wr.DEFECT_BOUNTY_PREFIX]
+    assert new["spent"] == 4.0
+    assert new["remaining"] == 56.0
+    assert new["month_spent"] == 4.0
+    assert new["month_remaining"] == 16.0
+    assert old["spent"] == 8.0
+    assert out["test/bounty-r1"]["spent"] == 0.0
+
+
+def test_each_pot_has_an_allowance_only_in_its_own_period():
+    december = wr.split_by_budget([], [], "2026-12")
+    january = wr.split_by_budget([], [], "2027-01")
+    april = wr.split_by_budget([], [], "2027-04")
+    assert december[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 10.0
+    assert december[wr.DEFECT_BOUNTY_2027]["monthly"] == 0.0
+    assert not december[wr.DEFECT_BOUNTY_2027]["expired"]
+    assert january[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 0.0
+    assert january[wr.DEFECT_BOUNTY_PREFIX]["expired"]
+    assert january[wr.DEFECT_BOUNTY_2027]["monthly"] == 20.0
+    assert april[wr.DEFECT_BOUNTY_2027]["monthly"] == 0.0
+    assert april[wr.DEFECT_BOUNTY_2027]["expired"]
+
+
+def test_the_2027_pot_is_what_lars_set():
+    b = wr.BUDGETS[wr.DEFECT_BOUNTY_2027]
+    assert (b["cap"], b["monthly"], b["period"]) == (60.0, 20.0, ("2027-01", "2027-03"))
+
+
 def test_the_defect_pot_is_not_released_yet():
     """Payments wait for the rules page. A bounty offered without published
     rules is an invitation to argue about them afterwards."""

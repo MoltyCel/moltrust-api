@@ -103,6 +103,43 @@ wenn dieselbe Wallet zahlt.
   `moltrust.ch/defects`, Abschnitt in `security.txt`, Hinweis in
   `developers.html`. Nichts davon geht ohne Lars' Freigabe live.
 
+Die Regel oben gilt für Oktober bis Dezember 2026 und bleibt als Historie
+stehen. Ab Januar 2027 gilt der folgende Abschnitt.
+
+### Defekt-Topf 2027 (Freigabe Lars, 10.12.2026)
+
+**20 USDC pro Monat, Januar bis März 2027, Deckel 60 USDC.** Überprüfung am
+**31.03.2027**; ohne neue Freigabe zahlt der Topf ab April nichts mehr aus.
+Geführt als `BUDGETS["defect-bounty-2027"]` in `scripts/wallet_reconcile.py`,
+getrennt vom Herbsttopf und vom 21,10er-Deckel.
+
+- **Auszahlung aus `0xd8f5`**, Adressen programmatisch aus der Meldung, Dry-run
+  zuerst, eigene Reproduktion vor jeder Zahlung — wie im Herbst.
+- **Staffel 1–10 USDC je reproduziertem Fund**, nach Schwere.
+- **Monatsrest verfällt**, kein Übertrag. Wer im Januar 6 USDC zahlt, hat im
+  Februar wieder 20.
+- **`pool_spend`-Zweck: `defect-bounty YYYY-MM`**, sofort gebucht. Der Monat im
+  Zweck ist der Monat des Funds und bestimmt den Topf: `defect-bounty 2026-12`
+  bleibt im Herbsttopf, auch wenn die Zahlung im Januar rausgeht;
+  `defect-bounty 2027-01` gehört in den neuen. Fehlt der Monat im Zweck, zählt
+  das Buchungsdatum.
+- **Keine Doppelzahlung mit dem Red-Team.** Vor jeder Zahlung wird
+  `ops/redteam/funde.jsonl` in `MoltyCel/moltrust-security` gelesen. Steht dort
+  ein interner Eintrag mit derselben Zusage (ohne Zusage: derselben Route) und
+  einem früheren Datum, ist der Fund bekannt: die Meldung wird beantwortet,
+  nicht bezahlt. Bei gleichem Datum entscheidet die Commit-Zeit des Eintrags
+  in `funde.jsonl` gegen den Eingang der Meldung. Ein interner Eintrag mit
+  `wiederfund_von` ist ein Wiederfund und zählt nicht als früher.
+- **Monatsreport** wie bisher mit Funden, Zahlungen und PRs, dazu je Fund die
+  Spalte „zuerst intern ja/nein". Erzeugt wird er mit
+  `ops/defect-pay/monatsreport.py <YYYY-MM>` in `MoltyCel/moltrust-security`,
+  die Zahlungen als lesender `pool_spend`-Auszug über `--zahlungen`.
+- **Finanzierung** des Topfs ist HUMAN-GATED: WALLET/KEYS. Eine Aufstockung
+  hebt keinen Deckel, der Deckel kommt aus `BUDGETS`.
+- **Meldeweg** (`moltrust.ch/defects`, `security.txt`, `developers.html`,
+  Issue-Vorlage `defect.yml`) nennt noch die Herbstbeträge und bleibt bis zu
+  Lars' Freigabe Entwurf.
+
 ### Releases: der Tag ist die Freigabe, das Veröffentlichen ist Eigenarbeit
 
 **Ein Tag wird nur nach Lars' Go gesetzt.** Er benennt den Commit, und mit ihm
