@@ -167,6 +167,12 @@ RETKEYS=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/returning_keys.py
 FREETIER=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/free_tier_report.py" 2>/dev/null)
 [ -n "$FREETIER" ] || FREETIER="Free x402 calls: not available"
 
+# Effect of the adoption hints, 14 days before against after the deploy: watch
+# hints, subscriptions from a hint, first free calls, attestation after a
+# denial (ops ADOPT-6-NUDGE K5). A failed read says so.
+NUDGE=$("$VENV/bin/python" "$(dirname "$(readlink -f "$0")")/nudge_report.py" 2>/dev/null)
+[ -n "$NUDGE" ] || NUDGE="Adoption hints: not available"
+
 # --- Moltbook ---
 MB_POSTS="n/a"
 MB_UPVOTED="n/a"
@@ -242,6 +248,7 @@ MCP Traffic (12h):
   $DISC404
   $RETKEYS
   $FREETIER
+  $NUDGE
   Top profiles:
 $TOP_CALLERS
 

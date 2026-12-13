@@ -4,6 +4,16 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops ADOPT-6-NUDGE — watch hint on repeated public lookups
+
+- `GET /identity/verify/{did}` and `GET /skill/trust-score/{did}` without an
+  API key: from the third `200` answer for the same DID to the same source
+  (client address as /24, IPv6 /64) on the same UTC day, the answer carries
+  `Link: <https://moltrust.ch/developers.html#change-subscriptions>; rel="https://moltrust.ch/rel/watch"`
+  and `X-MolTrust-Hint: watch`. The two routes count together.
+- Headers only. Body, verdict, signatures and status are unchanged; keyed
+  calls never carry the hint.
+
 ## 2026-11-29 — fantasy settle and history answer only to the lineup owner (ops FANT-SETTLE)
 
 - `PATCH /sports/fantasy/lineups/settle/{hash}` and
