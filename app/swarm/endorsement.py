@@ -131,60 +131,63 @@ async def issue_endorsement(
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=ENDORSEMENT_EXPIRY_DAYS)
 
-    # 9. In DB einfügen (UNIQUE constraint verhindert Duplikate)
-    try:
-        await conn.execute(
-            """
-            INSERT INTO endorsements
-              (endorser_did, endorsed_did, skill, evidence_hash,
-               evidence_timestamp, vertical, weight,
-               issued_at, expires_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-            """,
-            endorser_did, endorsed_did, skill,
-            clean_hash, ev_ts, vertical, 1.0,
-            now, expires_at
-        )
-    except asyncpg.UniqueViolationError:
-        raise ValueError(
-            "Duplicate endorsement: this evidence_hash has "
-            "already been used for an endorsement."
-        )
+    # 9-11 in one transaction: a signature that fails after the insert (hybrid
+    # ML-DSA) rolls the row back, so nothing stays written for a refused call.
+    async with conn.transaction():
+        # 9. In DB einfügen (UNIQUE constraint verhindert Duplikate)
+        try:
+            await conn.execute(
+                """
+                INSERT INTO endorsements
+                  (endorser_did, endorsed_did, skill, evidence_hash,
+                   evidence_timestamp, vertical, weight,
+                   issued_at, expires_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                """,
+                endorser_did, endorsed_did, skill,
+                clean_hash, ev_ts, vertical, 1.0,
+                now, expires_at
+            )
+        except asyncpg.UniqueViolationError:
+            raise ValueError(
+                "Duplicate endorsement: this evidence_hash has "
+                "already been used for an endorsement."
+            )
 
-    # 10. W3C VC aufbauen
-    vc_id = f"urn:uuid:{uuid.uuid4()}"
-    vc = {
-        "@context": [
-            "https://www.w3.org/ns/credentials/v2",
-            "https://moltrust.ch/credentials/v1",
-        ],
-        "id": vc_id,
-        "type": ["VerifiableCredential", "SkillEndorsementCredential"],
-        "issuer": endorser_did,
-        "validFrom": now.isoformat(),
-        "validUntil": expires_at.isoformat(),
-        "credentialSubject": {
-            "id": endorsed_did,
-            "skill": skill,
-            "evidenceHash": f"sha256:{clean_hash}",
-            "evidenceTimestamp": evidence_timestamp,
-            "weight": 1.0,
-            "vertical": vertical
+        # 10. W3C VC aufbauen
+        vc_id = f"urn:uuid:{uuid.uuid4()}"
+        vc = {
+            "@context": [
+                "https://www.w3.org/ns/credentials/v2",
+                "https://moltrust.ch/credentials/v1",
+            ],
+            "id": vc_id,
+            "type": ["VerifiableCredential", "SkillEndorsementCredential"],
+            "issuer": endorser_did,
+            "validFrom": now.isoformat(),
+            "validUntil": expires_at.isoformat(),
+            "credentialSubject": {
+                "id": endorsed_did,
+                "skill": skill,
+                "evidenceHash": f"sha256:{clean_hash}",
+                "evidenceTimestamp": evidence_timestamp,
+                "weight": 1.0,
+                "vertical": vertical
+            }
         }
-    }
 
-    # 11. Ed25519 via JCS; Ed25519 + ML-DSA-65 only on request (ops PQC-LIVE-W2)
-    from app.credentials import get_signing_key
-    from app.crypto.hybrid import dual_sign
-    signing_key = get_signing_key()
-    vc = dual_sign(vc, signing_key, hybrid=hybrid)
+        # 11. Ed25519 via JCS; Ed25519 + ML-DSA-65 only on request (ops PQC-LIVE-W2)
+        from app.credentials import get_signing_key
+        from app.crypto.hybrid import dual_sign
+        signing_key = get_signing_key()
+        vc = dual_sign(vc, signing_key, hybrid=hybrid)
 
-    # VC JWT in DB speichern
-    await conn.execute(
-        "UPDATE endorsements SET vc_jwt = $1 "
-        "WHERE endorser_did = $2 AND endorsed_did = $3 "
-        "AND evidence_hash = $4",
-        json.dumps(vc), endorser_did, endorsed_did, clean_hash
+        # VC JWT in DB speichern
+        await conn.execute(
+            "UPDATE endorsements SET vc_jwt = $1 "
+            "WHERE endorser_did = $2 AND endorsed_did = $3 "
+            "AND evidence_hash = $4",
+            json.dumps(vc), endorser_did, endorsed_did, clean_hash
     )
     from app import vc_archive
     await vc_archive.archive(conn, vc, "swarm/endorsement")
