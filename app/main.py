@@ -7489,6 +7489,11 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
         return response
 
 app.add_middleware(RequestLoggerMiddleware)
+# Watch hint on the third keyless lookup of one DID from one source and day
+# (ops ADOPT-6-NUDGE). Headers only; source as request_log stores it.
+from app.nudge import RepeatLookupHintMiddleware  # noqa: E402
+app.add_middleware(RepeatLookupHintMiddleware,
+                   source=lambda request: _anonymize_ip(_get_client_ip(request)))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
