@@ -1,0 +1,42 @@
+id: c-caep-revocation-reaches-subscribers
+titel: Jeder Widerruf einer abonnierten DID hat sein Ereignis und seine Watch-Aenderung
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # Widerrufe von DIDs mit aktivem Abonnement (ADOPT-1-WATCH), nach Beginn des
+  # Abonnements, aelter als 30 Minuten (drei Watcher-Laeufe) und juenger als
+  # die 90 Tage, die agent_watch_changes aufbewahrt. Gezaehlt wird jeder, dem
+  # die Aenderung kind=revocation fehlt, die Webhook und GET /caep/changes
+  # ausliefern, oder das agent_revoked in caep_events, das GET /caep/pending
+  # ausliefert. Beide Zeitpunkte ab dem Widerruf, sonst zaehlte ein altes
+  # Ereignis vor einer Wiederzulassung mit.
+  wert: |
+    SELECT count(*) FROM agents a
+      JOIN (SELECT did, min(created_at) AS seit FROM agent_watch_subscriptions
+             WHERE active GROUP BY did) s ON s.did = a.did
+     WHERE a.revoked_at > s.seit
+       AND a.revoked_at < now() - interval '30 minutes'
+       AND a.revoked_at >= now() - interval '90 days'
+       AND (NOT EXISTS (SELECT 1 FROM agent_watch_changes c
+                         WHERE c.did = a.did AND c.kind = 'revocation'
+                           AND (c.new_value->>'revoked')::boolean
+                           AND c.observed_at >= a.revoked_at)
+            OR NOT EXISTS (SELECT 1 FROM caep_events e
+                            WHERE e.did = a.did AND e.event_type = 'agent_revoked'
+                              AND e.created_at >= a.revoked_at))
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  10.12.2026, Console-Bericht der ADOPT-Runde: caep_events lehnte agent_revoked
+  ab (CHECK aus 2026-05-09 kannte den Typ nicht), der Fehler wurde geschluckt.
+  Vom Start von ADOPT-1-WATCH (06.12.2026 18:16 UTC) bis zum Deploy von #1150
+  (13.12.2026 02:24 UTC) blieben 8 von 9 Widerrufen ohne Ereignis; keiner traf
+  eine abonnierte DID. Behoben in #1150 (CHECK) und ops CAEP-REVOKE-EVENT (ein
+  Ereignis je Widerruf, keines ohne Widerruf, app/caep.py). Diese Pruefung
+  sieht es aus Sicht des Abonnenten: beide Lieferwege, nicht nur die Tabelle.
+  Die Gesamtsicht ueber alle Widerrufe haelt c-caep-revocations-have-events.

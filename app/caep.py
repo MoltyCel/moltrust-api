@@ -48,6 +48,33 @@ router = APIRouter(tags=["caep"])
 
 # ── Service: emit / query / ack ─────────────────────────────────────────────
 
+class RevocationEventRefused(Exception):
+    """agent_revoked for a DID that is not revoked (or not in agents)."""
+
+
+async def _revocation_event(conn: asyncpg.Connection, did: str) -> Optional[str]:
+    """The rule for agent_revoked: one event per revocation, none without one.
+
+    Raises RevocationEventRefused when the DID is not revoked. Returns the
+    event_id already written for the current revocation, or None when there is
+    none yet. A revocation is identified by agents.revoked_at, so a DID that is
+    reinstated and revoked again gets a second event. The advisory lock holds
+    until the caller's transaction ends and serialises two concurrent writers
+    for the same DID (the route's cascade reaches an already revoked child,
+    two revoke calls race past the 409 check).
+
+    Herkunft: ops CAEP-REVOKE-EVENT, Console-Bericht ADOPT-Runde 10.12.2026.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('caep:agent_revoked:' || $1))", did)
+    revoked_at = await conn.fetchval("SELECT revoked_at FROM agents WHERE did = $1", did)
+    if revoked_at is None:
+        raise RevocationEventRefused(f"{did} is not revoked")
+    return await conn.fetchval(
+        "SELECT e.event_id FROM caep_events e JOIN agents a ON a.did = e.did "
+        "WHERE e.did = $1 AND e.event_type = 'agent_revoked' AND e.created_at >= a.revoked_at "
+        "ORDER BY e.created_at LIMIT 1", did)
+
+
 async def emit_caep_event(
     conn: asyncpg.Connection,
     did: str,
@@ -55,7 +82,16 @@ async def emit_caep_event(
     payload: dict,
     ttl_hours: int = DEFAULT_TTL_HOURS,
 ) -> str:
-    """Emit a CAEP event. Returns the generated event_id."""
+    """Emit a CAEP event. Returns the generated event_id.
+
+    agent_revoked is written once per revocation: for a revocation that
+    already has its event, that event_id comes back and nothing is written;
+    for a DID that is not revoked, RevocationEventRefused is raised.
+    """
+    if event_type == "agent_revoked":
+        existing = await _revocation_event(conn, did)
+        if existing is not None:
+            return existing
     expires_at = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
     row = await conn.fetchrow(
         """
@@ -87,7 +123,7 @@ async def emit_caep_event_logged(
     try:
         async with conn.transaction():
             return await emit_caep_event(conn, did, event_type, payload, ttl_hours)
-    except asyncpg.PostgresError as e:
+    except (asyncpg.PostgresError, RevocationEventRefused) as e:
         logger.error(
             "CAEP %s for %s not written: %s: %s",
             event_type, did, type(e).__name__, e,

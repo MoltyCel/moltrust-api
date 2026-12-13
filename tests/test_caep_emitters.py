@@ -171,7 +171,9 @@ async def test_successful_write_logs_nothing(credit_test_agent, caplog):
         from app.main import db_pool
         async with db_pool.acquire() as conn:
             with caplog.at_level(logging.ERROR, logger="caep"):
-                got = await emit_caep_event_logged(conn, did, "agent_revoked", {"t": 1})
+                # not agent_revoked: that one needs a revoked DID
+                # (tests/test_caep_revoke_event.py)
+                got = await emit_caep_event_logged(conn, did, "agent_class_changed", {"t": 1})
         assert got and got.startswith("evt_")
         assert not [r for r in caplog.records if r.name == "caep" and r.levelno >= logging.ERROR]
     finally:
