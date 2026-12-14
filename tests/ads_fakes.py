@@ -15,6 +15,7 @@ class FakeDB:
         self.accounts: dict = {}      # payer_ref -> {"stripe_customer_id", "email"}
         self.subs: dict = {}          # stripe_subscription_id -> row dict
         self.meter: dict = {}         # (key_fp, month_key) -> verdicts
+        self.accounts_seen: dict = {} # (key_fp, month_key) -> set of account_id
         self.payments: set = set()
         self.statements: list = []
 
@@ -47,6 +48,13 @@ class FakePool:
 class FakeConn:
     def __init__(self, db: FakeDB):
         self.db = db
+
+    @asynccontextmanager
+    async def _tx(self):
+        yield self
+
+    def transaction(self):
+        return self._tx()
 
     async def fetchval(self, sql, *a):
         d = self.db
@@ -95,6 +103,8 @@ class FakeConn:
 
     async def fetch(self, sql, *a):
         self.db.statements.append(sql)
+        if "SELECT account_id FROM ads_account_seen" in sql:
+            return [{"account_id": x} for x in sorted(self.db.accounts_seen.get((a[0], a[1]), ()))]
         return []
 
     async def execute(self, sql, *a):
@@ -102,6 +112,8 @@ class FakeConn:
         d.statements.append(sql)
         if "INSERT INTO ads_verdict_meter" in sql:
             d.meter[(a[0], a[1])] = d.meter.get((a[0], a[1]), 0) + 1
+        elif "INSERT INTO ads_account_seen" in sql:
+            d.accounts_seen.setdefault((a[0], a[1]), set()).add(a[2])
         elif "INSERT INTO billing_subscriptions" in sql:
             (sid, cust, tier, did, payer_ref, active, period_end, cape, ref, qty) = a
             row = d.subs.get(sid, {})
