@@ -8,6 +8,8 @@ Usage:
     ambassador.py run     — Check for new comments and reply automatically
     ambassador.py status  — Print stats to stdout
     ambassador.py post    — Generate and post a new topic to m/agenttrust
+    ambassador.py backlog — Answer the oldest open comments now, once a day
+                            (`run` does this itself from 20:00 UTC)
 """
 
 import argparse
@@ -23,6 +25,7 @@ import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
+from agents import moltbook_backlog  # ops MOLTBOOK-ANTWORT-1210, see cmd_backlog
 
 # ---------------------------------------------------------------------------
 # Config
@@ -1814,6 +1817,193 @@ def cmd_run(state: dict):
     log.info(f"Run done: {summary}")
 
 
+# ---------------------------------------------------------------------------
+# The backlog: comments addressed to us that never got a reply (ops
+# MOLTBOOK-ANTWORT-1210, path A, Lars 14.12.2026)
+# ---------------------------------------------------------------------------
+
+BACKLOG_PAGES_NOTE = (
+    "Published pages you may draw on. Every statement in your reply has to be "
+    "stated on one of these pages. Leave out anything they do not state, and "
+    "if they state nothing that answers the comment, say only what they do state.")
+
+
+def _backlog_entry(item: dict) -> dict:
+    c, post = item["comment"], item["post"]
+    return {"post_id": post["id"], "comment_id": c["id"],
+            "faden": moltbook_backlog.thread_link(post["id"], c["id"]),
+            "verfasser": moltbook_backlog.author_of(c),
+            "community": (post.get("submolt") or {}).get("name", ""),
+            "kommentar_vom": c.get("created_at"), "kommentar": c.get("content") or ""}
+
+
+def _reply_id(result: dict) -> str:
+    inner = result.get("comment") if isinstance(result.get("comment"), dict) else {}
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    return str(inner.get("id") or result.get("id") or data.get("id") or "")
+
+
+def cmd_backlog(state: dict, force: bool = False) -> None:
+    """Answer the oldest open comments addressed to us, once a day.
+
+    Runs after `cmd_run`, from BACKLOG_HOUR_UTC, with what the day's cap has
+    left. Same reply path, same gate, stage 1 only: the backlog answers and
+    sells nothing. Three things on top of the normal run:
+
+    - every statement has to be on one of our published pages, and the pages
+      go into the run file (criterion 3); a reply the check cannot back is not
+      sent,
+    - a draft that touches a price, a date, a commitment, an unpublished
+      revision or a usage figure is not sent; it goes into the run file as a
+      draft for Lars (criterion 4) and the comment is not drafted again,
+    - every run writes ~/moltbook-rueckstand/<date>/lauf.json, which the Mac
+      files under ~/Downloads and reports in the ops issue.
+    """
+    if DRY_RUN or not moltbook_backlog.due(state, force=force):
+        return
+    log.info("=== BACKLOG: open comments older than "
+             f"{moltbook_backlog.MIN_AGE_DAYS} days ===")
+    b = moltbook_backlog.bstate(state)
+    record = moltbook_backlog.new_record()
+
+    def finish(note: str) -> None:
+        if note:
+            record["hinweis"] = note
+        if record["offen"] is None:
+            record["offen"] = b.get("last_open")
+        b["last_open"] = record["offen"]
+        moltbook_backlog.mark_ran(state)
+        path = moltbook_backlog.write_record(record)
+        log.info(f"Backlog done: {len(record['beantwortet'])} sent, "
+                 f"{len(record['zurueckgehalten'])} held, {record['offen']} open; "
+                 f"{record['hinweis']} -> {path}")
+
+    room, why, _reading = comment_gate.run_allowance(state, MOLTBOOK_KEY)
+    record["hinweis"] = why
+    if room == 0:
+        return finish(f"no room today: {why}")
+    try:
+        kb = reply_radar.load_kb()
+    except Exception as e:
+        log.warning(f"KB unavailable: {type(e).__name__}")
+        kb = {}
+    if not kb:
+        return finish("published pages unreadable, nothing sent")
+    rows = comment_gate._our_comments(MOLTBOOK_KEY)
+    if rows is None:
+        return finish("own comment list unreadable, c8 cannot run, nothing sent")
+    recent_ours = [c.get("content") or "" for c in rows[:comment_gate.DEDUP_WINDOW]]
+    pages = BACKLOG_PAGES_NOTE + "\n\n" + reply_radar.kb_digest(kb)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    with httpx.Client() as client:
+        found = moltbook_backlog.collect(lambda path, **q: moltbook_get(client, path, **q))
+        record["vollstaendig"], record["faeden"] = found["complete"], found["threads"]
+        answered_now: set[str] = set()
+        drafted = 0
+        for item in found["open"]:
+            if room <= 0 or drafted >= moltbook_backlog.MAX_DRAFTS_PER_RUN:
+                break
+            c, post = item["comment"], item["post"]
+            cid = c["id"]
+            if moltbook_backlog.settled(state, cid):
+                continue
+            # Held drafts are capped per run; a comment that would only be held
+            # again waits for the next day rather than costing a draft now.
+            if (len(record["zurueckgehalten"]) >= moltbook_backlog.MAX_HELD_PER_RUN
+                    and moltbook_backlog.hold_reason(c.get("content") or "", "")):
+                continue
+            author_name = moltbook_backlog.author_of(c)
+            text = c.get("content") or ""
+            if (is_our_account(author_name, c.get("author_id", "")) or not text.strip()
+                    or LOW_EFFORT_PATTERNS.match(text.strip())
+                    or not comment_gate.worth_answering(text)[0]):
+                b["excluded"][cid] = today
+                record["ausgeschlossen"] += 1
+                continue
+            if author_name in answered_now or check_agent_rate_limit(author_name):
+                continue
+            entry = _backlog_entry(item)
+            title = post.get("title") or "(untitled)"
+            context = build_thread_context(item["thread"], cid, title)
+            session_id = f"backlog_{post['id']}_{cid}"
+            moltbook_backlog.note_try(state, cid)
+            drafted += 1
+
+            def draft(note: str = "") -> str | None:
+                return generate_reply(title, post.get("content") or "", author_name, text, 1,
+                                      thread_context=(context + "\n\n" + pages).strip(),
+                                      session_id=session_id, redraft_note=note)
+
+            reply = draft()
+            if not reply:
+                record["nicht_gesendet"].append(dict(entry, grund="kein Entwurf"))
+                continue
+            require_number = comment_gate.needs_number(text)
+
+            def check(t: str) -> tuple[bool, list[str]]:
+                return comment_gate.check_reply(t, kb, require_number=require_number,
+                                                comment_text=text, recent_comments=recent_ours)
+
+            passed, problems = check(reply)
+            if not passed:
+                record_refusal(cid, author_name, "backlog", problems)
+                note = comment_gate.redraft_note(reply, recent_ours)
+                if note:
+                    second = (shorten_reply(reply, comment_gate.TARGET_COMMENT_WORDS, note)
+                              if cut_for_length(problems) else draft(note))
+                    if second:
+                        reply = second
+                        passed, problems = check(reply)
+            scan = moltbook_backlog.scan_line(passed, problems)
+            if not passed:
+                record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan,
+                                                     grund="Sprachscan oder Inhaltsregel"))
+                continue
+            cited = moltbook_backlog.parse_citation(
+                _ask_model(moltbook_backlog.CITE_INSTRUCTION + "\n\n" + reply_radar.kb_digest(kb),
+                           f"The reply:\n\n{reply}"), kb)
+            if cited is None or not cited[0] or cited[1]:
+                missing = "; ".join((cited or ([], ["no usable answer"]))[1])[:200]
+                record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan,
+                                                     grund=f"nicht belegt: {missing or 'keine Quelle'}"))
+                continue
+            entry.update(quellen=cited[0], scan=scan)
+            held = moltbook_backlog.hold_reason(text, reply)
+            if held:
+                b["held"][cid] = today
+                record["zurueckgehalten"].append(dict(entry, entwurf=reply, grund=held))
+                log.info(f"Backlog: held for Lars ({held}): comment {cid[:8]} by {author_name}")
+                continue
+            try:
+                result = post_reply(client, post["id"], reply, cid)
+            except ReplyWithheld as exc:
+                record["nicht_gesendet"].append(dict(entry, entwurf=reply,
+                                                     grund=f"Inhaltsregel vor dem Senden: {exc}"))
+                continue
+            if not result:
+                record["nicht_gesendet"].append(dict(entry, entwurf=reply,
+                                                     grund="Moltbook nahm die Antwort nicht an"))
+                continue
+            entry.update(antwort=reply, antwort_id=_reply_id(result),
+                         gesendet=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+            record["beantwortet"].append(entry)
+            room -= 1
+            answered_now.add(author_name)
+            recent_ours.insert(0, reply)
+            comment_gate.count_comment(state)
+            state["replies_posted"] = state.get("replies_posted", 0) + 1
+            record_reply(state, author_name, 1)
+            write_memory_entry(agent_id=author_name, date_str=today,
+                               context=title[:60], status=_stage_to_status(1),
+                               reply_fingerprint=" ".join(reply.split()[:5]))
+            write_log_entry("BACKLOG", f"to {author_name}: {reply[:80]}")
+            log.info(f"Backlog: replied to {author_name} on comment {cid[:8]}")
+            time.sleep(2)
+    record["offen"] = len(found["open"]) - len(record["beantwortet"])
+    finish("" if found["complete"] else "listing incomplete, open count is a lower bound")
+
+
 
 # ---------------------------------------------------------------------------
 # Daily post generation for m/agenttrust
@@ -2005,8 +2195,10 @@ def _cmd_duo():
 
 def main():
     parser = argparse.ArgumentParser(description="MolTrust Ambassador Agent")
-    parser.add_argument("command", choices=["run", "status", "post", "duo"],
-                        help="run=check comments & auto-reply, status=print stats, post=new m/agenttrust topic")
+    parser.add_argument("command", choices=["run", "status", "post", "duo", "backlog"],
+                        help="run=check comments & auto-reply, status=print stats, "
+                             "post=new m/agenttrust topic, backlog=answer old open "
+                             "comments now (once a day)")
     parser.add_argument("--dry-run", action="store_true",
                         help="run only: read and settle every post, draft and write nothing")
     args = parser.parse_args()
@@ -2038,6 +2230,10 @@ def main():
 
     if args.command == "run":
         cmd_run(state)
+        # After the new comments, so the backlog only gets what they left.
+        cmd_backlog(state)
+    elif args.command == "backlog":
+        cmd_backlog(state, force=True)
     elif args.command == "status":
         cmd_status(state)
     elif args.command == "post":
