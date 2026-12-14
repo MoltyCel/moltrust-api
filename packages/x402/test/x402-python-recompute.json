@@ -2,7 +2,7 @@
  "description": "core_digest recomputed by moltrust_enforce for each x402 vector with a receipt (sdk/python/tests/x402-vectors.json). Written by test/make_core_vectors.py.",
  "vectors": [
   {
-   "core_digest": "sha256:e85f5e02c4b111cf3658b567ecc0409768b8dff4f71f0f99888d03608a08dbd7",
+   "core_digest": "sha256:6af510c86b9a8fc5cf5fce759350a6c7794d26f6d9215ef9bcd5086d5eb8abdb",
    "id": "b-other-amount",
    "transaction": {
     "action": {
@@ -14,12 +14,15 @@
     "amount": 20000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:89d154618a3ea17bae780e7fac28336201c28146b8da4a37fd189594292ddf51",
+   "core_digest": "sha256:ad58cc130d80526ea001b7144bd9ab9a88f6b9eddf2caa3dacffa609e0361734",
    "id": "b-other-payee",
    "transaction": {
     "action": {
@@ -31,12 +34,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x3333333333333333333333333333333333333333"
+    "resource": "https://merchant.example/report",
+    "to": "0x3333333333333333333333333333333333333333",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "DENY"
   },
   {
-   "core_digest": "sha256:5bab875d12c4d5ba9c18146ecbf91c6242d16931a2e90d75156f343d20d1f357",
+   "core_digest": "sha256:53be9dab653b11ebbc64c9ac49b9a650ed44e697ca9bc4d1cf772af33f283504",
    "id": "b-other-asset",
    "transaction": {
     "action": {
@@ -48,12 +54,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "DENY"
   },
   {
-   "core_digest": "sha256:f0d962930cb1b77afaa39ed28340152a45f8d5225452fc2d3e48c14551948f27",
+   "core_digest": "sha256:44f783c23773d6363d5e0c56a6ae13afe52fd8ddc4bfe4ee657244ba52d000f8",
    "id": "b-other-network",
    "transaction": {
     "action": {
@@ -65,12 +74,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "DENY"
   },
   {
-   "core_digest": "sha256:423d784fe0b6eb704900d0759d94b893898c88f364975e9bea7542738f9b41a1",
+   "core_digest": "sha256:d79757eb73873fe5a937fe75be5982c499010e61aefe8c027d949450b5d90888",
    "id": "b-other-nonce",
    "transaction": {
     "action": {
@@ -82,12 +94,95 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:6fce9ab84db5ffba7105bd780a779ed92287101be393ca1ceba1c1adbcedfc38",
+   "core_digest": "sha256:8b889305cc915d45afe9f253806875ca09c3cc7db828115f82b0ccab02fa8a2f",
+   "id": "b-other-payer",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x3333333333333333333333333333333333333333",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "DENY"
+  },
+  {
+   "core_digest": "sha256:2d6c6951bb994a223abe06a5d2c915f26aa905083e880aa18f2869bb83dbad8e",
+   "id": "b-other-resource",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/archive",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "PERMIT"
+  },
+  {
+   "core_digest": "sha256:7e536429d1b7bd3642904a8f35b112cece01d49e3fac5c2e149ef78d5f0426f2",
+   "id": "b-other-valid-after",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 1,
+    "valid_before": 4102444800
+   },
+   "verdict": "PERMIT"
+  },
+  {
+   "core_digest": "sha256:782f5be08dc82f9f71a2a0ac1f5c58ddc7ec38b5f3df930247ba92e2eb77614c",
+   "id": "b-other-valid-before",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444801
+   },
+   "verdict": "PERMIT"
+  },
+  {
+   "core_digest": "sha256:ff2920791c7f14241a05bd76ade75daf6011edf302841b06724789667161d9dd",
    "id": "c-hold",
    "transaction": {
     "action": {
@@ -99,12 +194,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PENDING"
   },
   {
-   "core_digest": "sha256:7357546b49619d13f015112f1de1d01e88b70c5d707b00a0cd62163047eac3fb",
+   "core_digest": "sha256:49bd64ba173da1df731656e415c1481418db46aa79448d11f06502791485b088",
    "id": "c-forbid",
    "transaction": {
     "action": {
@@ -116,12 +214,55 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "DENY"
   },
   {
-   "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474",
+   "core_digest": "sha256:193a81d2e52b6e722341482112c7dd38e58b621744ef5d2f84be9e039971d21b",
+   "id": "c-validity-past-mandate",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "DENY"
+  },
+  {
+   "core_digest": "sha256:6def962d3024813902466f1b95b86a24a530d3880fd0efffd45726016dbcfa7c",
+   "id": "c-resource-not-in-mandate",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "DENY"
+  },
+  {
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
    "id": "d-digest-replaced",
    "transaction": {
     "action": {
@@ -133,12 +274,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474",
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
    "id": "d-core-edited",
    "transaction": {
     "action": {
@@ -150,12 +294,15 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474",
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
    "id": "e-bound-allow",
    "transaction": {
     "action": {
@@ -167,12 +314,35 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474",
+   "core_digest": "sha256:18ce416fd4aa70d69b2f6a5dc930f804cb4f5e6e12f46ccfca0bc2bc7acccb5e",
+   "id": "e-bound-allow-resource-validity",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "PERMIT"
+  },
+  {
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
    "id": "f-receipt-version",
    "transaction": {
     "action": {
@@ -184,12 +354,35 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   },
   {
-   "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474",
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
+   "id": "f-receipt-legacy-v1",
+   "transaction": {
+    "action": {
+     "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "network": "eip155:8453",
+     "scheme": "exact",
+     "verb": "x402.pay"
+    },
+    "amount": 10000,
+    "from": "0x2222222222222222222222222222222222222222",
+    "nonce": "0xabababababababababababababababababababababababababababababababab",
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
+   },
+   "verdict": "PERMIT"
+  },
+  {
+   "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf",
    "id": "f-mandate-not-pinned",
    "transaction": {
     "action": {
@@ -201,7 +394,10 @@
     "amount": 10000,
     "from": "0x2222222222222222222222222222222222222222",
     "nonce": "0xabababababababababababababababababababababababababababababababab",
-    "to": "0x1111111111111111111111111111111111111111"
+    "resource": "https://merchant.example/report",
+    "to": "0x1111111111111111111111111111111111111111",
+    "valid_after": 0,
+    "valid_before": 4102444800
    },
    "verdict": "PERMIT"
   }

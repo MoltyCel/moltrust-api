@@ -23,7 +23,7 @@
  * `extensions.moltrust`, because that is the part of a payment both hooks see:
  *
  *   {
- *     "version": "moltrust-x402/v1",
+ *     "version": "moltrust-x402/v2",
  *     "mandate": {...},                                        the mandate the verdict was made under
  *     "record":  {"core": {...}, "core_digest": "sha256:..."}, from /enforce/check
  *     "ancestors": [...]                                       optional, parent mandates, root first
@@ -37,21 +37,31 @@
  * ---------------
  * Only x402 version 2, scheme `exact`, an `eip155:*` network and an EIP-3009
  * authorization are accepted. From `payload.authorization` (what the payer
- * signed and what settles) and `accepted` (the requirements the payer chose):
+ * signed and what settles), `accepted` (the requirements the payer chose) and
+ * `resource` (the resource the payment is for):
  *
  *   {
  *     "action": {"verb": "x402.pay", "scheme": accepted.scheme,
  *                "network": accepted.network, "asset": lower(accepted.asset)},
- *     "from":   lower(authorization.from),
- *     "to":     lower(authorization.to),
- *     "amount": int(authorization.value),
- *     "nonce":  lower(authorization.nonce)
+ *     "from":         lower(authorization.from),
+ *     "to":           lower(authorization.to),
+ *     "amount":       int(authorization.value),
+ *     "nonce":        lower(authorization.nonce),
+ *     "resource":     resource.url,
+ *     "valid_after":  int(authorization.validAfter),
+ *     "valid_before": int(authorization.validBefore)
  *   }
  *
- * Before deriving, `authorization.to` must equal `accepted.payTo` and
- * `authorization.value` must equal `accepted.amount`; when the hook context
- * carries the server's requirements, scheme, network, asset, amount and payTo
- * must equal those too.
+ * Before deriving, `authorization.to` must equal `accepted.payTo`,
+ * `authorization.value` must equal `accepted.amount` and `validAfter` must lie
+ * before `validBefore`; when the hook context carries the server's
+ * requirements, scheme, network, asset, amount and payTo must equal those too.
+ * `resource.url` is taken as sent, without normalization.
+ *
+ * `resource`, `valid_after` and `valid_before` came with receipt version
+ * `moltrust-x402/v2`; a mandate limits them like any other field. A
+ * `moltrust-x402/v1` receipt binds neither and is refused unless the receiver
+ * passes `acceptLegacyV1: true`.
  *
  * What passes
  * -----------
@@ -65,14 +75,30 @@
  *   3. `core_digest` is the digest of the `core` shipped with it;
  *   4. recomputing the verdict from the mandate and the derived transaction
  *      gives PERMIT and the same `core_digest`.
+ *
+ * Outcome: allow, deny, step-up
+ * -----------------------------
+ * Every decision carries `outcome`: `allow` for a bound PERMIT; `step_up` for a
+ * bound PENDING (a grant with `disposition: "hold"`), which aborts with reason
+ * `step_up_required` until the record is ratified at POST /enforce/ratify and
+ * the agent pays again; `deny` for everything else.
  */
 
 const core = require('./enforce-core');
 
 const EXTENSION_KEY = 'moltrust';
-const RECEIPT_VERSION = 'moltrust-x402/v1';
+const RECEIPT_VERSION = 'moltrust-x402/v2';
+// v1 derived no resource and no validity window. Accepted only on the receiver's request.
+const LEGACY_RECEIPT_VERSION = 'moltrust-x402/v1';
 const X402_VERB = 'x402.pay';
 const PAYMENT_HEADER = 'PAYMENT-SIGNATURE';
+
+const OUTCOME_ALLOW = 'allow';
+const OUTCOME_DENY = 'deny';
+const OUTCOME_STEP_UP = 'step_up';
+
+// Upper bound for resource.url. Longer URLs are refused rather than cut.
+const MAX_RESOURCE_URL = 2048;
 
 const DECIMAL = /^(0|[1-9][0-9]{0,15})$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -124,12 +150,28 @@ function address(value, what) {
   return value.toLowerCase();
 }
 
+function resourceUrl(p) {
+  const resource = own(p, 'resource');
+  if (!isDict(resource)) throw new ReceiptError('payment payload has no resource');
+  const url = own(resource, 'url');
+  if (typeof url !== 'string' || !url) throw new ReceiptError('resource.url missing or not a string');
+  if (url.length > MAX_RESOURCE_URL) {
+    throw new ReceiptError(`resource.url longer than ${MAX_RESOURCE_URL} characters`);
+  }
+  return url;
+}
+
 /**
  * Derive the transaction to recompute from an x402 payment payload.
  * Throws ReceiptError for anything outside the derivation rule. `requirements`
  * are the server's own requirements; when given, `accepted` must match them.
+ * `version` is the receipt version whose rule applies; LEGACY_RECEIPT_VERSION
+ * leaves out resource and validity window.
  */
-function x402Transaction(paymentPayload, requirements) {
+function x402Transaction(paymentPayload, requirements, { version = RECEIPT_VERSION } = {}) {
+  if (version !== RECEIPT_VERSION && version !== LEGACY_RECEIPT_VERSION) {
+    throw new ReceiptError(`no derivation rule for receipt version '${version}'`);
+  }
   const p = asWire(paymentPayload, 'payment payload');
   if (own(p, 'x402Version') !== 2) throw new ReceiptError('only x402 version 2 payloads are supported');
   const accepted = own(p, 'accepted');
@@ -175,7 +217,7 @@ function x402Transaction(paymentPayload, requirements) {
     if (!same) throw new ReceiptError("accepted requirements differ from the server's requirements");
   }
 
-  return {
+  const tx = {
     action: {
       verb: X402_VERB, scheme, network, asset,
     },
@@ -184,6 +226,16 @@ function x402Transaction(paymentPayload, requirements) {
     amount: value,
     nonce: nonce.toLowerCase(),
   };
+  if (version === LEGACY_RECEIPT_VERSION) return tx;
+  const validAfter = amount(own(auth, 'validAfter'), 'authorization.validAfter');
+  const validBefore = amount(own(auth, 'validBefore'), 'authorization.validBefore');
+  if (validAfter >= validBefore) {
+    throw new ReceiptError('authorization.validAfter is not before authorization.validBefore');
+  }
+  tx.resource = resourceUrl(p);
+  tx.valid_after = validAfter;
+  tx.valid_before = validBefore;
+  return tx;
 }
 
 /** The digest a receiver pins to accept a mandate (same as `core.mandate_digest`). */
@@ -209,6 +261,7 @@ function decision(allowed, reason, detail, extra) {
     core_digest: null,
     mandate_digest: null,
     transaction: null,
+    outcome: allowed ? OUTCOME_ALLOW : OUTCOME_DENY,
     ...(extra || {}),
   };
 }
@@ -217,18 +270,29 @@ function deny(reason, detail, extra) {
   return decision(false, reason, detail, extra);
 }
 
-function check(paymentPayload, requirements, acceptMandate) {
+function check(paymentPayload, requirements, acceptMandate, expectedResource, acceptLegacyV1) {
   const p = asWire(paymentPayload, 'payment payload');
-  const tx = x402Transaction(p, requirements);
-
   const ext = own(p, 'extensions');
   const receipt = isDict(ext) ? own(ext, EXTENSION_KEY) : undefined;
+  const version = isDict(receipt) ? own(receipt, 'version') : undefined;
+  const legacy = acceptLegacyV1 && version === LEGACY_RECEIPT_VERSION;
+  const tx = x402Transaction(p, requirements,
+    { version: legacy ? LEGACY_RECEIPT_VERSION : RECEIPT_VERSION });
+  if (expectedResource !== undefined && expectedResource !== null
+      && !core.ctEq(resourceUrl(p), expectedResource)) {
+    throw new ReceiptError('resource.url differs from the resource this receiver serves');
+  }
+
   if (receipt === undefined || receipt === null) {
     return deny('receipt_missing', `no extensions.${EXTENSION_KEY} in the payment payload`, { transaction: tx });
   }
   if (!isDict(receipt)) return deny('receipt_invalid', 'receipt is not an object', { transaction: tx });
-  if (own(receipt, 'version') !== RECEIPT_VERSION) {
-    return deny('receipt_invalid', `receipt version is not ${RECEIPT_VERSION}`, { transaction: tx });
+  if (version !== RECEIPT_VERSION && !legacy) {
+    const detail = version === LEGACY_RECEIPT_VERSION
+      ? `receipt version ${LEGACY_RECEIPT_VERSION} binds neither resource nor validity window; `
+        + `this receiver accepts ${RECEIPT_VERSION}`
+      : `receipt version is not ${RECEIPT_VERSION}`;
+    return deny('receipt_invalid', detail, { transaction: tx });
   }
   const mandate = own(receipt, 'mandate');
   const record = own(receipt, 'record');
@@ -264,6 +328,13 @@ function check(paymentPayload, requirements, acceptMandate) {
     return deny('receipt_not_bound', 'the receipt was made for a different payment or mandate',
       { verdict: fresh.verdict, mandate_digest: mDigest, transaction: tx });
   }
+  if (fresh.verdict === core.PENDING) {
+    return deny('step_up_required',
+      `verdict is PENDING: ${fresh.reason}; the record can be ratified at POST /enforce/ratify`, {
+        verdict: core.PENDING, core_digest: claimed, mandate_digest: mDigest, transaction: tx,
+        outcome: OUTCOME_STEP_UP,
+      });
+  }
   if (fresh.verdict !== core.PERMIT) {
     return deny('verdict_not_permit', `verdict is ${fresh.verdict}: ${fresh.reason}`, {
       verdict: fresh.verdict, core_digest: claimed, mandate_digest: mDigest, transaction: tx,
@@ -278,13 +349,19 @@ function check(paymentPayload, requirements, acceptMandate) {
  * Check one x402 payment against the MolTrust receipt it carries. Offline and
  * synchronous. `acceptMandate(mandate, mandateDigest, payer)` returns true for
  * a mandate the receiver accepts for this payer. Any exception is an abort.
+ *
+ * `expectedResource`: the URL this receiver serves for the request; when given,
+ * `resource.url` of the payment must equal it. `acceptLegacyV1`: also accept
+ * `moltrust-x402/v1` receipts, which bind neither resource nor validity window.
  */
-function checkPayment(paymentPayload, requirements, { acceptMandate } = {}) {
+function checkPayment(paymentPayload, requirements,
+  { acceptMandate, expectedResource, acceptLegacyV1 = false } = {}) {
   if (typeof acceptMandate !== 'function') {
     return deny('check_failed', 'acceptMandate is required');
   }
   try {
-    return check(paymentPayload, requirements, acceptMandate);
+    return check(paymentPayload, requirements, acceptMandate, expectedResource,
+      acceptLegacyV1 === true);
   } catch (err) {
     if (err instanceof ReceiptError) return deny('payment_unreadable', err.message);
     return deny('check_failed', (err && err.name) || 'Error');
@@ -302,9 +379,11 @@ function abortReason(d) {
  * `{abort: true, reason, message}` otherwise.
  *
  * `onDecision` is called with every decision for logging; its return value and
- * its exceptions are ignored.
+ * its exceptions are ignored. `acceptLegacyV1` as in checkPayment. The abort
+ * reason starts with `moltrust:step_up_required` when the payment needs an
+ * approval first.
  */
-function requireMoltrustVerdict({ acceptMandate, onDecision } = {}) {
+function requireMoltrustVerdict({ acceptMandate, onDecision, acceptLegacyV1 = false } = {}) {
   if (typeof acceptMandate !== 'function') {
     throw new TypeError('acceptMandate is required: the receiver decides which mandates count');
   }
@@ -313,7 +392,7 @@ function requireMoltrustVerdict({ acceptMandate, onDecision } = {}) {
     try {
       const payload = own(context, 'paymentPayload');
       const reqs = own(context, 'requirements');
-      d = checkPayment(payload, reqs, { acceptMandate });
+      d = checkPayment(payload, reqs, { acceptMandate, acceptLegacyV1 });
     } catch (err) {
       d = deny('check_failed', (err && err.name) || 'Error');
     }
@@ -399,6 +478,10 @@ function buildX402Headers(mandate, paymentPayload, checkResponse, { ancestors } 
 module.exports = {
   EXTENSION_KEY,
   RECEIPT_VERSION,
+  LEGACY_RECEIPT_VERSION,
+  OUTCOME_ALLOW,
+  OUTCOME_DENY,
+  OUTCOME_STEP_UP,
   X402_VERB,
   PAYMENT_HEADER,
   ReceiptError,

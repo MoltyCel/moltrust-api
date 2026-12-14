@@ -30,6 +30,7 @@ NETWORK = "eip155:8453"                                     # Base mainnet
 USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"         # USDC on Base, lowercase
 MERCHANT = "0x1111111111111111111111111111111111111111"
 AGENT_WALLET = "0x2222222222222222222222222222222222222222"
+RESOURCE = "https://merchant.example/report"                 # the URL the 402 came from
 
 # --- the mandate: this agent may pay this merchant up to 5 USDC per payment ----------
 ACTION = {"verb": X402_VERB, "scheme": "exact", "network": NETWORK, "asset": USDC}
@@ -54,6 +55,8 @@ def signed_payment(nonce: str) -> dict:
     """The x402 V2 payload the agent's x402 client signs. Signature is a placeholder:
     checking it is the facilitator's job."""
     return {"x402Version": 2, "accepted": dict(REQUIREMENTS),
+            "resource": {"url": RESOURCE, "description": "report",
+                         "mimeType": "application/json"},
             "payload": {"signature": "0x" + "00" * 65,
                         "authorization": {"from": AGENT_WALLET, "to": MERCHANT,
                                           "value": "10000", "validAfter": "0",
@@ -106,6 +109,10 @@ def main() -> int:
     replayed = copy.deepcopy(received)
     replayed["payload"]["authorization"]["nonce"] = "0x" + "cd" * 32
     run("same receipt, another payment", replayed, REQUIREMENTS, False)
+
+    elsewhere = copy.deepcopy(received)
+    elsewhere["resource"]["url"] = "https://merchant.example/archive"
+    run("same receipt, another resource", elsewhere, REQUIREMENTS, False)
 
     tampered = copy.deepcopy(received)
     tampered["extensions"]["moltrust"]["record"]["core_digest"] = "sha256:" + "0" * 64

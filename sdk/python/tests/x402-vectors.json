@@ -1,6 +1,6 @@
 {
   "description": "Receiver-side x402 gate vectors (moltrust-enforce x402_gate). Each payment_payload is the decoded PAYMENT-SIGNATURE body.",
-  "receipt_version": "moltrust-x402/v1",
+  "receipt_version": "moltrust-x402/v2",
   "vectors": [
     {
       "accepted_mandate_digests": [
@@ -10,6 +10,7 @@
       "description": "payment without a receipt",
       "expect": "abort",
       "id": "a-no-receipt",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -63,6 +64,7 @@
       "description": "valid receipt for a different payment (other-amount)",
       "expect": "abort",
       "id": "b-other-amount",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "20000",
@@ -181,12 +183,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -229,6 +231,7 @@
       "description": "valid receipt for a different payment (other-payee)",
       "expect": "abort",
       "id": "b-other-payee",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -347,12 +350,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -395,6 +398,7 @@
       "description": "valid receipt for a different payment (other-asset)",
       "expect": "abort",
       "id": "b-other-asset",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -513,12 +517,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -561,6 +565,7 @@
       "description": "valid receipt for a different payment (other-network)",
       "expect": "abort",
       "id": "b-other-network",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -679,12 +684,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -727,6 +732,7 @@
       "description": "valid receipt for a different payment (other-nonce)",
       "expect": "abort",
       "id": "b-other-nonce",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -845,12 +851,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -887,12 +893,681 @@
     },
     {
       "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "b",
+      "description": "valid receipt for a different payment (other-payer)",
+      "expect": "abort",
+      "id": "b-other-payer",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x3333333333333333333333333333333333333333",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "receipt_not_bound",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "b",
+      "description": "valid receipt for a different payment (other-resource)",
+      "expect": "abort",
+      "id": "b-other-resource",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/archive"
+        },
+        "x402Version": 2
+      },
+      "reason": "receipt_not_bound",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "b",
+      "description": "valid receipt for a different payment (other-valid-after)",
+      "expect": "abort",
+      "id": "b-other-valid-after",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "1",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "receipt_not_bound",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "b",
+      "description": "valid receipt for a different payment (other-valid-before)",
+      "expect": "abort",
+      "id": "b-other-valid-before",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444801",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "receipt_not_bound",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
         "sha256:6eff5b496f9767995185649dc11aa7975ecfa3432e12927175feef6bf2526fc7"
       ],
       "case": "c",
-      "description": "receipt whose verdict comes from a hold grant",
+      "description": "receipt whose verdict comes from a hold grant: step-up",
       "expect": "abort",
       "id": "c-hold",
+      "outcome": "step_up",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1011,12 +1686,12 @@
                     "value": "hold"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PENDING"
               },
-              "core_digest": "sha256:6fce9ab84db5ffba7105bd780a779ed92287101be393ca1ceba1c1adbcedfc38"
+              "core_digest": "sha256:ff2920791c7f14241a05bd76ade75daf6011edf302841b06724789667161d9dd"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -1037,7 +1712,7 @@
         },
         "x402Version": 2
       },
-      "reason": "verdict_not_permit",
+      "reason": "step_up_required",
       "requirements": {
         "amount": "10000",
         "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -1059,6 +1734,7 @@
       "description": "receipt whose verdict comes from a forbid grant",
       "expect": "abort",
       "id": "c-forbid",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1153,12 +1829,360 @@
                     "value": "forbid"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "DENY"
               },
-              "core_digest": "sha256:7357546b49619d13f015112f1de1d01e88b70c5d707b00a0cd62163047eac3fb"
+              "core_digest": "sha256:49bd64ba173da1df731656e415c1481418db46aa79448d11f06502791485b088"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "verdict_not_permit",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:8be4df18e623c03cdb1c4bb9cb26e4b595f1d828b4e83b13e00738448bf39843"
+      ],
+      "case": "c",
+      "description": "authorization valid past the mandate's end (range on valid_before)",
+      "expect": "abort",
+      "id": "c-validity-past-mandate",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    },
+                    {
+                      "field": "valid_before",
+                      "hi": 4000000000,
+                      "lo": 0,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": null,
+                "mandate_digest": "sha256:8be4df18e623c03cdb1c4bb9cb26e4b595f1d828b4e83b13e00738448bf39843",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": {
+                      "hi": 4000000000,
+                      "lo": 0
+                    },
+                    "field": "valid_before",
+                    "predicate": "range",
+                    "result": "FAIL",
+                    "value": 4102444800
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "DENY"
+              },
+              "core_digest": "sha256:193a81d2e52b6e722341482112c7dd38e58b621744ef5d2f84be9e039971d21b"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "verdict_not_permit",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:0db136e6f402c9e13e7a90df738a49b43f717f44ba678ca1e709b9d1f4423de9"
+      ],
+      "case": "c",
+      "description": "payment for a resource the mandate does not name",
+      "expect": "abort",
+      "id": "c-resource-not-in-mandate",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    },
+                    {
+                      "field": "resource",
+                      "type": "exact",
+                      "value": "https://merchant.example/archive"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": null,
+                "mandate_digest": "sha256:0db136e6f402c9e13e7a90df738a49b43f717f44ba678ca1e709b9d1f4423de9",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": "https://merchant.example/archive",
+                    "field": "resource",
+                    "predicate": "exact",
+                    "result": "FAIL",
+                    "value": "https://merchant.example/report"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "DENY"
+              },
+              "core_digest": "sha256:6def962d3024813902466f1b95b86a24a530d3880fd0efffd45726016dbcfa7c"
+            },
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -1201,6 +2225,7 @@
       "description": "core_digest replaced",
       "expect": "abort",
       "id": "d-digest-replaced",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1319,12 +2344,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
               "core_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -1367,6 +2392,7 @@
       "description": "core edited, core_digest left as it was",
       "expect": "abort",
       "id": "d-core-edited",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1485,12 +2511,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -1533,6 +2559,7 @@
       "description": "valid allow receipt bound to this payment",
       "expect": "pass",
       "id": "e-bound-allow",
+      "outcome": "allow",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1651,12 +2678,207 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "ok",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:b303b10a8df461b463b8a4821f41682c91f90d898289548daea180fcd86ba930"
+      ],
+      "case": "e",
+      "description": "allow receipt under a mandate that names the resource and caps validBefore",
+      "expect": "pass",
+      "id": "e-bound-allow-resource-validity",
+      "outcome": "allow",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    },
+                    {
+                      "field": "resource",
+                      "type": "exact",
+                      "value": "https://merchant.example/report"
+                    },
+                    {
+                      "field": "valid_before",
+                      "hi": 4102444800,
+                      "lo": 0,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:b303b10a8df461b463b8a4821f41682c91f90d898289548daea180fcd86ba930",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": "https://merchant.example/report",
+                    "field": "resource",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "https://merchant.example/report"
+                  },
+                  {
+                    "bound": {
+                      "hi": 4102444800,
+                      "lo": 0
+                    },
+                    "field": "valid_before",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 4102444800
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:18ce416fd4aa70d69b2f6a5dc930f804cb4f5e6e12f46ccfca0bc2bc7acccb5e"
+            },
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -1699,6 +2921,7 @@
       "description": "receipt is a string",
       "expect": "abort",
       "id": "f-receipt-not-object",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1755,6 +2978,174 @@
       "description": "unknown receipt version",
       "expect": "abort",
       "id": "f-receipt-version",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v0"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "receipt_invalid",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "f",
+      "description": "moltrust-x402/v1 receipt, which binds no resource and no validity window",
+      "expect": "abort",
+      "id": "f-receipt-legacy-v1",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -1878,7 +3269,7 @@
               },
               "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
             },
-            "version": "moltrust-x402/v0"
+            "version": "moltrust-x402/v1"
           }
         },
         "payload": {
@@ -1921,6 +3312,7 @@
       "description": "receipt without mandate",
       "expect": "abort",
       "id": "f-no-mandate",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2007,12 +3399,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2055,6 +3447,7 @@
       "description": "mandate the receiver does not accept",
       "expect": "abort",
       "id": "f-mandate-not-pinned",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2173,12 +3566,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2221,6 +3614,7 @@
       "description": "authorization.value differs from accepted.amount",
       "expect": "abort",
       "id": "f-auth-differs",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2339,12 +3733,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2387,6 +3781,7 @@
       "description": "server requirements differ from accepted",
       "expect": "abort",
       "id": "f-requirements-differ",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2505,12 +3900,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2553,6 +3948,7 @@
       "description": "x402 version 1 payload",
       "expect": "abort",
       "id": "f-v1",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2671,12 +4067,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2719,6 +4115,7 @@
       "description": "scheme other than exact",
       "expect": "abort",
       "id": "f-scheme",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "10000",
@@ -2837,12 +4234,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {
@@ -2882,9 +4279,506 @@
         "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
       ],
       "case": "f",
+      "description": "payment payload without resource",
+      "expect": "abort",
+      "id": "f-no-resource",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "x402Version": 2
+      },
+      "reason": "payment_unreadable",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "f",
+      "description": "validAfter not before validBefore",
+      "expect": "abort",
+      "id": "f-validity-empty",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "4102444800",
+            "validBefore": "4102444800",
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "payment_unreadable",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "f",
+      "description": "validBefore as a JSON number",
+      "expect": "abort",
+      "id": "f-validity-not-string",
+      "outcome": "deny",
+      "payment_payload": {
+        "accepted": {
+          "amount": "10000",
+          "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "extra": {
+            "name": "USD Coin",
+            "version": "2"
+          },
+          "maxTimeoutSeconds": 60,
+          "network": "eip155:8453",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "scheme": "exact"
+        },
+        "extensions": {
+          "moltrust": {
+            "mandate": {
+              "grants": [
+                {
+                  "action_binding": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                  "constraints": [
+                    {
+                      "field": "to",
+                      "type": "exact",
+                      "value": "0x1111111111111111111111111111111111111111"
+                    },
+                    {
+                      "field": "from",
+                      "type": "exact",
+                      "value": "0x2222222222222222222222222222222222222222"
+                    },
+                    {
+                      "field": "amount",
+                      "hi": 5000000,
+                      "lo": 1,
+                      "type": "range"
+                    }
+                  ],
+                  "disposition": "allow",
+                  "type_fields": [
+                    "verb",
+                    "scheme",
+                    "network",
+                    "asset"
+                  ]
+                }
+              ]
+            },
+            "record": {
+              "core": {
+                "action_digest": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                "enforce_version": "3.0",
+                "grant_index": 0,
+                "mandate_digest": "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e",
+                "prev_core_digest": null,
+                "trace": [
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "mandate_present",
+                    "result": "PASS",
+                    "value": null
+                  },
+                  {
+                    "bound": [
+                      "verb",
+                      "scheme",
+                      "network",
+                      "asset"
+                    ],
+                    "field": "action",
+                    "predicate": "type_fields",
+                    "result": "PASS",
+                    "value": [
+                      "asset",
+                      "network",
+                      "scheme",
+                      "verb"
+                    ]
+                  },
+                  {
+                    "bound": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e",
+                    "field": "action",
+                    "predicate": "action_binding",
+                    "result": "PASS",
+                    "value": "sha256:baf548ddded34b5aab240d230e8d0371a47a6471f1e6a270ce403b037e11a55e"
+                  },
+                  {
+                    "bound": "0x1111111111111111111111111111111111111111",
+                    "field": "to",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x1111111111111111111111111111111111111111"
+                  },
+                  {
+                    "bound": "0x2222222222222222222222222222222222222222",
+                    "field": "from",
+                    "predicate": "exact",
+                    "result": "PASS",
+                    "value": "0x2222222222222222222222222222222222222222"
+                  },
+                  {
+                    "bound": {
+                      "hi": 5000000,
+                      "lo": 1
+                    },
+                    "field": "amount",
+                    "predicate": "range",
+                    "result": "PASS",
+                    "value": 10000
+                  },
+                  {
+                    "bound": null,
+                    "field": null,
+                    "predicate": "disposition",
+                    "result": "PASS",
+                    "value": "allow"
+                  }
+                ],
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
+                "verdict": "PERMIT"
+              },
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
+            },
+            "version": "moltrust-x402/v2"
+          }
+        },
+        "payload": {
+          "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "nonce": "0xabababababababababababababababababababababababababababababababab",
+            "to": "0x1111111111111111111111111111111111111111",
+            "validAfter": "0",
+            "validBefore": 4102444800,
+            "value": "10000"
+          },
+          "signature": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "resource": {
+          "description": "report",
+          "mimeType": "application/json",
+          "url": "https://merchant.example/report"
+        },
+        "x402Version": 2
+      },
+      "reason": "payment_unreadable",
+      "requirements": {
+        "amount": "10000",
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "extra": {
+          "name": "USD Coin",
+          "version": "2"
+        },
+        "maxTimeoutSeconds": 60,
+        "network": "eip155:8453",
+        "payTo": "0x1111111111111111111111111111111111111111",
+        "scheme": "exact"
+      }
+    },
+    {
+      "accepted_mandate_digests": [
+        "sha256:80d78096f62be377353dd784e39f08720c693bf0794fe7a1dad5f7e92273408e"
+      ],
+      "case": "f",
       "description": "amount beyond 2**53-1",
       "expect": "abort",
       "id": "f-amount-too-large",
+      "outcome": "deny",
       "payment_payload": {
         "accepted": {
           "amount": "9007199254740992",
@@ -3003,12 +4897,12 @@
                     "value": "allow"
                   }
                 ],
-                "transaction_digest": "sha256:c228f9c1e626bff6e6ad7d428b288288f9dbfb4a860293f5ba9d4ca99cd5f5c4",
+                "transaction_digest": "sha256:f8d6ec70a241aac8f42e92f7848b7eb910cddb1bd3127b530cc0dcbcb8fd9bb9",
                 "verdict": "PERMIT"
               },
-              "core_digest": "sha256:ecd96c5aae7a0232edbc29f023ea478030f046357fedabc69e6b896910cce474"
+              "core_digest": "sha256:aa106706aa9ded91be231acaf1d35cb3a8951e65fa9b056b2f7b2f1e226366bf"
             },
-            "version": "moltrust-x402/v1"
+            "version": "moltrust-x402/v2"
           }
         },
         "payload": {

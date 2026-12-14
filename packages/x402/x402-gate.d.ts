@@ -1,7 +1,12 @@
 /** Receiver-side gate for x402 payments. See x402-gate.js and the README. */
 
 export const EXTENSION_KEY: 'moltrust';
-export const RECEIPT_VERSION: 'moltrust-x402/v1';
+export const RECEIPT_VERSION: 'moltrust-x402/v2';
+/** Binds neither resource nor validity window; accepted only with `acceptLegacyV1: true`. */
+export const LEGACY_RECEIPT_VERSION: 'moltrust-x402/v1';
+export const OUTCOME_ALLOW: 'allow';
+export const OUTCOME_DENY: 'deny';
+export const OUTCOME_STEP_UP: 'step_up';
 export const X402_VERB: 'x402.pay';
 export const PAYMENT_HEADER: 'PAYMENT-SIGNATURE';
 
@@ -17,6 +22,7 @@ export type DecisionReason =
   | 'receipt_tampered'
   | 'receipt_not_bound'
   | 'verdict_not_permit'
+  | 'step_up_required'
   | 'payment_unreadable'
   | 'check_failed';
 
@@ -27,7 +33,16 @@ export interface X402Transaction {
   to: string;
   amount: number;
   nonce: string;
+  /** resource.url; absent only under the legacy v1 rule. */
+  resource?: string;
+  /** authorization.validAfter; absent only under the legacy v1 rule. */
+  valid_after?: number;
+  /** authorization.validBefore; absent only under the legacy v1 rule. */
+  valid_before?: number;
 }
+
+/** allow: bound PERMIT. step_up: bound PENDING, approve at POST /enforce/ratify. deny: the rest. */
+export type Outcome = 'allow' | 'deny' | 'step_up';
 
 export interface PaymentDecision {
   /** Never true by omission. */
@@ -38,6 +53,7 @@ export interface PaymentDecision {
   core_digest: string | null;
   mandate_digest: string | null;
   transaction: X402Transaction | null;
+  outcome: Outcome;
 }
 
 /** Return true for a mandate this receiver accepts for this payer. Anything else aborts. */
@@ -48,7 +64,7 @@ export type AcceptMandate = (
 ) => boolean;
 
 export interface MoltrustReceipt {
-  version: 'moltrust-x402/v1';
+  version: 'moltrust-x402/v2' | 'moltrust-x402/v1';
   mandate: Record<string, unknown>;
   record: { core: Record<string, unknown>; core_digest: string };
   ancestors?: Record<string, unknown>[];
@@ -63,17 +79,22 @@ export interface HookContext {
 
 export type HookResult = void | { abort: true; reason: string; message?: string };
 
-export function x402Transaction(paymentPayload: unknown, requirements?: unknown): X402Transaction;
+export function x402Transaction(
+  paymentPayload: unknown,
+  requirements?: unknown,
+  options?: { version?: 'moltrust-x402/v2' | 'moltrust-x402/v1' },
+): X402Transaction;
 export function mandateDigest(mandate: unknown): string | null;
 export function trustMandates(...digests: Array<string | string[]>): AcceptMandate;
 export function checkPayment(
   paymentPayload: unknown,
   requirements: unknown,
-  options: { acceptMandate: AcceptMandate },
+  options: { acceptMandate: AcceptMandate; expectedResource?: string; acceptLegacyV1?: boolean },
 ): PaymentDecision;
 export function requireMoltrustVerdict(options: {
   acceptMandate: AcceptMandate;
   onDecision?: (decision: PaymentDecision) => void;
+  acceptLegacyV1?: boolean;
 }): (context: HookContext) => Promise<HookResult>;
 export function decodePaymentHeader(value: string): Record<string, unknown>;
 export function encodePaymentHeader(payload: unknown): string;
