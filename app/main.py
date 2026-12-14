@@ -10746,8 +10746,10 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     """Verdict plus an AER receipt that `moltrust-verify` recomputes offline (V1-V4).
 
     The caller brings the evidence as DSSE envelopes signed by their sources; the
-    service fetches nothing, writes nothing and sets the decision timestamp from its
-    own clock. The receipt carries an issuer signature by the receipt key, published
+    service fetches nothing and sets the decision timestamp from its own clock. It
+    writes one thing: for a mandate with profile "ads", _ads_boundary counts the
+    verdict in ads_verdict_meter against the key's monthly plan (the Free cap
+    lives there). Nothing else is stored. The receipt carries an issuer signature by the receipt key, published
     at GET /enforce/trust-list. No receipt key: 503, never an unsigned receipt.
     Logic: app/enforcement/receipt.py.
     """
