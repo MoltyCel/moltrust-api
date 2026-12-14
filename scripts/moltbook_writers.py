@@ -117,8 +117,11 @@ def posts_to_moltbook(text: str, extra_names: set[str]) -> bool:
 # the files can still write, so they stay declared here with what they are
 # allowed to do rather than being dropped from the inventory.
 DECLARED = {
-    "agents/ambassador.py": "replies on our own threads, every 30 min. Its post "
-                            "mode ran at 14:00 and is off since 2026-09-23.",
+    "agents/ambassador.py": "replies on our own threads, every 30 min. From "
+                            "20:00 UTC one run a day also answers the backlog "
+                            "older than 14 days, inside the same daily cap "
+                            "(ops MOLTBOOK-ANTWORT-1210). Its post mode ran at "
+                            "14:00 and is off since 2026-09-23.",
     "agents/moltbook_poster.py": "the one daily post for moltrust-agent, 09:00 UTC",
     "agents/board_digest.py": "the board line for moltrust-agent, 11:00 UTC, and "
                               "only on days the board is not empty (ops G5, "
