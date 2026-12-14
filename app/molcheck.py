@@ -98,3 +98,9 @@ for _name, (_method, _path, _summary) in ENDPOINTS.items():
     _register("/molcheck", _name, _method, _path, _summary, deprecated=False)
 for _name, (_method, _path, _summary) in ENDPOINTS.items():
     _register("/proof", _name, _method, _path, _summary, deprecated=True)
+
+# Foreign proofs (x401, ACK-ID, AP2, ERC-8004): answered here in the gateway,
+# offline, not forwarded to the MolCheck service. Only under /molcheck/.
+from app.foreign_proof.routes import router as _foreign_proof_router  # noqa: E402
+
+router.include_router(_foreign_proof_router)

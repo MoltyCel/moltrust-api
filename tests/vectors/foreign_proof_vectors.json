@@ -1,0 +1,1152 @@
+{
+ "at": "2026-12-14T04:00:00Z",
+ "description": "Test vectors for POST /molcheck/foreign/verify. Keys are SHA-256('foreign-proof-vector/<role>') and are test-only.",
+ "vectors": [
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0001"
+   },
+   "expect": "VALID",
+   "format": "x401",
+   "name": "x401/valid",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6Im4teDQwMS0wMDAxIiwiYXVkIjoiaHR0cHM6Ly92ZXJpZmllci5leGFtcGxlIiwiaWF0IjoxNzk3MjIwNzk1LCJzZF9oYXNoIjoiamZjRERsSXRVY1lBWENpUFRDd1hTZlI4WDUwSnQ3RDJlR3JiTWNKbjV1WSJ9.Rc174Thk-TNR-2hftYxN7SgI-n_yS-kEqIF0sSNPPtNMWDe4rT7DqEW71FYjbUbIdqwpIGmKY19U30ptgw4zXA"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0002"
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "kb_nonce": "fail"
+   },
+   "format": "x401",
+   "name": "x401/replayed-nonce",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6Im4teDQwMS0wMDAxIiwiYXVkIjoiaHR0cHM6Ly92ZXJpZmllci5leGFtcGxlIiwiaWF0IjoxNzk3MjIwNzk1LCJzZF9oYXNoIjoiamZjRERsSXRVY1lBWENpUFRDd1hTZlI4WDUwSnQ3RDJlR3JiTWNKbjV1WSJ9.Rc174Thk-TNR-2hftYxN7SgI-n_yS-kEqIF0sSNPPtNMWDe4rT7DqEW71FYjbUbIdqwpIGmKY19U30ptgw4zXA"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0001"
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "kb_freshness": "fail"
+   },
+   "format": "x401",
+   "name": "x401/stale-key-binding",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6Im4teDQwMS0wMDAxIiwiYXVkIjoiaHR0cHM6Ly92ZXJpZmllci5leGFtcGxlIiwiaWF0IjoxNzk3MjE5OTAwLCJzZF9oYXNoIjoiamZjRERsSXRVY1lBWENpUFRDd1hTZlI4WDUwSnQ3RDJlR3JiTWNKbjV1WSJ9.On7g1P6DrUU1Cz9TPxFGedHh8vizsnxpK9O4BoYbgGqpNIeSGFX1X_clep-ZlLGbP9rb53rl1wGA8_LlnjPzww"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0001"
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "disclosures": "fail"
+   },
+   "format": "x401",
+   "name": "x401/forged-disclosure",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~WyJjMkZzZEMweiIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjIxIjp0cnVlfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6Im4teDQwMS0wMDAxIiwiYXVkIjoiaHR0cHM6Ly92ZXJpZmllci5leGFtcGxlIiwiaWF0IjoxNzk3MjIwNzk1LCJzZF9oYXNoIjoiMHViQlVVR2FNSlJoSDJUdzN6SW0tbG5rUk5VTGY4b1RRUThxT0xLQnlUYyJ9.-efevkO2y-ADP_kJRIbbt_Nb5SFVhzIuD3hdKvL83TgKHKvQAlbhlIK0nffNxU-Qr7GOqxl_ppvbVmyc4PoF9A"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0001"
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "key_binding": "fail"
+   },
+   "format": "x401",
+   "name": "x401/no-key-binding",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "nonce": "n-x401-0001"
+   },
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "issuer_signature": "unverified"
+   },
+   "format": "x401",
+   "name": "x401/no-issuer-trust-anchor",
+   "proof": {
+    "request": "eyJzY2hlbWUiOiJ4NDAxIiwidmVyc2lvbiI6IjAuMi4wIiwiY3JlZGVudGlhbF9yZXF1aXJlbWVudHMiOnsiZGlnaXRhbCI6eyJyZXF1ZXN0cyI6W3sicHJvdG9jb2wiOiJvcGVuaWQ0dnAtdjEtc2lnbmVkIiwiZGF0YSI6eyJyZXF1ZXN0IjoiPEpBUiBvZiB0aGUgdmVyaWZpZXI-In19XX19fQ",
+    "response": {
+     "credential_result": {
+      "data": {
+       "vp_token": {
+        "age_over_18": [
+         "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwidmN0IjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS9BZ2VDcmVkZW50aWFsIiwiaWF0IjoxNzk3MjE3MjAwLCJleHAiOjE4Mjg3NTY4MDAsIl9zZF9hbGciOiJzaGEtMjU2IiwiX3NkIjpbIjlLZzNNLUx3X0ZFZVVOSUFUNXlZUGpDeURNNENLTk1mdTJpcGx5LUUyZTAiLCJIMmxvUzZTZ0FkMTJ1VWJXWUR3c1BSYWlwajlVRWtKcVlZX2ltdDZaYVE0Il0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJHS05UTGY5WlFnLS15b0tsRF83R2dBQkxjMlA1MzZoTWhrYWhXbFBpVGFJIiwieSI6IjdKbmxRS0t0dXN2S0pBak15dHJPenVYaEpKVnJYWHZrQ3hLWGFzYlVab0kifX19.DfIPtyaLFWzc-KC3HyNOjFNoHSLkGHzouwPiNr-6t-ms56fB-KwLfOPyW_qXmaX-M-39_pkAWUSXuMqGfVP4gg~WyJjMkZzZEMweExXWnZjaTEyWldOMGIzSSIsImFnZV9lcXVhbF9vcl9vdmVyIix7IjE4Ijp0cnVlfV0~WyJjMkZzZEMweUxXWnZjaTEyWldOMGIzSSIsImlzX25hdGlvbmFsIix7InVzIjp0cnVlfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6Im4teDQwMS0wMDAxIiwiYXVkIjoiaHR0cHM6Ly92ZXJpZmllci5leGFtcGxlIiwiaWF0IjoxNzk3MjIwNzk1LCJzZF9oYXNoIjoiamZjRERsSXRVY1lBWENpUFRDd1hTZlI4WDUwSnQ3RDJlR3JiTWNKbjV1WSJ9.Rc174Thk-TNR-2hftYxN7SgI-n_yS-kEqIF0sSNPPtNMWDe4rT7DqEW71FYjbUbIdqwpIGmKY19U30ptgw4zXA"
+        ]
+       }
+      },
+      "protocol": "openid4vp-v1-signed"
+     },
+     "expires_at": "2026-12-14T04:05:00Z"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "audience": "https://verifier.example",
+    "issuer_jwk": {
+     "crv": "P-256",
+     "kty": "EC",
+     "x": "ALR5nwq7wN1FcjeJl6-qwjCh4IUd5Pdo2p-HrRJX4GA",
+     "y": "96B6IZmkbot3dvourhbrTH4-0ithkN7_1cgz9xNAVMI"
+    },
+    "nonce": "n-x401-0001"
+   },
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "credential": "unverified"
+   },
+   "format": "x401",
+   "name": "x401/result-by-reference",
+   "proof": {
+    "response": {
+     "credential_result_uri": "https://verifier.example/r/1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "VALID",
+   "format": "ack-id",
+   "name": "ack-id/valid",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTk4MTI4MDB9.Ktw9D2m2LXVdbyTlqh3h8viCl1-TjzBOJNFFYjTt83B9mityyoAQGD-5a49mKvCroiZBewjd0lWgYkhcr6EuDw",
+    "handshake": "eyJhbGciOiJFUzI1NksiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJhdWQiOiJkaWQ6d2ViOnZlcmlmaWVyLmV4YW1wbGUiLCJub25jZSI6Im4tYWNrLTAwMDEiLCJqdGkiOiJocy0xIiwiaWF0IjoxNzk3MjIwNzkwLCJleHAiOjE3OTcyMjEwOTAsInZjIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJblI1Y0NJNklrcFhWQ0o5LmV5SjJZeUk2ZXlKQVkyOXVkR1Y0ZENJNld5Sm9kSFJ3Y3pvdkwzZDNkeTUzTXk1dmNtY3ZNakF4T0M5amNtVmtaVzUwYVdGc2N5OTJNU0pkTENKMGVYQmxJanBiSWxabGNtbG1hV0ZpYkdWRGNtVmtaVzUwYVdGc0lpd2lRMjl1ZEhKdmJHeGxja055WldSbGJuUnBZV3dpWFN3aVkzSmxaR1Z1ZEdsaGJGTjFZbXBsWTNRaU9uc2lZMjl1ZEhKdmJHeGxjaUk2SW1ScFpEcDNaV0k2YjNkdVpYSXVaWGhoYlhCc1pTSjlmU3dpYzNWaUlqb2laR2xrT210bGVUcDZVVE56YUdaWGMyVTVhVzlRZGtoVVNtczJRa0o0VVdoRFJrZzVUV3BUYW1VNWFrNWlXbGhZVEhkdloxVnlhbUpZSWl3aWFYTnpJam9pWkdsa09tdGxlVHA2TmsxcmRIQnZhalZUT1hjelZYRnhia3hLZW01RFlYZEhVMU52Ym5kWVRrcFVVazFFZEV4VGVFaGhaamwzTW1jaUxDSnFkR2tpT2lKMWNtNDZkWFZwWkRvM1pqRmpPV0UxTWkwd1pEZGxMVFJqTVdJdE9XRTBNeTFoWTJzd01EQXdNREF4SWl3aWJtSm1Jam94TnprM01UTTBOREF3TENKbGVIQWlPakUzT1RrNE1USTRNREI5Lkt0dzlEMm0yTFhWZGJ5VGxxaDNoOHZpQ2wxLVRqekJPSk5GRllqVHQ4M0I5bWl0eXlvQVFHRC01YTQ5bUt2Q3JvaVpCZXdqZDBsV2dZa2hjcjZFdUR3In0.vzP-BG8UFi4Ooq2-kA9vqN9xZab-Fy8KdjinGR5H89GWq97etXQ63DNRW0bb2K4qbJzzfQgWNvKbHHcW4Jgndg"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "issuer_signature": "fail"
+   },
+   "format": "ack-id",
+   "name": "ack-id/tampered-signature",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTk4MTI4MDB9.Atw9D2m2LXVdbyTlqh3h8viCl1-TjzBOJNFFYjTt83B9mityyoAQGD-5a49mKvCroiZBewjd0lWgYkhcr6EuDw",
+    "handshake": "eyJhbGciOiJFUzI1NksiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJhdWQiOiJkaWQ6d2ViOnZlcmlmaWVyLmV4YW1wbGUiLCJub25jZSI6Im4tYWNrLTAwMDEiLCJqdGkiOiJocy0xIiwiaWF0IjoxNzk3MjIwNzkwLCJleHAiOjE3OTcyMjEwOTAsInZjIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJblI1Y0NJNklrcFhWQ0o5LmV5SjJZeUk2ZXlKQVkyOXVkR1Y0ZENJNld5Sm9kSFJ3Y3pvdkwzZDNkeTUzTXk1dmNtY3ZNakF4T0M5amNtVmtaVzUwYVdGc2N5OTJNU0pkTENKMGVYQmxJanBiSWxabGNtbG1hV0ZpYkdWRGNtVmtaVzUwYVdGc0lpd2lRMjl1ZEhKdmJHeGxja055WldSbGJuUnBZV3dpWFN3aVkzSmxaR1Z1ZEdsaGJGTjFZbXBsWTNRaU9uc2lZMjl1ZEhKdmJHeGxjaUk2SW1ScFpEcDNaV0k2YjNkdVpYSXVaWGhoYlhCc1pTSjlmU3dpYzNWaUlqb2laR2xrT210bGVUcDZVVE56YUdaWGMyVTVhVzlRZGtoVVNtczJRa0o0VVdoRFJrZzVUV3BUYW1VNWFrNWlXbGhZVEhkdloxVnlhbUpZSWl3aWFYTnpJam9pWkdsa09tdGxlVHA2TmsxcmRIQnZhalZUT1hjelZYRnhia3hLZW01RFlYZEhVMU52Ym5kWVRrcFVVazFFZEV4VGVFaGhaamwzTW1jaUxDSnFkR2tpT2lKMWNtNDZkWFZwWkRvM1pqRmpPV0UxTWkwd1pEZGxMVFJqTVdJdE9XRTBNeTFoWTJzd01EQXdNREF4SWl3aWJtSm1Jam94TnprM01UTTBOREF3TENKbGVIQWlPakUzT1RrNE1USTRNREI5Lkt0dzlEMm0yTFhWZGJ5VGxxaDNoOHZpQ2wxLVRqekJPSk5GRllqVHQ4M0I5bWl0eXlvQVFHRC01YTQ5bUt2Q3JvaVpCZXdqZDBsV2dZa2hjcjZFdUR3In0.vzP-BG8UFi4Ooq2-kA9vqN9xZab-Fy8KdjinGR5H89GWq97etXQ63DNRW0bb2K4qbJzzfQgWNvKbHHcW4Jgndg"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "presenter_binding": "unverified"
+   },
+   "format": "ack-id",
+   "name": "ack-id/no-handshake",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTk4MTI4MDB9.Ktw9D2m2LXVdbyTlqh3h8viCl1-TjzBOJNFFYjTt83B9mityyoAQGD-5a49mKvCroiZBewjd0lWgYkhcr6EuDw"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-other",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "handshake_nonce": "fail"
+   },
+   "format": "ack-id",
+   "name": "ack-id/wrong-nonce",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTk4MTI4MDB9.Ktw9D2m2LXVdbyTlqh3h8viCl1-TjzBOJNFFYjTt83B9mityyoAQGD-5a49mKvCroiZBewjd0lWgYkhcr6EuDw",
+    "handshake": "eyJhbGciOiJFUzI1NksiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJhdWQiOiJkaWQ6d2ViOnZlcmlmaWVyLmV4YW1wbGUiLCJub25jZSI6Im4tYWNrLTAwMDEiLCJqdGkiOiJocy0xIiwiaWF0IjoxNzk3MjIwNzkwLCJleHAiOjE3OTcyMjEwOTAsInZjIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJblI1Y0NJNklrcFhWQ0o5LmV5SjJZeUk2ZXlKQVkyOXVkR1Y0ZENJNld5Sm9kSFJ3Y3pvdkwzZDNkeTUzTXk1dmNtY3ZNakF4T0M5amNtVmtaVzUwYVdGc2N5OTJNU0pkTENKMGVYQmxJanBiSWxabGNtbG1hV0ZpYkdWRGNtVmtaVzUwYVdGc0lpd2lRMjl1ZEhKdmJHeGxja055WldSbGJuUnBZV3dpWFN3aVkzSmxaR1Z1ZEdsaGJGTjFZbXBsWTNRaU9uc2lZMjl1ZEhKdmJHeGxjaUk2SW1ScFpEcDNaV0k2YjNkdVpYSXVaWGhoYlhCc1pTSjlmU3dpYzNWaUlqb2laR2xrT210bGVUcDZVVE56YUdaWGMyVTVhVzlRZGtoVVNtczJRa0o0VVdoRFJrZzVUV3BUYW1VNWFrNWlXbGhZVEhkdloxVnlhbUpZSWl3aWFYTnpJam9pWkdsa09tdGxlVHA2TmsxcmRIQnZhalZUT1hjelZYRnhia3hLZW01RFlYZEhVMU52Ym5kWVRrcFVVazFFZEV4VGVFaGhaamwzTW1jaUxDSnFkR2tpT2lKMWNtNDZkWFZwWkRvM1pqRmpPV0UxTWkwd1pEZGxMVFJqTVdJdE9XRTBNeTFoWTJzd01EQXdNREF4SWl3aWJtSm1Jam94TnprM01UTTBOREF3TENKbGVIQWlPakUzT1RrNE1USTRNREI5Lkt0dzlEMm0yTFhWZGJ5VGxxaDNoOHZpQ2wxLVRqekJPSk5GRllqVHQ4M0I5bWl0eXlvQVFHRC01YTQ5bUt2Q3JvaVpCZXdqZDBsV2dZa2hjcjZFdUR3In0.vzP-BG8UFi4Ooq2-kA9vqN9xZab-Fy8KdjinGR5H89GWq97etXQ63DNRW0bb2K4qbJzzfQgWNvKbHHcW4Jgndg"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:other.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "controller_binding": "fail"
+   },
+   "format": "ack-id",
+   "name": "ack-id/controller-not-in-did-document",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTk4MTI4MDB9.Ktw9D2m2LXVdbyTlqh3h8viCl1-TjzBOJNFFYjTt83B9mityyoAQGD-5a49mKvCroiZBewjd0lWgYkhcr6EuDw",
+    "handshake": "eyJhbGciOiJFUzI1NksiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJhdWQiOiJkaWQ6d2ViOnZlcmlmaWVyLmV4YW1wbGUiLCJub25jZSI6Im4tYWNrLTAwMDEiLCJqdGkiOiJocy0xIiwiaWF0IjoxNzk3MjIwNzkwLCJleHAiOjE3OTcyMjEwOTAsInZjIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJblI1Y0NJNklrcFhWQ0o5LmV5SjJZeUk2ZXlKQVkyOXVkR1Y0ZENJNld5Sm9kSFJ3Y3pvdkwzZDNkeTUzTXk1dmNtY3ZNakF4T0M5amNtVmtaVzUwYVdGc2N5OTJNU0pkTENKMGVYQmxJanBiSWxabGNtbG1hV0ZpYkdWRGNtVmtaVzUwYVdGc0lpd2lRMjl1ZEhKdmJHeGxja055WldSbGJuUnBZV3dpWFN3aVkzSmxaR1Z1ZEdsaGJGTjFZbXBsWTNRaU9uc2lZMjl1ZEhKdmJHeGxjaUk2SW1ScFpEcDNaV0k2YjNkdVpYSXVaWGhoYlhCc1pTSjlmU3dpYzNWaUlqb2laR2xrT210bGVUcDZVVE56YUdaWGMyVTVhVzlRZGtoVVNtczJRa0o0VVdoRFJrZzVUV3BUYW1VNWFrNWlXbGhZVEhkdloxVnlhbUpZSWl3aWFYTnpJam9pWkdsa09tdGxlVHA2TmsxcmRIQnZhalZUT1hjelZYRnhia3hLZW01RFlYZEhVMU52Ym5kWVRrcFVVazFFZEV4VGVFaGhaamwzTW1jaUxDSnFkR2tpT2lKMWNtNDZkWFZwWkRvM1pqRmpPV0UxTWkwd1pEZGxMVFJqTVdJdE9XRTBNeTFoWTJzd01EQXdNREF4SWl3aWJtSm1Jam94TnprM01UTTBOREF3TENKbGVIQWlPakUzT1RrNE1USTRNREI5Lkt0dzlEMm0yTFhWZGJ5VGxxaDNoOHZpQ2wxLVRqekJPSk5GRllqVHQ4M0I5bWl0eXlvQVFHRC01YTQ5bUt2Q3JvaVpCZXdqZDBsV2dZa2hjcjZFdUR3In0.vzP-BG8UFi4Ooq2-kA9vqN9xZab-Fy8KdjinGR5H89GWq97etXQ63DNRW0bb2K4qbJzzfQgWNvKbHHcW4Jgndg"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "lifetime": "fail"
+   },
+   "format": "ack-id",
+   "name": "ack-id/expired",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9fSwic3ViIjoiZGlkOmtleTp6UTNzaGZXc2U5aW9QdkhUSms2QkJ4UWhDRkg5TWpTamU5ak5iWlhYTHdvZ1VyamJYIiwiaXNzIjoiZGlkOmtleTp6Nk1rdHBvajVTOXczVXFxbkxKem5DYXdHU1NvbndYTkpUUk1EdExTeEhhZjl3MmciLCJqdGkiOiJ1cm46dXVpZDo3ZjFjOWE1Mi0wZDdlLTRjMWItOWE0My1hY2swMDAwMDAxIiwibmJmIjoxNzk3MTM0NDAwLCJleHAiOjE3OTcyMTcyMDB9.Etw2M3VwE117za4U2pphvLomS0Bpo1SfK8XAgBPTTTSmAttV2ykO301-xj3BmB3hnt1Pjf6TxHMcxxKWnH77Ag",
+    "handshake": "eyJhbGciOiJFUzI1NksiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJhdWQiOiJkaWQ6d2ViOnZlcmlmaWVyLmV4YW1wbGUiLCJub25jZSI6Im4tYWNrLTAwMDEiLCJqdGkiOiJocy0xIiwiaWF0IjoxNzk3MjIwNzkwLCJleHAiOjE3OTcyMjEwOTAsInZjIjoiZXlKaGJHY2lPaUpGWkVSVFFTSXNJblI1Y0NJNklrcFhWQ0o5LmV5SjJZeUk2ZXlKQVkyOXVkR1Y0ZENJNld5Sm9kSFJ3Y3pvdkwzZDNkeTUzTXk1dmNtY3ZNakF4T0M5amNtVmtaVzUwYVdGc2N5OTJNU0pkTENKMGVYQmxJanBiSWxabGNtbG1hV0ZpYkdWRGNtVmtaVzUwYVdGc0lpd2lRMjl1ZEhKdmJHeGxja055WldSbGJuUnBZV3dpWFN3aVkzSmxaR1Z1ZEdsaGJGTjFZbXBsWTNRaU9uc2lZMjl1ZEhKdmJHeGxjaUk2SW1ScFpEcDNaV0k2YjNkdVpYSXVaWGhoYlhCc1pTSjlmU3dpYzNWaUlqb2laR2xrT210bGVUcDZVVE56YUdaWGMyVTVhVzlRZGtoVVNtczJRa0o0VVdoRFJrZzVUV3BUYW1VNWFrNWlXbGhZVEhkdloxVnlhbUpZSWl3aWFYTnpJam9pWkdsa09tdGxlVHA2TmsxcmRIQnZhalZUT1hjelZYRnhia3hLZW01RFlYZEhVMU52Ym5kWVRrcFVVazFFZEV4VGVFaGhaamwzTW1jaUxDSnFkR2tpT2lKMWNtNDZkWFZwWkRvM1pqRmpPV0UxTWkwd1pEZGxMVFJqTVdJdE9XRTBNeTFoWTJzd01EQXdNREF4SWl3aWJtSm1Jam94TnprM01UTTBOREF3TENKbGVIQWlPakUzT1RrNE1USTRNREI5Lkt0dzlEMm0yTFhWZGJ5VGxxaDNoOHZpQ2wxLVRqekJPSk5GRllqVHQ4M0I5bWl0eXlvQVFHRC01YTQ5bUt2Q3JvaVpCZXdqZDBsV2dZa2hjcjZFdUR3In0.vzP-BG8UFi4Ooq2-kA9vqN9xZab-Fy8KdjinGR5H89GWq97etXQ63DNRW0bb2K4qbJzzfQgWNvKbHHcW4Jgndg"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "agent_did_document": {
+     "controller": "did:web:owner.example",
+     "id": "did:key:zQ3shfWse9ioPvHTJk6BBxQhCFH9MjSje9jNbZXXLwogUrjbX"
+    },
+    "audience": "did:web:verifier.example",
+    "nonce": "n-ack-0001",
+    "trusted_issuers": [
+     "did:key:z6Mktpoj5S9w3UqqnLJznCawGSSonwXNJTRMDtLSxHaf9w2g"
+    ]
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "revocation": "fail"
+   },
+   "format": "ack-id",
+   "name": "ack-id/statuslist2021-rejected",
+   "proof": {
+    "credential": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJ2YyI6eyJAY29udGV4dCI6WyJodHRwczovL3d3dy53My5vcmcvMjAxOC9jcmVkZW50aWFscy92MSJdLCJ0eXBlIjpbIlZlcmlmaWFibGVDcmVkZW50aWFsIiwiQ29udHJvbGxlckNyZWRlbnRpYWwiXSwiY3JlZGVudGlhbFN1YmplY3QiOnsiY29udHJvbGxlciI6ImRpZDp3ZWI6b3duZXIuZXhhbXBsZSJ9LCJjcmVkZW50aWFsU3RhdHVzIjp7ImlkIjoiaHR0cHM6Ly9zdGF0dXMuZXhhbXBsZS8xIzAiLCJ0eXBlIjoiU3RhdHVzTGlzdDIwMjFFbnRyeSIsInN0YXR1c1B1cnBvc2UiOiJyZXZvY2F0aW9uIiwic3RhdHVzTGlzdEluZGV4IjoiMCIsInN0YXR1c0xpc3RDcmVkZW50aWFsIjoiaHR0cHM6Ly9zdGF0dXMuZXhhbXBsZS8xIn19LCJzdWIiOiJkaWQ6a2V5OnpRM3NoZldzZTlpb1B2SFRKazZCQnhRaENGSDlNalNqZTlqTmJaWFhMd29nVXJqYlgiLCJpc3MiOiJkaWQ6a2V5Ono2TWt0cG9qNVM5dzNVcXFuTEp6bkNhd0dTU29ud1hOSlRSTUR0TFN4SGFmOXcyZyIsImp0aSI6InVybjp1dWlkOjdmMWM5YTUyLTBkN2UtNGMxYi05YTQzLWFjazAwMDAwMDEiLCJuYmYiOjE3OTcxMzQ0MDAsImV4cCI6MTc5OTgxMjgwMH0.eLo2B-agL4hvgIzaq9s8VRunRI1JE_aqFlt3HfFFzmkVnw3FMfdxQOlcY5_sBwWTvxDAg2AkoQew7GmBonYGBQ"
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "constraint:payment.allowed_payees": "pass",
+    "constraint:payment.amount_range": "pass",
+    "constraint:payment.reference": "unverified",
+    "signature": "pass"
+   },
+   "format": "ap2",
+   "name": "ap2/within-mandate",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MTk5MDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MCwiZXhwIjoxNzk3MjIxMDcwfQ.mFqk9CxA1DB7u4WRZ6pAMJomnoSgomgf9w_jOLh1cYgrX0edwvm7Z6Sok9hT9sQEWU40ufBBrqoyge5lp2CUzQ",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "INVALID",
+   "expect_checks": {
+    "constraint:payment.amount_range": "fail"
+   },
+   "format": "ap2",
+   "name": "ap2/amount-over-max",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 25000,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MjUwMDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MCwiZXhwIjoxNzk3MjIxMDcwfQ.GHNdxI7TAsQMYALBfbdUgyKeW5CkCkuI8kN18n6ZGaCP-f8VwpRtPHG0uymnxxjkRtkx6jbeDzAL2zpe5XdDTw",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "INVALID",
+   "expect_checks": {
+    "constraint:payment.allowed_payees": "fail"
+   },
+   "format": "ap2",
+   "name": "ap2/payee-not-allowed",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_9",
+      "name": "Other"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfOSIsIm5hbWUiOiJPdGhlciJ9LCJwYXltZW50X2Ftb3VudCI6eyJhbW91bnQiOjE5OTAwLCJjdXJyZW5jeSI6IlVTRCJ9LCJwYXltZW50X2luc3RydW1lbnQiOnsiaWQiOiJzdHViIiwidHlwZSI6ImNhcmQiLCJkZXNjcmlwdGlvbiI6IkNhcmQgNDI0MiJ9LCJpYXQiOjE3OTcyMjA3NzAsImV4cCI6MTc5NzIyMTA3MH0.WizYJD3RHfWEA63hLUtdmAxg3SaST1H0qKr_JCgVP-ogrpkL72EKLyJmx1EhPu8eKSbSD6p90WSNbrVd0b2C3Q",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "INVALID",
+   "expect_checks": {
+    "constraints": "fail"
+   },
+   "format": "ap2",
+   "name": "ap2/unknown-constraint",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MTk5MDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MCwiZXhwIjoxNzk3MjIxMDcwfQ.tpX1ji9oWpO8Mr4VexKveEH6TY-Mz7vdGr-JJufjk3DZaCYcrdgozZYnvSSiwC4lGRfuOlusFiWOwycRDA2G_A",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      },
+      {
+       "type": "payment.unbounded_whatever"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "constraint:payment.budget": "unverified"
+   },
+   "format": "ap2",
+   "name": "ap2/budget-needs-state",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MTk5MDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MCwiZXhwIjoxNzk3MjIxMDcwfQ.IMZLrfm1S5LFgK-aMy05CeClwApYl0L_EJnGX_1YntaoMbWlOJ1c1AB7XkQ6O4ZsyNSJC_L0sRkR20pmxLtnPg",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      },
+      {
+       "currency": "USD",
+       "max": 50000,
+       "type": "payment.budget"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "INVALID",
+   "expect_checks": {
+    "signature": "fail"
+   },
+   "format": "ap2",
+   "name": "ap2/tampered-signature",
+   "proof": {
+    "mandate": {
+     "exp": 1797221070,
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MTk5MDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MCwiZXhwIjoxNzk3MjIxMDcwfQ.ApHZDso8_CPBz6wDdD8OrHP-X6vXAg-8hlO-z8gFFaiXTrhA_9mQHW7-qwP-EfuhiOyA6GCH8q7DO7CH06PS9g",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "INVALID",
+   "expect_checks": {
+    "vct": "fail"
+   },
+   "format": "ap2",
+   "name": "ap2/legacy-intent-mandate",
+   "proof": {
+    "mandate": {
+     "natural_language_description": "shoes",
+     "vct": "IntentMandate"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "lifetime": "unverified"
+   },
+   "format": "ap2",
+   "name": "ap2/open-ended-closed-mandate",
+   "proof": {
+    "mandate": {
+     "iat": 1797220770,
+     "payee": {
+      "id": "merchant_1",
+      "name": "Demo Merchant",
+      "website": "https://demo-merchant.example"
+     },
+     "payment_amount": {
+      "amount": 19900,
+      "currency": "USD"
+     },
+     "payment_instrument": {
+      "description": "Card 4242",
+      "id": "stub",
+      "type": "card"
+     },
+     "transaction_id": "NivWhuqfzcvZNapvIEJ2-3tsdQLkiuIcye2g46WVgX8",
+     "vct": "mandate.payment.1"
+    },
+    "mandate_jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK3NkLWp3dCJ9.eyJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQuMSIsInRyYW5zYWN0aW9uX2lkIjoiTml2V2h1cWZ6Y3ZaTmFwdklFSjItM3RzZFFMa2l1SWN5ZTJnNDZXVmdYOCIsInBheWVlIjp7ImlkIjoibWVyY2hhbnRfMSIsIm5hbWUiOiJEZW1vIE1lcmNoYW50Iiwid2Vic2l0ZSI6Imh0dHBzOi8vZGVtby1tZXJjaGFudC5leGFtcGxlIn0sInBheW1lbnRfYW1vdW50Ijp7ImFtb3VudCI6MTk5MDAsImN1cnJlbmN5IjoiVVNEIn0sInBheW1lbnRfaW5zdHJ1bWVudCI6eyJpZCI6InN0dWIiLCJ0eXBlIjoiY2FyZCIsImRlc2NyaXB0aW9uIjoiQ2FyZCA0MjQyIn0sImlhdCI6MTc5NzIyMDc3MH0.7JgiIB8I9WlA-HusAv_jk1Svpd4kqcOyaPg0yVTp43tuTNMJFBm12KOnxpV7rcJ4O_h6M_uNdl4NvjqHSr90Dg",
+    "open_mandate": {
+     "cnf": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "QypmPMtueGF0I62QtA_0LOuMSoTLaeZN3FoeQweZXuA",
+       "y": "JXPCjrXaAO0tzFpUFkXnC0BVKJB5LJPwgm27KZLCDPc"
+      }
+     },
+     "constraints": [
+      {
+       "currency": "USD",
+       "max": 20000,
+       "min": 0,
+       "type": "payment.amount_range"
+      },
+      {
+       "allowed": [
+        {
+         "id": "merchant_1",
+         "name": "Demo Merchant",
+         "website": "https://demo-merchant.example"
+        }
+       ],
+       "type": "payment.allowed_payees"
+      },
+      {
+       "conditional_transaction_id": "b3Blbi1jaGVja291dC1kaWdlc3Q",
+       "type": "payment.reference"
+      }
+     ],
+     "exp": 1797223800,
+     "iat": 1797220200,
+     "vct": "mandate.payment.open.1"
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "chain": {
+     "agent_uri": "data:application/json;base64,eyJ0eXBlIjoiaHR0cHM6Ly9laXBzLmV0aGVyZXVtLm9yZy9FSVBTL2VpcC04MDA0I3JlZ2lzdHJhdGlvbi12MSIsIm5hbWUiOiJ2ZWN0b3ItYWdlbnQiLCJkZXNjcmlwdGlvbiI6InRlc3QgdmVjdG9yIiwic2VydmljZXMiOlt7Im5hbWUiOiJBMkEiLCJlbmRwb2ludCI6Imh0dHBzOi8vYWdlbnQuZXhhbXBsZS8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJ2ZXJzaW9uIjoiMC4zLjAifV0sIng0MDJTdXBwb3J0IjpmYWxzZSwiYWN0aXZlIjp0cnVlLCJyZWdpc3RyYXRpb25zIjpbeyJhZ2VudElkIjo0MiwiYWdlbnRSZWdpc3RyeSI6ImVpcDE1NTo4NDUzOjB4ODAwNEExNjlGQjRhMzMyNTEzNkVCMjlmQTBjZUI2RDJlNTM5YTQzMiJ9XX0=",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418"
+    }
+   },
+   "expect": "VALID",
+   "format": "erc-8004",
+   "name": "erc-8004/valid",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "agent_wallet_set": {
+     "deadline": 1797220920,
+     "newWallet": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418",
+     "signature": "cbc55eff9e686ae2a6820589e80a2424e0e8faa2abda7419c1201eea21fa66953bdf01b39368c80fb2ecb855554f03c487c80343b054dcd77272d0dda5fd32c01b"
+    },
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 42,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {},
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "onchain_binding": "unverified"
+   },
+   "format": "erc-8004",
+   "name": "erc-8004/no-chain-state",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "agent_wallet_set": {
+     "deadline": 1797220920,
+     "newWallet": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418",
+     "signature": "cbc55eff9e686ae2a6820589e80a2424e0e8faa2abda7419c1201eea21fa66953bdf01b39368c80fb2ecb855554f03c487c80343b054dcd77272d0dda5fd32c01b"
+    },
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 42,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "chain": {
+     "agent_uri": "data:application/json;base64,eyJ0eXBlIjoiaHR0cHM6Ly9laXBzLmV0aGVyZXVtLm9yZy9FSVBTL2VpcC04MDA0I3JlZ2lzdHJhdGlvbi12MSIsIm5hbWUiOiJ2ZWN0b3ItYWdlbnQiLCJkZXNjcmlwdGlvbiI6InRlc3QgdmVjdG9yIiwic2VydmljZXMiOlt7Im5hbWUiOiJBMkEiLCJlbmRwb2ludCI6Imh0dHBzOi8vYWdlbnQuZXhhbXBsZS8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJ2ZXJzaW9uIjoiMC4zLjAifV0sIng0MDJTdXBwb3J0IjpmYWxzZSwiYWN0aXZlIjp0cnVlLCJyZWdpc3RyYXRpb25zIjpbeyJhZ2VudElkIjo0MiwiYWdlbnRSZWdpc3RyeSI6ImVpcDE1NTo4NDUzOjB4ODAwNEExNjlGQjRhMzMyNTEzNkVCMjlmQTBjZUI2RDJlNTM5YTQzMiJ9XX0=",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418"
+    }
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "onchain_binding": "fail",
+    "self_reference": "fail"
+   },
+   "format": "erc-8004",
+   "name": "erc-8004/file-for-another-agent",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 43,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "chain": {
+     "agent_uri": "data:application/json;base64,eyJ0eXBlIjoiaHR0cHM6Ly9laXBzLmV0aGVyZXVtLm9yZy9FSVBTL2VpcC04MDA0I3JlZ2lzdHJhdGlvbi12MSIsIm5hbWUiOiJ2ZWN0b3ItYWdlbnQiLCJkZXNjcmlwdGlvbiI6InRlc3QgdmVjdG9yIiwic2VydmljZXMiOlt7Im5hbWUiOiJBMkEiLCJlbmRwb2ludCI6Imh0dHBzOi8vYWdlbnQuZXhhbXBsZS8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJ2ZXJzaW9uIjoiMC4zLjAifV0sIng0MDJTdXBwb3J0IjpmYWxzZSwiYWN0aXZlIjp0cnVlLCJyZWdpc3RyYXRpb25zIjpbeyJhZ2VudElkIjo0MiwiYWdlbnRSZWdpc3RyeSI6ImVpcDE1NTo4NDUzOjB4ODAwNEExNjlGQjRhMzMyNTEzNkVCMjlmQTBjZUI2RDJlNTM5YTQzMiJ9XX0=",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418"
+    }
+   },
+   "expect": "UNVERIFIED",
+   "expect_checks": {
+    "agent_wallet": "unverified"
+   },
+   "format": "erc-8004",
+   "name": "erc-8004/wallet-signed-by-owner-not-wallet",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "agent_wallet_set": {
+     "deadline": 1797220920,
+     "newWallet": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418",
+     "signature": "adb5a36b6afee1487c603f206b631afea0714387d7aecc69481043249946f8043dd60a400f279493fd822bbc185fd2ff3763891a936a9cf5e5435a63492036d01c"
+    },
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 42,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "chain": {
+     "agent_uri": "data:application/json;base64,eyJ0eXBlIjoiaHR0cHM6Ly9laXBzLmV0aGVyZXVtLm9yZy9FSVBTL2VpcC04MDA0I3JlZ2lzdHJhdGlvbi12MSIsIm5hbWUiOiJ2ZWN0b3ItYWdlbnQiLCJkZXNjcmlwdGlvbiI6InRlc3QgdmVjdG9yIiwic2VydmljZXMiOlt7Im5hbWUiOiJBMkEiLCJlbmRwb2ludCI6Imh0dHBzOi8vYWdlbnQuZXhhbXBsZS8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJ2ZXJzaW9uIjoiMC4zLjAifV0sIng0MDJTdXBwb3J0IjpmYWxzZSwiYWN0aXZlIjp0cnVlLCJyZWdpc3RyYXRpb25zIjpbeyJhZ2VudElkIjo0MiwiYWdlbnRSZWdpc3RyeSI6ImVpcDE1NTo4NDUzOjB4ODAwNEExNjlGQjRhMzMyNTEzNkVCMjlmQTBjZUI2RDJlNTM5YTQzMiJ9XX0=",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418"
+    }
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "agent_wallet_deadline": "fail"
+   },
+   "format": "erc-8004",
+   "name": "erc-8004/wallet-deadline-passed",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "agent_wallet_set": {
+     "deadline": 1797220799,
+     "newWallet": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418",
+     "signature": "97cb64a4be447be1dd0377cdd9c1b1cab39475f8d8b2228ea3fda47ff0b0016c62aeec01a4aff845b242cfce6ada333dfb7c71484c15987f9030d6e4c6badb111b"
+    },
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 42,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  },
+  {
+   "at": "2026-12-14T04:00:00Z",
+   "context": {
+    "chain": {
+     "agent_uri": "data:application/json;base64,eyJ0eXBlIjoiaHR0cHM6Ly9laXBzLmV0aGVyZXVtLm9yZy9FSVBTL2VpcC04MDA0I3JlZ2lzdHJhdGlvbi12MSIsIm5hbWUiOiJ2ZWN0b3ItYWdlbnQiLCJkZXNjcmlwdGlvbiI6InRlc3QgdmVjdG9yIiwic2VydmljZXMiOlt7Im5hbWUiOiJBMkEiLCJlbmRwb2ludCI6Imh0dHBzOi8vYWdlbnQuZXhhbXBsZS8ud2VsbC1rbm93bi9hZ2VudC1jYXJkLmpzb24iLCJ2ZXJzaW9uIjoiMC4zLjAifV0sIng0MDJTdXBwb3J0IjpmYWxzZSwiYWN0aXZlIjp0cnVlLCJyZWdpc3RyYXRpb25zIjpbeyJhZ2VudElkIjo0MiwiYWdlbnRSZWdpc3RyeSI6ImVpcDE1NTo4NDUzOjB4ODAwNEExNjlGQjRhMzMyNTEzNkVCMjlmQTBjZUI2RDJlNTM5YTQzMiJ9XX0=",
+     "owner": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d"
+    }
+   },
+   "expect": "INVALID",
+   "expect_checks": {
+    "agent_wallet_owner": "fail"
+   },
+   "format": "erc-8004",
+   "name": "erc-8004/owner-not-ownerOf",
+   "proof": {
+    "agentId": 42,
+    "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
+    "agent_wallet_set": {
+     "deadline": 1797220920,
+     "newWallet": "0x73ade89d2ba622709B0CcD2E8CAcb2A0E999275d",
+     "owner": "0x143fFF9a081049442cF0985e03a1b9B5c5e7c418",
+     "signature": "cbc55eff9e686ae2a6820589e80a2424e0e8faa2abda7419c1201eea21fa66953bdf01b39368c80fb2ecb855554f03c487c80343b054dcd77272d0dda5fd32c01b"
+    },
+    "registration": {
+     "active": true,
+     "description": "test vector",
+     "name": "vector-agent",
+     "registrations": [
+      {
+       "agentId": 42,
+       "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+      }
+     ],
+     "services": [
+      {
+       "endpoint": "https://agent.example/.well-known/agent-card.json",
+       "name": "A2A",
+       "version": "0.3.0"
+      }
+     ],
+     "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+     "x402Support": false
+    }
+   }
+  }
+ ]
+}
