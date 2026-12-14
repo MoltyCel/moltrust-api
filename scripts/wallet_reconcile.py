@@ -35,11 +35,19 @@ import urllib.parse
 import urllib.request
 
 USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
-BLOCKSCOUT = "https://base.blockscout.com/api/v2"
+
+# The transfer history comes from Ankr's Advanced API (ankr_getTokenTransfers,
+# https://www.ankr.com/docs/advanced-api/token-methods/), on the same key as
+# BASE_RPC. Until 2026-12 it came from Blockscout; since at least 2026-12-11
+# base.blockscout.com answers every script with a Cloudflare challenge (403),
+# and the Sunday run ended in Exit 2 without a single figure.
+ANKR_HOST = "rpc.ankr.com"
+SECRETS = "~/.moltrust_secrets"
 
 # Enough for a busy bounty round; beyond it the script refuses rather than
 # reporting from a truncated history.
 MAX_PAGES = 40
+PAGE_SIZE = 1000
 
 # The wallets the console is allowed to spend from, and the pool each belongs
 # to. An address not listed here is not reconciled, on purpose: this compares
@@ -182,6 +190,63 @@ def usdc_balance(wallet: str) -> float | None:
         return None
 
 
+def _base_rpc_configured() -> str:
+    """BASE_RPC from the environment or, for the cron that does not `set -a`,
+    from the secrets file. "" when absent."""
+    val = os.environ.get("BASE_RPC", "").strip()
+    if val:
+        return val
+    try:
+        with open(os.path.expanduser(SECRETS), encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip().removeprefix("export ").strip()
+                if line.startswith("BASE_RPC="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def ankr_multichain_url() -> str:
+    """The Advanced API endpoint for the BASE_RPC key.
+
+    No fallback: without an Ankr BASE_RPC there is no history, and the run
+    ends as UNGEPRUEFT. A public node has no transfer index, and guessing one
+    would turn a missing source into a quiet zero.
+    """
+    rpc = _base_rpc_configured()
+    parsed = urllib.parse.urlparse(rpc)
+    parts = [p for p in parsed.path.split("/") if p]
+    if parsed.scheme != "https" or parsed.hostname != ANKR_HOST or len(parts) != 2 or parts[0] != "base":
+        raise RuntimeError("BASE_RPC ist kein Ankr-Base-Endpunkt (https://rpc.ankr.com/base/<key>), "
+                           "Transferverlauf nicht lesbar")
+    return f"https://{ANKR_HOST}/multichain/{parts[1]}"
+
+
+def _ankr_transfers(wallet: str, url: str) -> list[dict]:
+    """Every token transfer of `wallet` on Base, all pages."""
+    items: list[dict] = []
+    token = None
+    for _ in range(MAX_PAGES):
+        params = {"blockchain": "base", "address": [wallet], "pageSize": PAGE_SIZE, "descOrder": False}
+        if token:
+            params["pageToken"] = token
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ankr_getTokenTransfers",
+                           "params": params}).encode()
+        req = urllib.request.Request(url, data=body, headers={**UA, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310 - https and host checked in ankr_multichain_url
+            res = json.loads(r.read())
+        if "error" in res:
+            raise RuntimeError(f"{wallet}: Ankr-Fehler {str(res['error'])[:120]}")
+        result = res.get("result") or {}
+        items.extend(result.get("transfers") or [])
+        token = result.get("nextPageToken")
+        if not token:
+            return items
+    # Refusing to answer beats answering from a partial history.
+    raise RuntimeError(f"{wallet}: mehr als {MAX_PAGES} Seiten, kein vollstaendiger Verlauf")
+
+
 def chain_outflows(wallet: str) -> list[dict]:
     """Real USDC leaving this wallet.
 
@@ -189,26 +254,10 @@ def chain_outflows(wallet: str) -> list[dict]:
     several airdropped tokens whose symbol is 'USDC' written with homoglyphs
     (Cyrillic C and the like). A symbol filter counts those as ours.
     """
-    # Paginated. One page holds 50 transfers, and after a bounty round this
-    # wallet has more than that in a single afternoon. Reading one page and
-    # calling it the total understated the chain by 6.45 USDC and turned a
-    # correct book into a false alarm — the third time a partial read has been
-    # handed on as a complete one, which is why the cap below refuses to guess.
-    items = []
-    params = ""
-    for _ in range(MAX_PAGES):
-        url = f"{BLOCKSCOUT}/addresses/{wallet}/token-transfers?type=ERC-20{params}"
-        req = urllib.request.Request(url, headers=dict(UA))
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 — scheme validated above  # nosec B310 - BLOCKSCOUT is a module constant
-            body = json.loads(r.read())
-        items.extend(body.get("items", []))
-        nxt = body.get("next_page_params")
-        if not nxt:
-            break
-        params = "&" + urllib.parse.urlencode(nxt)
-    else:
-        # Refusing to answer beats answering from a partial history.
-        raise RuntimeError(f"{wallet}: mehr als {MAX_PAGES} Seiten, kein vollstaendiger Verlauf")
+    # Paginated to the end. Reading one page and calling it the total
+    # understated the chain by 6.45 USDC on 2026-09-21 and turned a correct
+    # book into a false alarm, which is why the page cap refuses to guess.
+    items = _ankr_transfers(wallet, ankr_multichain_url())
 
     # Paging to the end is not the same as seeing everything. On 2026-09-21 the
     # explorer's index for this address stopped at block 51 606 562 while the
@@ -221,30 +270,33 @@ def chain_outflows(wallet: str) -> list[dict]:
     # that one number, and the node serves it from state rather than from an
     # index. Inbound minus outbound has to equal it; where it does not, the
     # listing is stale and no figure derived from it may be reported.
-    inbound = outbound = 0.0
+    # Summed in base units: float sums over 125 transfers drift in the last
+    # digit, and the balance comparison below allows 2 units.
+    inbound_units = outbound_units = 0
     out = []
     for t in items:
-        token = t.get("token") or {}
-        addr = (token.get("address_hash") or token.get("address") or "").lower()
-        if addr != USDC:
+        if (t.get("contractAddress") or "").lower() != USDC:
             continue
-        value = int((t.get("total") or {}).get("value") or 0) / 10 ** 6
-        if value == 0:
+        units = int(t.get("valueRawInteger") or 0)
+        if units == 0:
             # Zero-value transfers are address-poisoning noise, not spending.
             continue
-        sender = ((t.get("from") or {}).get("hash") or "").lower()
-        recipient = ((t.get("to") or {}).get("hash") or "").lower()
+        value = units / 10 ** 6
+        sender = (t.get("fromAddress") or "").lower()
+        recipient = (t.get("toAddress") or "").lower()
         if recipient == wallet.lower() and sender != wallet.lower():
-            inbound += value
+            inbound_units += units
         if sender != wallet.lower():
             continue
-        outbound += value
-        to = (t.get("to") or {}).get("hash") or ""
+        outbound_units += units
+        to = t.get("toAddress") or ""
+        ts = t.get("timestamp")
         out.append({
-            "ts": (t.get("timestamp") or "")[:19],
+            "ts": (datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)
+                   .strftime("%Y-%m-%dT%H:%M:%S") if ts else ""),
             "usdc": value,
             "to": to,
-            "tx": t.get("transaction_hash"),
+            "tx": t.get("transactionHash"),
             # Moving money from one governed wallet to another is funding, not
             # spending. Counting it double-books: the 10 USDC that left the
             # test wallet for the taskmarket escrow is spent again when the
@@ -254,11 +306,12 @@ def chain_outflows(wallet: str) -> list[dict]:
 
     balance = usdc_balance(wallet)
     if balance is None:
-        raise RuntimeError(f"{wallet}: Kontostand nicht lesbar, Explorer-Sicht nicht pruefbar")
+        raise RuntimeError(f"{wallet}: Kontostand nicht lesbar, Transferverlauf nicht pruefbar")
+    inbound, outbound = inbound_units / 10 ** 6, outbound_units / 10 ** 6
     implied = round(inbound - outbound, 6)
     if abs(implied - balance) > 0.000002:
         raise RuntimeError(
-            f"{wallet}: Explorer-Sicht unvollstaendig. Zufluss {inbound:.6f} minus Abfluss "
+            f"{wallet}: Transferverlauf unvollstaendig. Zufluss {inbound:.6f} minus Abfluss "
             f"{outbound:.6f} ergibt {implied:.6f}, der Kontostand ist {balance:.6f} "
             f"(Abweichung {balance - implied:+.6f}). Der Index hinkt nach; "
             f"spaeter erneut laufen lassen."
@@ -482,7 +535,7 @@ def main() -> int:
         if result["difference"] > 0.0001:
             print("               die Kette liegt vorn — eine Ausgabe wurde nicht gebucht. Das ist der Alarm.")
         elif result["difference"] < -0.0001:
-            print("               das Buch liegt vorn — vermutlich eine Zahlung, die der Explorer noch nicht")
+            print("               das Buch liegt vorn — vermutlich eine Zahlung, die der Index noch nicht")
             print("               indexiert hat. Beim naechsten Lauf pruefen, bevor daraus ein Befund wird.")
         if result["unbooked"]:
             print(f"\n{len(result['unbooked'])} Abfluesse ohne passenden Hash in pool_spend:")
