@@ -3208,6 +3208,14 @@ async def get_trust_score(request: Request, did: str):
                     "subject.",
         }
     from app.anomaly import compute_flags
+    if not DID_LOOKUP_PATTERN.match(did):
+        # Not the did:moltrust syntax. Answered only for an agent registered
+        # under a pre-convention identifier (the seed ambassador0001); anything
+        # else is refused before a cache row is written for it.
+        async with db_pool.acquire() as conn:
+            known = await conn.fetchval("SELECT 1 FROM agents WHERE did = $1", did)
+        if not known:
+            raise HTTPException(400, DID_FORM_HELP)
     async with db_pool.acquire() as conn:
         # Revoked agents return score 0 (ZeroID Feature 2). Same check as
         # every other route that grades a DID: app/revocation.py.
