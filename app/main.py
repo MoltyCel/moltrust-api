@@ -7720,17 +7720,25 @@ async def erc8004_resolve(request: Request, agent_id: int = Path(ge=0)):
             )
             revoked = revocation_of(row)
             if row:
-                result["moltrust_did"] = row["did"]
-                result["moltrust_profile"] = f"https://api.moltrust.ch/identity/resolve/{row['did']}"
-                result["moltrust_verified"] = not revoked
-                result["moltrust_revoked"] = revoked
                 # BIND-CHECK 2: the owner recorded at link time against ownerOf.
                 state = await _erc8004_binding.link_state_by_agent_id(conn, agent_id)
-                result["moltrust_link"] = {
+                link = {
                     "status": state["status"] if state else None,
                     "confirmed": (state["status"] == _erc8004_binding.CONFIRMED) if state else None,
                     "checked_at": state["checked_at"] if state else None,
                 }
+                if state and state["status"] in _erc8004_binding.NOT_CONFIRMED:
+                    # The token no longer belongs to the owner recorded at
+                    # link time: no DID, no profile, no score for it, as on
+                    # GET /agents/{did}/erc8004. Only the link state is said.
+                    result["moltrust_link"] = link
+                    row = None
+                else:
+                    result["moltrust_did"] = row["did"]
+                    result["moltrust_profile"] = f"https://api.moltrust.ch/identity/resolve/{row['did']}"
+                    result["moltrust_verified"] = not revoked
+                    result["moltrust_revoked"] = revoked
+                    result["moltrust_link"] = link
             if row and revoked:
                 # A revoked DID gets no score and no grade, here as on
                 # /identity/verify.
