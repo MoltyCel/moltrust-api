@@ -30,6 +30,35 @@ def test_merge_against_the_real_base_schema(real_app):
     assert "POST /guard/api/molcheck/check" in openapi_guard.paid_guard_paths(merged)
 
 
+def test_zz_diagnose(real_app):
+    import sys
+    fn = real_app.openapi
+    cells = {}
+    for name, cell in zip(fn.__code__.co_freevars, fn.__closure__ or ()):
+        try:
+            v = cell.cell_contents
+        except ValueError:
+            v = "<empty>"
+        cells[name] = v if name != "base_openapi" else repr(v)[:120]
+    og_mod = sys.modules.get("app.openapi_guard")
+    info = {
+        "fn": f"{fn.__module__}.{fn.__qualname__}",
+        "og_is_test_og": og_mod is openapi_guard,
+        "og_mgd_is_sys": og_mod.moltguard_discovery is sys.modules["app.moltguard_discovery"],
+        "test_mgd_is_sys": moltguard_discovery is sys.modules["app.moltguard_discovery"],
+        "cache_seen_by_og": type(og_mod.moltguard_discovery._cache).__name__,
+        "state": {k: (type(v).__name__ if k != "spec_key" else v) for k, v in (cells.get("state") or {}).items()},
+        "mods": sorted(k for k in sys.modules if "openapi_guard" in k or "moltguard_discovery" in k),
+    }
+    try:
+        raw = dict(zip(fn.__code__.co_freevars, (c.cell_contents for c in fn.__closure__)))
+        openapi_guard.merge_guard_paths(raw["base_openapi"](), og_mod.moltguard_discovery._cache)
+        info["merge_via_closure_base"] = "ok"
+    except Exception as e:  # diagnostic only
+        info["merge_via_closure_base"] = f"{type(e).__name__}: {e}"[:300]
+    raise AssertionError(f"DIAG {info}")
+
+
 def test_app_openapi_lists_guard_routes_on_every_call(real_app):
     for _ in range(3):
         schema = real_app.openapi()
