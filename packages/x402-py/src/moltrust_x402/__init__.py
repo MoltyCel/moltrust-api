@@ -9,6 +9,21 @@ Everything re-exported from moltrust_enforce is the same object as there, so a
 behaviour change reaches both names at once and the parity vectors keep
 covering three implementations rather than four.
 
+The payment hook comes from :mod:`moltrust_enforce.x402_gate`, re-exported the
+same way. ``require_moltrust_verdict(accept_mandate=...)`` builds one hook that
+an x402 seller registers with ``x402ResourceServer.on_before_verify`` and
+``on_before_settle`` (or a facilitator with the same two hooks on
+``x402Facilitator``). It aborts every payment that does not carry, under
+``extensions.moltrust``, a MolTrust PERMIT bound to that payment's payee,
+amount, asset, network and nonce. The verdict is recomputed offline from the
+mandate and the payment fields; ``check_payment`` is the same check for a
+server that does not use the x402 SDK.
+
+    from moltrust_x402 import require_moltrust_verdict, trust_mandates, mandate_digest
+
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(MANDATE)))
+    server.on_before_verify(hook).on_before_settle(hook)
+
 What this package adds on its own is the invitation in the denial --
 ``gate_block``, ``invite_for``, ``parse_operator_did`` -- so an integrator who
 sets ``operatorDid`` is credited as the referrer for the agents the gate sends
@@ -22,6 +37,26 @@ from moltrust_enforce.gate import (
     load_jwks,
     require_moltrust,
     verify_attestation,
+)
+
+# The payment hook. Same objects as in moltrust_enforce.x402_gate (first
+# shipped in moltrust-enforce 0.9); tests/test_facade.py asserts identity.
+from moltrust_enforce.x402_gate import (
+    EXTENSION_KEY,
+    PAYMENT_HEADER,
+    RECEIPT_VERSION,
+    X402_VERB,
+    Abort,
+    PaymentDecision,
+    ReceiptError,
+    build_receipt,
+    build_x402_headers,
+    check_payment,
+    decode_payment_header,
+    mandate_digest,
+    require_moltrust_verdict,
+    trust_mandates,
+    x402_transaction,
 )
 
 # The invitation is this package's own, not the verification core's: it is a
@@ -39,20 +74,35 @@ from .invite import (
 )
 
 __all__ = [
+    "Abort",
     "CHALLENGE_URL",
     "Decision",
+    "EXTENSION_KEY",
     "GateAttestation",
     "INVITE_SOURCE",
     "INVITE_TEXT",
+    "PAYMENT_HEADER",
+    "PaymentDecision",
+    "RECEIPT_VERSION",
     "REGISTER_URL",
+    "ReceiptError",
+    "X402_VERB",
     "binding_string",
+    "build_receipt",
+    "build_x402_headers",
+    "check_payment",
     "check_track_record",
+    "decode_payment_header",
     "gate_block",
     "invite_for",
     "load_jwks",
+    "mandate_digest",
     "parse_operator_did",
     "require_moltrust",
+    "require_moltrust_verdict",
+    "trust_mandates",
     "verify_attestation",
+    "x402_transaction",
 ]
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
