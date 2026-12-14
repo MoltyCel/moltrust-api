@@ -75,6 +75,23 @@ def is_ads_mandate(mandate: Any) -> bool:
     return isinstance(mandate, dict) and mandate.get("profile") == ADS_PROFILE
 
 
+# Tool groups that change who may act on an account. Never grantable, whatever the
+# mandate says; same list as DEFAULT_FORBIDDEN_PREFIXES in the client SDK
+# (sdk/python/src/moltrust_enforce/adapters/amazon_ads.py).
+FORBIDDEN_TOOL_PREFIXES = (
+    "user_permissions-", "user_invitations-", "user_invitation-", "manager_accounts-",
+)
+
+
+def forbidden_tool(transaction: Any) -> Optional[str]:
+    """The tool name if transaction.action.tool belongs to a never-grantable group."""
+    action = transaction.get("action") if isinstance(transaction, dict) else None
+    tool = action.get("tool") if isinstance(action, dict) else None
+    if isinstance(tool, str) and tool.strip().lower().startswith(FORBIDDEN_TOOL_PREFIXES):
+        return tool
+    return None
+
+
 def mandate_account_ids(mandate: Any) -> set:
     """Union of the values of every enum constraint on account_id, across all grants.
 
