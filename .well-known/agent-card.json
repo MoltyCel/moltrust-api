@@ -66,8 +66,7 @@
           "currency": "USDC",
           "facilitator": "https://api.cdp.coinbase.com/platform/v2/x402",
           "free_tier": {
-            "monthly_free_calls": 10,
-            "per": "proven identity and UTC calendar month",
+            "per": "a monthly allowance of free calls per proven identity and UTC calendar month; each 402 states what is left",
             "routes": "MoltGuard read routes (agent score, agent detail, sybil scan, market check, molcheck check, prediction integrity, radar market); issuance routes are not covered",
             "identity_proofs": [
               "wallet signature: headers x-moltrust-wallet, x-moltrust-wallet-timestamp, x-moltrust-wallet-signature (EIP-191 personal_sign over \"moltrust-free/v1\\nMETHOD\\nPATH\\nADDRESS\\nTIMESTAMP\", 300 s window)",
@@ -134,7 +133,7 @@
       "type": "apiKey",
       "in": "header",
       "name": "X-API-Key",
-      "description": "Free API key from POST /auth/signup (email only, no card): Free tier is 100 requests/day, and POST /identity/register grants 100 credits. Paid tiers (Professional/Scale/Enterprise) raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and change subscriptions of the key in one call; POST /caep/subscriptions creates one."
+      "description": "Free API key from POST /auth/signup (email only, no card). Paid plans raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and change subscriptions of the key in one call; POST /caep/subscriptions creates one."
     },
     "moltrust-did": {
       "type": "apiKey",
@@ -290,7 +289,7 @@
     {
       "id": "sybil-detection",
       "name": "Sybil & Anomaly Detection",
-      "description": "Two-layer sybil detection: (1) embedded in trust-score response (flags array + sybil_penalty in breakdown), (2) dedicated paid endpoint via MoltGuard with on-chain wallet age, counterparty graph, funding-source clustering. Paid via x402 ($0.02 USDC; covered by the Base and Scale plans). Served over REST, not as an A2A task: GET /skill/trust-score/{did} (layer 1) and GET /guard/api/sybil/scan/{address} (layer 2) (layer 2 paid via x402).",
+      "description": "Two-layer sybil detection: (1) embedded in trust-score response (flags array + sybil_penalty in breakdown), (2) dedicated paid endpoint via MoltGuard with on-chain wallet age, counterparty graph, funding-source clustering. Paid per call via x402. Served over REST, not as an A2A task: GET /skill/trust-score/{did} (layer 1) and GET /guard/api/sybil/scan/{address} (layer 2) (layer 2 paid via x402).",
       "tags": [
         "security",
         "sybil",
@@ -303,6 +302,28 @@
       ],
       "inputModes": [
         "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
+    },
+    {
+      "id": "molcheck",
+      "name": "MolCheck Mandate Verdict",
+      "description": "Checks one proposed action, such as a payment, against the mandate the agent's principal granted, and returns PERMIT, DENY or PENDING with a MolCheck record (core and sha256 core_digest) that anyone holding the same mandate and transaction can recompute offline. A missing or malformed mandate yields DENY. Stateless: nothing is stored or anchored. Paid per call via x402 (USDC on Base). Served over REST and MCP, not as an A2A task: POST /guard/api/molcheck/check; MCP tools molcheck_* at https://api.moltrust.ch/mcp. Docs: https://moltrust.ch/molcheck.html",
+      "tags": [
+        "authorization",
+        "mandate",
+        "verdict",
+        "x402",
+        "molcheck",
+        "moltguard"
+      ],
+      "examples": [
+        "POST https://api.moltrust.ch/guard/api/molcheck/check"
+      ],
+      "inputModes": [
         "application/json"
       ],
       "outputModes": [
@@ -486,7 +507,7 @@
     {
       "id": "ads-verdict-gate",
       "name": "Amazon Ads Verdict Gate",
-      "description": "Allow, hold or forbid for an intended Amazon Ads MCP Server tool call (budgets, bids, campaigns), checked against the agency's mandate for that ad account before the call runs. Deny-by-default; user-access tools are never grantable; every verdict carries a recomputable record. MolTrust holds no Amazon credentials and never calls Amazon. MCP tools ads_onboard, ads_mandate_template, ads_check at https://api.moltrust.ch/mcp; REST POST /enforce/check (X-API-Key), POST /ads/demo. Free: 1 ad account, 1,000 checks/month; Pro USD 49 per ad account/month. Served over REST and MCP, not as an A2A task.",
+      "description": "Allow, hold or forbid for an intended Amazon Ads MCP Server tool call (budgets, bids, campaigns), checked against the agency's mandate for that ad account before the call runs. Deny-by-default; user-access tools are never grantable; every verdict carries a recomputable record. MolTrust holds no Amazon credentials and never calls Amazon. MCP tools ads_onboard, ads_mandate_template, ads_check at https://api.moltrust.ch/mcp; REST POST /enforce/check (X-API-Key), POST /ads/demo. Served over REST and MCP, not as an A2A task.",
       "tags": [
         "advertising",
         "amazon-ads",
