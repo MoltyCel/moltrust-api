@@ -18,6 +18,7 @@ whatever its pricing note says. The amount comes from MoltGuard's own spec;
 nothing here restates a price.
 """
 
+import asyncio
 import copy
 from typing import Optional
 
@@ -132,15 +133,37 @@ def merge_guard_paths(base: dict, spec: dict) -> dict:
     return merged
 
 
+def _kick_refill(state: dict) -> None:
+    """Start a background fetch of the MoltGuard spec when the cache is empty.
+
+    Measured 2026-12-14 after the deploy of #1167: one request returned the
+    guard routes, the next 22 did not, which this module only does with an
+    empty cache. The only other caller of ``get_spec`` is the authenticated
+    /extendedAgentCard, so an empty cache stayed empty and x402scan saw no
+    guard route. The request that finds the cache empty is
+    answered at once with the plain schema; the fetch runs beside it, and
+    ``moltguard_discovery`` keeps its own lock and 30 s circuit breaker.
+    """
+    task = state.get("refill")
+    if task is not None and not task.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return  # called outside the event loop (tests, scripts): nothing to schedule
+    state["refill"] = loop.create_task(moltguard_discovery.get_spec())
+
+
 def install(app) -> None:
     """Wrap ``app.openapi`` so the served schema carries the paid guard routes."""
     base_openapi = app.openapi
-    state = {"spec_key": None, "schema": None}
+    state = {"spec_key": None, "schema": None, "refill": None}
 
     def openapi() -> dict:
         base = base_openapi()
         spec: Optional[dict] = getattr(moltguard_discovery, "_cache", None)
         if not spec:
+            _kick_refill(state)
             return base
         key = (id(spec), id(base))
         if state["spec_key"] != key:
