@@ -10905,6 +10905,18 @@ async def ipr_submit(request: Request, api_key: str = Depends(verify_api_key)):
         if owner != data["agent_did"]:
             raise HTTPException(403, "agent_did does not match API key owner")
 
+        # agent_signature is Ed25519 over the JCS payload under the agent's
+        # registered key; a string that only looks like one is refused here
+        # rather than stored and later reported as signed.
+        from app.provenance.ipr import SignatureRefused, verify_agent_signature
+        public_key_hex = await conn.fetchval(
+            "SELECT public_key_hex FROM agents WHERE did = $1", data["agent_did"])
+        try:
+            verify_agent_signature(data, body.get("produced_at"), public_key_hex)
+        except SignatureRefused as e:
+            raise HTTPException(422, str(e))
+        data["signature_verified"] = True
+
         result = await insert_ipr(conn, data)
 
     return result
@@ -11014,11 +11026,16 @@ async def ipr_verify(request: Request):
     if leaf_ok is False and not integrity:
         integrity = "integrity_mismatch"
 
-    verified = bool(anchored and leaf_ok and proof_ok and not integrity)
+    # The agent's signature is checked at intake against the key on record
+    # (POST /vc/ipr/submit); rows from before that check carry no timestamp and
+    # are not reported as verified.
+    signature_ok = record.get("signature_verified_at") is not None
+    verified = bool(anchored and leaf_ok and proof_ok and signature_ok and not integrity)
     checks = {
         "exists": True,
         "anchored": anchored,
         "has_signature": bool(record.get("agent_signature")),
+        "signature_verified": signature_ok,
         "has_merkle_proof": record.get("merkle_proof") is not None,
         "leaf_matches_record": leaf_ok,
         "merkle_proof_replays": proof_ok,
