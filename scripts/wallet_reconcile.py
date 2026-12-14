@@ -71,6 +71,14 @@ DEFECT_BOUNTY_PREFIX = "defect-bounty"
 DEFECT_BOUNTY_2027 = "defect-bounty-2027"
 DEFECT_BOUNTY_2027_FROM = "2027-01"
 
+# Single payouts Lars approves on top of a pot, by name and amount, e.g. the
+# 3 USDC extra on a December find (Freigabe Lars 2026-12-10, "ausserhalb des
+# Defekt-Topfs"). Without a pot of their own they fell into test/bounty-r1,
+# which is closed for bounties and had 1.58 left — an approved payout would
+# have shown as an overrun of a cap it never belonged to. The cap is the sum
+# of the approved amounts; each new approval raises it by exactly its amount.
+BOUNTY_EXTRA_PREFIX = "bounty-zusatz"
+
 BUDGETS = {
     # Cumulative ceiling, raised from 16 to 21 on 2026-09-21 (Freigabe Lars)
     # after the wallet was topped up by 5 USDC for the bounty payouts. Closed
@@ -99,6 +107,13 @@ BUDGETS = {
         "monthly": 20.0,
         "period": (DEFECT_BOUNTY_2027_FROM, "2027-03"),
         "note": "Monatsrest verfaellt, Ueberpruefung 31.03.2027",
+    },
+    # Sum of the single approvals outside the pots. 3.00 = DEFECT-PAY-2612-B
+    # extra (Freigabe Lars 2026-12-10).
+    BOUNTY_EXTRA_PREFIX: {
+        "cap": 3.0,
+        "monthly": None,
+        "note": "Einzelfreigaben ausserhalb der Toepfe",
     },
 }
 
@@ -131,7 +146,11 @@ TASKMARKET_EARMARK = {
 # afterwards. Flip this to the publication date once moltrust.ch/defects is
 # live and Lars has approved the text; until then any defect-bounty booking is
 # reported as a rule break rather than as spending.
-DEFECT_BOUNTY_RELEASED_ON = None
+#
+# Set to the day the pot was approved, 2026-09-21, by Lars on 2026-12-12
+# (DEFECT-PAY-2611/2612/2612-B). The rules page is still a draft; this records
+# his decision to pay the approved finds anyway, not that the page is live.
+DEFECT_BOUNTY_RELEASED_ON = "2026-09-21"
 
 # Kept for callers that still read the old name.
 TEST_WALLET_CAP_USDC = BUDGETS["test/bounty-r1"]["cap"]
@@ -273,6 +292,8 @@ def budget_of(purpose: str, ts: str | None = None) -> str:
     settled, and an undated payout must not quietly open the new one.
     """
     text = (purpose or "").strip().lower()
+    if text.startswith(BOUNTY_EXTRA_PREFIX):
+        return BOUNTY_EXTRA_PREFIX
     if not text.startswith(DEFECT_BOUNTY_PREFIX):
         return "test/bounty-r1"
     m = _PURPOSE_MONTH.search(text[len(DEFECT_BOUNTY_PREFIX):])

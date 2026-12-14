@@ -103,6 +103,15 @@ wenn dieselbe Wallet zahlt.
   `moltrust.ch/defects`, Abschnitt in `security.txt`, Hinweis in
   `developers.html`. Nichts davon geht ohne Lars' Freigabe live.
 
+- **Freigegeben ab 2026-09-21** (`DEFECT_BOUNTY_RELEASED_ON`, Entscheidung
+  Lars 12.12.2026): freigegebene Zahlungen aus dem Topf sind Ausgaben, kein
+  Regelbruch. Die Regeln-Seite bleibt trotzdem Entwurf.
+- **Einzelfreigaben außerhalb der Töpfe** (Zuschlag auf einen Fund, den Lars
+  mit Betrag freigibt) buchen mit Zweck `bounty-zusatz YYYY-MM …` und laufen
+  in `BUDGETS["bounty-zusatz"]`, nicht im geschlossenen 21,10er-Topf. Der
+  Deckel dort ist die Summe der Einzelfreigaben; jede neue hebt ihn um genau
+  ihren Betrag. Erste: 3 USDC, Freigabe Lars 10.12.2026.
+
 Die Regel oben gilt für Oktober bis Dezember 2026 und bleibt als Historie
 stehen. Ab Januar 2027 gilt der folgende Abschnitt.
 

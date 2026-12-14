@@ -163,7 +163,8 @@ def test_the_2027_prefix_does_not_widen_the_match():
     """The German round-1 purposes stay out of both defect pots, even with a
     2027 date next to them."""
     assert wr.budget_of("Defekt-Bonus 2027-01") == "test/bounty-r1"
-    assert wr.budget_of("bounty-zusatz 2027-01") == "test/bounty-r1"
+    assert wr.budget_of("bounty-zusatz 2027-01") not in (
+        wr.DEFECT_BOUNTY_PREFIX, wr.DEFECT_BOUNTY_2027)
 
 
 def test_january_and_december_split_into_two_pots():
@@ -202,12 +203,53 @@ def test_the_2027_pot_is_what_lars_set():
     assert (b["cap"], b["monthly"], b["period"]) == (60.0, 20.0, ("2027-01", "2027-03"))
 
 
-def test_the_defect_pot_is_not_released_yet():
-    """Payments wait for the rules page. A bounty offered without published
-    rules is an invitation to argue about them afterwards."""
-    assert wr.DEFECT_BOUNTY_RELEASED_ON is None, (
-        "flip this only when moltrust.ch/defects is live and approved"
+def test_the_defect_pot_is_released_on_the_day_lars_named():
+    """Lars set the release to the pot's approval day on 2026-12-12, so the
+    approved payouts are spending and not a rule break. Changing it again is
+    his call, not a code cleanup."""
+    assert wr.DEFECT_BOUNTY_RELEASED_ON == "2026-09-21"
+
+
+# ---------------------------------------------------------------------------
+# Single approvals outside the pots (Freigabe Lars 2026-12-10: 3 USDC extra)
+# ---------------------------------------------------------------------------
+
+def test_an_extra_payout_lands_in_its_own_pot():
+    assert wr.budget_of("bounty-zusatz 2026-12 (Freigabe Lars 10.12.)") == wr.BOUNTY_EXTRA_PREFIX
+    assert wr.budget_of("  Bounty-Zusatz 2027-01") == wr.BOUNTY_EXTRA_PREFIX
+
+
+def test_the_extra_match_stays_narrow():
+    """Only the exact prefix. A purpose that merely mentions an extra stays
+    where it was, so nothing already booked moves."""
+    assert wr.budget_of("x402 self-payment, kein bounty-zusatz") == "test/bounty-r1"
+    assert wr.budget_of("Zusatz-Bounty 2026-12") == "test/bounty-r1"
+    assert wr.budget_of("defect-bounty 2026-12 bounty-zusatz") == wr.DEFECT_BOUNTY_PREFIX
+
+
+def test_pot_and_extra_split_without_touching_the_closed_budget():
+    """The December case: 2 from the defect pot, 3 on top. Neither counts
+    against test/bounty-r1, which is closed for bounties."""
+    out = wr.split_by_budget(
+        [flow("0xpot", 2.0, "2026-12-14T03:00:00"),
+         flow("0xextra", 3.0, "2026-12-14T03:01:00"),
+         flow("0xtest", 0.01, "2026-12-01T10:00:00")],
+        [booking("0xpot", "defect-bounty 2026-12"),
+         booking("0xextra", "bounty-zusatz 2026-12 (Freigabe Lars 10.12.)"),
+         booking("0xtest", "x402 self-payment")],
+        "2026-12",
     )
+    assert out[wr.DEFECT_BOUNTY_PREFIX]["spent"] == 2.0
+    assert out[wr.DEFECT_BOUNTY_PREFIX]["month_remaining"] == 8.0
+    assert out[wr.BOUNTY_EXTRA_PREFIX]["spent"] == 3.0
+    assert out[wr.BOUNTY_EXTRA_PREFIX]["remaining"] == 0.0
+    assert out["test/bounty-r1"]["spent"] == 0.01
+    assert out["_unattributed"] == 0.0
+
+
+def test_the_extra_cap_is_the_sum_of_the_approvals():
+    b = wr.BUDGETS[wr.BOUNTY_EXTRA_PREFIX]
+    assert (b["cap"], b["monthly"]) == (3.0, None)
 
 
 def test_the_legacy_cap_name_still_resolves():
