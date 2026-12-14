@@ -18,6 +18,7 @@ import pytest
 import x402_vector_source as src
 from moltrust_enforce import EnforceClient, enforce_check
 from moltrust_enforce.x402_gate import (
+    LEGACY_RECEIPT_VERSION, OUTCOME_ALLOW, OUTCOME_DENY, OUTCOME_STEP_UP, RECEIPT_VERSION,
     Abort, ReceiptError, build_receipt, build_x402_headers, check_payment,
     decode_payment_header, mandate_digest, require_moltrust_verdict, trust_mandates,
     x402_transaction,
@@ -54,8 +55,24 @@ def test_vectors_cover_every_case():
     assert {"a", "b", "c", "d", "e"} <= cases
     b = {v["id"] for v in _load() if v["case"] == "b"}
     assert b == {"b-other-amount", "b-other-payee", "b-other-asset", "b-other-network",
-                 "b-other-nonce"}
-    assert [v["id"] for v in _load() if v["expect"] == "pass"] == ["e-bound-allow"]
+                 "b-other-nonce", "b-other-payer", "b-other-resource", "b-other-valid-after",
+                 "b-other-valid-before"}
+    assert [v["id"] for v in _load() if v["expect"] == "pass"] == [
+        "e-bound-allow", "e-bound-allow-resource-validity"]
+    assert {v["outcome"] for v in _load()} == {"allow", "deny", "step_up"}
+
+
+def test_every_bound_field_has_a_vector():
+    """Each field of the derived transaction outside the action has a b-vector that moves
+    only that field; the action fields are covered by asset and network."""
+    tx = x402_transaction(src.payment())
+    moved = {"amount": "b-other-amount", "to": "b-other-payee", "nonce": "b-other-nonce",
+             "from": "b-other-payer",
+             "resource": "b-other-resource", "valid_after": "b-other-valid-after",
+             "valid_before": "b-other-valid-before"}
+    ids = {v["id"] for v in _load()}
+    for field in set(tx) - {"action"}:
+        assert moved[field] in ids, field
 
 
 @pytest.mark.parametrize("v", _load(), ids=lambda v: v["id"])
@@ -64,6 +81,7 @@ def test_vector(v, no_network):
     d = check_payment(v["payment_payload"], v["requirements"], accept_mandate=accept)
     assert d.allowed is (v["expect"] == "pass"), d
     assert d.reason == v["reason"], d
+    assert d.outcome == v["outcome"], d
 
 
 @pytest.mark.parametrize("v", _load(), ids=lambda v: v["id"])
@@ -86,6 +104,7 @@ def test_transaction_comes_from_the_payment_not_the_receipt():
         "action": {"verb": "x402.pay", "scheme": "exact", "network": src.NETWORK,
                    "asset": src.USDC},
         "from": src.PAYER, "to": src.PAY_TO, "amount": 10000, "nonce": src.NONCE,
+        "resource": src.RESOURCE, "valid_after": 0, "valid_before": 4102444800,
     }
     # A transaction smuggled next to the receipt changes nothing.
     receipt = src.receipt_for(src.mandate(), pay)
@@ -93,6 +112,100 @@ def test_transaction_comes_from_the_payment_not_the_receipt():
     d = check_payment(src.with_receipt(pay, receipt), src.requirements(),
                       accept_mandate=trust_mandates(mandate_digest(src.mandate())))
     assert d.allowed and d.transaction == tx
+
+
+def test_legacy_derivation_leaves_out_resource_and_validity():
+    tx = x402_transaction(src.payment(), version=LEGACY_RECEIPT_VERSION)
+    assert set(tx) == {"action", "from", "to", "amount", "nonce"}
+    with pytest.raises(ReceiptError):
+        x402_transaction(src.payment(), version="moltrust-x402/v0")
+
+
+def test_legacy_v1_receipt_only_on_request():
+    m, pay = src.mandate(), src.payment()
+    legacy = src.with_receipt(pay, src.receipt_for(m, pay, LEGACY_RECEIPT_VERSION))
+    accept = trust_mandates(mandate_digest(m))
+    d = check_payment(legacy, src.requirements(), accept_mandate=accept)
+    assert not d.allowed and d.reason == "receipt_invalid" and "binds neither" in d.detail
+    d = check_payment(legacy, src.requirements(), accept_mandate=accept,
+                      accept_legacy_v1=True)
+    assert d.allowed and d.outcome == OUTCOME_ALLOW and "resource" not in d.transaction
+    # A truthy non-bool does not switch it on.
+    d = check_payment(legacy, src.requirements(), accept_mandate=accept,
+                      accept_legacy_v1="yes")
+    assert not d.allowed
+    hook = require_moltrust_verdict(accept_mandate=accept, accept_legacy_v1=True)
+    assert hook(SimpleNamespace(payment_payload=legacy, requirements=src.requirements())) is None
+    # With the flag a v2 receipt still passes, and a v1 receipt moved to another
+    # resource still passes: that is the gap v1 leaves open.
+    v2 = src.with_receipt(pay, src.receipt_for(m, pay))
+    assert check_payment(v2, src.requirements(), accept_mandate=accept,
+                         accept_legacy_v1=True).allowed
+    moved = copy.deepcopy(legacy)
+    moved["resource"]["url"] = src.RESOURCE_2
+    assert check_payment(moved, src.requirements(), accept_mandate=accept,
+                         accept_legacy_v1=True).allowed
+
+
+def test_v2_receipt_does_not_pass_as_v1():
+    """A v2 record recomputed under the v1 rule gives another digest."""
+    m, pay = src.mandate(), src.payment()
+    r = src.receipt_for(m, pay)
+    r["version"] = LEGACY_RECEIPT_VERSION
+    d = check_payment(src.with_receipt(pay, r), src.requirements(),
+                      accept_mandate=trust_mandates(mandate_digest(m)), accept_legacy_v1=True)
+    assert not d.allowed and d.reason == "receipt_not_bound"
+
+
+def test_expected_resource():
+    m, pay = src.mandate(), src.payment()
+    paid = src.with_receipt(pay, src.receipt_for(m, pay))
+    accept = trust_mandates(mandate_digest(m))
+    assert check_payment(paid, src.requirements(), accept_mandate=accept,
+                         expected_resource=src.RESOURCE).allowed
+    d = check_payment(paid, src.requirements(), accept_mandate=accept,
+                      expected_resource=src.RESOURCE_2)
+    assert not d.allowed and d.reason == "payment_unreadable" and "resource" in d.detail
+    # No normalization: a trailing slash is another resource.
+    d = check_payment(paid, src.requirements(), accept_mandate=accept,
+                      expected_resource=src.RESOURCE + "/")
+    assert not d.allowed
+
+
+@pytest.mark.parametrize("url", ["", 7, None, "x" * 2049])
+def test_resource_url_shape(url):
+    pay = src.payment()
+    pay["resource"]["url"] = url
+    with pytest.raises(ReceiptError):
+        x402_transaction(pay)
+
+
+def test_step_up_is_its_own_outcome():
+    m, pay = src.mandate("hold"), src.payment()
+    d = check_payment(src.with_receipt(pay, src.receipt_for(m, pay)), src.requirements(),
+                      accept_mandate=trust_mandates(mandate_digest(m)))
+    assert not d.allowed
+    assert (d.reason, d.outcome, d.verdict) == ("step_up_required", OUTCOME_STEP_UP, "PENDING")
+    assert "/enforce/ratify" in d.detail and d.core_digest
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(m)))
+    out = hook(SimpleNamespace(payment_payload=src.with_receipt(pay, src.receipt_for(m, pay)),
+                               requirements=src.requirements()))
+    assert out.reason.startswith("moltrust:step_up_required: ")
+
+
+def test_every_other_abort_is_deny():
+    for v in _load():
+        if v["expect"] == "abort" and v["reason"] != "step_up_required":
+            assert v["outcome"] == OUTCOME_DENY, v["id"]
+    d = check_payment(None, accept_mandate=lambda *_: True)
+    assert d.outcome == OUTCOME_DENY
+
+
+def test_receipt_version_is_v2():
+    assert RECEIPT_VERSION == "moltrust-x402/v2"
+    m, pay = src.mandate(), src.payment()
+    receipt = build_receipt(m, pay, _server_response(m, x402_transaction(pay)))
+    assert receipt["version"] == RECEIPT_VERSION
 
 
 def test_addresses_and_nonce_are_lowercased():

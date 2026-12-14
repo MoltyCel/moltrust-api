@@ -74,12 +74,13 @@ test('x402 vectors: same decision and reason as the Python gate', async (t) => {
       assert.strictEqual(d.allowed ? 'pass' : 'abort', v.expect);
       assert.strictEqual(d.reason, v.reason);
       assert.strictEqual(d.allowed, v.expect === 'pass');
+      assert.strictEqual(d.outcome, v.outcome);
     });
   }
 });
 
 test('x402 vectors: recomputed core_digest is byte-identical to Python', async (t) => {
-  assert.strictEqual(pyDigest.size, 12);
+  assert.strictEqual(pyDigest.size, 20);
   for (const v of x402.vectors) {
     const py = pyDigest.get(v.id);
     if (!py) continue;
@@ -220,7 +221,7 @@ test('agent side refuses a receipt the receiver would reject', () => {
   const hold = x402.vectors.find((x) => x.id === 'c-hold');
   const r = hold.payment_payload.extensions.moltrust;
   assert.throws(() => gate.buildReceipt(r.mandate, withoutReceipt(hold.payment_payload), r.record),
-    /verdict_not_permit/);
+    /step_up_required/);
   const other = x402.vectors.find((x) => x.id === 'b-other-amount');
   const ro = other.payment_payload.extensions.moltrust;
   assert.throws(() => gate.buildReceipt(ro.mandate, withoutReceipt(other.payment_payload), ro.record),
@@ -231,6 +232,76 @@ test('decodePaymentHeader refuses what is not base64 JSON of an object', () => {
   for (const bad of ['%%%', 'abc', Buffer.from('[1]').toString('base64'), Buffer.from('nope').toString('base64')]) {
     assert.throws(() => gate.decodePaymentHeader(bad), gate.ReceiptError);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Receipt v2: resource and validity window, the legacy switch, step-up.
+// ---------------------------------------------------------------------------
+
+test('v2 derivation carries resource and validity window, v1 does not', () => {
+  const tx = gate.x402Transaction(bound.payment_payload, bound.requirements);
+  assert.strictEqual(tx.resource, bound.payment_payload.resource.url);
+  assert.strictEqual(tx.valid_after, 0);
+  assert.strictEqual(tx.valid_before, 4102444800);
+  const legacy = gate.x402Transaction(bound.payment_payload, bound.requirements,
+    { version: gate.LEGACY_RECEIPT_VERSION });
+  assert.deepStrictEqual(Object.keys(legacy).sort(), ['action', 'amount', 'from', 'nonce', 'to']);
+  assert.throws(() => gate.x402Transaction(bound.payment_payload, null, { version: 'moltrust-x402/v0' }),
+    gate.ReceiptError);
+});
+
+test('a v1 receipt passes only with acceptLegacyV1 === true', async () => {
+  const v = x402.vectors.find((x) => x.id === 'f-receipt-legacy-v1');
+  const accept = gate.trustMandates(v.accepted_mandate_digests);
+  const off = gate.checkPayment(v.payment_payload, v.requirements, { acceptMandate: accept });
+  assert.strictEqual(off.reason, 'receipt_invalid');
+  assert.match(off.detail, /binds neither/);
+  assert.strictEqual(gate.checkPayment(v.payment_payload, v.requirements,
+    { acceptMandate: accept, acceptLegacyV1: 'yes' }).allowed, false);
+  const on = gate.checkPayment(v.payment_payload, v.requirements,
+    { acceptMandate: accept, acceptLegacyV1: true });
+  assert.strictEqual(on.allowed, true);
+  assert.strictEqual(on.outcome, 'allow');
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept, acceptLegacyV1: true });
+  assert.strictEqual(await hook({ paymentPayload: v.payment_payload, requirements: v.requirements }), undefined);
+  // A v2 receipt relabelled as v1 recomputes to another digest.
+  const relabelled = JSON.parse(JSON.stringify(bound.payment_payload));
+  relabelled.extensions.moltrust.version = gate.LEGACY_RECEIPT_VERSION;
+  assert.strictEqual(gate.checkPayment(relabelled, bound.requirements,
+    { acceptMandate: pinned, acceptLegacyV1: true }).reason, 'receipt_not_bound');
+});
+
+test('expectedResource must equal resource.url, without normalization', () => {
+  const url = bound.payment_payload.resource.url;
+  assert.strictEqual(gate.checkPayment(bound.payment_payload, bound.requirements,
+    { acceptMandate: pinned, expectedResource: url }).allowed, true);
+  for (const other of [`${url}/`, 'https://merchant.example/archive']) {
+    const d = gate.checkPayment(bound.payment_payload, bound.requirements,
+      { acceptMandate: pinned, expectedResource: other });
+    assert.strictEqual(d.reason, 'payment_unreadable');
+  }
+});
+
+test('resource.url shape is checked', () => {
+  for (const url of ['', 7, null, 'x'.repeat(2049)]) {
+    const p = JSON.parse(JSON.stringify(bound.payment_payload));
+    p.resource.url = url;
+    assert.throws(() => gate.x402Transaction(p), gate.ReceiptError);
+  }
+});
+
+test('step-up: a bound PENDING aborts with its own reason and outcome', async () => {
+  const v = x402.vectors.find((x) => x.id === 'c-hold');
+  const accept = gate.trustMandates(v.accepted_mandate_digests);
+  const d = gate.checkPayment(v.payment_payload, v.requirements, { acceptMandate: accept });
+  assert.strictEqual(d.reason, 'step_up_required');
+  assert.strictEqual(d.outcome, 'step_up');
+  assert.strictEqual(d.verdict, 'PENDING');
+  assert.match(d.detail, /\/enforce\/ratify/);
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept });
+  const r = await hook({ paymentPayload: v.payment_payload, requirements: v.requirements });
+  assert.match(r.reason, /^moltrust:step_up_required: /);
+  assert.strictEqual(gate.checkPayment(null, null, { acceptMandate: accept }).outcome, 'deny');
 });
 
 // ---------------------------------------------------------------------------

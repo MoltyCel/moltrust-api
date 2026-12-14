@@ -379,13 +379,23 @@ const { checkPayment, decodePaymentHeader } = require('@moltrust/x402/x402-gate'
 
 const payload = decodePaymentHeader(req.headers['payment-signature']);
 const d = checkPayment(payload, myRequirements, { acceptMandate });
-// d = { allowed, reason, detail, verdict, core_digest, mandate_digest, transaction }
+// d = { allowed, outcome, reason, detail, verdict, core_digest, mandate_digest, transaction }
 if (!d.allowed) return res.status(402).json({ error: d.reason, detail: d.detail });
 ```
 
 `allowed` is `true` only for a bound `PERMIT`. `myRequirements` are the
 requirements your server issued for this route; pass `undefined` to skip that
-comparison.
+comparison. Pass `expectedResource: '<the URL you serve>'` as well, and a
+payment whose `resource.url` names another URL aborts with
+`payment_unreadable`.
+
+`outcome` is one of three answers:
+
+| outcome | when | what happens |
+|---|---|---|
+| `allow` | the verdict is `PERMIT` and bound to this payment | the payment continues |
+| `step_up` | the verdict is `PENDING` (a grant with `disposition: "hold"`) and bound to this payment | abort with `step_up_required`; the agent gets the record ratified at `POST /enforce/ratify` and pays again |
+| `deny` | anything else | abort with the reason from the table below |
 
 ### What the agent sends
 
@@ -394,7 +404,7 @@ The receipt travels inside the x402 payment payload, under
 
 ```json
 {
-  "version": "moltrust-x402/v1",
+  "version": "moltrust-x402/v2",
   "mandate": { "grants": [ ... ] },
   "record": { "core": { ... }, "core_digest": "sha256:..." },
   "ancestors": [ ... ]
@@ -415,25 +425,45 @@ on a receipt that cannot pass.
 The transaction the verdict is recomputed for comes from the payment. Accepted
 are x402 version 2, scheme `exact`, an `eip155:*` network and an EIP-3009
 authorization. From `payload.authorization` (what the payer signed and what
-settles) and `accepted` (the requirements the payer chose):
+settles), `accepted` (the requirements the payer chose) and `resource` (the
+resource the payment is for; the x402 client copies it from the 402 answer):
 
 ```json
 {
   "action": { "verb": "x402.pay", "scheme": "<accepted.scheme>",
               "network": "<accepted.network>", "asset": "<lower(accepted.asset)>" },
-  "from":   "<lower(authorization.from)>",
-  "to":     "<lower(authorization.to)>",
-  "amount": "<int(authorization.value)>",
-  "nonce":  "<lower(authorization.nonce)>"
+  "from":         "<lower(authorization.from)>",
+  "to":           "<lower(authorization.to)>",
+  "amount":       "<int(authorization.value)>",
+  "nonce":        "<lower(authorization.nonce)>",
+  "resource":     "<resource.url>",
+  "valid_after":  "<int(authorization.validAfter)>",
+  "valid_before": "<int(authorization.validBefore)>"
 }
 ```
 
-`amount` is an integer in the asset's smallest unit. Before deriving,
-`authorization.to` must equal `accepted.payTo` and `authorization.value` must
-equal `accepted.amount`. When the hook context carries the server's
-requirements, scheme, network, asset, amount and payTo must equal those as
-well. Addresses and the nonce are lowercased, so constraints on `to` or `from`
-in a mandate are written in lowercase.
+`amount` is an integer in the asset's smallest unit, `valid_after` and
+`valid_before` are Unix seconds. Before deriving, `authorization.to` must equal
+`accepted.payTo`, `authorization.value` must equal `accepted.amount` and
+`validAfter` must lie before `validBefore`. When the hook context carries the
+server's requirements, scheme, network, asset, amount and payTo must equal
+those as well. Addresses and the nonce are lowercased, so constraints on `to`
+or `from` in a mandate are written in lowercase. `resource.url` is taken as
+sent, without normalization.
+
+A mandate limits `resource` and the validity window like any other field, for
+example `{ "type": "exact", "field": "resource", "value": "https://merchant.example/report" }`
+or `{ "type": "range", "field": "valid_before", "lo": 0, "hi": 1798761600 }`
+for an authorization that must lapse by the end of the mandate. The action
+fields are unchanged, so a mandate written before keeps binding the same
+action.
+
+Receipt version `moltrust-x402/v2` added `resource`, `valid_after` and
+`valid_before`. A `moltrust-x402/v1` receipt binds neither and aborts with
+`receipt_invalid`; a receiver that still has to accept agents on the old
+receipt passes `acceptLegacyV1: true` to `requireMoltrustVerdict` or
+`checkPayment` and accepts that those payments are not bound to a resource or
+a validity window.
 
 ### What passes
 
@@ -455,11 +485,12 @@ either. The reason is one of:
 |---|---|
 | `payment_unreadable` | the payment falls outside the derivation rule |
 | `receipt_missing` | no `extensions.moltrust` |
-| `receipt_invalid` | wrong version, no mandate, no record, malformed digest |
+| `receipt_invalid` | wrong version (including `moltrust-x402/v1` without `acceptLegacyV1`), no mandate, no record, malformed digest |
 | `mandate_not_accepted` | `acceptMandate` did not return `true` |
 | `receipt_tampered` | `core_digest` is not the digest of `core` |
-| `receipt_not_bound` | the record was made for another payment or mandate (amount, payee, asset, network or nonce differ) |
-| `verdict_not_permit` | the verdict is `DENY`, or `PENDING` from a grant with `disposition: "hold"` |
+| `receipt_not_bound` | the record was made for another payment or mandate (amount, payee, asset, network, nonce, resource or validity window differ) |
+| `step_up_required` | the verdict is `PENDING` from a grant with `disposition: "hold"`; `outcome` is `step_up` |
+| `verdict_not_permit` | the verdict is `DENY` |
 | `check_failed` | any other error, including an `acceptMandate` that throws |
 
 ### Run the examples

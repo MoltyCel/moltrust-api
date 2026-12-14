@@ -89,10 +89,14 @@ export function resourceServer(log) {
     .onBeforeSettle(hook);
 }
 
-/** Stand-in for the paying agent's x402 client: an EIP-3009 payload for `accepted`. */
-export function signPayment(accepted, { value = accepted.amount, nonceByte = 'ab' } = {}) {
+/**
+ * Stand-in for the paying agent's x402 client: an EIP-3009 payload for
+ * `accepted`. Like the x402 client, it copies `resource` from the 402 answer.
+ */
+export function signPayment(accepted, resource, { value = accepted.amount, nonceByte = 'ab' } = {}) {
   return {
     x402Version: 2,
+    resource,
     accepted,
     payload: {
       authorization: {
@@ -123,17 +127,18 @@ export async function runScenario(baseUrl, log) {
   results.push(unpaid.status === 402);
   const required = JSON.parse(Buffer.from(unpaid.headers.get('payment-required'), 'base64').toString());
   const accepted = required.accepts[0];
+  const { resource } = required;
 
   // 2. Paid, but without a MolTrust receipt: the hook aborts verify.
   log('2. payment, no receipt');
-  const bare = signPayment(accepted);
+  const bare = signPayment(accepted, resource);
   const r2 = await fetch(`${baseUrl}/report`, { headers: { 'PAYMENT-SIGNATURE': gate.encodePaymentHeader(bare) } });
   log(`   -> HTTP ${r2.status}`);
   results.push(r2.status === 402);
 
   // 3. Paid with a receipt bound to this payment: passes, the handler runs.
   log('3. payment with a receipt bound to it');
-  const payload = signPayment(accepted);
+  const payload = signPayment(accepted, resource);
   const check = moltrustCheck(MANDATE, payload);
   const headers = gate.buildX402Headers(MANDATE, payload, check);
   const r3 = await fetch(`${baseUrl}/report`, { headers });
@@ -142,7 +147,7 @@ export async function runScenario(baseUrl, log) {
 
   // 4. The same receipt on a different payment (another nonce): aborts.
   log('4. the same receipt on another payment');
-  const other = signPayment(accepted, { nonceByte: 'cd' });
+  const other = signPayment(accepted, resource, { nonceByte: 'cd' });
   const replay = { ...other, extensions: JSON.parse(Buffer.from(headers['PAYMENT-SIGNATURE'], 'base64').toString()).extensions };
   const r4 = await fetch(`${baseUrl}/report`, { headers: { 'PAYMENT-SIGNATURE': gate.encodePaymentHeader(replay) } });
   log(`   -> HTTP ${r4.status}`);

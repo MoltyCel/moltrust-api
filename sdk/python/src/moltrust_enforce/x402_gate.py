@@ -17,7 +17,7 @@ The receipt travels inside the x402 payment payload, under ``extensions["moltrus
 because that is the part of a payment both hooks see::
 
     {
-      "version": "moltrust-x402/v1",
+      "version": "moltrust-x402/v2",
       "mandate": {...},                      # the mandate the verdict was made under
       "record":  {"core": {...}, "core_digest": "sha256:..."},   # from /enforce/check
       "ancestors": [...]                     # optional, parent mandates, root first
@@ -30,22 +30,34 @@ Derivation rule
 ---------------
 Only x402 version 2, scheme ``exact``, an ``eip155:*`` network and an EIP-3009
 authorization are accepted. From ``payload.authorization`` (what the payer signed and what
-settles) and ``accepted`` (the requirements the payer chose)::
+settles), ``accepted`` (the requirements the payer chose) and ``resource`` (the resource
+the payment is for)::
 
     {
       "action": {"verb": "x402.pay", "scheme": accepted.scheme,
                  "network": accepted.network, "asset": lower(accepted.asset)},
-      "from":   lower(authorization.from),
-      "to":     lower(authorization.to),
-      "amount": int(authorization.value),
-      "nonce":  lower(authorization.nonce)
+      "from":         lower(authorization.from),
+      "to":           lower(authorization.to),
+      "amount":       int(authorization.value),
+      "nonce":        lower(authorization.nonce),
+      "resource":     resource.url,
+      "valid_after":  int(authorization.validAfter),
+      "valid_before": int(authorization.validBefore)
     }
 
-Before deriving, ``authorization.to`` must equal ``accepted.payTo`` and
-``authorization.value`` must equal ``accepted.amount``; when the hook context carries the
-server's requirements, scheme, network, asset, amount and payTo must equal those too.
-Addresses and the nonce are lowercased, so mandate constraints on ``to`` or ``from`` are
-written in lowercase.
+Before deriving, ``authorization.to`` must equal ``accepted.payTo``,
+``authorization.value`` must equal ``accepted.amount`` and ``validAfter`` must lie before
+``validBefore``; when the hook context carries the server's requirements, scheme, network,
+asset, amount and payTo must equal those too. Addresses and the nonce are lowercased, so
+mandate constraints on ``to`` or ``from`` are written in lowercase. ``resource.url`` is
+taken as sent, without normalization; the x402 client copies it from the 402 response.
+
+``resource``, ``valid_after`` and ``valid_before`` came with receipt version
+``moltrust-x402/v2``. A mandate limits them like any other field, for example
+``{"type": "range", "field": "valid_before", "lo": 0, "hi": <mandate expiry>}``. The
+action type fields are unchanged, so a mandate written for v1 still binds the same action.
+A ``moltrust-x402/v1`` receipt binds neither field and is refused unless the receiver
+passes ``accept_legacy_v1=True``.
 
 What passes
 -----------
@@ -59,8 +71,17 @@ receipt that cannot be parsed:
 4. recomputing the verdict from the mandate and the derived transaction gives PERMIT and
    the same ``core_digest``.
 
-PENDING (a grant with ``disposition: "hold"``) aborts. DENY (``forbid``, or nothing
-matches) aborts.
+Outcome: allow, deny, step-up
+-----------------------------
+Every :class:`PaymentDecision` carries ``outcome``:
+
+- ``allow``: the verdict is PERMIT and bound to this payment. The payment continues.
+- ``step_up``: the verdict is PENDING (a grant with ``disposition: "hold"``) and bound to
+  this payment. The payment aborts with reason ``step_up_required``. The mandate wants a
+  human or a higher authority to approve this payment; ``POST /enforce/ratify`` takes the
+  record and returns a ratification. The agent pays again after approval.
+- ``deny``: everything else, including DENY (``forbid``, or nothing matches) and every
+  receipt or payment that cannot be checked. The payment aborts.
 """
 from __future__ import annotations
 
@@ -71,6 +92,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ._core import (
+    PENDING,
     PERMIT,
     _TAG_MANDATE,
     _ct_eq,
@@ -81,6 +103,10 @@ from ._core import (
 
 __all__ = [
     "EXTENSION_KEY",
+    "LEGACY_RECEIPT_VERSION",
+    "OUTCOME_ALLOW",
+    "OUTCOME_DENY",
+    "OUTCOME_STEP_UP",
     "RECEIPT_VERSION",
     "X402_VERB",
     "Abort",
@@ -96,9 +122,19 @@ __all__ = [
 ]
 
 EXTENSION_KEY = "moltrust"
-RECEIPT_VERSION = "moltrust-x402/v1"
+RECEIPT_VERSION = "moltrust-x402/v2"
+# v1 derived no resource and no validity window. Accepted only on the receiver's request.
+LEGACY_RECEIPT_VERSION = "moltrust-x402/v1"
 X402_VERB = "x402.pay"
 PAYMENT_HEADER = "PAYMENT-SIGNATURE"
+
+# PaymentDecision.outcome
+OUTCOME_ALLOW = "allow"
+OUTCOME_DENY = "deny"
+OUTCOME_STEP_UP = "step_up"
+
+# Upper bound for resource.url. Longer URLs are refused rather than cut.
+MAX_RESOURCE_URL = 2048
 
 _DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,15})$")
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -123,6 +159,7 @@ class PaymentDecision:
     core_digest: Optional[str] = None
     mandate_digest: Optional[str] = None
     transaction: Optional[Mapping[str, Any]] = None
+    outcome: str = OUTCOME_DENY
 
     def __bool__(self) -> bool:
         return self.allowed
@@ -179,13 +216,29 @@ def _address(value: Any, what: str) -> str:
 
 # --------------------------------------------------------------------------- derivation
 
-def x402_transaction(payment_payload: Any, requirements: Any = None) -> dict:
+def _resource_url(p: Mapping[str, Any]) -> str:
+    resource = p.get("resource")
+    if not isinstance(resource, Mapping):
+        raise ReceiptError("payment payload has no resource")
+    url = resource.get("url")
+    if not isinstance(url, str) or not url:
+        raise ReceiptError("resource.url missing or not a string")
+    if len(url) > MAX_RESOURCE_URL:
+        raise ReceiptError(f"resource.url longer than {MAX_RESOURCE_URL} characters")
+    return url
+
+
+def x402_transaction(payment_payload: Any, requirements: Any = None, *,
+                     version: str = RECEIPT_VERSION) -> dict:
     """Derive the transaction to recompute from an x402 payment payload.
 
-    The rule is in the module docstring and in the README. Raises :class:`ReceiptError`
-    for anything outside it. ``requirements`` are the server's own requirements; when
-    given, the payload's ``accepted`` must match them.
+    The rule is in the module docstring. Raises :class:`ReceiptError` for anything outside
+    it. ``requirements`` are the server's own requirements; when given, the payload's
+    ``accepted`` must match them. ``version`` is the receipt version whose rule applies;
+    :data:`LEGACY_RECEIPT_VERSION` leaves out resource and validity window.
     """
+    if version not in (RECEIPT_VERSION, LEGACY_RECEIPT_VERSION):
+        raise ReceiptError(f"no derivation rule for receipt version {version!r}")
     p = _as_wire(payment_payload, "payment payload")
     if p.get("x402Version") != 2:
         raise ReceiptError("only x402 version 2 payloads are supported")
@@ -233,13 +286,23 @@ def x402_transaction(payment_payload: Any, requirements: Any = None) -> dict:
         if not same:
             raise ReceiptError("accepted requirements differ from the server's requirements")
 
-    return {
+    tx = {
         "action": {"verb": X402_VERB, "scheme": scheme, "network": network, "asset": asset},
         "from": payer,
         "to": to,
         "amount": value,
         "nonce": nonce.lower(),
     }
+    if version == LEGACY_RECEIPT_VERSION:
+        return tx
+    valid_after = _amount(auth.get("validAfter"), "authorization.validAfter")
+    valid_before = _amount(auth.get("validBefore"), "authorization.validBefore")
+    if valid_after >= valid_before:
+        raise ReceiptError("authorization.validAfter is not before authorization.validBefore")
+    tx["resource"] = _resource_url(p)
+    tx["valid_after"] = valid_after
+    tx["valid_before"] = valid_before
+    return tx
 
 
 def mandate_digest(mandate: Any) -> Optional[str]:
@@ -266,15 +329,25 @@ def _deny(reason: str, detail: str = "", **kw: Any) -> PaymentDecision:
 
 
 def check_payment(payment_payload: Any, requirements: Any = None, *,
-                  accept_mandate: Callable[[Mapping[str, Any], str, str], bool]
+                  accept_mandate: Callable[[Mapping[str, Any], str, str], bool],
+                  expected_resource: Optional[str] = None,
+                  accept_legacy_v1: bool = False,
                   ) -> PaymentDecision:
     """Check one x402 payment against the MolTrust receipt it carries. Offline.
 
     ``accept_mandate(mandate, mandate_digest, payer)`` returns True for a mandate the
     merchant accepts for this payer. Any exception anywhere is an abort.
+
+    ``expected_resource``: the URL this receiver serves for the request. When given,
+    ``resource.url`` of the payment must equal it, so a payment made out for another
+    resource of the same receiver aborts.
+
+    ``accept_legacy_v1``: also accept ``moltrust-x402/v1`` receipts, which bind neither the
+    resource nor the validity window. Off by default.
     """
     try:
-        return _check(payment_payload, requirements, accept_mandate)
+        return _check(payment_payload, requirements, accept_mandate,
+                      expected_resource, accept_legacy_v1 is True)
     except ReceiptError as exc:
         return _deny("payment_unreadable", str(exc))
     except Exception as exc:  # noqa: BLE001 - fail closed on anything unexpected
@@ -282,20 +355,30 @@ def check_payment(payment_payload: Any, requirements: Any = None, *,
 
 
 def _check(payment_payload: Any, requirements: Any,
-           accept_mandate: Callable[[Mapping[str, Any], str, str], bool]) -> PaymentDecision:
+           accept_mandate: Callable[[Mapping[str, Any], str, str], bool],
+           expected_resource: Optional[str], accept_legacy_v1: bool) -> PaymentDecision:
     p = _as_wire(payment_payload, "payment payload")
-    tx = x402_transaction(p, requirements)
-
     ext = p.get("extensions")
     receipt = ext.get(EXTENSION_KEY) if isinstance(ext, Mapping) else None
+    version = receipt.get("version") if isinstance(receipt, Mapping) else None
+    legacy = accept_legacy_v1 and version == LEGACY_RECEIPT_VERSION
+    tx = x402_transaction(p, requirements,
+                          version=LEGACY_RECEIPT_VERSION if legacy else RECEIPT_VERSION)
+    if expected_resource is not None and not _ct_eq(_resource_url(p), expected_resource):
+        raise ReceiptError("resource.url differs from the resource this receiver serves")
+
     if receipt is None:
         return _deny("receipt_missing",
                      f"no extensions.{EXTENSION_KEY} in the payment payload", transaction=tx)
     if not isinstance(receipt, Mapping):
         return _deny("receipt_invalid", "receipt is not an object", transaction=tx)
-    if receipt.get("version") != RECEIPT_VERSION:
-        return _deny("receipt_invalid", f"receipt version is not {RECEIPT_VERSION}",
-                     transaction=tx)
+    if version != RECEIPT_VERSION and not legacy:
+        if version == LEGACY_RECEIPT_VERSION:
+            detail = (f"receipt version {LEGACY_RECEIPT_VERSION} binds neither resource nor "
+                      f"validity window; this receiver accepts {RECEIPT_VERSION}")
+        else:
+            detail = f"receipt version is not {RECEIPT_VERSION}"
+        return _deny("receipt_invalid", detail, transaction=tx)
     mandate = receipt.get("mandate")
     record = receipt.get("record")
     ancestors = receipt.get("ancestors")
@@ -331,12 +414,18 @@ def _check(payment_payload: Any, requirements: Any,
         return _deny("receipt_not_bound",
                      "the receipt was made for a different payment or mandate",
                      verdict=fresh["verdict"], mandate_digest=m_digest, transaction=tx)
+    if fresh["verdict"] == PENDING:
+        return _deny("step_up_required",
+                     f"verdict is PENDING: {fresh['reason']}; the record can be ratified at "
+                     f"POST /enforce/ratify",
+                     verdict=PENDING, core_digest=claimed, mandate_digest=m_digest,
+                     transaction=tx, outcome=OUTCOME_STEP_UP)
     if fresh["verdict"] != PERMIT:
         return _deny("verdict_not_permit", f"verdict is {fresh['verdict']}: {fresh['reason']}",
                      verdict=fresh["verdict"], core_digest=claimed,
                      mandate_digest=m_digest, transaction=tx)
     return PaymentDecision(True, "ok", "", verdict=PERMIT, core_digest=claimed,
-                           mandate_digest=m_digest, transaction=tx)
+                           mandate_digest=m_digest, transaction=tx, outcome=OUTCOME_ALLOW)
 
 
 # --------------------------------------------------------------------------- hook
@@ -351,6 +440,7 @@ def _abort_type() -> Callable[[str], Any]:
 
 def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str, str], bool],
                              on_decision: Optional[Callable[[PaymentDecision], None]] = None,
+                             accept_legacy_v1: bool = False,
                              ) -> Callable[[Any], Any]:
     """Build a before-verify / before-settle hook for the x402 V2 Python SDK.
 
@@ -359,7 +449,9 @@ def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str
     package installed that is ``x402.schemas.AbortResult``; without it, :class:`Abort`.
 
     ``on_decision`` is called with every :class:`PaymentDecision` for logging; its return
-    value and its exceptions are ignored.
+    value and its exceptions are ignored. ``accept_legacy_v1`` as in :func:`check_payment`.
+    The abort reason starts with ``moltrust:step_up_required`` when the payment needs an
+    approval first, and with another ``moltrust:<reason>`` when it is denied.
     """
     if not callable(accept_mandate):
         raise TypeError("accept_mandate is required: the receiver decides which mandates count")
@@ -372,7 +464,8 @@ def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str
             if payload is None and isinstance(context, Mapping):
                 payload = context.get("payment_payload")
                 reqs = context.get("requirements")
-            decision = check_payment(payload, reqs, accept_mandate=accept_mandate)
+            decision = check_payment(payload, reqs, accept_mandate=accept_mandate,
+                                     accept_legacy_v1=accept_legacy_v1)
         except Exception as exc:  # noqa: BLE001 - fail closed
             decision = _deny("check_failed", type(exc).__name__)
         if on_decision is not None:
