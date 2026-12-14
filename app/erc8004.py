@@ -135,6 +135,10 @@ def build_registration_file(agent: dict, reputation: dict, erc8004_agent_id: int
     Build an ERC-8004 compatible registration file (Agent Card) for a MolTrust agent.
     """
     did = agent["did"]
+    if did == MOLTRUST_PLATFORM_DID:
+        # The platform's own token is a directory entry, not a rated agent:
+        # its text comes from one place, below, not from the per-agent template.
+        return build_platform_registration_file()
     display_name = agent.get("display_name", "Unknown Agent")
     score = reputation.get("score", 0.0)
     total = reputation.get("total_ratings", 0)
@@ -308,6 +312,53 @@ def get_onchain_reputation(agent_id: int, clients: list = None) -> dict:
 # disagree with itself about which one it is.
 MOLTRUST_PLATFORM_AGENT_ID = 21023
 MOLTRUST_PLATFORM_SECONDARY_AGENT_IDS = [33553]
+MOLTRUST_PLATFORM_DID = "did:web:api.moltrust.ch"
+
+# Directory text for the platform token (ops SICHT-4, approved 2026-12-13).
+# Same wording as moltrust.ch/.well-known/erc8004.json (token 33553), so both
+# tokens of one identity say the same thing. No price figures by decision of
+# 2026-12-13: the pricing tier is being re-decided and directory copy is slow
+# to change.
+MOLTRUST_PLATFORM_DESCRIPTION = (
+    "Agent identity, trust checks and MolCheck verdicts on whether an AI agent "
+    "stayed within its mandate. MolTrust gives an AI agent a verifiable "
+    "identity: a W3C DID plus signed credentials. MolCheck checks one proposed "
+    "action, such as a payment, against the mandate the agent's principal "
+    "granted, and returns PERMIT, DENY or PENDING."
+)
+MOLTRUST_PLATFORM_IMAGE = "https://moltrust.ch/img/moltrust-logo.png"
+MOLCHECK_ENDPOINT = "https://api.moltrust.ch/guard/api/molcheck/check"
+
+
+def build_platform_registration_file() -> dict:
+    """Registration file behind token 21023 (did:web:api.moltrust.ch)."""
+    return {
+        "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+        "name": "MolTrust",
+        "description": MOLTRUST_PLATFORM_DESCRIPTION,
+        "image": MOLTRUST_PLATFORM_IMAGE,
+        "alsoKnownAs": [
+            MOLTRUST_PLATFORM_DID,
+            f"{AGENT_REGISTRY_ID}:{MOLTRUST_PLATFORM_AGENT_ID}",
+        ],
+        "services": [
+            # The web endpoint names the domain whose
+            # /.well-known/agent-registration.json lists this token; that is
+            # the check 8004scan runs.
+            {"name": "web", "endpoint": "https://moltrust.ch"},
+            {"name": "DID", "endpoint": MOLTRUST_PLATFORM_DID, "version": "v1"},
+            {"name": "A2A", "endpoint": "https://api.moltrust.ch/.well-known/agent-card.json"},
+            {"name": "MCP", "endpoint": "https://api.moltrust.ch/mcp"},
+            # Paid per call over x402; answers 402 without payment.
+            {"name": "MolCheck", "endpoint": MOLCHECK_ENDPOINT},
+        ],
+        "registrations": [
+            {"agentId": MOLTRUST_PLATFORM_AGENT_ID, "agentRegistry": AGENT_REGISTRY_ID}
+        ],
+        "supportedTrust": ["reputation"],
+        "x402Support": True,
+        "active": True,
+    }
 
 def get_well_known_registration() -> dict:
     """
