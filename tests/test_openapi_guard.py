@@ -82,6 +82,58 @@ def test_base_is_not_mutated():
     assert repr(BASE) == before
 
 
+def test_empty_cache_starts_one_background_fetch(monkeypatch):
+    """An empty cache is refilled from /openapi.json itself, once at a time."""
+    import asyncio
+
+    calls = []
+
+    async def fake_get_spec():
+        calls.append(1)
+        moltguard_discovery._cache = GUARD_SPEC
+        return GUARD_SPEC
+
+    class App:
+        def openapi(self):
+            return BASE
+
+    app = App()
+    openapi_guard.install(app)
+    monkeypatch.setattr(moltguard_discovery, "_cache", None)
+    monkeypatch.setattr(moltguard_discovery, "get_spec", fake_get_spec)
+
+    async def run():
+        first = app.openapi()  # cache empty: plain schema, fetch scheduled
+        second = app.openapi()  # fetch still pending: no second task
+        await asyncio.sleep(0)
+        third = app.openapi()  # cache filled: guard routes served
+        return first, second, third
+
+    first, second, third = asyncio.run(run())
+    assert not openapi_guard.paid_guard_paths(first)
+    assert not openapi_guard.paid_guard_paths(second)
+    assert calls == [1]
+    assert openapi_guard.paid_guard_paths(third) == ["POST /guard/api/molcheck/check"]
+
+
+def test_no_fetch_outside_the_event_loop(monkeypatch):
+    called = []
+
+    async def fake_get_spec():  # pragma: no cover - must not run
+        called.append(1)
+
+    class App:
+        def openapi(self):
+            return BASE
+
+    app = App()
+    openapi_guard.install(app)
+    monkeypatch.setattr(moltguard_discovery, "_cache", None)
+    monkeypatch.setattr(moltguard_discovery, "get_spec", fake_get_spec)
+    assert not openapi_guard.paid_guard_paths(app.openapi())
+    assert called == []
+
+
 def test_install_serves_base_while_cache_is_empty(monkeypatch):
     fastapi = pytest.importorskip("fastapi")
     app = fastapi.FastAPI(title="t", version="1")
