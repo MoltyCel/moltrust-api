@@ -10663,15 +10663,20 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
     }
 
 
-async def _ads_boundary(auth: dict, mandate):
+async def _ads_boundary(auth: dict, mandate, transaction=None):
     """MolTrust Ads plan at the /enforce boundary (app/ads_plan.py).
 
     None: not an ads mandate, or within the plan (one verdict counted) - go on to the
     kernel. A JSONResponse: answer that instead; the kernel is not asked, so nothing
-    over the cap can come back as PERMIT.
+    over the cap, and no user-access tool, can come back as PERMIT.
     """
     if not _ads_plan.is_ads_mandate(mandate):
         return None
+    if (tool := _ads_plan.forbidden_tool(transaction)) is not None:
+        return JSONResponse(status_code=403, content={
+            "error": "tool_never_grantable",
+            "message": f"{tool}: user-access tools are never grantable, whatever the mandate lists.",
+        })
     if auth.get("auth_method") != "api_key":
         return JSONResponse(status_code=401, content={
             "error": "ads_requires_api_key",
@@ -10725,7 +10730,7 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
     # is checked for grant attenuation (AAE -02 §5 step 9) and lands in the trace. Not
     # shaped here either; a malformed value is a DENY from the kernel.
     # MolTrust Ads plan (Free/Pro) for mandates with profile "ads"; the kernel stays plan-blind.
-    if (refused := await _ads_boundary(auth, body.get("mandate"))) is not None:
+    if (refused := await _ads_boundary(auth, body.get("mandate"), body.get("transaction"))) is not None:
         return refused
     result = enforce_check(body.get("mandate"), body.get("transaction"), prev_core_digest=prev,
                            ancestors=body.get("ancestors"))
@@ -10768,7 +10773,7 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     except _receipt.ReceiptKeyUnavailable as e:
         return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
                                                       "reason": str(e)})
-    if (refused := await _ads_boundary(auth, req["mandate"])) is not None:
+    if (refused := await _ads_boundary(auth, req["mandate"], req["transaction"])) is not None:
         return refused
     return response
 
