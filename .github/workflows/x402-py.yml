@@ -1,0 +1,48 @@
+# The moltrust-x402 PyPI package (packages/x402-py).
+#
+# Its own workflow because packages/x402-py/tests sits outside the repo's
+# `testpaths = tests`, so no job in fork-ci.yml collects it. Installs the
+# package the way a seller does, with the moltrust-enforce SDK from this
+# checkout (the payment hook lives there) and the x402 SDK from PyPI through
+# the `test` extra, then runs the suite and the FastAPI example as a script.
+# The example exits non-zero when any of its four answers differs.
+
+name: x402-py
+
+on:
+  pull_request:
+    paths:
+      - 'packages/x402-py/**'
+      - 'sdk/python/**'
+      - '.github/workflows/x402-py.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/x402-py/**'
+      - 'sdk/python/**'
+      - '.github/workflows/x402-py.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x402-py-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest (moltrust-x402 package)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install the SDK and the package with its test extra
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./sdk/python -e "./packages/x402-py[test]"
+      - name: run the package suite
+        run: pytest -v packages/x402-py/tests
+      - name: run the FastAPI example
+        run: python packages/x402-py/examples/fastapi_verify_payer.py
