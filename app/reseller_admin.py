@@ -239,6 +239,8 @@ async def require_reseller_admin(request: Request) -> str:
     username is STILL on the allowlist. The elevated token only exists if TOTP
     was verified at /elevate, so this cannot be reached without the second factor.
     """
+    if not _totp_key():
+        raise HTTPException(503, "RESELLER_ADMIN_TOTP_KEY not configured (fail-closed)")
     token = request.headers.get("x-reseller-admin-token", "").strip()
     if not token:
         raise HTTPException(401, "reseller-admin elevation required")
