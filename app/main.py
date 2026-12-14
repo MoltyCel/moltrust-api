@@ -5616,8 +5616,20 @@ class TrackRecordRequest(BaseModel):
     did: str = Field(..., max_length=128, description="The DID to issue for. Must be the DID your API key owns.")
 
 
+def _api_key_ratelimit_key(request) -> str:
+    """Rate-limit bucket per API key (SHA-256, never the key), else per client IP.
+
+    app/track_record.py caps issuance at six a minute per key; with only the
+    address bucket, one key spread over several addresses was not capped."""
+    key = request.headers.get("x-api-key", "")
+    if key:
+        return "key:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return _get_client_ip(request)
+
+
 @app.post("/credentials/track-record")
 @limiter.limit("6/minute")
+@limiter.limit("6/minute", key_func=_api_key_ratelimit_key)
 async def issue_track_record(
     request: Request,
     body: TrackRecordRequest,
