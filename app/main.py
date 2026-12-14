@@ -5441,6 +5441,11 @@ class IssueVCRequest(BaseModel):
     proof_format: str = Field(
         default="ed25519", max_length=16,
         description='"ed25519" (default) or "hybrid" (Ed25519 + ML-DSA-65, on request only)')
+    # Declared so the depth limit below sees it; undeclared, pydantic dropped it
+    # before the handler ran.
+    delegation_chain: list[str] | None = Field(
+        default=None, max_length=1000,
+        description="DIDs of the delegation chain; more than 8 hops is refused with 400")
 
     @field_validator("subject_did")
     @classmethod
@@ -5505,7 +5510,7 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
         except _hybrid.HybridUnavailable as e:
             return _hybrid_unavailable_response(e.reason)
     # Feature 2: Delegation Chain Depth-Limit (Tech Spec v0.2.2)
-    chain = body.dict().get("delegation_chain", []) if hasattr(body, "delegation_chain") else []
+    chain = body.delegation_chain or []
     if chain:
         valid, depth = check_delegation_depth(chain)
         if not valid:
