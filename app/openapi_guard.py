@@ -136,11 +136,11 @@ def merge_guard_paths(base: dict, spec: dict) -> dict:
 def _kick_refill(state: dict) -> None:
     """Start a background fetch of the MoltGuard spec when the cache is empty.
 
-    Measured 2026-12-14 after the deploy of #1167: one request returned the
-    guard routes, the next 22 did not, which this module only does with an
-    empty cache. The only other caller of ``get_spec`` is the authenticated
-    /extendedAgentCard, so an empty cache stayed empty and x402scan saw no
-    guard route. The request that finds the cache empty is
+    The only other caller of ``get_spec`` is the authenticated
+    /extendedAgentCard, so without this an empty cache would stay empty.
+    (The missing routes measured on 2026-12-14 had another cause: the a2a-sdk
+    wrapper sat outside this one; see the install call at the end of
+    app/main.py.) The request that finds the cache empty is
     answered at once with the plain schema; the fetch runs beside it, and
     ``moltguard_discovery`` keeps its own lock and 30 s circuit breaker.
     """
