@@ -125,6 +125,8 @@ from app.moltguard_discovery import (
 )
 
 app = FastAPI(title="MolTrust API", version="2.5", docs_url=None)
+from app import openapi_guard as _openapi_guard  # noqa: E402  paid /guard routes in /openapi.json (ops SICHT-4)
+_openapi_guard.install(app)
 
 def _ratelimit_key(request) -> str:
     # Delegate to the CIDR-gated resolver so the rate-limit key cannot be
