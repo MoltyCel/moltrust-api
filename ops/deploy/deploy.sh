@@ -295,7 +295,8 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # results rounds/dauer/<YYYY-Www>/*.json (since 2026-10-27, ops G4-4/G4-3), and
 # the two Stripe return pages billing/success/ and billing/cancel/ (since
 # 2026-11-04, ops CHECKOUT-404: moltrust-web#399 merged with a green deploy that
-# shipped nothing, and the buyer still landed on a 404). A
+# shipped nothing, and the buyer still landed on a 404), and the participation
+# page participation/index.html (since 2026-12-15, ops WEB-TRUST-1). A
 # new folder of pages is a change to this list, by PR.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
@@ -313,7 +314,8 @@ WEB_ALLOW='^[^/]+\.html$
 ^use-cases/pdf/[^/]+\.pdf$
 ^extensions/[a-z0-9-]+/v[0-9]+/index\.html$
 ^billing/(success|cancel)/index\.html$
-^investors/index\.html$'
+^investors/index\.html$
+^participation/index\.html$'
 
 # /.well-known/x402.json carries the receiving address, and the address lives
 # in one place: BASE_ADDR in the secrets file (ops backlog S2, 2026-10-12).
@@ -392,7 +394,10 @@ WEB_DOCS_PAGES='docs/caep.html'
 # https://moltrust.ch/extensions/aae/v1 (ops WEB-AAE-EXT, 2026-10-26).
 # billing/ was merged (moltrust-web#399) before WEB_ALLOW named it, the same
 # case as use-cases/ (ops CHECKOUT-404, 2026-11-04).
-WEB_SYNC_DIRS='use-cases extensions billing'
+# participation/ was merged (moltrust-web#456) before WEB_ALLOW named it; its
+# deploy was green and shipped index.html, llms.txt and sitemap.xml, while
+# /participation/ stayed a 404 (ops WEB-TRUST-1, 2026-12-15).
+WEB_SYNC_DIRS='use-cases extensions billing participation'
 
 web_files() {
   { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . \
