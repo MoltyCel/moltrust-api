@@ -30,15 +30,13 @@ classifiers = [
 # step with the parity vectors, and duplicated security code drifts invisibly
 # because each copy passes its own tests.
 #
-# >=0.9 because the payment hook (moltrust_enforce.x402_gate) first shipped in
-# 0.9.0; with an older moltrust-enforce the package would fail on import.
-# RELEASE ORDER: the facade also re-exports the receipt-v2 names
-# (LEGACY_RECEIPT_VERSION, OUTCOME_*) that are on main but not in 0.9.0 on
-# PyPI. Publish the next moltrust-enforce first and raise this floor to it in
-# the release commit; CI installs the SDK from this checkout and cannot see
-# the gap.
+# >=0.10 because the facade re-exports the receipt-v2 names
+# (LEGACY_RECEIPT_VERSION, OUTCOME_*) that first shipped in 0.10.0; with an
+# older moltrust-enforce the package fails on import. RELEASE ORDER: publish
+# moltrust-enforce before this package. CI installs the SDK from this checkout
+# and cannot see a gap between the floor and PyPI.
 dependencies = [
-    "moltrust-enforce>=0.9",
+    "moltrust-enforce>=0.10",
 ]
 
 [project.optional-dependencies]

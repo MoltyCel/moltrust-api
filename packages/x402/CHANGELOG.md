@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.4.0 — 2026-12-15, tag x402-v2.4.0
+
+### BREAKING
+
+- x402 receipts are version `moltrust-x402/v2`. `x402-gate` refuses a
+  `moltrust-x402/v1` receipt with `receipt_invalid` unless the receiver passes
+  `acceptLegacyV1: true`. Agents build new receipts with `buildReceipt` /
+  `buildX402Headers` from this release.
+
+### Added
+
+- The receipt binds the resource URL and the EIP-3009 validity window:
+  `resource`, `valid_after` and `valid_before` enter the derived transaction.
+  A receipt made for one resource or window does not pass on a payment with
+  another (`receipt_not_bound`). Field table: `docs/x402-binding.md` in the
+  repository.
+- `expectedResource` option: when given, `resource.url` of the payment must
+  equal it.
+- `decision.outcome`: `allow`, `deny` or `step_up` (`OUTCOME_ALLOW`,
+  `OUTCOME_DENY`, `OUTCOME_STEP_UP`). A PENDING verdict bound to the payment
+  aborts with `step_up_required`.
+- README section "How do I verify the counterparty agent in x402?", with the
+  Express and Hono examples. Description and keywords name payer
+  verification (x401, erc-8004, kya, payer-verification, facilitator).
+
+### Unchanged
+
+- `requireMolTrust` and everything else in `index.js`. Same decisions and the
+  same `core_digest` as `moltrust_enforce.x402_gate` in moltrust-enforce
+  0.10.0.
+
 ## 2.3.0 — published 2026-11-26 (npm), tag x402-v2.3.0
 
 ### Added

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 — 2026-12-14
+## 2.2.0 — 2026-12-15, tag moltrust-x402-v2.2.0
 
 ### Added
 
@@ -19,10 +19,10 @@
 
 ### Changed
 
-- Requires `moltrust-enforce>=0.9`, the first release with `x402_gate`.
-  The re-exported receipt-v2 names (`LEGACY_RECEIPT_VERSION`,
-  `OUTCOME_ALLOW`, `OUTCOME_DENY`, `OUTCOME_STEP_UP`) are not in 0.9.0 on
-  PyPI: release the next `moltrust-enforce` first and raise the floor to it.
+- Requires `moltrust-enforce>=0.10`, the first release with receipt
+  version `moltrust-x402/v2` and the re-exported names
+  `LEGACY_RECEIPT_VERSION`, `OUTCOME_ALLOW`, `OUTCOME_DENY`,
+  `OUTCOME_STEP_UP`. With 0.9.0 the import would fail.
 - The example's payment carries `resource` from the 402 answer, as a real
   x402 V2 client does; receipt version `moltrust-x402/v2` binds `resource.url`
   and the validity window.

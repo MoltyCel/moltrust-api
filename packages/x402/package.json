@@ -1,6 +1,6 @@
 {
   "name": "@moltrust/x402",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Verify the paying agent before an x402 payment settles: offline MolTrust identity and mandate checks for Express, Hono, resource servers and facilitators",
   "main": "index.js",
   "types": "index.d.ts",
