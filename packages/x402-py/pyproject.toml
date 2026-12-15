@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "moltrust-x402"
-version = "2.1.0"
-description = "Offline trust gate for x402 endpoints — verifies a MolTrust attestation and the caller's own signature without a network call"
+version = "2.2.0"
+description = "Verify the paying agent before an x402 payment settles: MolTrust identity and mandate checks, offline, for FastAPI and any x402 resource server or facilitator"
 readme = "README.md"
 requires-python = ">=3.10"
 # Klassische License-Metadaten (CLAUDE.md Python-Package-Standard): text + leere
@@ -13,7 +13,11 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 license-files = []
 authors = [{ name = "Lars Kroehl", email = "lars@moltrust.ch" }]
-keywords = ["x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did"]
+keywords = [
+    "x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did",
+    "x401", "erc-8004", "kya", "know-your-agent", "agent-identity",
+    "payer-verification", "counterparty", "facilitator", "fastapi", "mandate", "ap2",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -25,9 +29,23 @@ classifiers = [
 # copy of the verification logic would be a fourth implementation to keep in
 # step with the parity vectors, and duplicated security code drifts invisibly
 # because each copy passes its own tests.
+#
+# >=0.9 because the payment hook (moltrust_enforce.x402_gate) first shipped in
+# 0.9.0; with an older moltrust-enforce the package would fail on import.
+# RELEASE ORDER: the facade also re-exports the receipt-v2 names
+# (LEGACY_RECEIPT_VERSION, OUTCOME_*) that are on main but not in 0.9.0 on
+# PyPI. Publish the next moltrust-enforce first and raise this floor to it in
+# the release commit; CI installs the SDK from this checkout and cannot see
+# the gap.
 dependencies = [
-    "moltrust-enforce>=0.6",
+    "moltrust-enforce>=0.9",
 ]
+
+[project.optional-dependencies]
+# The x402 V2 Python SDK with its FastAPI middleware and the EVM exact scheme,
+# for examples/fastapi_verify_payer.py and a seller built the same way.
+fastapi = ["x402[fastapi,evm]>=2.31,<3"]
+test = ["pytest", "httpx", "x402[fastapi,evm]>=2.31,<3"]
 
 [project.urls]
 Homepage = "https://moltrust.ch/developers.html"

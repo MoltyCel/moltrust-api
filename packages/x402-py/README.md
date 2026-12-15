@@ -26,10 +26,105 @@ describe the caller, and `decision.reason` names the denial with
 `@moltrust/x402` exposes the same three names and replays the same test
 vectors, so a mixed stack answers a caller the same way in both languages.
 
+## How do I verify the counterparty agent in x402?
+
+As the seller, register the MolTrust hook twice on your x402 resource server:
+before verify and before settle. A payment then reaches your facilitator only
+if the paying agent proves it is allowed to make exactly this payment.
+
+The paying agent asks MolTrust for a verdict on the payment it is about to
+make (`POST https://api.moltrust.ch/enforce/check`, with its mandate and the
+transaction) and sends the record it gets back inside the x402 payment, under
+`extensions.moltrust`, together with the mandate.
+
+The hook makes no network call. It derives the transaction from the payment
+fields (payee, amount, asset, network, nonce, `resource.url` and the
+`validAfter`/`validBefore` window), recomputes the verdict from the mandate,
+and aborts unless the result is a `PERMIT` with the same `core_digest` as the
+record. A record made for another payment, another amount, another payee or
+another resource fails that comparison. Receipts of the older version
+`moltrust-x402/v1` bind neither resource nor window and are refused unless
+you pass `accept_legacy_v1=True`. You choose which mandates count by
+pinning their digests with `trust_mandates`.
+
+```bash
+pip install "moltrust-x402[fastapi]"
+```
+
+```python
+from fastapi import FastAPI
+from x402 import x402ResourceServer
+from x402.http import FacilitatorConfig, HTTPFacilitatorClient
+from x402.http.middleware.fastapi import PaymentMiddlewareASGI
+from x402.mechanisms.evm.exact import ExactEvmServerScheme
+
+from moltrust_x402 import mandate_digest, require_moltrust_verdict, trust_mandates
+
+hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(MANDATE)))
+
+server = x402ResourceServer(HTTPFacilitatorClient(FacilitatorConfig(url=FACILITATOR_URL)))
+server.register("eip155:8453", ExactEvmServerScheme())
+server.on_before_verify(hook).on_before_settle(hook)
+
+app = FastAPI()
+app.add_middleware(PaymentMiddlewareASGI, routes=ROUTES, server=server)
+```
+
+A facilitator registers the same hook on `x402Facilitator`, with
+`on_before_verify` and `on_before_settle`. A server that does not use the x402
+SDK calls `check_payment(payload, requirements, accept_mandate=...)` on the
+decoded `PAYMENT-SIGNATURE` header and gets a `PaymentDecision`.
+
+The hook checks the payment. The identity of the caller is a separate check:
+`require_moltrust` (below) verifies a MolTrust attestation and a signature made
+with the agent's own key. Use either one or both on the same route.
+
+Accepted payments are x402 version 2, scheme `exact`, an `eip155:*` network
+and an EIP-3009 authorization. A payment passes when all four hold: the
+receipt is present and well formed, `accept_mandate` returns `True` for the
+mandate, `core_digest` is the digest of the `core` shipped with it, and
+recomputing the verdict gives `PERMIT` and the same `core_digest`. Every other
+path aborts, with one of these reasons:
+
+| reason | meaning |
+|---|---|
+| `payment_unreadable` | the payment falls outside the derivation rule |
+| `receipt_missing` | no `extensions.moltrust` |
+| `receipt_invalid` | wrong version, no mandate, no record, malformed digest |
+| `mandate_not_accepted` | `accept_mandate` did not return `True` |
+| `receipt_tampered` | `core_digest` is not the digest of `core` |
+| `receipt_not_bound` | the record was made for another payment or mandate (amount, payee, asset, network or nonce differ) |
+| `verdict_not_permit` | the verdict is `DENY`, or `PENDING` from a grant with `disposition: "hold"` |
+| `check_failed` | any other error, including an `accept_mandate` that raises |
+
+`examples/fastapi_verify_payer.py` runs the whole flow in one process, with a
+stand-in facilitator that accepts any signature and the real hook. It sends
+four requests and exits 0 only if each answer is the expected one:
+
+```
+1. no payment
+   -> HTTP 402
+2. payment, no receipt
+  moltrust: abort (receipt_missing)
+   -> HTTP 402
+3. payment with a receipt bound to it
+  moltrust: pass (ok)
+  moltrust: pass (ok)
+   -> HTTP 200 {"report":"paid content"}
+4. the same receipt on another payment
+  moltrust: abort (receipt_not_bound)
+   -> HTTP 402
+fastapi: all four answers as expected
+```
+
+The pass appears twice because the hook runs before verify and again before
+settle.
+
 ## Where the code lives
 
-The verification itself is `moltrust_enforce.gate`, and it stays there. This
-distribution re-exports it so that somebody searching PyPI for "x402" finds it.
+The verification itself is `moltrust_enforce.gate` (the caller) and
+`moltrust_enforce.x402_gate` (the payment), and it stays there. This
+distribution re-exports both so that somebody searching PyPI for "x402" finds it.
 A second copy of the logic would be a fourth implementation to keep in step
 with the parity vectors, and duplicated security code drifts without anybody
 noticing, because each copy passes its own tests.
