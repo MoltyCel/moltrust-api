@@ -11,6 +11,7 @@ missing x402 SDK has to fail the job, not turn it into a green skip.
 """
 import importlib.util
 import pathlib
+import sys
 
 import pytest
 
@@ -20,6 +21,9 @@ EXAMPLE = pathlib.Path(__file__).resolve().parents[1] / "examples" / "fastapi_ve
 def _load():
     spec = importlib.util.spec_from_file_location("fastapi_verify_payer", EXAMPLE)
     module = importlib.util.module_from_spec(spec)
+    # @dataclass looks the defining module up in sys.modules; without this
+    # entry it raises AttributeError on 'NoneType' at import time.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
