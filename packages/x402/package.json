@@ -1,7 +1,7 @@
 {
   "name": "@moltrust/x402",
   "version": "2.3.0",
-  "description": "Offline trust gate for x402 endpoints — verifies a MolTrust attestation and the caller's own signature without a network call",
+  "description": "Verify the paying agent before an x402 payment settles: offline MolTrust identity and mandate checks for Express, Hono, resource servers and facilitators",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
@@ -11,7 +11,7 @@
     "url": "git+https://github.com/MoltyCel/moltrust-api.git",
     "directory": "packages/x402"
   },
-  "keywords": ["x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did"],
+  "keywords": ["x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did", "x401", "erc-8004", "kya", "know-your-agent", "agent-identity", "payer-verification", "counterparty", "facilitator", "express", "hono", "mandate", "ap2"],
   "engines": {
     "node": ">=18"
   },
