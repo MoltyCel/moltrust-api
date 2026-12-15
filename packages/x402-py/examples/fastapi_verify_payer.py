@@ -149,13 +149,18 @@ def build_app(log: Callable[[str], None] = print) -> FastAPI:
 
 # --------------------------------------------------------------------------- agent side
 
-def sign_payment(accepted: dict, nonce_byte: str = "ab") -> dict:
-    """Stand-in for the paying agent's x402 client: an EIP-3009 payload for ``accepted``.
+def sign_payment(required: dict, nonce_byte: str = "ab") -> dict:
+    """Stand-in for the paying agent's x402 client: an EIP-3009 payload for the 402 answer.
 
-    The signature is a placeholder; checking it is the facilitator's job.
+    Like a real x402 V2 client it copies ``resource`` from the PAYMENT-REQUIRED
+    header and pays the first entry of ``accepts``. The MolTrust receipt binds
+    ``resource.url``, so a payload without it aborts. The signature is a
+    placeholder; checking it is the facilitator's job.
     """
+    accepted = required["accepts"][0]
     return {
         "x402Version": 2,
+        "resource": required["resource"],
         "accepted": accepted,
         "payload": {
             "authorization": {
@@ -234,24 +239,24 @@ def run_scenario(app: FastAPI, log: Callable[[str], None] = print) -> list[Outco
         unpaid = send("1. no payment", 402, [])
         if unpaid.payment_required is None:
             return outcomes
-        accepted = unpaid.payment_required["accepts"][0]
+        required = unpaid.payment_required
 
         # 2. Paid, but without a MolTrust receipt: the hook aborts verify, and
         #    the facilitator is never called.
-        bare = sign_payment(accepted)
+        bare = sign_payment(required)
         send("2. payment, no receipt", 402, ["moltrust:receipt_missing"],
              {PAYMENT_HEADER: encode_payment(bare)})
 
         # 3. Paid with a receipt bound to this payment: the hook passes before
         #    verify, the handler runs, and the hook passes again before settle.
-        payload = sign_payment(accepted)
+        payload = sign_payment(required)
         headers = build_x402_headers(MANDATE, payload, moltrust_check(MANDATE, payload))
         send("3. payment with a receipt bound to it", 200,
              ["moltrust:ok", "facilitator:verify", "moltrust:ok", "facilitator:settle"],
              headers)
 
         # 4. The same receipt on a different payment (another nonce): aborts.
-        replay = sign_payment(accepted, nonce_byte="cd")
+        replay = sign_payment(required, nonce_byte="cd")
         replay["extensions"] = decode_b64_json(headers[PAYMENT_HEADER])["extensions"]
         send("4. the same receipt on another payment", 402, ["moltrust:receipt_not_bound"],
              {PAYMENT_HEADER: encode_payment(replay)})

@@ -15,8 +15,9 @@ an x402 seller registers with ``x402ResourceServer.on_before_verify`` and
 ``on_before_settle`` (or a facilitator with the same two hooks on
 ``x402Facilitator``). It aborts every payment that does not carry, under
 ``extensions.moltrust``, a MolTrust PERMIT bound to that payment's payee,
-amount, asset, network and nonce. The verdict is recomputed offline from the
-mandate and the payment fields; ``check_payment`` is the same check for a
+amount, asset, network, nonce, resource URL and validity window (receipt
+version ``moltrust-x402/v2``; v1 receipts only with ``accept_legacy_v1=True``).
+The verdict is recomputed offline from the mandate and the payment fields; ``check_payment`` is the same check for a
 server that does not use the x402 SDK.
 
     from moltrust_x402 import require_moltrust_verdict, trust_mandates, mandate_digest
@@ -43,6 +44,10 @@ from moltrust_enforce.gate import (
 # shipped in moltrust-enforce 0.9); tests/test_facade.py asserts identity.
 from moltrust_enforce.x402_gate import (
     EXTENSION_KEY,
+    LEGACY_RECEIPT_VERSION,
+    OUTCOME_ALLOW,
+    OUTCOME_DENY,
+    OUTCOME_STEP_UP,
     PAYMENT_HEADER,
     RECEIPT_VERSION,
     X402_VERB,
@@ -81,6 +86,10 @@ __all__ = [
     "GateAttestation",
     "INVITE_SOURCE",
     "INVITE_TEXT",
+    "LEGACY_RECEIPT_VERSION",
+    "OUTCOME_ALLOW",
+    "OUTCOME_DENY",
+    "OUTCOME_STEP_UP",
     "PAYMENT_HEADER",
     "PaymentDecision",
     "RECEIPT_VERSION",

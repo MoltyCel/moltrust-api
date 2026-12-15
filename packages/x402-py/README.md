@@ -38,10 +38,13 @@ transaction) and sends the record it gets back inside the x402 payment, under
 `extensions.moltrust`, together with the mandate.
 
 The hook makes no network call. It derives the transaction from the payment
-fields (payee, amount, asset, network and nonce), recomputes the verdict from
-the mandate, and aborts unless the result is a `PERMIT` with the same
-`core_digest` as the record. A record made for another payment, another amount
-or another payee fails that comparison. You choose which mandates count by
+fields (payee, amount, asset, network, nonce, `resource.url` and the
+`validAfter`/`validBefore` window), recomputes the verdict from the mandate,
+and aborts unless the result is a `PERMIT` with the same `core_digest` as the
+record. A record made for another payment, another amount, another payee or
+another resource fails that comparison. Receipts of the older version
+`moltrust-x402/v1` bind neither resource nor window and are refused unless
+you pass `accept_legacy_v1=True`. You choose which mandates count by
 pinning their digests with `trust_mandates`.
 
 ```bash
