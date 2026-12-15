@@ -567,7 +567,7 @@ in production: your facilitator's `HTTPFacilitatorClient`, `POST
 ### Same decisions as the Python gate
 
 The Python SDK has the same gate as `moltrust_enforce.x402_gate`
-(moltrust-enforce 0.9.0). Both replay one vector file,
+(moltrust-enforce 0.10.0). Both replay one vector file,
 `sdk/python/tests/x402-vectors.json`, and reach the same decision with the
 same reason; the recomputed `core_digest` is byte-identical. The verdict
 engine (`enforce-core.js`) is checked against the enforce_check vectors of the

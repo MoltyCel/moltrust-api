@@ -6,6 +6,37 @@ break is listed under **BREAKING** with the migration line next to it.
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-15, tag sdk-v0.10.0
+
+### BREAKING
+
+- **x402 receipts are version `moltrust-x402/v2`.** `x402_gate` refuses a
+  `moltrust-x402/v1` receipt with `receipt_invalid`. Migration: agents build new receipts
+  with `build_receipt` / `build_x402_headers` from this release; a receiver that has to
+  take old receipts for a while passes `accept_legacy_v1=True` to
+  `require_moltrust_verdict` or `check_payment`.
+
+### Added
+
+- **The receipt binds the resource and the validity window.** The transaction derived
+  from an x402 payment now also carries `resource` (`resource.url`, taken as sent, at most
+  2048 characters), `valid_after` and `valid_before` (EIP-3009 `validAfter` /
+  `validBefore`). A receipt made for one resource or window does not pass on a payment
+  with another (`receipt_not_bound`). `validAfter` must lie before `validBefore`. Field
+  table: `docs/x402-binding.md`.
+- **`expected_resource`** on `require_moltrust_verdict` and `check_payment`: when given,
+  `resource.url` of the payment must equal it.
+- **`PaymentDecision.outcome`**: `allow`, `deny` or `step_up`, with the constants
+  `OUTCOME_ALLOW`, `OUTCOME_DENY`, `OUTCOME_STEP_UP`. A PENDING verdict (grant with
+  `disposition: "hold"`) bound to the payment aborts with reason `step_up_required` and
+  outcome `step_up`; the agent gets the record ratified at `POST /enforce/ratify` and
+  pays again.
+- `LEGACY_RECEIPT_VERSION` (`moltrust-x402/v1`); `x402_transaction(..., version=...)`
+  derives by the rule of either version.
+- `tests/x402-vectors.json`: one vector per bound field that moves only that field, plus
+  the v1 and step-up cases. The JavaScript gate in `@moltrust/x402` 2.4.0 replays the
+  same file with a byte-identical `core_digest`.
+
 ## [0.9.0] — 2026-11-22, published 2026-11-26 (PyPI), tag sdk-v0.9.0
 
 ### Added
