@@ -25,6 +25,37 @@ caller the same way in both languages.
 
 > **Security advisory 2026-10-25:** self-issued credential types in gate attestations, `@moltrust/x402` 2.0.0 with `credentialType` or `requiredCredentials`. [Advisory](../../sdk/python/SECURITY-ADVISORY-2026-10-25.md)
 
+## How do I verify the counterparty agent in x402?
+
+As the seller, register the MolTrust hook twice on your x402 resource server:
+before verify and before settle. A payment then reaches your facilitator only
+if the paying agent proves it is allowed to make exactly this payment.
+
+```js
+const { requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
+
+const hook = requireMoltrustVerdict({ acceptMandate: trustMandates(MANDATE_DIGEST) });
+resourceServer.onBeforeVerify(hook).onBeforeSettle(hook);   // or on x402Facilitator
+```
+
+The paying agent asks MolTrust for a verdict on the payment it is about to
+make (`POST https://api.moltrust.ch/enforce/check`, with its mandate and the
+transaction) and sends the record inside the x402 payment, under
+`extensions.moltrust`. The hook makes no network call: it derives the
+transaction from the payment (payee, amount, asset, network, nonce, resource
+URL and validity window), recomputes the verdict from the mandate, and aborts
+unless the result is a `PERMIT` bound to this payment. You choose which
+mandates count by pinning their digests.
+
+Working Express and Hono servers with the x402 middleware and the hook:
+[Run the examples](#run-the-examples). Details, reasons and the derivation rule:
+[Receiver-side gate for x402 payments](#receiver-side-gate-for-x402-payments).
+For FastAPI, the Python package `moltrust-x402` has the same hook and an
+example, `examples/fastapi_verify_payer.py`.
+
+To check who the caller is rather than what it may pay, use `requireMolTrust`
+below: the agent's MolTrust attestation and its own signature, offline.
+
 ## Why offline
 
 Version 1 of this package asked `api.moltrust.ch` for a score on every request
