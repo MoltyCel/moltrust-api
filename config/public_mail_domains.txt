@@ -1,0 +1,41 @@
+# Public mail providers (ops CHECKOUT-API-1216). One trial per confirmed address
+# and one per mail domain; for the domains below only the address counts, since
+# their users have nothing in common but the provider. One domain per line.
+gmail.com
+googlemail.com
+outlook.com
+hotmail.com
+live.com
+msn.com
+yahoo.com
+ymail.com
+icloud.com
+me.com
+mac.com
+aol.com
+proton.me
+protonmail.com
+pm.me
+gmx.de
+gmx.net
+gmx.at
+gmx.ch
+web.de
+t-online.de
+posteo.de
+posteo.net
+mailbox.org
+freenet.de
+bluewin.ch
+hispeed.ch
+yandex.com
+yandex.ru
+mail.ru
+qq.com
+163.com
+126.com
+zoho.com
+fastmail.com
+hey.com
+tutanota.com
+tuta.io

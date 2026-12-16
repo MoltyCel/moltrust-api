@@ -23,6 +23,11 @@ HANDLED_EVENTS = (
     "customer.subscription.created",
     "customer.subscription.updated",
     "customer.subscription.deleted",
+    "customer.subscription.paused",
+    "customer.subscription.resumed",
+    "customer.subscription.trial_will_end",
+    "checkout.session.completed",
+    "checkout.session.expired",
     "invoice.payment_succeeded",
     "invoice.payment_failed",
 )
