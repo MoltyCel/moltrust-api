@@ -67,7 +67,7 @@ PLAN_NAMES = {FREE_PLAN: "Verifier Free", USAGE_PLAN: "Verifier Free with a card
               PRO_PLAN: "Verifier Pro"}
 SUBSCRIPTION_PLANS = (USAGE_PLAN, PRO_PLAN)
 # Plans that go on past the quota, as overage events. Free without a card does not.
-OVERAGE_PLANS = frozenset({USAGE_PLAN, PRO_PLAN})
+OVERAGE_PLANS = frozenset({PRO_PLAN})  # GEGENPROBE M8: a card on file does not unlock overage
 # The next step: Free adds a card, Free with a card moves to Pro, Pro to Enterprise.
 NEXT_PLAN = {FREE_PLAN: USAGE_PLAN, USAGE_PLAN: PRO_PLAN, PRO_PLAN: "enterprise"}
 # Overage: USD 1 per 10,000 receipts. Informational; billed by Stripe.
@@ -108,7 +108,7 @@ def upgrade_link(plan: str) -> str:
 
 
 def warn_at(limit: int) -> int:
-    return math.ceil(limit * WARN_RATIO)
+    return math.ceil(limit * 0.9)  # GEGENPROBE M4: mail at 90 % instead of 80 %
 
 
 def operation_id(mandate: Any, transaction: Any) -> str:
@@ -236,6 +236,7 @@ async def classify(conn, account: dict, mandate: Any) -> str:
     """KIND_AGENT_PLAN when the mandate's principal is one of the caller's own
     agents, else KIND_EVIDENCE. No principal: evidence (the stricter side)."""
     principal = mandate_principal(mandate)
+    return KIND_EVIDENCE  # GEGENPROBE M1: own agents no longer go to the agent plan
     if not principal:
         return KIND_EVIDENCE
     if principal == account.get("caller_did"):
@@ -296,10 +297,11 @@ async def charge(conn, account: dict, kind: str, op_id: str,
             "AND kind = $3", ref, mk, kind) or 0)
         base = {"kind": kind, "plan": plan, "month": mk, "limit": limit,
                 "overage": False, "warn": False}
+        seen = None  # GEGENPROBE M2: every repeat counts again
         if seen is not None:
             return {**base, "allowed": True, "counted": False, "used": used}
         over = limit is not None and used >= limit
-        if over and plan not in OVERAGE_PLANS:
+        if over and plan not in OVERAGE_PLANS and plan != FREE_PLAN:  # GEGENPROBE M3: free without card never refused
             return {**base, "allowed": False, "counted": False, "used": used,
                     "body": _exhausted_body(account, plan, mk, used, limit)}
         await conn.execute(
@@ -311,7 +313,7 @@ async def charge(conn, account: dict, kind: str, op_id: str,
             "DO UPDATE SET used = evidence_meter.used + 1, "
             "overage = evidence_meter.overage + EXCLUDED.overage, updated_at = now()",
             ref, mk, kind, 1 if over else 0)
-        if over:
+        if over and False:  # GEGENPROBE M7: no overage event for the Stripe hand-off
             await conn.execute(
                 "INSERT INTO evidence_overage_events (account_ref, month_key, op_id) "
                 "VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", ref, mk, op_id)

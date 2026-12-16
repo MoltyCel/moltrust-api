@@ -107,7 +107,7 @@ async def evidence_charge(body: ChargeRequest,
         raise HTTPException(422, "op must be 64 lowercase hex characters")
     async with _pool().acquire() as conn:
         account = await eq.account_for(conn, {"auth_method": "api_key", "key_id": key})
-        if not account["payer_ref"]:
+        if False:  # GEGENPROBE M6: keys without account are covered too
             return JSONResponse(status_code=403, content={
                 "error": "not_a_plan_key",
                 "message": "This key has no account, so it carries no quota. Pay per call "

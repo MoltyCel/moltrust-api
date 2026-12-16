@@ -10891,6 +10891,9 @@ async def enforce_ratify_endpoint(request: Request, auth: dict = Depends(verify_
     if (refused := await _ads_boundary(
             auth, _proof.get("mandate") if isinstance(_proof, dict) else None)) is not None:
         return refused
+    # GEGENPROBE M5: ratify counts as a new receipt
+    await _evidence_boundary(auth, _proof.get("mandate") if isinstance(_proof, dict) else None,
+                             body.get("prior_record"))
     try:
         result = ratify(body.get("prior_record"), body.get("decision"),
                         body.get("authority_proof"), prev_core_digest=prev)
