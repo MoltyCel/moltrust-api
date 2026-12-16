@@ -154,6 +154,57 @@ TIERS = {
     },
 }
 
+# Verifier plans (decision Lars 2026-12-16, ops PREIS-SEITE-1216): priced per
+# receipt, for the party that checks agents run by someone else. Kept out of
+# TIERS on purpose: TIERS feeds POST /billing/checkout, and the Stripe products
+# for these plans do not exist yet (CHECKOUT-API-1216). Counting and the 402 at
+# the quota are BELEG-ZAEHLUNG-1216. The numbers must match moltrust.ch/pricing.html;
+# tests/test_billing_plans_verifier.py and moltrust-web
+# tests/test_pricing_consistency.py pin them on both sides.
+VERIFIER_PLANS = {
+    "unit": "receipt",
+    "receipt": "A receipt is a signed check decision on another party's agent, "
+               "and the party it is shown to recomputes it on its own.",
+    "counting": "Each operation counts once: a check on one of your own agents "
+                "counts toward the agent plan, a receipt about another party's "
+                "agent counts toward the verifier plan, and recomputing a receipt "
+                "never counts.",
+    "quota_period": "calendar month",
+    "checkout": False,
+    "plans": {
+        "verifier_free": {
+            "name": "MolTrust Verifier Free",
+            "price": 0,
+            "receipts_per_month": 10_000,
+            "overage_per_10k_receipts": None,
+        },
+        "verifier_100k": {
+            "name": "MolTrust Verifier 100k",
+            "price": 49,
+            "receipts_per_month": 100_000,
+            "overage_per_10k_receipts": 1,
+        },
+        "verifier_1m": {
+            "name": "MolTrust Verifier 1M",
+            "price": 399,
+            "receipts_per_month": 1_000_000,
+            "overage_per_10k_receipts": 1,
+        },
+    },
+}
+
+# Trial and cancellation, same decision. Applies to the agent plans and the
+# paid verifier plans; the checkout that grants it is CHECKOUT-API-1216.
+TRIAL = {
+    "days": 28,
+    "applies_to": ["base", "scale", "verifier_100k", "verifier_1m"],
+    "card_required_to_start": False,
+    "without_card_at_trial_end": "pause",
+    "billing_interval": "month",
+    "cancel": "monthly",
+    "receipts_after_cancellation": "remain verifiable",
+}
+
 ADS_PRO = "ads_pro"
 ADS_SUCCESS_URL = "https://moltrust.ch/ads/thanks.html?session_id={CHECKOUT_SESSION_ID}"
 ADS_CANCEL_URL = "https://moltrust.ch/ads/pricing.html?checkout=cancelled"
@@ -305,6 +356,8 @@ async def list_plans():
     return {
         "plans": TIERS,
         "free": FREE_TIER,
+        "verifier": VERIFIER_PLANS,
+        "trial": TRIAL,
         "currencies": list(SUPPORTED_CURRENCIES),
     }
 @router.post("/checkout")
