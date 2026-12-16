@@ -725,3 +725,35 @@ pipelines:
       min: 0.0
       max: 0.0
     fix: none
+
+  - name: mail_agent
+    # Ops MAIL-AGENT-1216 (Lars, 16.12.2026): agents/mail_agent.py reads the
+    # mailboxes behind lars@, hello@, info@moltrust.ch and
+    # kersten.kroehl@cryptokri.ch every 15 minutes (read-only, nothing deleted,
+    # moved or flagged), classifies each new mail and offers a draft on
+    # Telegram. It sends only on Lars' Senden button; during the three-day
+    # trial VERSAND_FREIGESCHALTET is False and nothing is sent at all.
+    # --sammel at 08:00 and 20:00 UTC is the digest for everything below
+    # "sofort". Both write the same heartbeat; `fehler` is a finding.
+    cron:
+      - "*/15 * * * *"
+      - "0 8,20 * * *"
+    since: "2026-12-16T15:00:00Z"
+    evidence: heartbeat
+    heartbeat: data/mail_agent/mail_agent_heartbeat.json
+    ok_status: [ok, ohne_zugang]
+    log: logs/mail_agent.log
+    run_marker: "^\\[.*\\] INFO: mail agent: "
+    output_marker: "mail agent: ok: [1-9]\\d* neue Mails"
+    # Every 15 minutes; three missed runs are a fault.
+    max_silence_minutes: 45
+    min_output: []
+    silence_ok:
+      # Until Lars has entered the app passwords (HUMAN-GATED, criterion 2).
+      ohne_zugang: "^keine Zugangsdaten: "
+      keine_neuen_mails: "^0 neue Mails"
+      sammel_leer: "^sammel: 0 angeboten, 0 ohne Antwort"
+    kosten_erwartung:
+      min: 0.0
+      max: 3.0
+    fix: none

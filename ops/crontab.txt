@@ -349,3 +349,7 @@ SHELL=/bin/bash
 40 4 3 * * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/geo_db_refresh.py >> /home/moltstack/moltstack/logs/geo_db_refresh.log 2>&1
 # Ops ADOPT-DATA-90 K4 (06.12.2026): daily summary per DID, 400 days; before the 03:30 request_log prune
 15 3 * * * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/usage_did_rollup.py >> /home/moltstack/moltstack/logs/usage_did_rollup.log 2>&1
+# Ops MAIL-AGENT-1216 (16.12.2026): Mail-Agent liest vier Adressen, ordnet ein, legt Entwuerfe vor.
+# Versand nur per Knopf Senden; im Probebetrieb gesperrt (VERSAND_FREIGESCHALTET = False).
+*/15 * * * * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python agents/mail_agent.py --lauf >> /home/moltstack/moltstack/logs/mail_agent.log 2>&1
+0 8,20 * * * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python agents/mail_agent.py --sammel >> /home/moltstack/moltstack/logs/mail_agent.log 2>&1
