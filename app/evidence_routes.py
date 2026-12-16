@@ -49,7 +49,7 @@ class EvidenceCount(BaseModel):
     limit: int = Field(description="Receipts the plan includes per calendar month (UTC)")
     remaining: int
     percent: float
-    overage: int = Field(description="Receipts past the limit (paid plans only)")
+    overage: int = Field(description="Receipts past the limit (card on file or Pro only)")
     overage_events_unreported: int = Field(description="Overage events not yet handed to Stripe")
     warned_80: bool = Field(description="The 80 % mail for this month has gone out")
 
@@ -62,7 +62,8 @@ class EvidenceUsageResponse(BaseModel):
     account: Optional[str] = Field(description="payer_ref of the account; null for a key or "
                                                "DID without an account")
     month: str = Field(description="Calendar month, UTC, YYYY-MM")
-    plan: str = Field(description="free, evidence_100k or evidence_1m")
+    plan: str = Field(description="verifier_free (no card, 402 at the limit), verifier_usage "
+                                  "(card on file, overage by use) or verifier_pro")
     evidence: EvidenceCount
     agent_plan: AgentPlanCount
     upgrade: str = Field(description="Link to the next plan")

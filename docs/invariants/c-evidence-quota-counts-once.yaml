@@ -27,8 +27,9 @@ autofix: none
 deckel: 0
 herkunft: >
   16.12.2026, Job BELEG-ZAEHLUNG-1216 (Preisentscheidung Lars 16.12.2026, Koordinationsissue
-  moltrust-security#31 Kommentar 7763179372). Die Pruefstelle zahlt je Beleg: gratis 10.000,
-  100.000 oder 1 Mio. je Kalendermonat, darueber 402 (gratis) bzw. Mehrverbrauch (bezahlt).
+  moltrust-security#31 Kommentare 7763179372 und 7764525298, Variante A). Die Pruefstelle zahlt
+  je Beleg: gratis 10.000 je Kalendermonat, darueber 402 ohne Karte bzw. Mehrverbrauch mit
+  Karte; Pro 1 Mio., darueber Mehrverbrauch.
   Die Regel lautet: jeder Vorgang (Mandat plus Transaktion) zaehlt genau einmal, auch wenn
   er ueber /enforce/check und /enforce/check-with-evidence laeuft; Nachrechnen und
   /enforce/ratify zaehlen nie; Vorgaenge eigener Agenten gehen auf den Agenten-Plan. Ein

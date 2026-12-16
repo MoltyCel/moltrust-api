@@ -39,8 +39,8 @@ def db(monkeypatch):
     fake.add_key(BIG_KEY, payer_ref="pyr_big", email="big@example.com")
     fake.add_key(LEGACY_KEY, payer_ref=None)
     fake.add_key(OPERATOR_KEY, payer_ref="pyr_operator", email="op@example.com")
-    fake.add_sub("sub_paid", "pyr_paid", tier=eq.EVIDENCE_100K)
-    fake.add_sub("sub_big", "pyr_big", tier=eq.EVIDENCE_1M)
+    fake.add_sub("sub_paid", "pyr_paid", tier=eq.USAGE_PLAN)    # Free with a card on file
+    fake.add_sub("sub_big", "pyr_big", tier=eq.PRO_PLAN)
     fake.bind_agent(OWN_DID, "pyr_operator")
     for k in (FREE_KEY, PAID_KEY, BIG_KEY, LEGACY_KEY, OPERATOR_KEY):
         main.API_KEYS.add(k)
@@ -104,11 +104,14 @@ def _seed(db, ref, used, kind=eq.KIND_EVIDENCE):
 # ── decision of 16.12.2026 ───────────────────────────────────────────────────
 
 def test_quotas_are_the_decided_ones():
-    assert eq.QUOTA == {"free": 10_000, "evidence_100k": 100_000, "evidence_1m": 1_000_000}
-    assert eq.warn_at(10_000) == 8_000 and eq.warn_at(100_000) == 80_000
-    assert eq.upgrade_link("free").endswith("plan=evidence_100k#evidence")
-    assert eq.upgrade_link("evidence_100k").endswith("plan=evidence_1m#evidence")
-    assert eq.upgrade_link("evidence_1m") == eq.ENTERPRISE_URL
+    """Variant A of 16.12.2026 (#31, comment 7764525298): no 100k tier."""
+    assert eq.QUOTA == {"verifier_free": 10_000, "verifier_usage": 10_000,
+                        "verifier_pro": 1_000_000}
+    assert eq.OVERAGE_PLANS == {"verifier_usage", "verifier_pro"}
+    assert eq.warn_at(10_000) == 8_000 and eq.warn_at(1_000_000) == 800_000
+    assert eq.upgrade_link("verifier_free") == "https://moltrust.ch/pricing?plan=verifier_usage#verifier"
+    assert eq.upgrade_link("verifier_usage") == "https://moltrust.ch/pricing?plan=verifier_pro#verifier"
+    assert eq.upgrade_link("verifier_pro") == eq.ENTERPRISE_URL
 
 
 # ── rule 1: foreign agent -> evidence quota ───────────────────────────────────
@@ -250,9 +253,9 @@ def test_free_quota_used_up_is_402_with_the_upgrade_link(client, db, monkeypatch
     assert over.status_code == 402
     body = over.json()
     assert body["error"] == "evidence_quota_exhausted"
-    assert body["plan"] == "free" and body["limit"] == 10_000 and body["used"] == 10_000
-    assert body["upgrade"] == eq.upgrade_link("free")
-    assert body["checkout"]["body"] == {"tier": "evidence_100k"}
+    assert body["plan"] == "verifier_free" and body["limit"] == 10_000 and body["used"] == 10_000
+    assert body["upgrade"] == eq.upgrade_link("verifier_free")
+    assert [o["tier"] for o in body["checkout"]["options"]] == ["verifier_usage", "verifier_pro"]
     assert "verdict" not in body
     assert called == [1]                          # the kernel was not asked for the refused call
     assert db.ev_used("pyr_free", MK) == 10_000   # nothing counted for the refused call
@@ -278,8 +281,8 @@ def test_mail_at_80_percent_once_with_the_same_link(client, db, mails):
     r = _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_100))   # 8,000: mail
     assert len(mails) == 1
     assert mails[0]["to"] == "checker@example.com"
-    assert eq.upgrade_link("free") in mails[0]["text"]
-    assert r.headers["X-MolTrust-Evidence-Upgrade"] == eq.upgrade_link("free")
+    assert eq.upgrade_link("verifier_free") in mails[0]["text"]
+    assert r.headers["X-MolTrust-Evidence-Upgrade"] == eq.upgrade_link("verifier_free")
     _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_200))       # 8,001: no second mail
     assert len(mails) == 1
 
@@ -300,29 +303,40 @@ def test_failed_mail_is_retried_on_the_next_call(client, db, monkeypatch):
     assert db.ev_meter[("pyr_free", MK, eq.KIND_EVIDENCE)]["warned_80_at"] is not None
 
 
-def test_paid_plan_over_quota_goes_on_as_overage_event(client, db, mails):
-    _seed(db, "pyr_paid", 100_000)
+def test_free_with_card_over_quota_goes_on_as_overage_event(client, db, mails):
+    _seed(db, "pyr_paid", 10_000)
     r = _check(client, {"X-API-Key": PAID_KEY})
     assert r.status_code == 200, r.text
     assert r.headers["X-MolTrust-Evidence-Overage"] == "1"
-    assert r.headers["X-MolTrust-Evidence-Plan"] == "evidence_100k"
+    assert r.headers["X-MolTrust-Evidence-Plan"] == "verifier_usage"
+    assert r.headers["X-MolTrust-Evidence-Limit"] == "10000"
     row = db.ev_meter[("pyr_paid", MK, eq.KIND_EVIDENCE)]
-    assert row["used"] == 100_001 and row["overage"] == 1
+    assert row["used"] == 10_001 and row["overage"] == 1
     assert len(db.ev_overage) == 1 and db.ev_overage[0][:2] == ("pyr_paid", MK)
 
 
-def test_paid_plan_within_quota_records_no_overage(client, db):
-    _seed(db, "pyr_paid", 50_000)
+def test_free_with_card_within_quota_records_no_overage(client, db):
+    _seed(db, "pyr_paid", 5_000)
     r = _check(client, {"X-API-Key": PAID_KEY})
     assert r.status_code == 200
     assert "X-MolTrust-Evidence-Overage" not in r.headers
     assert db.ev_overage == []
 
 
-def test_evidence_1m_limit_and_enterprise_link(client, db, mails):
+def test_pro_over_one_million_goes_on_as_overage_event(client, db, mails):
+    _seed(db, "pyr_big", 1_000_000)
+    r = _check(client, {"X-API-Key": BIG_KEY})
+    assert r.status_code == 200, r.text
+    assert r.headers["X-MolTrust-Evidence-Plan"] == "verifier_pro"
+    assert r.headers["X-MolTrust-Evidence-Overage"] == "1"
+    assert db.ev_overage[0][:2] == ("pyr_big", MK)
+
+
+def test_pro_limit_and_enterprise_link(client, db, mails):
     _seed(db, "pyr_big", 799_999)
     r = _check(client, {"X-API-Key": BIG_KEY})
     assert r.headers["X-MolTrust-Evidence-Limit"] == "1000000"
+    assert "X-MolTrust-Evidence-Overage" not in r.headers
     assert len(mails) == 1 and eq.ENTERPRISE_URL in mails[0]["text"]
 
 
@@ -347,11 +361,11 @@ def test_usage_endpoint_reports_both_meters(client, db):
     r = client.get("/evidence/usage", headers={"X-API-Key": OPERATOR_KEY})
     assert r.status_code == 200, r.text
     b = r.json()
-    assert b["account"] == "pyr_operator" and b["month"] == MK and b["plan"] == "free"
+    assert b["account"] == "pyr_operator" and b["month"] == MK and b["plan"] == "verifier_free"
     assert b["evidence"]["used"] == 1 and b["evidence"]["limit"] == 10_000
     assert b["evidence"]["remaining"] == 9_999
     assert b["agent_plan"]["operations"] == 1
-    assert b["upgrade"] == eq.upgrade_link("free")
+    assert b["upgrade"] == eq.upgrade_link("verifier_free")
 
 
 def test_usage_endpoint_needs_auth_and_a_valid_month(client, db):
@@ -419,38 +433,41 @@ def test_charge_over_free_quota_is_402(client, db):
     _seed(db, "pyr_free", 10_000)
     r = _charge(client, FREE_KEY)
     assert r.status_code == 402
-    assert r.json()["upgrade"] == eq.upgrade_link("free")
+    assert r.json()["upgrade"] == eq.upgrade_link("verifier_free")
 
 
 # ── example answers, word for word (docs/evidence-quota.md) ───────────────────
 
 EXAMPLE_402 = {
     "error": "evidence_quota_exhausted",
-    "message": ("The free plan includes 10000 receipts per calendar month (UTC); 2027-01 is "
-                "used up. Receipts about your own agents stay on the agent plan; recomputing a "
-                "receipt is always free. The next plan: "
-                "https://moltrust.ch/pricing?plan=evidence_100k#evidence"),
-    "plan": "free",
+    "message": ("The free verifier plan includes 10000 receipts per calendar month (UTC); "
+                "2027-01 is used up. With a card on file further receipts cost USD 1 per "
+                "10,000; Verifier Pro includes 1,000,000. Receipts about your own agents stay "
+                "on the agent plan, and recomputing a receipt is always free. Next step: "
+                "https://moltrust.ch/pricing?plan=verifier_usage#verifier"),
+    "plan": "verifier_free",
     "month": "2027-01",
     "used": 10000,
     "limit": 10000,
-    "upgrade": "https://moltrust.ch/pricing?plan=evidence_100k#evidence",
-    "next_plan": "evidence_100k",
+    "upgrade": "https://moltrust.ch/pricing?plan=verifier_usage#verifier",
+    "next_plan": "verifier_usage",
     "checkout": {"endpoint": "POST https://api.moltrust.ch/billing/checkout",
-                 "body": {"tier": "evidence_100k"}, "auth": "X-API-Key"},
+                 "auth": "X-API-Key",
+                 "options": [{"tier": "verifier_usage", "body": {"tier": "verifier_usage"}},
+                             {"tier": "verifier_pro", "body": {"tier": "verifier_pro"}}]},
     "usage": "GET https://api.moltrust.ch/evidence/usage",
 }
 
 
 def test_example_402_body():
-    assert eq._exhausted_body({}, "free", "2027-01", 10_000, 10_000) == EXAMPLE_402
+    assert eq._exhausted_body({}, "verifier_free", "2027-01", 10_000, 10_000) == EXAMPLE_402
 
 
 def test_example_80_percent_mail():
-    subject, text = eq.warning_mail({}, {"plan": "free", "limit": 10_000, "used": 8_000,
+    subject, text = eq.warning_mail({}, {"plan": "verifier_free", "limit": 10_000, "used": 8_000,
                                          "month": "2027-01", "kind": eq.KIND_EVIDENCE})
     assert subject == "MolTrust: 8000 of 10000 receipts used in 2027-01"
-    assert text.splitlines()[0] == ("Your account has used 8000 of the 10000 receipts the free "
-                                    "plan includes for 2027-01 (UTC calendar month).")
-    assert "Next plan: https://moltrust.ch/pricing?plan=evidence_100k#evidence" in text
+    assert text.splitlines()[0] == ("Your account has used 8000 of the 10000 receipts "
+                                    "Verifier Free includes for 2027-01 (UTC calendar month).")
+    assert "Next plan: https://moltrust.ch/pricing?plan=verifier_usage#verifier" in text
     assert "HTTP 402" in text

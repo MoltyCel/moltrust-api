@@ -14,7 +14,8 @@ abfrage:
   #    einmal, zwei Vorgaenge zaehlen zweimal; DENY und PENDING zaehlen wie PERMIT;
   #  - /enforce/ratify und /enforce/trust-list schreiben nichts in den Zaehler;
   #  - Mail bei 80 % einmal je Monat mit dem Link zum naechsten Abo, 402 mit
-  #    demselben Link bei 100 % (gratis), Mehrverbrauch als Zaehlerereignis (bezahlt);
+  #    demselben Link bei 100 % (gratis ohne Karte), Mehrverbrauch als
+  #    Zaehlerereignis (gratis mit Karte, Pro);
   #  - ohne Datenbank 503, nie ein ungezaehltes Verdikt;
   #  - POST /evidence/charge deckt MolCheck aus dem Kontingent eines Plan-Schluessels.
   wert: |
@@ -29,7 +30,7 @@ autofix: none
 deckel: 0
 herkunft: >
   16.12.2026, Job BELEG-ZAEHLUNG-1216 (Preisentscheidung Lars 16.12.2026, Koordinationsissue
-  moltrust-security#31 Kommentar 7763179372; Definition des Belegs in moltrust-security
+  moltrust-security#31 Kommentare 7763179372 und 7764525298, Variante A; Definition des Belegs in moltrust-security
   ops/preis/vorschlag.md, Abschnitt "Was ein Beleg ist"). Vorher waren /enforce/check und
   /enforce/check-with-evidence ohne Kontingent frei, gezaehlt wurde nur fuer ads-Mandate
   (app/ads_plan.py). Faellt eine Regel, zahlt entweder der Kunde fuer etwas, das frei sein

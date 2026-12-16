@@ -1,11 +1,13 @@
 """Evidence quota: receipts per account and calendar month (ops BELEG-ZAEHLUNG-1216).
 
-Pricing decision of 16.12.2026: two lines. The agent plan (Base, Scale) bills per
-agent; the evidence line bills per receipt a checking party issues about agents
-that are not its own. Free 10,000 receipts per calendar month (UTC), Evidence
-100k, Evidence 1M. This module counts both and enforces the evidence quota at
-the /enforce boundary. The kernel (app/enforcement/*) stays stateless and
-plan-blind.
+Pricing decision of 16.12.2026 (variant A, same day): two lines. The agent plan
+(Base, Scale) bills per agent; the verifier line bills per receipt a checking
+party issues about agents that are not its own. Verifier Free: 10,000 receipts
+per calendar month (UTC); past that USD 1 per 10,000, which needs a card on file
+(subscription tier verifier_usage), without one HTTP 402. Verifier Pro (tier
+verifier_pro): 1,000,000 included, past that USD 1 per 10,000. This module counts
+both lines and enforces the verifier quota at the /enforce boundary. The kernel
+(app/enforcement/*) stays stateless and plan-blind.
 
 Rules, each with a test in tests/test_evidence_quota.py:
 
@@ -22,9 +24,9 @@ Rules, each with a test in tests/test_evidence_quota.py:
   not call this module.
 - Mandates with profile "ads" are counted by app/ads_plan.py and not here.
 - At 80 % of the quota the account gets one mail per month with the link to the
-  next plan. At 100 % the free plan answers 402 with the same link; a paid plan
-  goes on and records each further receipt as an overage event, which the
-  Stripe meter hand-off reads (GET /admin/evidence/meter).
+  next plan. At 100 % Free without a card answers 402 with the same link; Free
+  with a card and Pro go on and record each further receipt as an overage
+  event, which the Stripe meter hand-off reads (GET /admin/evidence/meter).
 - POST /evidence/charge lets an x402 route (MolCheck in moltguard) draw a call
   from the quota of a plan key instead of asking for USDC.
 
@@ -48,19 +50,27 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-FREE_PLAN = "free"
-EVIDENCE_100K = "evidence_100k"
-EVIDENCE_1M = "evidence_1m"
+# Plan ids; the two with a subscription are billing_subscriptions.tier values
+# (written by the checkout of CHECKOUT-API-1216). Naming follows VERIFIER_PLANS in
+# app/billing.py (PREIS-SEITE-1216).
+FREE_PLAN = "verifier_free"      # no subscription, no card
+USAGE_PLAN = "verifier_usage"    # Free with a card on file: overage billed by use
+PRO_PLAN = "verifier_pro"        # USD 399 per month
 
-# Receipts per calendar month (UTC). Decision Lars 16.12.2026.
+# Receipts per calendar month (UTC). Decision Lars 16.12.2026, variant A.
 QUOTA = {
     FREE_PLAN: 10_000,
-    EVIDENCE_100K: 100_000,
-    EVIDENCE_1M: 1_000_000,
+    USAGE_PLAN: 10_000,
+    PRO_PLAN: 1_000_000,
 }
-PAID_PLANS = (EVIDENCE_100K, EVIDENCE_1M)
-NEXT_PLAN = {FREE_PLAN: EVIDENCE_100K, EVIDENCE_100K: EVIDENCE_1M, EVIDENCE_1M: "enterprise"}
-# Overage on paid plans: USD 1 per 10,000 receipts. Informational; billed by Stripe.
+PLAN_NAMES = {FREE_PLAN: "Verifier Free", USAGE_PLAN: "Verifier Free with a card on file",
+              PRO_PLAN: "Verifier Pro"}
+SUBSCRIPTION_PLANS = (USAGE_PLAN, PRO_PLAN)
+# Plans that go on past the quota, as overage events. Free without a card does not.
+OVERAGE_PLANS = frozenset({USAGE_PLAN, PRO_PLAN})
+# The next step: Free adds a card, Free with a card moves to Pro, Pro to Enterprise.
+NEXT_PLAN = {FREE_PLAN: USAGE_PLAN, USAGE_PLAN: PRO_PLAN, PRO_PLAN: "enterprise"}
+# Overage: USD 1 per 10,000 receipts. Informational; billed by Stripe.
 OVERAGE_USD_PER_10K = 1
 
 # Share of the quota at which the account is told about the next plan.
@@ -69,7 +79,6 @@ WARN_RATIO = 0.8
 KIND_EVIDENCE = "evidence"
 KIND_AGENT_PLAN = "agent_plan"
 
-PRICING_URL = "https://moltrust.ch/pricing#evidence"
 ENTERPRISE_URL = "https://moltrust.ch/enterprise/"
 CHECKOUT_ENDPOINT = "POST https://api.moltrust.ch/billing/checkout"
 USAGE_ENDPOINT = "GET https://api.moltrust.ch/evidence/usage"
@@ -92,10 +101,10 @@ def month_key(now: Optional[_dt.datetime] = None) -> str:
 
 def upgrade_link(plan: str) -> str:
     """The one link to the next plan, used in the 80 % mail and in the 402 body."""
-    nxt = NEXT_PLAN.get(plan, EVIDENCE_100K)
+    nxt = NEXT_PLAN.get(plan, USAGE_PLAN)
     if nxt == "enterprise":
         return ENTERPRISE_URL
-    return f"https://moltrust.ch/pricing?plan={nxt}#evidence"
+    return f"https://moltrust.ch/pricing?plan={nxt}#verifier"
 
 
 def warn_at(limit: int) -> int:
@@ -206,20 +215,20 @@ async def account_for(conn, auth: dict) -> dict:
 
 
 async def plan_for(conn, account: dict) -> str:
-    """Highest active evidence plan of the account's payer, else free."""
+    """Highest active verifier plan of the account's payer, else Free without card."""
     payer_ref = account.get("payer_ref")
     if not payer_ref:
         return FREE_PLAN
     rows = await conn.fetch(
         "SELECT tier FROM billing_subscriptions WHERE payer_ref = $1 AND active = true "
         "AND tier = ANY($2::text[])",
-        payer_ref, list(PAID_PLANS),
+        payer_ref, list(SUBSCRIPTION_PLANS),
     )
     tiers = {r["tier"] for r in rows}
-    if EVIDENCE_1M in tiers:
-        return EVIDENCE_1M
-    if EVIDENCE_100K in tiers:
-        return EVIDENCE_100K
+    if PRO_PLAN in tiers:
+        return PRO_PLAN
+    if USAGE_PLAN in tiers:
+        return USAGE_PLAN
     return FREE_PLAN
 
 
@@ -241,20 +250,25 @@ async def classify(conn, account: dict, mandate: Any) -> str:
 # ── counting ─────────────────────────────────────────────────────────────────
 
 def _exhausted_body(account: dict, plan: str, mk: str, used: int, limit: int) -> dict:
+    """402 body for Free without a card at 100 %. Both ways on: a card (pay per use)
+    or Pro; `upgrade` is the same link as in the 80 % mail."""
     link = upgrade_link(plan)
     return {
         "error": "evidence_quota_exhausted",
-        "message": (f"The {plan} plan includes {limit} receipts per calendar month (UTC); "
-                    f"{mk} is used up. Receipts about your own agents stay on the agent plan; "
-                    f"recomputing a receipt is always free. The next plan: {link}"),
+        "message": (f"The free verifier plan includes {limit} receipts per calendar month "
+                    f"(UTC); {mk} is used up. With a card on file further receipts cost "
+                    f"USD {OVERAGE_USD_PER_10K} per 10,000; Verifier Pro includes 1,000,000. "
+                    f"Receipts about your own agents stay on the agent plan, and recomputing "
+                    f"a receipt is always free. Next step: {link}"),
         "plan": plan,
         "month": mk,
         "used": used,
         "limit": limit,
         "upgrade": link,
         "next_plan": NEXT_PLAN.get(plan),
-        "checkout": {"endpoint": CHECKOUT_ENDPOINT,
-                     "body": {"tier": NEXT_PLAN.get(plan)}, "auth": "X-API-Key"},
+        "checkout": {"endpoint": CHECKOUT_ENDPOINT, "auth": "X-API-Key",
+                     "options": [{"tier": USAGE_PLAN, "body": {"tier": USAGE_PLAN}},
+                                 {"tier": PRO_PLAN, "body": {"tier": PRO_PLAN}}]},
         "usage": USAGE_ENDPOINT,
     }
 
@@ -266,8 +280,8 @@ async def charge(conn, account: dict, kind: str, op_id: str,
     {"allowed": bool, "counted": bool, "kind", "plan", "month", "used", "limit",
      "overage": bool, "warn": bool, "body": <402 body when not allowed>}
 
-    The free plan over its quota is refused and nothing is counted for the refused
-    call. A paid plan over its quota is allowed and records an overage event."""
+    Free without a card over its quota is refused and nothing is counted for the
+    refused call. Free with a card and Pro go on and record an overage event."""
     mk = month_key(now)
     plan = await plan_for(conn, account) if kind == KIND_EVIDENCE else None
     limit = QUOTA[plan] if plan else None
@@ -285,7 +299,7 @@ async def charge(conn, account: dict, kind: str, op_id: str,
         if seen is not None:
             return {**base, "allowed": True, "counted": False, "used": used}
         over = limit is not None and used >= limit
-        if over and plan == FREE_PLAN:
+        if over and plan not in OVERAGE_PLANS:
             return {**base, "allowed": False, "counted": False, "used": used,
                     "body": _exhausted_body(account, plan, mk, used, limit)}
         await conn.execute(
@@ -319,15 +333,16 @@ def warning_mail(account: dict, decision: dict) -> tuple[str, str]:
     """(subject, text) of the 80 % mail. The link is the same as in the 402."""
     plan, limit, used, mk = decision["plan"], decision["limit"], decision["used"], decision["month"]
     link = upgrade_link(plan)
-    if plan == FREE_PLAN:
+    if plan not in OVERAGE_PLANS:
         after = ("At 100 % the API answers further receipts about other agents with "
-                 "HTTP 402 until the month ends or the plan changes.")
+                 "HTTP 402 until the month ends. With a card on file they go on at "
+                 f"USD {OVERAGE_USD_PER_10K} per 10,000.")
     else:
         after = (f"Past 100 % receipts go on and are billed as overage, "
                  f"USD {OVERAGE_USD_PER_10K} per 10,000.")
     subject = f"MolTrust: {used} of {limit} receipts used in {mk}"
     text = (
-        f"Your account has used {used} of the {limit} receipts the {plan} plan "
+        f"Your account has used {used} of the {limit} receipts {PLAN_NAMES.get(plan, plan)} "
         f"includes for {mk} (UTC calendar month).\n\n"
         f"{after}\n\n"
         f"Next plan: {link}\n"
