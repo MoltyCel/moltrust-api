@@ -292,7 +292,11 @@ class CheckoutRequest(BaseModel):
     currency: str = "usd"
     email: Optional[EmailStr] = None
     agent_did: Optional[str] = None
-    payer_ref: Optional[str] = None
+    payer_ref: Optional[str] = Field(
+        default=None,
+        description="Optional, best left out. The checkout always uses the account of the "
+                    "X-API-Key; any other payer_ref is refused with 403.",
+    )
     quantity: int = Field(
         default=1, ge=1, le=100,
         description="Seats. ads_pro: number of Amazon ad accounts (1..100); the buyer can "
