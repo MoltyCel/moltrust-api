@@ -640,8 +640,10 @@ def _antwort_mail(v: dict) -> email.message.EmailMessage:
     ident = IDENTITAETEN.get(v["empfaenger"], IDENTITAETEN["info@moltrust.ch"])
     m = email.message.EmailMessage()
     m["From"] = email.utils.formataddr((ident.name, v["empfaenger"]))
+    # The From address of the original, never its Reply-To: a Reply-To on a
+    # foreign domain is one of the phishing signs in regeln().
     m["To"] = v["absender"]
-    betreff = v["betreff"] or ""
+    betreff = " ".join((v["betreff"] or "").split())
     m["Subject"] = betreff if re.match(r"(?i)^(re|aw):", betreff) else f"Re: {betreff}"
     m["Date"] = email.utils.formatdate(localtime=False)
     m["Message-ID"] = v["versand_message_id"]
@@ -715,8 +717,8 @@ def senden(vid: str, freigabe_id: str, *, smtp=None, ablegen=None, env=None,
         domain = _domain(v["empfaenger"]) or "moltrust.ch"
         v.update({"status": "sendet", "freigabe_id": freigabe_id, "sendet_at": _iso(),
                   "versand_message_id": email.utils.make_msgid(domain=domain)})
-    m = _antwort_mail(v)
     try:
+        m = _antwort_mail(v)
         smtp(konto, pw, m)
     except Exception as e:
         with _vorschlaege_gesperrt() as d:
