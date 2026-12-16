@@ -111,7 +111,7 @@ def acknowledge_callback(update: dict) -> None:
     """
     cq = update.get("callback_query") or {}
     data, cq_id = cq.get("data") or "", cq.get("id")
-    if not cq_id or not data.startswith("rr|"):
+    if not cq_id or not data.startswith(("rr|", "ma|")):
         return
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
@@ -119,6 +119,12 @@ def acknowledge_callback(update: dict) -> None:
         return
     verb = data.split("|")[1] if "|" in data else ""
     label = {"post": "\u2705 Freigegeben", "drop": "\U0001f5d1 Verworfen"}.get(verb)
+    # Mail drafts (agents/mail_agent.py): the keyboard goes dead on the first
+    # press, so a draft cannot be approved twice from the same message.
+    if data.startswith("ma|"):
+        label = {"send": "\u2705 Freigegeben", "drop": "\U0001f5d1 Verworfen",
+                 "edit": "\u270d\ufe0f \u00c4nderung angefragt", "later": "\u23f0 Sp\u00e4ter",
+                 "wrong": "\u2753 Fehleinordnung vermerkt"}.get(verb)
     # The reason keys under a discard (ops CM6, agents/reply_radar.py).
     if verb == "why-frei":
         label = "\u270d\ufe0f Freitext"

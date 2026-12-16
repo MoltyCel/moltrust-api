@@ -2603,6 +2603,13 @@ def consume_and_post(dry_run: bool = False) -> None:
             linkedin_feedback.consume()
         except Exception as e:
             log.error(f"  linkedin feedback failed: {type(e).__name__}: {e}")
+        # ops MAIL-AGENT-1216: Lars' change requests to a mail draft, as replies
+        # to the "Was soll anders sein" prompt. Before the free-text fallback.
+        try:
+            from agents import mail_agent
+            mail_agent.aenderungen_konsumieren()
+        except Exception as e:
+            log.error(f"  mail change requests failed: {type(e).__name__}")
         # ops MELD-RUECKKANAL: "ENTSCH-20261117 1A 2B" answers to a decision message.
         try:
             from app import entscheidungen
@@ -2653,6 +2660,21 @@ def consume_and_post(dry_run: bool = False) -> None:
                 notify.send_telegram(
                     f"\u26a0\ufe0f Moltbook-Konsument fehlgeschlagen\n"
                     f"{type(e).__name__}: {str(e)[:200]}", channel=notify.ALERTS, art="pipeline-fehler")
+            continue
+        # Mail drafts (ops MAIL-AGENT-1216), on this consumer for the same reason.
+        # The press is the approval; agents/mail_agent.senden is the only send path.
+        if data.startswith("ma|"):
+            try:
+                from agents import mail_agent
+                if dry_run:
+                    log.info(f"  mail {data[:24]}: dry run, not handled")
+                else:
+                    log.info(f"  mail {data[:24]}: {mail_agent.handle(cq, data)}")
+            except Exception as e:
+                log.error(f"  mail {data[:24]}: {type(e).__name__}\n{traceback.format_exc()}")
+                notify.send_telegram(
+                    f"\u26a0\ufe0f Mail-Agent-Konsument fehlgeschlagen\n"
+                    f"{type(e).__name__}", channel=notify.ALERTS, art="pipeline-fehler")
             continue
         if not data.startswith("rr|"):
             continue
