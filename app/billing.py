@@ -385,10 +385,16 @@ async def create_checkout(
     Create a Stripe Checkout Session.
     Returns {checkout_url} — redirect customer there.
 
-    `ads_pro` needs X-API-Key: the subscription binds to that key's payer_ref, and
-    the ads plan is read from it. Its success and cancel URLs are fixed server-side.
+    Every tier needs X-API-Key: 401 without one, 403 for an unknown one, before
+    the tier is looked at and before Stripe is called. `ads_pro` binds the
+    subscription to that key's payer_ref, and the ads plan is read from it. Its
+    success and cancel URLs are fixed server-side.
     """
     from app import subscriptions as _subs
+    # Fail closed for every tier (ops BILLING-SLOT-1216, 16.12.2026). The
+    # lookup_key path below took any request without a key; a tier that was
+    # never moved to a keyed path stayed open that way.
+    _require_key(x_api_key)
     if req.tier in _subs.SUBSCRIPTION_TIERS:
         # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
         # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
