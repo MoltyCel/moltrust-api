@@ -5,6 +5,7 @@ import json
 import math
 from fastapi import FastAPI, HTTPException, Header, Request, Depends, Query, Path, Body
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from slowapi import Limiter
@@ -60,6 +61,8 @@ from app.fantasy import (
 from app.provenance.ipr import ensure_table as ensure_ipr_table
 from app.safe_integers import require_safe_integers
 from app import ads_plan as _ads_plan
+from app import evidence_quota as _evidence
+from app.evidence_routes import router as evidence_router, admin_router as evidence_admin_router
 from app import ads_demo as _ads_demo
 from app.billing import router as billing_router, admin_router as billing_admin_router, ensure_billing_tables, StripeError as _StripeError, stripe_error_handler as _stripe_error_handler
 from app.aws_marketplace import router as aws_marketplace_router, ensure_aws_marketplace_tables
@@ -380,6 +383,13 @@ async def startup():
             print("Ads plan table ready")
         except Exception as e:
             print(f"Ads plan table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
+                await _evidence.ensure_tables(conn)
+            print("Evidence quota tables ready")
+        except Exception as e:
+            print(f"Evidence quota tables warning: {e}")
 
         try:
             async with db_pool.acquire() as conn:
@@ -10707,6 +10717,43 @@ async def _ads_boundary(auth: dict, mandate, transaction=None):
     return None
 
 
+async def _evidence_boundary(auth: dict, mandate, transaction, request: Request | None = None):
+    """Evidence quota at the /enforce boundary (app/evidence_quota.py, ops BELEG-ZAEHLUNG-1216).
+
+    Returns (refused, headers). refused is a JSONResponse to answer instead (402 quota
+    used up on the free plan, 503 meter unavailable), else None and the count headers
+    for the answer. Ads mandates are counted by _ads_boundary and pass untouched; so
+    is MolCheck's forwarded call from moltguard, which was paid there (x402 or the
+    quota via POST /evidence/charge) and carries the internal prepaid token.
+    No database is a 503, never an uncounted answer.
+    """
+    if _ads_plan.is_ads_mandate(mandate):
+        return None, {}
+    if request is not None and _evidence.prepaid_by_internal_token(
+            request.headers.get(_evidence.PREPAID_HEADER)):
+        return None, {"X-MolTrust-Receipt-Kind": "prepaid"}
+    unavailable = JSONResponse(status_code=503, content={
+        "error": "evidence_meter_unavailable",
+        "reason": "the receipt meter could not be read; no receipt is issued uncounted"})
+    if not db_pool:
+        return unavailable, {}
+    try:
+        async with db_pool.acquire() as conn:
+            account = await _evidence.account_for(conn, auth)
+            kind = await _evidence.classify(conn, account, mandate)
+            decision = await _evidence.charge(
+                conn, account, kind, _evidence.operation_id(mandate, transaction))
+            if decision.get("warn"):
+                await _evidence.notify_threshold(conn, account, decision)
+    except (asyncpg.PostgresError, OSError) as e:
+        logger.error("evidence meter failed: %s", type(e).__name__)
+        return unavailable, {}
+    headers = _evidence.response_headers(decision)
+    if not decision["allowed"]:
+        return JSONResponse(status_code=402, content=decision["body"], headers=headers), {}
+    return None, headers
+
+
 @app.post("/enforce/check", tags=["AAE Enforcement"])
 @limiter.limit("60/minute")
 async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_api_key_or_did)):
@@ -10746,15 +10793,21 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
     # MolTrust Ads plan (Free/Pro) for mandates with profile "ads"; the kernel stays plan-blind.
     if (refused := await _ads_boundary(auth, body.get("mandate"), body.get("transaction"))) is not None:
         return refused
+    # Evidence quota (ops BELEG-ZAEHLUNG-1216): one count per operation, before the kernel,
+    # so nothing over the free quota comes back as a verdict.
+    refused, ev_headers = await _evidence_boundary(auth, body.get("mandate"), body.get("transaction"),
+                                                   request)
+    if refused is not None:
+        return refused
     result = enforce_check(body.get("mandate"), body.get("transaction"), prev_core_digest=prev,
                            ancestors=body.get("ancestors"))
-    return {
+    return JSONResponse(content=jsonable_encoder({
         "verdict": result["verdict"],
         "reason": result["reason"],
         "grant_index": result["grant_index"],
         "trace": result["trace"],
         "record": {"core": result["core"], "core_digest": result["core_digest"]},
-    }
+    }), headers=ev_headers)
 
 
 @app.post("/enforce/check-with-evidence", tags=["AAE Enforcement"],
@@ -10768,7 +10821,10 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     service fetches nothing and sets the decision timestamp from its own clock. It
     writes one thing: for a mandate with profile "ads", _ads_boundary counts the
     verdict in ads_verdict_meter against the key's monthly plan (the Free cap
-    lives there). Nothing else is stored. The receipt carries an issuer signature by the receipt key, published
+    lives there); every other mandate is counted once per operation by
+    _evidence_boundary (app/evidence_quota.py): own agents on the agent plan,
+    other agents on the evidence quota, 402 when the free quota is used up.
+    Nothing else is stored. The receipt carries an issuer signature by the receipt key, published
     at GET /enforce/trust-list. No receipt key: 503, never an unsigned receipt.
     Logic: app/enforcement/receipt.py.
     """
@@ -10789,7 +10845,10 @@ async def enforce_check_with_evidence_endpoint(request: Request,
                                                       "reason": str(e)})
     if (refused := await _ads_boundary(auth, req["mandate"], req["transaction"])) is not None:
         return refused
-    return response
+    refused, ev_headers = await _evidence_boundary(auth, req["mandate"], req["transaction"], request)
+    if refused is not None:
+        return refused
+    return JSONResponse(content=jsonable_encoder(response), headers=ev_headers)
 
 
 @app.get("/enforce/trust-list", tags=["AAE Enforcement"])
@@ -13394,6 +13453,8 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
 app.include_router(billing_router)
 app.include_router(aws_marketplace_router)
 app.include_router(billing_admin_router)
+app.include_router(evidence_router)
+app.include_router(evidence_admin_router)
 app.include_router(reseller_router)
 app.include_router(reseller_admin_router)
 
