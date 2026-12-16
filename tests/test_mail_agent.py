@@ -376,3 +376,30 @@ def test_digest_lists_no_reply_mails_and_offers_lower_priorities():
                    anbieten_fn=lambda vid: angeboten.append(vid) or True)
     assert r["ohne"] == 1 and angeboten == [v["id"]]
     assert "Werbung" in texte[0]
+
+
+def test_register_reads_the_heartbeat_the_agent_writes(root):
+    """config/expectations.yaml must name the file heartbeat() writes.
+
+    16.12.2026 (ops MAIL-AGENT-1216): the register named
+    data/mail_agent/mail_agent_heartbeat.json while the agent writes
+    data/mail_agent_heartbeat.json; supervision would have read a missing file.
+    """
+    import pathlib
+
+    import yaml
+
+    reg = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1]
+                          / "config" / "expectations.yaml").read_text())
+    spec = next(p for p in reg["pipelines"] if p["name"] == "mail_agent")
+    MA.heartbeat("ohne_zugang", "keine Zugangsdaten: info, hello, kri")
+    assert (root / spec["heartbeat"]).is_file()
+    hb = json.loads((root / spec["heartbeat"]).read_text())
+    assert hb["status"] in spec["ok_status"]
+    import re
+    assert re.search(spec["silence_ok"]["ohne_zugang"], hb["detail"])
+    assert re.search(spec["silence_ok"]["keine_neuen_mails"],
+                     "0 neue Mails, 0 sofort angeboten; ohne Zugang: kri")
+    # Negative case: a run that failed to log in is no declared silence.
+    assert not any(re.search(rx, "0 neue Mails, Fehler: info: login error")
+                   for rx in spec["silence_ok"].values())
