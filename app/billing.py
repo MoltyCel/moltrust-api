@@ -171,33 +171,42 @@ VERIFIER_PLANS = {
                 "never counts.",
     "quota_period": "calendar month",
     "checkout": False,
+    # Plan keys are billing_subscriptions.tier values (verifier_free has no
+    # subscription). app/evidence_quota.py (BELEG-ZAEHLUNG-1216) reads the same
+    # names; variant A of 2026-12-16 replaced the 49 USD / 100,000 step.
     "plans": {
         "verifier_free": {
             "name": "MolTrust Verifier Free",
             "price": 0,
             "receipts_per_month": 10_000,
             "overage_per_10k_receipts": None,
+            "card_required": False,
+            "above_quota": "HTTP 402 with a link to add a card",
         },
-        "verifier_100k": {
-            "name": "MolTrust Verifier 100k",
-            "price": 49,
-            "receipts_per_month": 100_000,
+        "verifier_usage": {
+            "name": "MolTrust Verifier Free with a card on file",
+            "price": 0,
+            "receipts_per_month": 10_000,
             "overage_per_10k_receipts": 1,
+            "card_required": True,
         },
-        "verifier_1m": {
-            "name": "MolTrust Verifier 1M",
+        "verifier_pro": {
+            "name": "MolTrust Verifier Pro",
             "price": 399,
             "receipts_per_month": 1_000_000,
             "overage_per_10k_receipts": 1,
+            "sla": "99.9%",
+            "receipt_retention_months": 12,
+            "multiple_users": True,
         },
     },
 }
 
-# Trial and cancellation, same decision. Applies to the agent plans and the
-# paid verifier plans; the checkout that grants it is CHECKOUT-API-1216.
+# Trial and cancellation, same decision. Applies to the agent plans and
+# Verifier Pro; the checkout that grants it is CHECKOUT-API-1216.
 TRIAL = {
     "days": 28,
-    "applies_to": ["base", "scale", "verifier_100k", "verifier_1m"],
+    "applies_to": ["base", "scale", "verifier_pro"],
     "card_required_to_start": False,
     "without_card_at_trial_end": "pause",
     "billing_interval": "month",
