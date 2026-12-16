@@ -296,7 +296,11 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # the two Stripe return pages billing/success/ and billing/cancel/ (since
 # 2026-11-04, ops CHECKOUT-404: moltrust-web#399 merged with a green deploy that
 # shipped nothing, and the buyer still landed on a 404), and the participation
-# page participation/index.html (since 2026-12-15, ops WEB-TRUST-1). A
+# page participation/index.html (since 2026-12-15, ops WEB-TRUST-1), and the
+# data a blog post publishes next to itself, blog/data/<slug>/ with scripts,
+# CSV, text and checksum files one level deep (since 2026-12-16, ops
+# X402-OPTION: moltrust-web#428 merged with a green deploy, and the five data
+# files the post links stayed a 404). A
 # new folder of pages is a change to this list, by PR.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
@@ -315,7 +319,8 @@ WEB_ALLOW='^[^/]+\.html$
 ^extensions/[a-z0-9-]+/v[0-9]+/index\.html$
 ^billing/(success|cancel)/index\.html$
 ^investors/index\.html$
-^participation/index\.html$'
+^participation/index\.html$
+^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|txt|sha256)$'
 
 # /.well-known/x402.json carries the receiving address, and the address lives
 # in one place: BASE_ADDR in the secrets file (ops backlog S2, 2026-10-12).
@@ -397,11 +402,13 @@ WEB_DOCS_PAGES='docs/caep.html'
 # participation/ was merged (moltrust-web#456) before WEB_ALLOW named it; its
 # deploy was green and shipped index.html, llms.txt and sitemap.xml, while
 # /participation/ stayed a 404 (ops WEB-TRUST-1, 2026-12-15).
-WEB_SYNC_DIRS='use-cases extensions billing participation'
+# blog/data/ was merged (moltrust-web#428) before WEB_ALLOW named it, the same
+# case (ops X402-OPTION, 2026-12-16).
+WEB_SYNC_DIRS='use-cases extensions billing participation blog/data'
 
 web_files() {
   { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . \
-    | grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$' \
+    | grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
     | grep -v -E '^(docs|scripts|checks|partials|test|tests|\.github)/' \
     | grep -v -E '(^|/)CLAUDE\.md$' \
     | grep -v -E '^blog/index\.html$' \
