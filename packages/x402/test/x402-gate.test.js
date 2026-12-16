@@ -178,7 +178,9 @@ test('trustMandates refuses an empty pin list', () => {
 
 test('hook: undefined for a bound PERMIT, abort with reason otherwise', async () => {
   const seen = [];
-  const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, onDecision: (d) => seen.push(d.reason) });
+  const hook = gate.requireMoltrustVerdict({
+    acceptMandate: pinned, expectedResource: gate.ANY_RESOURCE, onDecision: (d) => seen.push(d.reason),
+  });
   assert.strictEqual(await hook({ paymentPayload: bound.payment_payload, requirements: bound.requirements }), undefined);
   const missing = x402.vectors.find((x) => x.id === 'a-no-receipt');
   const r = await hook({ paymentPayload: missing.payment_payload, requirements: missing.requirements });
@@ -189,13 +191,73 @@ test('hook: undefined for a bound PERMIT, abort with reason otherwise', async ()
 });
 
 test('hook: a broken context or a throwing logger still decides closed', async () => {
-  const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, onDecision: () => { throw new Error('x'); } });
+  const hook = gate.requireMoltrustVerdict({
+    acceptMandate: pinned, expectedResource: gate.ANY_RESOURCE, onDecision: () => { throw new Error('x'); },
+  });
   for (const ctx of [undefined, null, 'x', {}, { paymentPayload: 'x' }]) {
     const r = await hook(ctx);
     assert.strictEqual(r.abort, true);
   }
   assert.strictEqual(await hook({ paymentPayload: bound.payment_payload, requirements: bound.requirements }), undefined);
   assert.throws(() => gate.requireMoltrustVerdict({}), /acceptMandate is required/);
+});
+
+// ---------------------------------------------------------------------------
+// Hook: binding to the served resource. Origin: external report of 16.12.2026
+// (ops X402-RESOURCE-HOOK-1216). The changelog of 2.4.0 named expectedResource;
+// requireMoltrustVerdict dropped the option without a word and never compared
+// resource.url, so a payment made out for one resource passed on another one at
+// the same price.
+// ---------------------------------------------------------------------------
+
+function ctxFor(payload, url) {
+  const ctx = { paymentPayload: payload, requirements: bound.requirements };
+  if (url !== undefined) ctx.transportContext = { request: { adapter: { getUrl: () => url } } };
+  return ctx;
+}
+
+test('hook: without expectedResource it is not built', () => {
+  for (const missing of [{}, { expectedResource: undefined }, { expectedResource: null },
+    { expectedResource: '' }, { expectedResource: 7 }]) {
+    assert.throws(() => gate.requireMoltrustVerdict({ acceptMandate: pinned, ...missing }), /expectedResource/);
+  }
+});
+
+test('hook: a relabelled payment aborts, the matching one passes (silence probe)', async () => {
+  const url = bound.payment_payload.resource.url;
+  const other = `${url}-premium`;
+  for (const [expected, served] of [
+    [gate.requestUrl, other], [other, undefined], [() => other, undefined],
+  ]) {
+    const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: expected });
+    const r = await hook(ctxFor(bound.payment_payload, served));
+    assert.strictEqual(r.abort, true);
+    assert.match(r.reason, /^moltrust:payment_unreadable: resource\.url differs/);
+  }
+  for (const expected of [gate.requestUrl, url, () => url]) {
+    const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: expected });
+    assert.strictEqual(await hook(ctxFor(bound.payment_payload, url)), undefined);
+  }
+  const slash = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: gate.requestUrl });
+  assert.strictEqual((await slash(ctxFor(bound.payment_payload, `${url}/`))).abort, true);
+});
+
+test('hook: expectedResource that gives no URL aborts with check_failed', async () => {
+  for (const broken of [() => undefined, () => '', () => { throw new Error('x'); }]) {
+    const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: broken });
+    const r = await hook(ctxFor(bound.payment_payload, bound.payment_payload.resource.url));
+    assert.match(r.reason, /^moltrust:check_failed: expectedResource/);
+  }
+  const noRequest = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: gate.requestUrl });
+  assert.match((await noRequest(ctxFor(bound.payment_payload))).reason,
+    /^moltrust:check_failed: expectedResource: hook context/);
+});
+
+test('hook: ANY_RESOURCE leaves only the comparison out (facilitator)', async () => {
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: gate.ANY_RESOURCE });
+  assert.strictEqual(await hook(ctxFor(bound.payment_payload, 'https://elsewhere.example/x')), undefined);
+  const missing = x402.vectors.find((x) => x.id === 'a-no-receipt');
+  assert.strictEqual((await hook({ paymentPayload: missing.payment_payload, requirements: missing.requirements })).abort, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -213,7 +275,7 @@ test('agent to receiver: buildX402Headers, decode, hook passes', async () => {
   const headers = gate.buildX402Headers(receipt.mandate, withoutReceipt(bound.payment_payload),
     { record: receipt.record });
   const decoded = gate.decodePaymentHeader(headers[gate.PAYMENT_HEADER]);
-  const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned });
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: pinned, expectedResource: bound.payment_payload.resource.url });
   assert.strictEqual(await hook({ paymentPayload: decoded, requirements: bound.requirements }), undefined);
 });
 
@@ -262,7 +324,7 @@ test('a v1 receipt passes only with acceptLegacyV1 === true', async () => {
     { acceptMandate: accept, acceptLegacyV1: true });
   assert.strictEqual(on.allowed, true);
   assert.strictEqual(on.outcome, 'allow');
-  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept, acceptLegacyV1: true });
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept, expectedResource: gate.ANY_RESOURCE, acceptLegacyV1: true });
   assert.strictEqual(await hook({ paymentPayload: v.payment_payload, requirements: v.requirements }), undefined);
   // A v2 receipt relabelled as v1 recomputes to another digest.
   const relabelled = JSON.parse(JSON.stringify(bound.payment_payload));
@@ -298,7 +360,7 @@ test('step-up: a bound PENDING aborts with its own reason and outcome', async ()
   assert.strictEqual(d.outcome, 'step_up');
   assert.strictEqual(d.verdict, 'PENDING');
   assert.match(d.detail, /\/enforce\/ratify/);
-  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept });
+  const hook = gate.requireMoltrustVerdict({ acceptMandate: accept, expectedResource: gate.ANY_RESOURCE });
   const r = await hook({ paymentPayload: v.payment_payload, requirements: v.requirements });
   assert.match(r.reason, /^moltrust:step_up_required: /);
   assert.strictEqual(gate.checkPayment(null, null, { acceptMandate: accept }).outcome, 'deny');

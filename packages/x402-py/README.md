@@ -58,9 +58,10 @@ from x402.http import FacilitatorConfig, HTTPFacilitatorClient
 from x402.http.middleware.fastapi import PaymentMiddlewareASGI
 from x402.mechanisms.evm.exact import ExactEvmServerScheme
 
-from moltrust_x402 import mandate_digest, require_moltrust_verdict, trust_mandates
+from moltrust_x402 import mandate_digest, request_url, require_moltrust_verdict, trust_mandates
 
-hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(MANDATE)))
+hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(MANDATE)),
+                                expected_resource=request_url)   # required
 
 server = x402ResourceServer(HTTPFacilitatorClient(FacilitatorConfig(url=FACILITATOR_URL)))
 server.register("eip155:8453", ExactEvmServerScheme())
@@ -70,10 +71,22 @@ app = FastAPI()
 app.add_middleware(PaymentMiddlewareASGI, routes=ROUTES, server=server)
 ```
 
-A facilitator registers the same hook on `x402Facilitator`, with
-`on_before_verify` and `on_before_settle`. A server that does not use the x402
-SDK calls `check_payment(payload, requirements, accept_mandate=...)` on the
-decoded `PAYMENT-SIGNATURE` header and gets a `PaymentDecision`.
+`expected_resource` is required, and the hook is not built without it
+(`TypeError`). It names the resource the server delivers for this request; a
+payment whose `resource.url` names another one aborts with
+`payment_unreadable`, compared as sent. Without it, a payment made out for one
+route would pass on another route at the same price: the x402 middleware
+matches price, payee and asset and does not compare the URL. `request_url`
+reads the request URL from the hook context, which is what x402 writes into
+`resource.url` when the route sets no `resource` of its own. For a route with
+its own `resource`, pass a callable `(context) -> str`; for a server that sells
+one resource, the URL as a string.
+
+A facilitator delivers no resource. It registers the hook on `x402Facilitator`,
+with `on_before_verify` and `on_before_settle`, and passes
+`expected_resource=ANY_RESOURCE`. A server that does not use the x402 SDK calls
+`check_payment(payload, requirements, accept_mandate=..., expected_resource=url)`
+on the decoded `PAYMENT-SIGNATURE` header and gets a `PaymentDecision`.
 
 The hook checks the payment. The identity of the caller is a separate check:
 `require_moltrust` (below) verifies a MolTrust attestation and a signature made

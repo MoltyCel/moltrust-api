@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.0.0 — 2026-12-16, tag moltrust-x402-v3.0.0 (set at release)
+
+### BREAKING
+
+- `require_moltrust_verdict` needs `expected_resource` (moltrust-enforce
+  0.11.0). Without it the hook is not built (`TypeError`). Migration: pass
+  `expected_resource=request_url` behind the FastAPI middleware, a callable or
+  the URL otherwise, and `expected_resource=ANY_RESOURCE` on a facilitator.
+
+### Added
+
+- `request_url` and `ANY_RESOURCE`, re-exported from `moltrust_enforce.x402_gate`.
+
+### Changed
+
+- Requires `moltrust-enforce>=0.11`. RELEASE ORDER: moltrust-enforce first.
+- `examples/fastapi_verify_payer.py` passes `expected_resource=request_url`.
+- `tests/test_resource_binding.py`: two routes at the same price; a payment for
+  one route aborts on the other, the matching payment passes.
+
+### Correction to 2.2.0
+
+- 2.2.0 re-exported a hook that did not compare `resource.url` with the route
+  the server delivers, and its example registered it that way. A payment made
+  out for one route passed on another route at the same price. Upgrade.
+
 ## 2.2.0 — 2026-12-15, tag moltrust-x402-v2.2.0
 
 ### Added

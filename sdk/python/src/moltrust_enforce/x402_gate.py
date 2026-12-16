@@ -5,11 +5,17 @@ aborts every payment that does not carry a MolTrust verdict bound to this one pa
 It makes no network call: the verdict is recomputed locally from the mandate the agent
 sends and the transaction derived from the payment itself.
 
-    from moltrust_enforce.x402_gate import require_moltrust_verdict, trust_mandates
+    from moltrust_enforce.x402_gate import request_url, require_moltrust_verdict, trust_mandates
 
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(MANDATE_DIGEST))
-    server.on_before_verify(hook)      # x402ResourceServer, or an x402Facilitator
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(MANDATE_DIGEST),
+                                    expected_resource=request_url)
+    server.on_before_verify(hook)      # x402ResourceServer
     server.on_before_settle(hook)
+
+``expected_resource`` is required. It names the resource this server delivers for the
+request, and a payment made out for another resource aborts. A facilitator, which
+delivers no resource, passes ``expected_resource=ANY_RESOURCE``; see
+:func:`require_moltrust_verdict`.
 
 What the agent sends
 --------------------
@@ -102,6 +108,7 @@ from ._core import (
 )
 
 __all__ = [
+    "ANY_RESOURCE",
     "EXTENSION_KEY",
     "LEGACY_RECEIPT_VERSION",
     "OUTCOME_ALLOW",
@@ -116,6 +123,7 @@ __all__ = [
     "build_receipt",
     "check_payment",
     "mandate_digest",
+    "request_url",
     "require_moltrust_verdict",
     "trust_mandates",
     "x402_transaction",
@@ -135,6 +143,22 @@ OUTCOME_STEP_UP = "step_up"
 
 # Upper bound for resource.url. Longer URLs are refused rather than cut.
 MAX_RESOURCE_URL = 2048
+
+
+class _AnyResource:
+    """Type of :data:`ANY_RESOURCE`, compared by identity."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "ANY_RESOURCE"
+
+
+# ``expected_resource=ANY_RESOURCE``: the hook does not compare resource.url. Only for a
+# party that delivers no resource itself, such as a facilitator. Named, so that leaving
+# the binding out is a visible decision; a missing argument is an error.
+ANY_RESOURCE = _AnyResource()
+_REQUIRED = object()
 
 _DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,15})$")
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -438,7 +462,41 @@ def _abort_type() -> Callable[[str], Any]:
     return AbortResult
 
 
+def request_url(context: Any) -> str:
+    """The URL of the request in an x402 hook context, for ``expected_resource``.
+
+    The x402 HTTP resource server puts this URL into ``resource.url`` of its 402 answer
+    when the route sets no ``resource`` of its own (x402 2.31:
+    ``route_config.resource or adapter.get_url()``). A route with its own ``resource``
+    needs a callable that returns that value instead. Raises :class:`ReceiptError` when
+    the context carries no HTTP request, so the hook aborts.
+    """
+    transport = getattr(context, "transport_context", None)
+    if transport is None and isinstance(context, Mapping):
+        transport = context.get("transport_context")
+    request = getattr(transport, "request", None)
+    adapter = getattr(request, "adapter", None)
+    get_url = getattr(adapter, "get_url", None)
+    if not callable(get_url):
+        raise ReceiptError("hook context carries no HTTP request to take the URL from")
+    url = get_url()
+    if not isinstance(url, str) or not url:
+        raise ReceiptError("the HTTP request has no URL")
+    return url
+
+
+def _served_resource(expected_resource: Any, context: Any) -> Optional[str]:
+    """The URL the payment must name, or None for ANY_RESOURCE. Raises ReceiptError."""
+    if expected_resource is ANY_RESOURCE:
+        return None
+    url = expected_resource(context) if callable(expected_resource) else expected_resource
+    if not isinstance(url, str) or not url:
+        raise ReceiptError("expected_resource gave no URL for this request")
+    return url
+
+
 def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str, str], bool],
+                             expected_resource: Any = _REQUIRED,
                              on_decision: Optional[Callable[[PaymentDecision], None]] = None,
                              accept_legacy_v1: bool = False,
                              ) -> Callable[[Any], Any]:
@@ -448,6 +506,21 @@ def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str
     ``None`` to let the payment continue or an abort result with the reason. With the x402
     package installed that is ``x402.schemas.AbortResult``; without it, :class:`Abort`.
 
+    ``expected_resource`` is required and names the resource this server delivers for
+    the request; ``resource.url`` of the payment must equal it, compared as sent. One of:
+
+    - :func:`request_url`, the request URL from the hook context (an
+      ``x402ResourceServer`` behind the x402 HTTP middleware, routes without their own
+      ``resource``);
+    - any callable ``(context) -> str``, called once per hook call;
+    - a fixed URL string, for a server that sells one resource;
+    - :data:`ANY_RESOURCE`, for a facilitator, which delivers no resource. The resource
+      server in front of it registers its own hook with a URL.
+
+    Without it the hook is not built (``TypeError``): a hook that compared nothing would
+    accept a payment made out for one resource on another one at the same price. A
+    callable that raises or returns no string aborts the payment (``check_failed``).
+
     ``on_decision`` is called with every :class:`PaymentDecision` for logging; its return
     value and its exceptions are ignored. ``accept_legacy_v1`` as in :func:`check_payment`.
     The abort reason starts with ``moltrust:step_up_required`` when the payment needs an
@@ -455,6 +528,13 @@ def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str
     """
     if not callable(accept_mandate):
         raise TypeError("accept_mandate is required: the receiver decides which mandates count")
+    if expected_resource is _REQUIRED or expected_resource is None:
+        raise TypeError("expected_resource is required: pass request_url, a callable, the URL "
+                        "this server delivers, or ANY_RESOURCE for a facilitator")
+    if not (expected_resource is ANY_RESOURCE or callable(expected_resource)
+            or (isinstance(expected_resource, str) and expected_resource)):
+        raise TypeError("expected_resource must be request_url, a callable, a non-empty URL "
+                        "string or ANY_RESOURCE")
     abort = _abort_type()
 
     def hook(context: Any) -> Any:
@@ -464,8 +544,16 @@ def require_moltrust_verdict(*, accept_mandate: Callable[[Mapping[str, Any], str
             if payload is None and isinstance(context, Mapping):
                 payload = context.get("payment_payload")
                 reqs = context.get("requirements")
-            decision = check_payment(payload, reqs, accept_mandate=accept_mandate,
-                                     accept_legacy_v1=accept_legacy_v1)
+            try:
+                served = _served_resource(expected_resource, context)
+            except ReceiptError as exc:
+                decision = _deny("check_failed", f"expected_resource: {exc}")
+            except Exception as exc:  # noqa: BLE001 - no URL to compare: abort
+                decision = _deny("check_failed", f"expected_resource raised {type(exc).__name__}")
+            else:
+                decision = check_payment(payload, reqs, accept_mandate=accept_mandate,
+                                         expected_resource=served,
+                                         accept_legacy_v1=accept_legacy_v1)
         except Exception as exc:  # noqa: BLE001 - fail closed
             decision = _deny("check_failed", type(exc).__name__)
         if on_decision is not None:

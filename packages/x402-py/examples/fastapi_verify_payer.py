@@ -40,6 +40,7 @@ from moltrust_x402 import (
     X402_VERB,
     build_x402_headers,
     mandate_digest,
+    request_url,
     require_moltrust_verdict,
     trust_mandates,
     x402_transaction,
@@ -129,7 +130,10 @@ def build_app(log: Callable[[str], None] = print) -> FastAPI:
         events.append(f"moltrust:{decision.reason}")
         log(f"  moltrust: {'pass' if decision.allowed else 'abort'} ({decision.reason})")
 
+    # expected_resource=request_url: a payment counts only for the URL it was made out
+    # for (resource.url, which x402 copies from the 402 answer of that same URL).
     hook = require_moltrust_verdict(accept_mandate=trust_mandates(MANDATE_DIGEST),
+                                    expected_resource=request_url,
                                     on_decision=on_decision)
 
     server = x402ResourceServer(StandInFacilitatorClient(events))

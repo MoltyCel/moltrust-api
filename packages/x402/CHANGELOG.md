@@ -1,5 +1,48 @@
 # Changelog
 
+## 3.0.0 — 2026-12-16, tag x402-v3.0.0 (set at release)
+
+### BREAKING
+
+- `expectedResource` on `requireMoltrustVerdict` is required. Without it the
+  hook is not built (`TypeError`). Migration: a resource server behind the
+  x402 HTTP middleware passes `expectedResource: requestUrl`; a route with its
+  own `resource` passes a function `(context) => string` that returns it; a
+  server that sells one resource passes its URL; a facilitator, which delivers
+  no resource, passes `expectedResource: ANY_RESOURCE`.
+
+### Fixed
+
+- `requireMoltrustVerdict` passes `expectedResource` to `checkPayment`. A
+  payment whose `resource.url` names another resource than the one the server
+  delivers aborts with `payment_unreadable`, compared as sent. A function that
+  throws or returns no string aborts with `check_failed`.
+
+### Added
+
+- `requestUrl(context)`: the request URL from the `@x402/core` hook context
+  (`transportContext.request.adapter.getUrl()`), which `@x402/core` writes
+  into `resource.url` of its 402 answer when the route sets no `resource`.
+- `ANY_RESOURCE`: leaves the resource comparison out, for a facilitator only.
+- `x402-gate.d.ts`: `expectedResource` (required), `ExpectedResource`,
+  `requestUrl`, `ANY_RESOURCE`, `HookContext.transportContext`.
+
+### Correction to 2.4.0
+
+- The 2.4.0 entry lists an "`expectedResource` option". Only `checkPayment`
+  had it. `requireMoltrustVerdict` dropped the option without a word and never
+  compared `resource.url` with the resource the server delivers, so a payment
+  made out for one resource passed on another resource at the same price;
+  `@x402/core` does not compare the URL either. The type definitions of 2.4.0
+  did not list the option on the hook. Affected: 2.3.0 and 2.4.0. Upgrade and
+  pass `expectedResource`.
+
+### Unchanged
+
+- `requireMolTrust` and everything else in `index.js`. Same decisions and the
+  same `core_digest` as `moltrust_enforce.x402_gate` in moltrust-enforce
+  0.11.0; the parity vectors are unchanged.
+
 ## 2.4.0 — 2026-12-15, tag x402-v2.4.0
 
 ### BREAKING

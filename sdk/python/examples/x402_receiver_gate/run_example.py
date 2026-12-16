@@ -84,7 +84,10 @@ def main() -> int:
 
     # ---------------- receiver side
     pinned = mandate_digest(MANDATE)
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(pinned))
+    # expected_resource: the URL this server delivers. Behind the x402 HTTP middleware,
+    # pass request_url instead; it reads the URL from the hook context.
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(pinned),
+                                    expected_resource=RESOURCE)
 
     class Ctx:                       # stands in for x402's VerifyContext / SettleContext
         def __init__(self, payload, requirements):

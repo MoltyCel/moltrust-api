@@ -6,6 +6,41 @@ break is listed under **BREAKING** with the migration line next to it.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-16, tag sdk-v0.11.0 (set at release)
+
+### BREAKING
+
+- **`require_moltrust_verdict` needs `expected_resource`.** Without it the hook is not
+  built (`TypeError`). Migration: a resource server behind the x402 HTTP middleware
+  passes `expected_resource=request_url`; a route with its own `resource` passes a
+  callable `(context) -> str` that returns it; a server that sells one resource passes
+  its URL; a facilitator, which delivers no resource, passes
+  `expected_resource=ANY_RESOURCE`.
+
+### Fixed
+
+- **`expected_resource`** on `require_moltrust_verdict`: the hook now passes it to
+  `check_payment`. A payment whose `resource.url` names another resource than the one
+  the server delivers aborts with `payment_unreadable`, compared as sent. A callable that
+  raises or returns no string aborts with `check_failed`.
+
+### Added
+
+- `request_url(context)`: the request URL from the x402 hook context
+  (`transport_context.request.adapter.get_url()`), which x402 writes into `resource.url`
+  of its 402 answer when the route sets no `resource` of its own.
+- `ANY_RESOURCE`: leaves the resource comparison out, for a facilitator only.
+
+### Correction to 0.10.0
+
+- The 0.10.0 entry says "`expected_resource` on `require_moltrust_verdict` and
+  `check_payment`". In 0.10.0 only `check_payment` had the parameter.
+  `require_moltrust_verdict` raised `TypeError` when given it and never compared
+  `resource.url` with the resource the server delivers, so a payment made out for one
+  resource passed on another resource at the same price. The x402 middleware does not
+  compare the URL either. Affected: moltrust-enforce 0.9.0 and 0.10.0, moltrust-x402
+  2.2.0. Upgrade and pass `expected_resource`.
+
 ## [0.10.0] — 2026-12-15, tag sdk-v0.10.0
 
 ### BREAKING

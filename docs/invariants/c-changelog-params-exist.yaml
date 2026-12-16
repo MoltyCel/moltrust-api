@@ -1,0 +1,30 @@
+id: c-changelog-params-exist
+titel: Jeder Parameter, den ein Changelog fuer eine Funktion nennt, steht in ihrer Signatur
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -I scripts/check_changelog_params.py . | tail -1
+erwartung:
+  operator: contains
+  wert: "geschlossen"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, externe Meldung (ops X402-RESOURCE-HOOK-1216). Der Changelog von
+  moltrust-enforce 0.10.0 nannte `expected_resource` auf
+  `require_moltrust_verdict`, der Changelog von @moltrust/x402 2.4.0 die Option
+  `expectedResource`. Keiner der beiden Hooks hatte den Parameter: Python warf
+  TypeError, JavaScript verwarf die Option ohne Meldung. Der Hook band die
+  Zahlung damit nicht an die ausgelieferte Ressource; eine Zahlung fuer eine
+  Route ging auf einer anderen Route zum selben Preis durch. Geprueft werden die
+  Changelogs von moltrust-enforce (ab 0.10.0), moltrust-x402 (ab 2.2.0) und
+  @moltrust/x402 (ab 2.4.0): ein Parameter in Backticks, danach "on", "to" oder
+  "for" und eine oder mehrere Funktionen in Backticks. Eine Funktion, die das
+  Paket nicht definiert, gilt ebenfalls als Bruch. Findet der Parser gar keine
+  Angabe, ist das OFFEN, nicht gruen. Gegenproben: tests/test_changelog_params.py
+  (der Fall 0.10.0 loest aus, der Stand von main schweigt). Grenze: eine Angabe
+  ohne genannte Funktion ("`expectedResource` option") prueft die Invariante
+  nicht; neue Eintraege nennen deshalb die Funktion.
