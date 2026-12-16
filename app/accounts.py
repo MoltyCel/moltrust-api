@@ -183,13 +183,50 @@ async def meter_paid_call(conn, payer_ref, did, cost):
     )
 
 
-async def bind_stripe_customer(conn, payer_ref, stripe_customer_id):
+BIND_BOUND = "bound"                      # the account had no customer, now it has this one
+BIND_ALREADY = "already"                  # the account already holds this customer
+BIND_NO_ACCOUNT = "no_account"            # no account row for the payer_ref, nothing written
+BIND_ACCOUNT_HAS_OTHER = "account_has_other"      # refused: the account holds another customer
+BIND_CUSTOMER_ELSEWHERE = "customer_elsewhere"    # refused: the customer belongs to another account
+BIND_OK = (BIND_BOUND, BIND_ALREADY)
+
+
+async def bind_stripe_customer(conn, payer_ref, stripe_customer_id) -> str:
+    """Bind a Stripe customer to an account, at most once and never to two accounts.
+
+    A binding is written only into an account that has none. It is never
+    overwritten, and a customer already bound to another account is refused.
+    Until 16.12.2026 this was an unconditional UPDATE: a subscription whose
+    metadata named another account moved the customer there, and that account's
+    key then opened the customer's portal (ops BILLING-SLOT-1216).
+
+    Returns one of the BIND_* values; only BIND_OK means the account holds the
+    customer afterwards. Binds of one customer are serialised by an advisory
+    lock, so two accounts cannot both win a race for it.
+    """
     if not (payer_ref and stripe_customer_id):
-        return
-    await conn.execute(
-        "UPDATE accounts SET stripe_customer_id = $1 WHERE payer_ref = $2",
-        stripe_customer_id, payer_ref,
-    )
+        return BIND_NO_ACCOUNT
+    async with conn.transaction():
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('stripe_customer:' || $1))", stripe_customer_id)
+        other = await conn.fetchval(
+            "SELECT payer_ref FROM accounts WHERE stripe_customer_id = $1 AND payer_ref <> $2 LIMIT 1",
+            stripe_customer_id, payer_ref)
+        if other:
+            return BIND_CUSTOMER_ELSEWHERE
+        row = await conn.fetchrow(
+            "SELECT stripe_customer_id FROM accounts WHERE payer_ref = $1 FOR UPDATE", payer_ref)
+        if row is None:
+            return BIND_NO_ACCOUNT
+        if row["stripe_customer_id"] == stripe_customer_id:
+            return BIND_ALREADY
+        if row["stripe_customer_id"]:
+            return BIND_ACCOUNT_HAS_OTHER
+        await conn.execute(
+            "UPDATE accounts SET stripe_customer_id = $1 WHERE payer_ref = $2 AND stripe_customer_id IS NULL",
+            stripe_customer_id, payer_ref,
+        )
+    return BIND_BOUND
 
 
 async def set_aws_identifier(conn, payer_ref, aws_customer_identifier):

@@ -386,15 +386,23 @@ async def create_checkout(
     Returns {checkout_url} — redirect customer there.
 
     Every tier needs X-API-Key: 401 without one, 403 for an unknown one, before
-    the tier is looked at and before Stripe is called. `ads_pro` binds the
-    subscription to that key's payer_ref, and the ads plan is read from it. Its
-    success and cancel URLs are fixed server-side.
+    the tier is looked at and before Stripe is called. The subscription binds to
+    the key's account (payer_ref); a payer_ref in the body that is not that
+    account is refused. The Stripe customer is the one bound to the account, or
+    a new one; it is never looked up by mail address. `ads_pro`'s success and
+    cancel URLs are fixed server-side.
     """
     from app import subscriptions as _subs
     # Fail closed for every tier (ops BILLING-SLOT-1216, 16.12.2026). The
     # lookup_key path below took any request without a key; a tier that was
     # never moved to a keyed path stayed open that way.
-    _require_key(x_api_key)
+    api_key = _require_key(x_api_key)
+    if req.payer_ref:
+        async with _pool().acquire() as conn:
+            own, _customer, _email = await _account_for_key(conn, api_key)
+        if req.payer_ref != own:
+            raise HTTPException(403, "payer_ref is not the account of this API key. Leave it out: "
+                                     "the checkout always uses the key's own account.")
     if req.tier in _subs.SUBSCRIPTION_TIERS:
         # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
         # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
@@ -403,7 +411,7 @@ async def create_checkout(
         raise HTTPException(
             400, f"Unknown tier: {req.tier}. Use: {sorted(set(TIERS) | set(_subs.SUBSCRIPTION_TIERS))}")
     if req.tier == ADS_PRO:
-        return await _ads_checkout(req, x_api_key)
+        return await _ads_checkout(req, api_key)
     if req.quantity != 1:
         raise HTTPException(400, f"quantity applies to {ADS_PRO} only; {req.tier} is bought one at a time.")
 
@@ -443,61 +451,59 @@ async def create_checkout(
     if ref and not REF_RE.match(ref):
         raise HTTPException(400, "Invalid ref: use 1–64 chars of [a-z0-9_-]")
 
-    # Customer: lookup by email or let Stripe collect it
-    customer_kwargs = {}
-    if req.email:
-        customers = stripe.Customer.list(email=req.email, limit=1)
-        if customers.data:
-            customer_kwargs["customer"] = customers.data[0].id
-            # Stamp referral on existing Customer only if not already set (first-touch)
-            if ref:
-                existing = customers.data[0]
-                existing_meta = existing.to_dict().get("metadata") or {}
-                if not existing_meta.get("referral_source"):
-                    stripe.Customer.modify(
-                        existing.id,
-                        metadata={**existing_meta, "referral_source": ref},
-                    )
-        else:
-            cust_metadata = {"agent_did": req.agent_did or "", "payer_ref": req.payer_ref or ""}
-            if ref:
-                cust_metadata["referral_source"] = ref
-            cust = stripe.Customer.create(
-                email=req.email,
-                metadata=cust_metadata,
-            )
-            customer_kwargs["customer"] = cust.id
-
-    session_metadata = {
-        "tier": req.tier,
-        "agent_did": req.agent_did or "",
-        "payer_ref": req.payer_ref or "",
-    }
-    sub_metadata = {
-        "tier": req.tier,
-        "agent_did": req.agent_did or "",
-        "payer_ref": req.payer_ref or "",
-    }
+    cust_meta = {"product": req.tier}
     if ref:
-        session_metadata["referral_source"] = ref
-        sub_metadata["referral_source"] = ref
+        cust_meta["referral_source"] = ref
+    async with _pool().acquire() as conn:
+        payer_ref, customer_id = await _keyed_customer(conn, api_key, req.email, cust_meta)
+
+    meta = {"tier": req.tier, "agent_did": req.agent_did or "", "payer_ref": payer_ref}
+    if ref:
+        meta["referral_source"] = ref
 
     session = stripe.checkout.Session.create(
-        **customer_kwargs,
+        customer=customer_id,
         mode="subscription",
         currency=currency,
         line_items=[{"price": price_id, "quantity": 1}],
         success_url=req.success_url + "?session_id={CHECKOUT_SESSION_ID}",
         cancel_url=req.cancel_url,
-        metadata=session_metadata,
-        subscription_data={"metadata": sub_metadata},
+        metadata=dict(meta),
+        subscription_data={"metadata": dict(meta)},
+        client_reference_id=payer_ref,
     )
 
-    logger.info(
-        "Checkout created: %s tier=%s email=%s ref=%s",
-        session.id, req.tier, req.email, ref or "-",
-    )
+    logger.info("Checkout created: %s tier=%s ref=%s", session.id, req.tier, ref or "-")
     return {"checkout_url": session.url, "session_id": session.id}
+
+
+async def _keyed_customer(conn, api_key: str, email_hint: Optional[str], metadata: dict):
+    """(payer_ref, stripe_customer_id) for a checkout made with ``api_key``.
+
+    The account is the key's; a key without one (env keys, keys from before the
+    payer edge) gets one now. The customer is the one bound to that account, or
+    a new one created and bound here. Never looked up by mail address: the mail
+    address of a request is not verified, and binding to a stranger's customer
+    would hand over their portal (ops BILLING-SLOT-1216).
+    """
+    from app import accounts as _accounts
+    payer_ref, customer_id, email = await _account_for_key(conn, api_key)
+    if payer_ref is None:
+        payer_ref = await _accounts.create_account_for_key(conn, api_key, email_hint or email)
+        customer_id = None
+    if customer_id:
+        return payer_ref, customer_id
+    cust = stripe.Customer.create(
+        email=email_hint or email or None,
+        metadata={"payer_ref": payer_ref, **metadata},
+    )
+    outcome = await _accounts.bind_stripe_customer(conn, payer_ref, cust.id)
+    if outcome not in _accounts.BIND_OK:
+        # Another request bound a customer to this account in the meantime. The
+        # customer just created stays unused; the caller retries and gets the bound one.
+        logger.warning("checkout: customer %s not bound to %s (%s)", cust.id, payer_ref, outcome)
+        raise HTTPException(409, "The billing account changed during this request. Try again.")
+    return payer_ref, cust.id
 # ── Stripe Tax ────────────────────────────────────────────────────────────────
 # automatic_tax is switched on for ads_pro only when the account can actually
 # compute tax: tax settings `active` and a tax behaviour known for the price
@@ -566,7 +572,11 @@ async def _ads_checkout(req: CheckoutRequest, x_api_key: Optional[str]):
                           **({"referral_source": ref} if ref else {})},
             )
             customer_id = cust.id
-            await _accounts.bind_stripe_customer(conn, payer_ref, customer_id)
+            outcome = await _accounts.bind_stripe_customer(conn, payer_ref, customer_id)
+            if outcome not in _accounts.BIND_OK:
+                logger.warning("ads checkout: customer %s not bound to %s (%s)",
+                               customer_id, payer_ref, outcome)
+                raise HTTPException(409, "The billing account changed during this request. Try again.")
 
     meta = {"tier": ADS_PRO, "payer_ref": payer_ref, "agent_did": req.agent_did or ""}
     if ref:
@@ -806,6 +816,18 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
     # account falls back to the free plan until a card resumes it.
     if sub.get("status") in ("canceled", "incomplete_expired", "unpaid", "paused"):
         active = False
+    # Bind the paying Stripe customer to the account (accounts.stripe_customer_id)
+    # before the row is written. A customer bound to another account, or an
+    # account that already holds another customer, is refused: the subscription
+    # is then booked without an account, so it grants no plan to the account its
+    # metadata names (ops BILLING-SLOT-1216). An existing row keeps its payer_ref.
+    if payer_ref and sub.get("customer"):
+        from app import accounts as _accounts
+        outcome = await _accounts.bind_stripe_customer(conn, payer_ref, sub["customer"])
+        if outcome not in _accounts.BIND_OK and outcome != _accounts.BIND_NO_ACCOUNT:
+            logger.error("Subscription %s: customer %s not bound to %s (%s); booked without account",
+                         sub["id"], sub["customer"], payer_ref, outcome)
+            payer_ref = None
     await conn.execute("""
         INSERT INTO billing_subscriptions
             (stripe_subscription_id, stripe_customer_id, tier, agent_did,
@@ -835,10 +857,6 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
     )
     from app import subscriptions as _subs
     await _subs.record_status(conn, sub)
-    # Bind the paying Stripe customer to the account (accounts.stripe_customer_id).
-    if payer_ref and sub.get("customer"):
-        from app import accounts as _accounts
-        await _accounts.bind_stripe_customer(conn, payer_ref, sub["customer"])
     logger.info(
         "Subscription upserted: %s tier=%s active=%s ref=%s",
         sub["id"], tier, active, referral_source or "-",

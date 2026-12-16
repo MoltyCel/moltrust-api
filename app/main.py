@@ -2105,7 +2105,8 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                             "add_slot_tier": "slot",
                             "checkout": {
                                 "endpoint": "POST /billing/checkout",
-                                "body": {"tier": "slot", "payer_ref": _payer_ref},
+                                "headers": {"X-API-Key": "the key of this request"},
+                                "body": {"tier": "slot"},
                             },
                             "pricing_url": "https://moltrust.ch/pricing",
                             "register_hint": _register_hint.HINT_OBJECT,
