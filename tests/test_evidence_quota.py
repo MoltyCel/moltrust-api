@@ -420,3 +420,37 @@ def test_charge_over_free_quota_is_402(client, db):
     r = _charge(client, FREE_KEY)
     assert r.status_code == 402
     assert r.json()["upgrade"] == eq.upgrade_link("free")
+
+
+# ── example answers, word for word (docs/evidence-quota.md) ───────────────────
+
+EXAMPLE_402 = {
+    "error": "evidence_quota_exhausted",
+    "message": ("The free plan includes 10000 receipts per calendar month (UTC); 2027-01 is "
+                "used up. Receipts about your own agents stay on the agent plan; recomputing a "
+                "receipt is always free. The next plan: "
+                "https://moltrust.ch/pricing?plan=evidence_100k#evidence"),
+    "plan": "free",
+    "month": "2027-01",
+    "used": 10000,
+    "limit": 10000,
+    "upgrade": "https://moltrust.ch/pricing?plan=evidence_100k#evidence",
+    "next_plan": "evidence_100k",
+    "checkout": {"endpoint": "POST https://api.moltrust.ch/billing/checkout",
+                 "body": {"tier": "evidence_100k"}, "auth": "X-API-Key"},
+    "usage": "GET https://api.moltrust.ch/evidence/usage",
+}
+
+
+def test_example_402_body():
+    assert eq._exhausted_body({}, "free", "2027-01", 10_000, 10_000) == EXAMPLE_402
+
+
+def test_example_80_percent_mail():
+    subject, text = eq.warning_mail({}, {"plan": "free", "limit": 10_000, "used": 8_000,
+                                         "month": "2027-01", "kind": eq.KIND_EVIDENCE})
+    assert subject == "MolTrust: 8000 of 10000 receipts used in 2027-01"
+    assert text.splitlines()[0] == ("Your account has used 8000 of the 10000 receipts the free "
+                                    "plan includes for 2027-01 (UTC calendar month).")
+    assert "Next plan: https://moltrust.ch/pricing?plan=evidence_100k#evidence" in text
+    assert "HTTP 402" in text
