@@ -37,7 +37,10 @@ TESTS = ROOT / "tests"
 # module, __init__.py makes the package, ads_fakes.py is a fixture library
 # imported by the suites that need it, rfc9421_client.py signs requests for the
 # suites that call /vc/aae/submit and /vc/aae/evaluate (ops V6).
-NOT_A_SUITE = {"__init__.py", "conftest.py", "ads_fakes.py", "rfc9421_client.py"}
+# subscriptions_fakes.py is the table stand-in for the checkout suite and the
+# test-mode proof (ops CHECKOUT-API-1216).
+NOT_A_SUITE = {"__init__.py", "conftest.py", "ads_fakes.py", "rfc9421_client.py",
+               "subscriptions_fakes.py"}
 
 # A run step may hold several commands. Only the ones that start a pytest are
 # of interest, and `python -m pytest` counts the same as a bare `pytest`.

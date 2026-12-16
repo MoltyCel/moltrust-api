@@ -1,0 +1,27 @@
+id: c-paused-subscription-not-active
+titel: Ein pausiertes oder beendetes Stripe-Abo gibt keinem Konto einen bezahlten Plan
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  wert: |
+    SELECT count(*) FROM billing_subscriptions
+                 WHERE active = true
+                   AND status IN ('paused', 'canceled', 'unpaid', 'incomplete_expired')
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, ops CHECKOUT-API-1216. Mit dem Testzeitraum ohne Karte pausiert
+  Stripe ein Abo, wenn bis Testende keine Karte hinterlegt ist. _upsert_subscription
+  in app/billing.py setzte active nur bei canceled, incomplete_expired und unpaid
+  auf false; ein pausiertes Abo waere aktiv geblieben, und das Konto haette nach
+  dem Test ohne Zahlung Base, Scale oder Verifier Pro behalten. Seitdem zaehlt
+  paused als inaktiv, die Spalte status traegt den Stripe-Status, und diese
+  Abfrage prueft, dass beide nicht auseinanderlaufen. Den Codepfad haelt
+  tests/test_subscriptions_checkout.py (test_paused_resumed_deleted_adjust_the_plan).
+  Kein Autofix: welcher Plan einem zahlenden Konto zusteht, entscheidet Stripe
+  ueber den naechsten Webhook, nicht eine Reparatur.
