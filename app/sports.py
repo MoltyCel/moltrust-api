@@ -7,6 +7,8 @@ import re
 import logging
 import datetime as _dt
 
+from app.prediction_count import COUNTED_SQL
+
 logger = logging.getLogger("moltrust.sports")
 
 # --- Event ID Normalization ---
@@ -177,15 +179,17 @@ async def compute_calibration_score(conn, agent_did: str) -> float | None:
     Returns 1.0 = perfectly calibrated, lower = worse.
     Requires >= 10 settled predictions, else returns None.
     """
+    # Same rows as the prediction bonus and the public signal queries
+    # (app/prediction_count.py, ops PRED-DATE-1216).
     rows = await conn.fetch(
-        """
+        f"""
         SELECT (prediction->>'confidence')::float as confidence, correct
         FROM sports_predictions
         WHERE agent_did = $1
-          AND settled_at IS NOT NULL
+          AND {COUNTED_SQL}
           AND correct IS NOT NULL
           AND prediction ? 'confidence'
-        """,
+        """,  # nosec B608 - the interpolated predicate is the module constant app/prediction_count.COUNTED_SQL; every value is bound as a parameter
         agent_did,
     )
 

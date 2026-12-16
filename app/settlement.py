@@ -7,6 +7,8 @@ import datetime
 import difflib
 import httpx
 
+from app.prediction_count import kickoff_verdict, parse_kickoff
+
 logger = logging.getLogger("moltrust.sports")
 
 APIFOOTBALL_KEY = os.getenv("APIFOOTBALL_KEY", "")
@@ -91,6 +93,18 @@ def _fuzzy_match(name: str, candidates: list[str], threshold: float = 0.55) -> s
     return best_match if best_ratio >= threshold else None
 
 
+def _fixture_kickoff(fixture: dict) -> str | None:
+    """Kickoff of an API-Football fixture as ISO 8601 UTC, or None.
+
+    fixture.date is ISO 8601 with offset, fixture.timestamp the same instant as
+    UNIX seconds. None if neither is there; the row then does not count
+    (prediction_count.kickoff_verdict).
+    """
+    f = fixture.get("fixture") or {}
+    ko = parse_kickoff(f.get("date")) or parse_kickoff(f.get("timestamp"))
+    return ko.astimezone(datetime.timezone.utc).isoformat() if ko else None
+
+
 async def fetch_result(event_id: str) -> dict | None:
     """Fetch match result from API-Football for a given event_id."""
     # Check for polymarket prefix — no auto-settlement
@@ -162,6 +176,7 @@ async def fetch_result(event_id: str) -> dict | None:
                 "score": f"{goals_home}:{goals_away}",
                 "finished": finished,
                 "fixture_id": fixture["fixture"]["id"],
+                "kickoff": _fixture_kickoff(fixture),
                 "home_team": home_name,
                 "away_team": away_name,
                 "status": status,
@@ -197,6 +212,7 @@ async def fetch_result(event_id: str) -> dict | None:
                     "score": f"{goals_home}:{goals_away}",
                     "finished": finished,
                     "fixture_id": fixture["fixture"]["id"],
+                    "kickoff": _fixture_kickoff(fixture),
                     "home_team": home_match,
                     "away_team": away_match,
                     "status": status,
@@ -225,6 +241,10 @@ async def settle_prediction(conn, commitment_hash: str, result: dict) -> bool:
     predicted_outcome = prediction.get("outcome", prediction.get("result", ""))
     actual_outcome = result.get("result", "")
     correct = predicted_outcome.lower().strip() == actual_outcome.lower().strip() if predicted_outcome and actual_outcome else None
+    if result.get("invalid"):
+        # Committed at or after kickoff, or kickoff unknown (run_settlement_cycle):
+        # the row is closed, carries the reason, and has no correct value.
+        correct = None
 
     outcome_data = json.dumps(result)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -267,7 +287,7 @@ async def run_settlement_cycle(db_pool) -> dict:
     async with db_pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT commitment_hash, event_id, event_start
+            SELECT commitment_hash, event_id, event_start, created_at
             FROM sports_predictions
             WHERE settled_at IS NULL AND event_start < $1
             ORDER BY event_start ASC
@@ -296,6 +316,14 @@ async def run_settlement_cycle(db_pool) -> dict:
             # The source marks the row as oracle-settled; only such rows
             # count toward the trust score (trust_score.ORACLE_SETTLEMENT_SOURCES).
             result = {**result, "source": "api-football"}
+            # It counts only if it was committed before the kickoff of the game
+            # found here (ops PRED-DATE-1216, kta1kri 16.12.2026). event_id names
+            # the day, the commit only checked event_start; the oracle settles
+            # against whatever game it finds on that day.
+            invalid = kickoff_verdict(result.get("kickoff"), row["created_at"])
+            if invalid:
+                result = {**result, "invalid": invalid}
+                logger.warning(f"Settlement {commitment_hash[:16]}... invalid: {invalid}")
             async with db_pool.acquire() as conn:
                 ok = await settle_prediction(conn, commitment_hash, result)
                 if ok:
