@@ -274,6 +274,11 @@ SHELL=/bin/bash
 # --scheduled laesst das Skript an jedem anderen Tag ohne Wirkung enden; die Seite
 # legt der Koordinator nach ops/analysen/adopt-vergleich/ in moltrust-security.
 0 6 8 1 * cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/adopt_compare.py --scheduled 2027-01-08 --write >> /home/moltstack/moltstack/logs/adopt_compare.log 2>&1
+# ADOPT-TAKT-1216: Adoptionsvergleich alle 28 Tage (erster Lauf 13.01.2027), gegen den Vorlauf
+# und gegen 06.12.2026. Laeuft taeglich; an jedem anderen Tag schreibt der Heartbeat
+# "skipped: no takt day". Die Zeile 08.01. oben bleibt: sie beantwortet ADOPT-7 K3
+# (09.11.-08.12. gegen 09.12.-07.01.), dieses Fensterpaar liefert der Takt nicht.
+10 6 * * * cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/adopt_compare.py --takt --write >> /home/moltstack/moltstack/logs/adopt_compare.log 2>&1
 # Zwanzig Minuten nach jedem Evergreen-Slot: ein Post, und sitzt die Sperre.
 20 9 * * 2,4 set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python scripts/evergreen_verify.py --send >> /home/moltstack/moltstack/logs/evergreen_verify.log 2>&1
 # LinkedIn hat keine API. Sonntags 07:05 die Nachfrage, direkt nach dem
