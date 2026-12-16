@@ -1,0 +1,69 @@
+# Self-service checkout with a 28-day trial
+
+ops CHECKOUT-API-1216, decision of 2026-12-16 (variant A). Code: `app/subscriptions.py`, hooks in `app/billing.py`. Tests: `tests/test_subscriptions_checkout.py`. Test-mode run: `STRIPE_SECRET_KEY_TEST=sk_test_… scripts/stripe_testmode_proof.sh` (fires Stripe CLI events if the CLI is installed, then `scripts/stripe_testmode_proof.py`).
+
+## Plans
+
+| `tier` | Stripe line items | Trial | Card |
+|---|---|---|---|
+| `base` | `STRIPE_PRICE_BASE_MONTHLY` × 1 | 28 days | only after the trial |
+| `scale` | `STRIPE_PRICE_SCALE_MONTHLY` × 1 | 28 days | only after the trial |
+| `verifier_pro` | `STRIPE_PRICE_VERIFIER_PRO_MONTHLY` × 1, `STRIPE_PRICE_RECEIPT_OVERAGE` (metered) | 28 days | only after the trial |
+| `verifier_usage` | `STRIPE_PRICE_RECEIPT_OVERAGE` (metered) | none | at checkout |
+
+With a trial the session carries `mode=subscription`, `payment_method_collection=if_required`, `subscription_data.trial_period_days=28` and `subscription_data.trial_settings.end_behavior.missing_payment_method=pause` (Stripe: docs.stripe.com/billing/subscriptions/trials/free-trials, "Checkout" under "pause"). Without one, `payment_method_collection=always`.
+
+`ads_pro` and `slot` keep their own path in `app/billing.py`.
+
+## Buying, for a person or an agent
+
+```
+POST https://api.moltrust.ch/billing/checkout
+X-API-Key: mt_...
+{"tier": "verifier_pro"}
+```
+
+1. First call for a trial plan: HTTP 202 `email_confirmation_required`, and a link goes to the account's mail address (or to `email` in the body if the account has none). A second call within 10 minutes sends no second mail.
+2. `GET /billing/confirm-email?token=…` confirms the address; the link is valid for 48 hours.
+3. The same call again: HTTP 200 with `checkout_url`, `trial_days` (28 or 0) and `card_required`.
+
+HTTP 409 if the account already holds this plan (active, in trial or paused); 503 `checkout_not_configured` if a variable below is missing, before anything is written or sent.
+
+## One trial per address and per domain
+
+The trial is reserved under the normalized address (as at signup: lowercase, no `+tag`, gmail dots removed) and under the mail domain. Domains in `config/public_mail_domains.txt` only count the address. A reservation moves to a newer link of the same account (the older session is expired at Stripe), is released on `checkout.session.expired`, and is kept for good on `checkout.session.completed`. An account that had its trial gets none again, under any address.
+
+## Webhook
+
+| Event | Effect |
+|---|---|
+| `customer.subscription.created` / `updated` / `resumed` | row in `billing_subscriptions`, `status` = Stripe status; active unless paused, canceled, unpaid or incomplete_expired |
+| `customer.subscription.paused` / `deleted` | inactive: the account falls back to the free plan |
+| `customer.subscription.trial_will_end` | one mail with `STRIPE_PORTAL_LOGIN_URL`; 503 to Stripe (retry) if it cannot be sent |
+| `checkout.session.completed` / `expired` | trial reservation kept / released |
+
+Signature check as before (`STRIPE_WEBHOOK_SECRET`, `stripe.Webhook.construct_event`). Invariants `c-stripe-webhook-events` (endpoint subscribed to every event above) and `c-paused-subscription-not-active`.
+
+## Usage to Stripe
+
+`python -m scripts.stripe_meter_sync [--month YYYY-MM]`:
+
+- unreported rows of `evidence_overage_events` (BELEG-ZAEHLUNG-1216) → one meter event per account and run on `STRIPE_METER_EVENT_RECEIPTS`, `value` = number of receipts, `identifier` = hash of the rows (Stripe deduplicates retries for at least 24 h); rows are marked reported only after Stripe accepted the event. Accounts without a Stripe customer are counted as `no_customer` and left unreported.
+- number of agents (`agent_payer`) of each account with an active Base or Scale subscription, minus the included 2 or 75 → quantity of `STRIPE_PRICE_BASE_EXTRA_AGENT` / `STRIPE_PRICE_SCALE_OVERAGE_SLOT`, `proration_behavior=none` (the next invoice carries the new count).
+
+## Configuration
+
+Only from the environment (`~/.moltrust_secrets` on the server); test and live mode have different ids. No product, price or meter id in the code. `STRIPE_PRICE_BASE_MONTHLY` and `STRIPE_PRICE_SCALE_OVERAGE_SLOT` already exist on the server and point at the live v2 prices (`mt_v2_base_monthly`, `mt_v2_scale_overage_slot`, read 2026-12-16). `STRIPE_PRICE_SCALE` and `STRIPE_PRICE_PROFESSIONAL` hold archived CHF prices and are not read.
+
+| Variable | Value |
+|---|---|
+| `STRIPE_PRICE_BASE_MONTHLY` | Base, USD 19 / month |
+| `STRIPE_PRICE_SCALE_MONTHLY` | Scale, USD 299 / month |
+| `STRIPE_PRICE_VERIFIER_PRO_MONTHLY` | Verifier Pro, USD 399 / month |
+| `STRIPE_PRICE_RECEIPT_OVERAGE` | metered on the receipts meter, USD 1 per 10,000 (`unit_amount_decimal` 0.01 cent) |
+| `STRIPE_PRICE_BASE_EXTRA_AGENT` | USD 6 per agent above 2 |
+| `STRIPE_PRICE_SCALE_OVERAGE_SLOT` | USD 3.50 per agent above 75 |
+| `STRIPE_METER_EVENT_RECEIPTS` | `event_name` of the meter |
+| `STRIPE_PORTAL_LOGIN_URL` | login link of the customer portal configuration |
+
+`scripts/stripe_testmode_proof.py` builds the same catalogue in test mode and shows the shape (meter with `customer_mapping.event_payload_key=stripe_customer_id`, `value_settings.event_payload_key=value`, sum aggregation).

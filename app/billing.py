@@ -226,6 +226,11 @@ HANDLED_EVENTS = (
     "customer.subscription.created",
     "customer.subscription.updated",
     "customer.subscription.deleted",
+    "customer.subscription.paused",
+    "customer.subscription.resumed",
+    "customer.subscription.trial_will_end",
+    "checkout.session.completed",
+    "checkout.session.expired",
     "invoice.payment_succeeded",
     "invoice.payment_failed",
 )
@@ -276,6 +281,8 @@ async def ensure_billing_tables(conn):
         CREATE INDEX IF NOT EXISTS idx_billing_pay_customer
         ON billing_payments(stripe_customer_id)
     """)
+    from app import subscriptions as _subs
+    await _subs.ensure_tables(conn)
 # ═══════════════════════════════════════════════════════════════════════════════
 # MODELS
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -381,8 +388,14 @@ async def create_checkout(
     `ads_pro` needs X-API-Key: the subscription binds to that key's payer_ref, and
     the ads plan is read from it. Its success and cancel URLs are fixed server-side.
     """
+    from app import subscriptions as _subs
+    if req.tier in _subs.SUBSCRIPTION_TIERS:
+        # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
+        # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
+        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key)
     if req.tier not in TIERS:
-        raise HTTPException(400, f"Unknown tier: {req.tier}. Use: {list(TIERS)}")
+        raise HTTPException(
+            400, f"Unknown tier: {req.tier}. Use: {sorted(set(TIERS) | set(_subs.SUBSCRIPTION_TIERS))}")
     if req.tier == ADS_PRO:
         return await _ads_checkout(req, x_api_key)
     if req.quantity != 1:
@@ -582,6 +595,21 @@ async def _ads_checkout(req: CheckoutRequest, x_api_key: Optional[str]):
             "tier": ADS_PRO, "quantity": req.quantity, "automatic_tax": tax}
 
 
+@router.get("/confirm-email")
+async def confirm_email(token: str = ""):
+    """Confirm the mail address for a trial checkout (link from the confirmation mail)."""
+    from app import subscriptions as _subs
+    if not token or len(token) > 128:
+        raise HTTPException(400, "token missing")
+    async with _pool().acquire() as conn:
+        ok = await _subs.confirm_token(conn, token)
+    if not ok:
+        raise HTTPException(404, "Link unknown or older than 48 hours. Call POST /billing/checkout again for a new one.")
+    return {"confirmed": True,
+            "next": "Call POST https://api.moltrust.ch/billing/checkout again with the same "
+                    "API key and body; the answer carries the checkout link."}
+
+
 @router.post("/portal")
 async def customer_portal(
     req: PortalRequest,
@@ -698,15 +726,35 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
 
     logger.info("Stripe webhook: %s id=%s", event_type, raw_event["id"])
 
+    from app import subscriptions as _subs
+
     async with db_pool.acquire() as conn:
         if event_type in (
             "customer.subscription.created",
             "customer.subscription.updated",
+            "customer.subscription.resumed",
         ):
             await _upsert_subscription(conn, data, active=True)
 
-        elif event_type == "customer.subscription.deleted":
+        elif event_type in ("customer.subscription.deleted", "customer.subscription.paused"):
             await _upsert_subscription(conn, data, active=False)
+
+        elif event_type == "customer.subscription.trial_will_end":
+            try:
+                outcome = await _subs.on_trial_will_end(conn, data)
+            except _subs.ReminderNotSent as e:
+                # Not 200: Stripe retries the delivery, and the failure is in the log.
+                logger.error("trial_will_end %s: reminder not sent (%s)", data.get("id"), e)
+                raise HTTPException(503, "Trial reminder not sent; retry later")
+            logger.info("trial_will_end %s: %s", data.get("id"), outcome)
+
+        elif event_type == "checkout.session.completed":
+            if data.get("mode") == "subscription":
+                await _subs.mark_trial_used(conn, data["id"])
+
+        elif event_type == "checkout.session.expired":
+            released = await _subs.release_trial_for_session(conn, data["id"])
+            logger.info("checkout %s expired, trial reservations released: %s", data["id"], released)
 
         elif event_type == "invoice.payment_succeeded":
             logger.info(
@@ -747,8 +795,10 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
         except Exception as e:
             logger.warning("Could not fetch customer %s for referral lookup: %s", sub.get("customer"), e)
 
-    # A subscription Stripe reports as ended is not active, whatever the event.
-    if sub.get("status") in ("canceled", "incomplete_expired", "unpaid"):
+    # A subscription Stripe reports as ended or paused is not active, whatever the
+    # event. Paused: the trial ran out without a card (CHECKOUT-API-1216); the
+    # account falls back to the free plan until a card resumes it.
+    if sub.get("status") in ("canceled", "incomplete_expired", "unpaid", "paused"):
         active = False
     await conn.execute("""
         INSERT INTO billing_subscriptions
@@ -777,6 +827,8 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
         referral_source,
         _sub_quantity(sub),
     )
+    from app import subscriptions as _subs
+    await _subs.record_status(conn, sub)
     # Bind the paying Stripe customer to the account (accounts.stripe_customer_id).
     if payer_ref and sub.get("customer"):
         from app import accounts as _accounts
