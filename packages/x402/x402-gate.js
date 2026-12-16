@@ -8,10 +8,18 @@
  * recomputed locally from the mandate the agent sends and the transaction
  * derived from the payment itself.
  *
- *   const { requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
- *   const hook = requireMoltrustVerdict({ acceptMandate: trustMandates(MANDATE_DIGEST) });
- *   server.onBeforeVerify(hook);   // x402ResourceServer or x402Facilitator (@x402/core)
+ *   const { requestUrl, requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
+ *   const hook = requireMoltrustVerdict({
+ *     acceptMandate: trustMandates(MANDATE_DIGEST),
+ *     expectedResource: requestUrl,
+ *   });
+ *   server.onBeforeVerify(hook);   // x402ResourceServer (@x402/core)
  *   server.onBeforeSettle(hook);
+ *
+ * `expectedResource` is required. It names the resource this server delivers
+ * for the request, and a payment made out for another resource aborts. A
+ * facilitator, which delivers no resource, passes `ANY_RESOURCE`; see
+ * requireMoltrustVerdict.
  *
  * This is the JavaScript form of `moltrust_enforce.x402_gate` (Python). Both
  * replay the same vectors and reach the same decision with a byte-identical
@@ -99,6 +107,12 @@ const OUTCOME_STEP_UP = 'step_up';
 
 // Upper bound for resource.url. Longer URLs are refused rather than cut.
 const MAX_RESOURCE_URL = 2048;
+
+// `expectedResource: ANY_RESOURCE`: the hook does not compare resource.url.
+// Only for a party that delivers no resource itself, such as a facilitator.
+// Named, so that leaving the binding out is a visible decision; a missing
+// option is an error.
+const ANY_RESOURCE = Symbol.for('moltrust.x402.anyResource');
 
 const DECIMAL = /^(0|[1-9][0-9]{0,15})$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -373,26 +387,87 @@ function abortReason(d) {
 }
 
 /**
+ * The URL of the request in an @x402/core hook context, for `expectedResource`.
+ * x402HTTPResourceServer puts this URL into `resource.url` of its 402 answer
+ * when the route sets no `resource` of its own (@x402/core 2.30:
+ * `routeConfig.resource || adapter.getUrl()`). A route with its own `resource`
+ * needs a function that returns that value instead. Throws ReceiptError when
+ * the context carries no HTTP request, so the hook aborts.
+ */
+function requestUrl(context) {
+  const transport = own(context, 'transportContext');
+  const request = own(transport, 'request');
+  const adapter = isDict(request) ? request.adapter : undefined;
+  if (!adapter || typeof adapter.getUrl !== 'function') {
+    throw new ReceiptError('hook context carries no HTTP request to take the URL from');
+  }
+  const url = adapter.getUrl();
+  if (typeof url !== 'string' || !url) throw new ReceiptError('the HTTP request has no URL');
+  return url;
+}
+
+// The URL the payment must name, or null for ANY_RESOURCE. Throws.
+function servedResource(expectedResource, context) {
+  if (expectedResource === ANY_RESOURCE) return null;
+  const url = typeof expectedResource === 'function' ? expectedResource(context) : expectedResource;
+  if (typeof url !== 'string' || !url) throw new ReceiptError('expectedResource gave no URL for this request');
+  return url;
+}
+
+/**
  * A before-verify / before-settle hook for @x402/core: register it with
  * `onBeforeVerify` and `onBeforeSettle` on an x402ResourceServer or an
  * x402Facilitator. It resolves to undefined to let the payment continue and to
  * `{abort: true, reason, message}` otherwise.
+ *
+ * `expectedResource` is required and names the resource this server delivers
+ * for the request; `resource.url` of the payment must equal it, compared as
+ * sent. One of: `requestUrl` (the request URL from the hook context, for an
+ * x402ResourceServer behind the x402 HTTP middleware with routes that set no
+ * `resource`); any function `(context) => string`, called once per hook call;
+ * a fixed URL string, for a server that sells one resource; `ANY_RESOURCE`, for
+ * a facilitator, which delivers no resource (the resource server in front of
+ * it registers its own hook with a URL). Without it the hook is not built
+ * (TypeError): a hook that compared nothing would accept a payment made out for
+ * one resource on another one at the same price. A function that throws or
+ * returns no string aborts the payment (`check_failed`).
  *
  * `onDecision` is called with every decision for logging; its return value and
  * its exceptions are ignored. `acceptLegacyV1` as in checkPayment. The abort
  * reason starts with `moltrust:step_up_required` when the payment needs an
  * approval first.
  */
-function requireMoltrustVerdict({ acceptMandate, onDecision, acceptLegacyV1 = false } = {}) {
+function requireMoltrustVerdict({
+  acceptMandate, expectedResource, onDecision, acceptLegacyV1 = false,
+} = {}) {
   if (typeof acceptMandate !== 'function') {
     throw new TypeError('acceptMandate is required: the receiver decides which mandates count');
+  }
+  if (expectedResource === undefined || expectedResource === null) {
+    throw new TypeError('expectedResource is required: pass requestUrl, a function, the URL '
+      + 'this server delivers, or ANY_RESOURCE for a facilitator');
+  }
+  if (!(expectedResource === ANY_RESOURCE || typeof expectedResource === 'function'
+      || (typeof expectedResource === 'string' && expectedResource))) {
+    throw new TypeError('expectedResource must be requestUrl, a function, a non-empty URL '
+      + 'string or ANY_RESOURCE');
   }
   return async function moltrustX402Hook(context) {
     let d;
     try {
       const payload = own(context, 'paymentPayload');
       const reqs = own(context, 'requirements');
-      d = checkPayment(payload, reqs, { acceptMandate, acceptLegacyV1 });
+      let served;
+      try {
+        served = servedResource(expectedResource, context);
+      } catch (err) {
+        d = deny('check_failed', err instanceof ReceiptError
+          ? `expectedResource: ${err.message}`
+          : `expectedResource threw ${(err && err.name) || 'Error'}`);
+      }
+      if (d === undefined) {
+        d = checkPayment(payload, reqs, { acceptMandate, expectedResource: served, acceptLegacyV1 });
+      }
     } catch (err) {
       d = deny('check_failed', (err && err.name) || 'Error');
     }
@@ -476,6 +551,7 @@ function buildX402Headers(mandate, paymentPayload, checkResponse, { ancestors } 
 }
 
 module.exports = {
+  ANY_RESOURCE,
   EXTENSION_KEY,
   RECEIPT_VERSION,
   LEGACY_RECEIPT_VERSION,
@@ -489,6 +565,7 @@ module.exports = {
   mandateDigest,
   trustMandates,
   checkPayment,
+  requestUrl,
   requireMoltrustVerdict,
   decodePaymentHeader,
   encodePaymentHeader,

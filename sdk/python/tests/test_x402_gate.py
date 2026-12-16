@@ -18,9 +18,10 @@ import pytest
 import x402_vector_source as src
 from moltrust_enforce import EnforceClient, enforce_check
 from moltrust_enforce.x402_gate import (
+    ANY_RESOURCE,
     LEGACY_RECEIPT_VERSION, OUTCOME_ALLOW, OUTCOME_DENY, OUTCOME_STEP_UP, RECEIPT_VERSION,
     Abort, ReceiptError, build_receipt, build_x402_headers, check_payment,
-    decode_payment_header, mandate_digest, require_moltrust_verdict, trust_mandates,
+    decode_payment_header, mandate_digest, request_url, require_moltrust_verdict, trust_mandates,
     x402_transaction,
 )
 
@@ -86,7 +87,8 @@ def test_vector(v, no_network):
 
 @pytest.mark.parametrize("v", _load(), ids=lambda v: v["id"])
 def test_vector_through_hook(v, no_network):
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(*v["accepted_mandate_digests"]))
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(*v["accepted_mandate_digests"]),
+                                    expected_resource=ANY_RESOURCE)
     ctx = SimpleNamespace(payment_payload=v["payment_payload"], requirements=v["requirements"])
     out = hook(ctx)
     if v["expect"] == "pass":
@@ -134,7 +136,8 @@ def test_legacy_v1_receipt_only_on_request():
     d = check_payment(legacy, src.requirements(), accept_mandate=accept,
                       accept_legacy_v1="yes")
     assert not d.allowed
-    hook = require_moltrust_verdict(accept_mandate=accept, accept_legacy_v1=True)
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=src.RESOURCE,
+                                    accept_legacy_v1=True)
     assert hook(SimpleNamespace(payment_payload=legacy, requirements=src.requirements())) is None
     # With the flag a v2 receipt still passes, and a v1 receipt moved to another
     # resource still passes: that is the gap v1 leaves open.
@@ -187,7 +190,8 @@ def test_step_up_is_its_own_outcome():
     assert not d.allowed
     assert (d.reason, d.outcome, d.verdict) == ("step_up_required", OUTCOME_STEP_UP, "PENDING")
     assert "/enforce/ratify" in d.detail and d.core_digest
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(m)))
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(m)),
+                                    expected_resource=src.RESOURCE)
     out = hook(SimpleNamespace(payment_payload=src.with_receipt(pay, src.receipt_for(m, pay)),
                                requirements=src.requirements()))
     assert out.reason.startswith("moltrust:step_up_required: ")
@@ -239,14 +243,94 @@ def test_accept_mandate_truthy_non_bool_is_not_acceptance():
 
 def test_hook_requires_accept_mandate():
     with pytest.raises(TypeError):
-        require_moltrust_verdict(accept_mandate=None)
+        require_moltrust_verdict(accept_mandate=None, expected_resource=ANY_RESOURCE)
     with pytest.raises(ValueError):
         trust_mandates("not-a-digest")
+
+
+# ------------------------------------------------- hook: binding to the served resource
+# Origin: external report of 16.12.2026 (ops X402-RESOURCE-HOOK-1216). The changelog of
+# 0.10.0 named expected_resource on require_moltrust_verdict; the hook had no such
+# parameter and never compared resource.url, so a payment made out for one resource
+# passed on another one at the same price.
+
+def _ctx(payment, url=None):
+    ctx = SimpleNamespace(payment_payload=payment, requirements=src.requirements())
+    if url is not None:
+        adapter = SimpleNamespace(get_url=lambda: url)
+        ctx.transport_context = SimpleNamespace(request=SimpleNamespace(adapter=adapter))
+    return ctx
+
+
+def _bound():
+    m, pay = src.mandate(), src.payment()
+    return trust_mandates(mandate_digest(m)), src.with_receipt(pay, src.receipt_for(m, pay))
+
+
+@pytest.mark.parametrize("missing", [{}, {"expected_resource": None},
+                                     {"expected_resource": ""}, {"expected_resource": 7}])
+def test_hook_without_expected_resource_is_not_built(missing):
+    accept, _ = _bound()
+    with pytest.raises(TypeError, match="expected_resource"):
+        require_moltrust_verdict(accept_mandate=accept, **missing)
+
+
+@pytest.mark.parametrize("expected", [src.RESOURCE, request_url, lambda ctx: src.RESOURCE])
+def test_hook_refuses_a_relabelled_payment(expected):
+    """Payment for RESOURCE, served RESOURCE_2: abort. Served RESOURCE: pass."""
+    accept, paid = _bound()
+    served_2 = request_url if expected is request_url else (
+        src.RESOURCE_2 if isinstance(expected, str) else (lambda ctx: src.RESOURCE_2))
+    seen = []
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=served_2,
+                                    on_decision=seen.append)
+    out = hook(_ctx(paid, src.RESOURCE_2))
+    assert out is not None and out.reason.startswith("moltrust:payment_unreadable")
+    assert "resource.url differs" in out.reason
+    assert not seen[0].allowed
+
+
+@pytest.mark.parametrize("expected", [src.RESOURCE, request_url, lambda ctx: src.RESOURCE])
+def test_hook_passes_the_matching_payment(expected):
+    """Silence probe: the payment for the served resource goes through unchanged."""
+    accept, paid = _bound()
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=expected)
+    assert hook(_ctx(paid, src.RESOURCE)) is None
+
+
+def test_hook_trailing_slash_is_another_resource():
+    accept, paid = _bound()
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=request_url)
+    assert hook(_ctx(paid, src.RESOURCE + "/")) is not None
+
+
+@pytest.mark.parametrize("broken", [lambda ctx: None, lambda ctx: "", lambda ctx: 1 / 0])
+def test_hook_aborts_when_expected_resource_gives_no_url(broken):
+    accept, paid = _bound()
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=broken)
+    out = hook(_ctx(paid, src.RESOURCE))
+    assert out is not None and out.reason.startswith("moltrust:check_failed: expected_resource")
+
+
+def test_request_url_without_http_request_aborts():
+    accept, paid = _bound()
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=request_url)
+    out = hook(_ctx(paid))
+    assert out.reason.startswith("moltrust:check_failed: expected_resource: hook context")
+
+
+def test_any_resource_leaves_the_comparison_out():
+    """For a facilitator: no served resource, every other check stays."""
+    accept, paid = _bound()
+    hook = require_moltrust_verdict(accept_mandate=accept, expected_resource=ANY_RESOURCE)
+    assert hook(_ctx(paid, src.RESOURCE_2)) is None
+    assert repr(ANY_RESOURCE) == "ANY_RESOURCE"
 
 
 def test_hook_survives_a_broken_context_and_logger():
     seen = []
     hook = require_moltrust_verdict(accept_mandate=lambda *_: True,
+                                    expected_resource=ANY_RESOURCE,
                                     on_decision=lambda d: (seen.append(d), 1 / 0))
     out = hook(object())
     assert out is not None and out.reason.startswith("moltrust:payment_unreadable")
@@ -294,7 +378,8 @@ def test_end_to_end_agent_to_hook(no_network):
     headers = build_x402_headers(mandate, pay, response)
     assert set(headers) == {"PAYMENT-SIGNATURE"}
     # Receiver: decode the header as the x402 server does, run the hook.
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(mandate)))
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(mandate)),
+                                    expected_resource=src.RESOURCE)
     ctx = SimpleNamespace(payment_payload=decode_payment_header(headers["PAYMENT-SIGNATURE"]),
                           requirements=src.requirements())
     assert hook(ctx) is None
@@ -348,7 +433,8 @@ def test_agent_helper_keeps_existing_extensions():
 
 def test_x402_sdk_abort_result_when_installed():
     schemas = pytest.importorskip("x402.schemas")
-    hook = require_moltrust_verdict(accept_mandate=lambda *_: True)
+    hook = require_moltrust_verdict(accept_mandate=lambda *_: True,
+                                    expected_resource=ANY_RESOURCE)
     assert isinstance(hook(SimpleNamespace(payment_payload={}, requirements=None)),
                       schemas.AbortResult)
 
@@ -368,7 +454,8 @@ def test_real_x402_models_when_installed(no_network):
     model = payments.PaymentPayload.model_validate(
         decode_payment_header(headers["PAYMENT-SIGNATURE"]))
     reqs = payments.PaymentRequirements.model_validate(src.requirements())
-    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(m)))
+    hook = require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(m)),
+                                    expected_resource=src.RESOURCE)
     assert hook(SimpleNamespace(payment_payload=model, requirements=reqs)) is None
     model.accepted.amount = "20000"
     model.payload["authorization"]["value"] = "20000"
@@ -381,7 +468,8 @@ def test_real_x402_models_when_installed(no_network):
 def test_standalone_abort_without_x402(monkeypatch):
     monkeypatch.setitem(sys.modules, "x402", None)
     monkeypatch.setitem(sys.modules, "x402.schemas", None)
-    hook = require_moltrust_verdict(accept_mandate=lambda *_: True)
+    hook = require_moltrust_verdict(accept_mandate=lambda *_: True,
+                                    expected_resource=ANY_RESOURCE)
     out = hook(SimpleNamespace(payment_payload={}, requirements=None))
     assert type(out) is Abort and out.reason.startswith("moltrust:")
 

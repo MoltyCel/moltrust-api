@@ -8,6 +8,11 @@ compare resource.url itself, so the hook is the only place that can refuse it.
 
 Runs the real x402 resource server, its FastAPI middleware and the EVM exact
 scheme; the facilitator is the stand-in from examples/fastapi_verify_payer.py.
+
+Origin: external report of 16.12.2026 (ops X402-RESOURCE-HOOK-1216). On
+moltrust-enforce 0.10.0 / moltrust-x402 2.2.0 the hook as the README registered
+it delivered GET /premium with HTTP 200 on such a payment, and the
+expected_resource parameter the changelog named did not exist on the hook.
 """
 import importlib.util
 import pathlib
@@ -22,9 +27,11 @@ from x402.mechanisms.evm.exact import ExactEvmServerScheme
 
 from moltrust_enforce import action_digest, enforce_check
 from moltrust_x402 import (
+    ANY_RESOURCE,
     X402_VERB,
     build_x402_headers,
     mandate_digest,
+    request_url,
     require_moltrust_verdict,
     trust_mandates,
     x402_transaction,
@@ -55,11 +62,6 @@ MANDATE = {
         ],
     }],
 }
-
-
-def served_url(context):
-    """The URL x402 puts into resource.url when the route sets no `resource`."""
-    return context.transport_context.request.adapter.get_url()
 
 
 def build(hook_kwargs: dict):
@@ -94,7 +96,7 @@ def paid_headers(client: TestClient, path: str, nonce_byte: str) -> dict:
 
 
 def test_the_mandate_forbids_premium():
-    app, _ = build({"expected_resource": served_url})
+    app, _ = build({"expected_resource": request_url})
     with TestClient(app) as client:
         required = ex.decode_b64_json(client.get("/premium").headers["payment-required"])
     assert required["resource"]["url"] == f"{BASE}/premium"
@@ -103,7 +105,7 @@ def test_the_mandate_forbids_premium():
 
 
 def test_relabelled_payment_is_refused():
-    app, events = build({"expected_resource": served_url})
+    app, events = build({"expected_resource": request_url})
     with TestClient(app) as client:
         headers = paid_headers(client, "/report", "cd")
         resp = client.get("/premium", headers=headers)
@@ -114,22 +116,31 @@ def test_relabelled_payment_is_refused():
 
 
 def test_silence_matching_payment_passes():
-    app, events = build({"expected_resource": served_url})
+    app, events = build({"expected_resource": request_url})
     with TestClient(app) as client:
         resp = client.get("/report", headers=paid_headers(client, "/report", "ab"))
     assert (resp.status_code, resp.text) == (200, '{"content":"report"}')
     assert events == ["ok", "facilitator:verify", "ok", "facilitator:settle"]
 
 
-def test_lab_readme_hook_relabelled_payment():
-    # The hook exactly as README 0.10.0 / moltrust-x402 2.2.0 registers it.
-    app, events = build({})
+def test_fixed_url_for_a_one_resource_server():
+    app, events = build({"expected_resource": f"{BASE}/report"})
+    with TestClient(app) as client:
+        headers = paid_headers(client, "/report", "cd")
+        assert client.get("/premium", headers=headers).status_code == 402
+        ok = client.get("/report", headers=paid_headers(client, "/report", "ab"))
+    assert ok.status_code == 200
+
+
+def test_any_resource_does_not_bind():
+    """ANY_RESOURCE is the facilitator's setting; on a resource server it lets the case through."""
+    app, events = build({"expected_resource": ANY_RESOURCE})
     with TestClient(app) as client:
         headers = paid_headers(client, "/report", "cd")
         resp = client.get("/premium", headers=headers)
-    assert resp.status_code == 402, (resp.status_code, resp.text, events)
+    assert resp.status_code == 200
 
 
 def test_hook_without_expected_resource_is_not_built():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="expected_resource is required"):
         require_moltrust_verdict(accept_mandate=trust_mandates(mandate_digest(MANDATE)))

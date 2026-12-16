@@ -81,6 +81,9 @@ function localFacilitator() {
 export function resourceServer(log) {
   const hook = gate.requireMoltrustVerdict({
     acceptMandate: gate.trustMandates(MANDATE_DIGEST),
+    // A payment counts only for the URL it was made out for (resource.url,
+    // which the x402 client copies from the 402 answer of that same URL).
+    expectedResource: gate.requestUrl,
     onDecision: (d) => log(`  moltrust: ${d.allowed ? 'pass' : 'abort'} (${d.reason})`),
   });
   return new x402ResourceServer(localFacilitator())

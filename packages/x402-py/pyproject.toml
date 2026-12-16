@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "moltrust-x402"
-version = "2.2.0"
+version = "3.0.0"
 description = "Verify the paying agent before an x402 payment settles: MolTrust identity and mandate checks, offline, for FastAPI and any x402 resource server or facilitator"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,7 +36,7 @@ classifiers = [
 # moltrust-enforce before this package. CI installs the SDK from this checkout
 # and cannot see a gap between the floor and PyPI.
 dependencies = [
-    "moltrust-enforce>=0.10",
+    "moltrust-enforce>=0.11",
 ]
 
 [project.optional-dependencies]

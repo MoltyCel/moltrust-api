@@ -9,6 +9,8 @@ export const OUTCOME_DENY: 'deny';
 export const OUTCOME_STEP_UP: 'step_up';
 export const X402_VERB: 'x402.pay';
 export const PAYMENT_HEADER: 'PAYMENT-SIGNATURE';
+/** `expectedResource: ANY_RESOURCE`: no resource.url comparison. Only for a facilitator, which delivers no resource. */
+export const ANY_RESOURCE: unique symbol;
 
 export class ReceiptError extends Error {}
 
@@ -74,8 +76,17 @@ export interface MoltrustReceipt {
 export interface HookContext {
   paymentPayload: unknown;
   requirements?: unknown;
+  /** Set by x402HTTPResourceServer; `requestUrl` reads `request.adapter.getUrl()`. */
+  transportContext?: unknown;
   [key: string]: unknown;
 }
+
+/**
+ * The resource this server delivers for the request: a fixed URL, a function
+ * of the hook context (`requestUrl` or your own), or `ANY_RESOURCE` for a
+ * facilitator. `resource.url` of the payment must equal it, compared as sent.
+ */
+export type ExpectedResource = string | ((context: HookContext) => string) | typeof ANY_RESOURCE;
 
 export type HookResult = void | { abort: true; reason: string; message?: string };
 
@@ -91,8 +102,13 @@ export function checkPayment(
   requirements: unknown,
   options: { acceptMandate: AcceptMandate; expectedResource?: string; acceptLegacyV1?: boolean },
 ): PaymentDecision;
+/** The request URL from an @x402/core hook context. Throws ReceiptError without an HTTP request. */
+export function requestUrl(context: HookContext): string;
+/** Throws TypeError without `acceptMandate` or without `expectedResource`. */
 export function requireMoltrustVerdict(options: {
   acceptMandate: AcceptMandate;
+  /** Required. See ExpectedResource. */
+  expectedResource: ExpectedResource;
   onDecision?: (decision: PaymentDecision) => void;
   acceptLegacyV1?: boolean;
 }): (context: HookContext) => Promise<HookResult>;

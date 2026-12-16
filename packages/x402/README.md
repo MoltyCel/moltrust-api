@@ -32,10 +32,13 @@ before verify and before settle. A payment then reaches your facilitator only
 if the paying agent proves it is allowed to make exactly this payment.
 
 ```js
-const { requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
+const { requestUrl, requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
 
-const hook = requireMoltrustVerdict({ acceptMandate: trustMandates(MANDATE_DIGEST) });
-resourceServer.onBeforeVerify(hook).onBeforeSettle(hook);   // or on x402Facilitator
+const hook = requireMoltrustVerdict({
+  acceptMandate: trustMandates(MANDATE_DIGEST),
+  expectedResource: requestUrl,   // the URL this request is for; required
+});
+resourceServer.onBeforeVerify(hook).onBeforeSettle(hook);
 ```
 
 The paying agent asks MolTrust for a verdict on the payment it is about to
@@ -382,15 +385,42 @@ npm install @moltrust/x402 @x402/core
 ```
 
 ```js
-const { requireMoltrustVerdict, trustMandates } = require('@moltrust/x402/x402-gate');
+const {
+  ANY_RESOURCE, requestUrl, requireMoltrustVerdict, trustMandates,
+} = require('@moltrust/x402/x402-gate');
 
 // The mandates you accept, by digest. Without this list an agent could bring a
 // mandate that allows everything.
-const hook = requireMoltrustVerdict({ acceptMandate: trustMandates(MANDATE_DIGEST) });
+const acceptMandate = trustMandates(MANDATE_DIGEST);
 
-resourceServer.onBeforeVerify(hook).onBeforeSettle(hook);   // x402ResourceServer
-facilitator.onBeforeVerify(hook).onBeforeSettle(hook);      // or x402Facilitator
+// x402ResourceServer: the payment must name the URL this request is for.
+const hook = requireMoltrustVerdict({ acceptMandate, expectedResource: requestUrl });
+resourceServer.onBeforeVerify(hook).onBeforeSettle(hook);
+
+// x402Facilitator: it delivers no resource, so it says so explicitly.
+const fHook = requireMoltrustVerdict({ acceptMandate, expectedResource: ANY_RESOURCE });
+facilitator.onBeforeVerify(fHook).onBeforeSettle(fHook);
 ```
+
+`expectedResource` is required, and the hook is not built without it
+(`TypeError`). It names the resource your server delivers for this request;
+a payment whose `resource.url` names another one aborts with
+`payment_unreadable`, compared as sent, without normalization. Without it, a
+payment made out for one route would pass on another route at the same price:
+`@x402/core` matches price, payee and asset and does not compare the URL.
+
+- `requestUrl` reads the request URL from the hook context
+  (`transportContext.request.adapter.getUrl()`). That is the URL `@x402/core`
+  writes into `resource.url` of its 402 answer when the route sets no
+  `resource` of its own.
+- A route with its own `resource` in the route config: pass a function
+  `(context) => string` that returns that value.
+- A server that sells one resource: pass the URL as a string.
+- `ANY_RESOURCE` leaves the comparison out. Use it only on a facilitator; the
+  resource server in front of it registers its own hook with a URL.
+
+A function that throws or returns no string aborts the payment with
+`check_failed`.
 
 `MANDATE_DIGEST` is `mandateDigest(mandate)` of a mandate you have agreed to,
 the same value as `core.mandate_digest` in the agent's `/enforce/check` record.
@@ -409,16 +439,17 @@ decision object:
 const { checkPayment, decodePaymentHeader } = require('@moltrust/x402/x402-gate');
 
 const payload = decodePaymentHeader(req.headers['payment-signature']);
-const d = checkPayment(payload, myRequirements, { acceptMandate });
+const d = checkPayment(payload, myRequirements, { acceptMandate, expectedResource: myUrl });
 // d = { allowed, outcome, reason, detail, verdict, core_digest, mandate_digest, transaction }
 if (!d.allowed) return res.status(402).json({ error: d.reason, detail: d.detail });
 ```
 
 `allowed` is `true` only for a bound `PERMIT`. `myRequirements` are the
 requirements your server issued for this route; pass `undefined` to skip that
-comparison. Pass `expectedResource: '<the URL you serve>'` as well, and a
-payment whose `resource.url` names another URL aborts with
-`payment_unreadable`.
+comparison. `myUrl` is the URL of the resource you deliver for this request;
+a payment whose `resource.url` names another URL aborts with
+`payment_unreadable`. `checkPayment` compares it only when you pass it, so
+pass it on every route that delivers something.
 
 `outcome` is one of three answers:
 

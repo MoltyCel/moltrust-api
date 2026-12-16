@@ -357,18 +357,21 @@ The example plays both sides of one payment and needs no API key; read it top to
 
 ```python
 from x402 import x402ResourceServer                      # x402 V2 Python SDK
-from moltrust_enforce.x402_gate import require_moltrust_verdict, trust_mandates
+from moltrust_enforce.x402_gate import request_url, require_moltrust_verdict, trust_mandates
 
 # The mandate digests you accept. You get them from your customer when you onboard
 # them (moltrust_enforce.x402_gate.mandate_digest(mandate) computes one).
-hook = require_moltrust_verdict(accept_mandate=trust_mandates("sha256:…"))
+hook = require_moltrust_verdict(accept_mandate=trust_mandates("sha256:…"),
+                                expected_resource=request_url)   # required, see below
 
 server = x402ResourceServer(facilitator_client)
 server.on_before_verify(hook)
 server.on_before_settle(hook)
 ```
 
-A facilitator registers the same hook on `x402Facilitator.on_before_verify` / `on_before_settle`. The hook returns `None` to let the payment continue and `x402.schemas.AbortResult(reason="moltrust:<code>: <detail>")` to stop it; without the x402 package installed it returns `moltrust_enforce.x402_gate.Abort` with the same `reason`. To use the check without a hook: `check_payment(payment_payload, requirements, accept_mandate=...)` returns a `PaymentDecision` (`allowed`, `reason`, `detail`, `verdict`, `core_digest`, `transaction`).
+`expected_resource` is required; without it the hook is not built (`TypeError`). It names the resource this server delivers for the request, and a payment whose `resource.url` names another one aborts with `payment_unreadable` (compared as sent, no normalization). Without it, a payment made out for one route would pass on another route at the same price, because the x402 middleware matches price, payee and asset and does not compare the URL. `request_url` reads the request URL from the hook context; x402 writes that URL into `resource.url` when the route sets no `resource` of its own. For a route with its own `resource`, pass a callable `(context) -> str`; for a server that sells one resource, the URL as a string. A callable that raises or returns no string aborts with `check_failed`.
+
+A facilitator delivers no resource. It registers the hook on `x402Facilitator.on_before_verify` / `on_before_settle` with `expected_resource=ANY_RESOURCE`, which leaves only that comparison out. The hook returns `None` to let the payment continue and `x402.schemas.AbortResult(reason="moltrust:<code>: <detail>")` to stop it; without the x402 package installed it returns `moltrust_enforce.x402_gate.Abort` with the same `reason`. To use the check without a hook: `check_payment(payment_payload, requirements, accept_mandate=..., expected_resource=url)` returns a `PaymentDecision` (`allowed`, `reason`, `detail`, `verdict`, `core_digest`, `transaction`).
 
 `accept_mandate` is required. It is called as `accept_mandate(mandate, mandate_digest, payer)` and must return `True` (the bool, not a truthy value) for a mandate you accept for that payer address. Without it, an agent could bring a mandate it wrote itself that allows everything. `trust_mandates(*digests)` accepts a fixed set; write your own callable to look digests up per payer.
 
@@ -392,7 +395,7 @@ The receipt sits inside the x402 payment payload under `extensions["moltrust"]`,
 
 ```json
 {
-  "version": "moltrust-x402/v1",
+  "version": "moltrust-x402/v2",
   "mandate": { "grants": [ ... ] },
   "record": { "core": { ... }, "core_digest": "sha256:..." },
   "ancestors": [ ... ]
