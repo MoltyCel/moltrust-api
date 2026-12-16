@@ -594,20 +594,22 @@ def _kb(vid: str, mit_senden: bool) -> dict:
 
 
 def nachricht(v: dict) -> str:
-    """One Telegram message per mail: sender, subject, priority, summary, draft."""
+    """One Telegram message per mail: sender, subject, priority, summary, draft.
+
+    Four lines at most (HANDELN, app/notify.kurz_fassen): a longer message is
+    cut and the draft would land in the filing instead of under the buttons.
+    The draft is one <pre> block, which counts as one line.
+    """
     h = html.escape
-    kopf = (f"✉️ <b>Mail an {h(v['empfaenger'])}</b> · {h(v['prioritaet'])} · "
-            f"{h(v['kategorie'])}" + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else ""))
-    zeilen = [kopf,
-              f"Von: {h(v['absender_name'] or '')} &lt;{h(v['absender'])}&gt;",
-              f"Betreff: {h(v['betreff'][:200])}",
-              f"Kurz: {h(v['kurzfassung'])}",
-              f"Grund: {h(v['begruendung'])}"]
+    zeilen = [f"✉️ <b>{h(v['prioritaet'])} · {h(v['kategorie'])}</b>"
+              + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else "")
+              + f" · an {h(v['empfaenger'])} · von {h(v['absender_name'] or '')} "
+              f"&lt;{h(v['absender'])}&gt; · Betreff: {h(v['betreff'][:200])}",
+              f"Kurz: {h(v['kurzfassung'])} Grund: {h(v['begruendung'])}"]
     if v.get("entwurf"):
         zeilen.append(f"<pre>{h(v['entwurf'])}</pre>")
-        zeilen.append(h(v.get("scan") or ""))
-        if not VERSAND_FREIGESCHALTET:
-            zeilen.append("Probebetrieb: Senden ist gesperrt.")
+        zeilen.append(h(v.get("scan") or "")
+                      + ("" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt"))
     elif v.get("hinweis"):
         zeilen.append(h(v["hinweis"]))
     return "\n".join(zeilen)
@@ -1066,13 +1068,18 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})
         return {"gesendet": False, "angeboten": 0, "ohne": 0}
     h = html.escape
-    zeilen = [f"\U0001f4ec <b>Mail-Sammelmeldung {jetzt:%H:%M} UTC</b>: "
-              f"{len(anzubieten)} mit Entwurf oder zur Ansicht, {len(neu_ohne)} ohne Antwort."]
-    for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]:
-        zeilen.append(f"· {h(v['kategorie'])}: {h(v['absender'])} – {h(v['betreff'][:70])}")
+    liste = [f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
+             for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
     if len(neu_ohne) > 25:
-        zeilen.append(f"· und {len(neu_ohne) - 25} weitere")
-    ok = bool(send("\n".join(zeilen), channel=notify.STATS, parse_mode="HTML", art="mail-sammel"))
+        liste.append(f"und {len(neu_ohne) - 25} weitere")
+    # Two lines: the list is one <pre> block, so the four-line cut of a
+    # HANDELN message (app/notify.kurz_fassen) leaves it whole.
+    text = (f"\U0001f4ec <b>Mail-Sammelmeldung {jetzt:%H:%M} UTC</b>: "
+            f"{len(anzubieten)} mit Entwurf oder zur Ansicht folgen einzeln, "
+            f"{len(neu_ohne)} ohne Antwort.")
+    if liste:
+        text += "\n<pre>" + h("\n".join(liste)) + "</pre>"
+    ok = bool(send(text, channel=notify.STATS, parse_mode="HTML", art="mail-sammel"))
     n = 0
     for vid in sorted(anzubieten, key=lambda x: PRIORITAETEN.index(d[x].get("prioritaet", "Woche"))
                       if d[x].get("prioritaet") in PRIORITAETEN else 9):

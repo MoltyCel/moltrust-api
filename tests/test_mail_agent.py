@@ -146,6 +146,17 @@ def test_blocked_scan_offers_no_send_button():
     assert any(d.startswith("ma|edit|") for d in daten)
 
 
+def test_telegram_message_fits_four_lines_and_names_the_fields():
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    text = MA.nachricht(v)
+    assert len(notify.handeln_zeilen(text)) <= notify.HANDELN_MAX_ZEILEN
+    kurz, voll = notify.kurz_fassen(text, "mail-entwurf")
+    assert voll is None and kurz == text
+    for teil in ("anna@example.org", "Frage zur Integration", "heute", "Kunde/Anfrage",
+                 "Will einen Testzugang.", "Testzugang richten wir", "Pflichtscan"):
+        assert teil in text
+
+
 def test_scan_that_cannot_run_blocks():
     def kaputt(_):
         raise RuntimeError("spec missing")
