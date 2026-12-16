@@ -10717,16 +10717,21 @@ async def _ads_boundary(auth: dict, mandate, transaction=None):
     return None
 
 
-async def _evidence_boundary(auth: dict, mandate, transaction):
+async def _evidence_boundary(auth: dict, mandate, transaction, request: Request | None = None):
     """Evidence quota at the /enforce boundary (app/evidence_quota.py, ops BELEG-ZAEHLUNG-1216).
 
     Returns (refused, headers). refused is a JSONResponse to answer instead (402 quota
     used up on the free plan, 503 meter unavailable), else None and the count headers
-    for the answer. Ads mandates are counted by _ads_boundary and pass untouched.
+    for the answer. Ads mandates are counted by _ads_boundary and pass untouched; so
+    is MolCheck's forwarded call from moltguard, which was paid there (x402 or the
+    quota via POST /evidence/charge) and carries the internal prepaid token.
     No database is a 503, never an uncounted answer.
     """
     if _ads_plan.is_ads_mandate(mandate):
         return None, {}
+    if request is not None and _evidence.prepaid_by_internal_token(
+            request.headers.get(_evidence.PREPAID_HEADER)):
+        return None, {"X-MolTrust-Receipt-Kind": "prepaid"}
     unavailable = JSONResponse(status_code=503, content={
         "error": "evidence_meter_unavailable",
         "reason": "the receipt meter could not be read; no receipt is issued uncounted"})
@@ -10790,7 +10795,8 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
         return refused
     # Evidence quota (ops BELEG-ZAEHLUNG-1216): one count per operation, before the kernel,
     # so nothing over the free quota comes back as a verdict.
-    refused, ev_headers = await _evidence_boundary(auth, body.get("mandate"), body.get("transaction"))
+    refused, ev_headers = await _evidence_boundary(auth, body.get("mandate"), body.get("transaction"),
+                                                   request)
     if refused is not None:
         return refused
     result = enforce_check(body.get("mandate"), body.get("transaction"), prev_core_digest=prev,
@@ -10839,7 +10845,7 @@ async def enforce_check_with_evidence_endpoint(request: Request,
                                                       "reason": str(e)})
     if (refused := await _ads_boundary(auth, req["mandate"], req["transaction"])) is not None:
         return refused
-    refused, ev_headers = await _evidence_boundary(auth, req["mandate"], req["transaction"])
+    refused, ev_headers = await _evidence_boundary(auth, req["mandate"], req["transaction"], request)
     if refused is not None:
         return refused
     return JSONResponse(content=jsonable_encoder(response), headers=ev_headers)

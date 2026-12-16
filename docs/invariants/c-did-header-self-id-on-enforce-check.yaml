@@ -26,3 +26,9 @@ herkunft: >
   Agent-Card genuegt, braeche den oeffentlichen Weg des SDK
   (sdk/python/src/moltrust_enforce/client.py ruft /enforce/check). Gegenstueck:
   c-did-header-no-login-on-aae-write.
+  Ergaenzt 16.12.2026 (ops BELEG-ZAEHLUNG-1216): seit der Belegzaehlung zaehlt ein
+  Aufruf mit diesem Header auf das Konto der DID, ohne Konto auf die DID selbst
+  (Gratis-Kontingent 10.000 je Monat). Der Header beweist nichts; wer DIDs wechselt,
+  bekommt je DID ein neues Gratis-Kontingent. Bewusst hingenommen, weil die strengere
+  Fassung (Schluessel Pflicht) diese Pruefung und den SDK-Weg braeche. Die Probe hier
+  schickt jedes Mal denselben Vorgang und zaehlt damit einmal im Monat.

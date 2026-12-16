@@ -436,6 +436,37 @@ def test_charge_over_free_quota_is_402(client, db):
     assert r.json()["upgrade"] == eq.upgrade_link("verifier_free")
 
 
+# ── MolCheck's forwarded call: paid at moltguard, not counted again ───────────
+
+OPERATOR_DID = "did:moltrust:214298170282752d"
+TOKEN = "t" * 48
+
+
+def test_molcheck_forward_with_the_internal_token_is_not_counted(client, db, monkeypatch):
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
+    r = _check(client, {"X-MolTrust-DID": OPERATOR_DID, eq.PREPAID_HEADER: TOKEN})
+    assert r.status_code == 200, r.text
+    assert r.headers["X-MolTrust-Receipt-Kind"] == "prepaid"
+    assert db.ev_meter == {} and db.ev_ops == {}
+
+
+@pytest.mark.parametrize("configured,presented", [
+    (TOKEN, "wrong" * 10),      # wrong token
+    (TOKEN, None),              # no header
+    ("", ""),                   # nothing configured, empty header
+    ("short", "short"),         # configured token too short to count as a secret
+])
+def test_without_the_right_token_the_operator_call_counts(client, db, monkeypatch,
+                                                          configured, presented):
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, configured)
+    headers = {"X-MolTrust-DID": OPERATOR_DID}
+    if presented is not None:
+        headers[eq.PREPAID_HEADER] = presented
+    r = _check(client, headers)
+    assert r.status_code == 200, r.text
+    assert db.ev_used("did:" + OPERATOR_DID, MK) == 1
+
+
 # ── example answers, word for word (docs/evidence-quota.md) ───────────────────
 
 EXAMPLE_402 = {
