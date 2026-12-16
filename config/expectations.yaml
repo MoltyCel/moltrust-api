@@ -693,3 +693,35 @@ pipelines:
       min: 0.0
       max: 0.0
     fix: none
+
+  - name: adopt_compare
+    # Ops ADOPT-TAKT-1216 (Lars 16.12.2026): the adoption comparison every 28
+    # days (scripts/adopt_compare.py --takt), first run 13.01.2027, against the
+    # previous run and against the analysis of 06.12.2026. Cron has no "every
+    # 28 days", so the line runs daily and the script decides; on every other
+    # day the heartbeat says "skipped: no takt day, next <date>". The page goes
+    # to data/adopt_compare/<day>.md; the coordinator links it in the ops issue
+    # (moltrust-security ops/moltrust-ops.md). `partial` means a figure could
+    # not be read and is a finding.
+    # The one-off line of ADOPT-7-MEASURE (0 6 8 1 *, --scheduled 2027-01-08)
+    # writes the same log and no heartbeat; it is listed so the register names
+    # every schedule that writes logs/adopt_compare.log.
+    cron:
+      - "10 6 * * *"
+      - "0 6 8 1 *"
+    since: "2026-12-16T12:00:00Z"
+    evidence: heartbeat
+    heartbeat: data/adopt_compare_heartbeat.json
+    ok_status: [ok, skipped]
+    log: logs/adopt_compare.log
+    run_marker: "^adopt compare: "
+    output_marker: "^adopt compare: ok: page "
+    # Daily; 24 hours plus a margin, like the other daily pipelines.
+    max_silence_minutes: 1560
+    min_output: []
+    silence_ok:
+      not_takt_day: "skipped: no takt day"
+    kosten_erwartung:
+      min: 0.0
+      max: 0.0
+    fix: none
