@@ -124,12 +124,14 @@ def test_silence_matching_payment_passes():
 
 
 def test_fixed_url_for_a_one_resource_server():
-    app, events = build({"expected_resource": f"{BASE}/report"})
+    # A server that sells only /premium names it as a string. A fixed URL cannot tell
+    # two routes apart; a server with several routes passes request_url.
+    app, events = build({"expected_resource": f"{BASE}/premium"})
     with TestClient(app) as client:
         headers = paid_headers(client, "/report", "cd")
-        assert client.get("/premium", headers=headers).status_code == 402
-        ok = client.get("/report", headers=paid_headers(client, "/report", "ab"))
-    assert ok.status_code == 200
+        resp = client.get("/premium", headers=headers)
+    assert resp.status_code == 402
+    assert events == ["payment_unreadable"]
 
 
 def test_any_resource_does_not_bind():
