@@ -36,6 +36,8 @@ any message ABLAGE.
 | `listwatch-leseliste` | HANDELN | buendel | Die Listenbeitraege des Tages als ein Punkt, hochgestufte zuerst; Lars entscheidet, ob er auf einen antwortet (MELD-LIST). |
 | `listwatch-treffer` | HANDELN | sofort | Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST). |
 | `llm-gateway-ausfall` | HANDELN | sofort, Ausnahme ausfall | Claude antwortet nicht; Status oder Zahlungsstand pruefen kann nur Lars. |
+| `mail-entwurf` | HANDELN | sofort, ungekuerzt | Eine eingegangene Mail mit Antwortentwurf und den Knoepfen Senden, Aendern, Verwerfen, Spaeter; ohne Lars' Druck geht nichts raus (ops MAIL-AGENT-1216). Ungekuerzt, weil der Entwurf der Gegenstand der Entscheidung ist. |
+| `mail-sammel` | HANDELN | sofort, ungekuerzt | Die Mail-Sammelmeldung 08:00 und 20:00 UTC; Lars sieht, was ohne Antwort einging, und entscheidet, ob etwas davon doch eine braucht (ops MAIL-AGENT-1216). |
 | `milestone-entwurf` | HANDELN | sofort | Ein Meilenstein-Post geht nicht mehr autonom raus; Lars postet ihn von Hand. |
 | `moltbook-entwurf` | HANDELN | sofort | Ein Moltbook-Antwortentwurf mit Senden und Verwerfen; Lars entscheidet in der Nachricht. |
 | `moltbook-konto-gesperrt` | HANDELN | sofort | Ein Moltbook-Konto ist gesperrt oder Moltbook lehnt seinen Schluessel ab; freischalten oder neu ausstellen kann nur Lars (ops MB-1107). |

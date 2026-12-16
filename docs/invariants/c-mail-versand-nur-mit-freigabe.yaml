@@ -1,0 +1,27 @@
+id: c-mail-versand-nur-mit-freigabe
+titel: Every reply the mail agent sent carries an approval id that Lars' button press recorded, and no mail was answered twice
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-versand
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026 (ops MAIL-AGENT-1216, Auftrag Lars). The mail agent reads
+  lars@, hello@, info@moltrust.ch and kersten.kroehl@cryptokri.ch and offers
+  reply drafts on Telegram. Lars' rule: a reply goes out only after he pressed
+  Senden on that draft, exactly once, never after a timeout. The send path
+  (agents/mail_agent.senden) refuses without an approval id; this check reads
+  the two records independently of that code: every line in
+  data/mail_agent/versand.jsonl must name a freigabe_id that
+  data/mail_agent/freigaben.jsonl recorded for the same proposal at the moment
+  of the press, no mail may appear twice, and no proposal may hang in the
+  claimed state "sendet" (sent or not, nobody knows). Exit 1 lists the finding.
+  Sending outward under Lars' name is red class: no autofix.
