@@ -21,7 +21,7 @@ Parts:
 Prints a JSON report without key material and without customer data (the only
 mail address is a synthetic one at example.com, and it is not printed).
 
-  STRIPE_TEST_SECRET_KEY=sk_test_... python -m scripts.stripe_testmode_proof \
+  STRIPE_SECRET_KEY_TEST=sk_test_... python -m scripts.stripe_testmode_proof \
       [--out report.json] [--cli-since UNIX_TS] [--parts checkout,lifecycle,meter,agents]
 """
 from __future__ import annotations
@@ -82,9 +82,9 @@ def ensure_catalogue(stripe) -> dict:
 
     monthly = {"interval": "month"}
     env = {
-        "STRIPE_PRICE_BASE": price("proof_base", "MolTrust Base (proof)", unit_amount=1900, recurring=monthly),
-        "STRIPE_PRICE_SCALE": price("proof_scale", "MolTrust Scale (proof)", unit_amount=29900, recurring=monthly),
-        "STRIPE_PRICE_VERIFIER_PRO": price("proof_verifier_pro", "MolTrust Verifier Pro (proof)",
+        "STRIPE_PRICE_BASE_MONTHLY": price("proof_base", "MolTrust Base (proof)", unit_amount=1900, recurring=monthly),
+        "STRIPE_PRICE_SCALE_MONTHLY": price("proof_scale", "MolTrust Scale (proof)", unit_amount=29900, recurring=monthly),
+        "STRIPE_PRICE_VERIFIER_PRO_MONTHLY": price("proof_verifier_pro", "MolTrust Verifier Pro (proof)",
                                            unit_amount=39900, recurring=monthly),
         # USD 1 per 10,000 receipts = 0.01 cent per receipt.
         "STRIPE_PRICE_RECEIPT_OVERAGE": price("proof_receipt_overage", "MolTrust receipts over quota (proof)",
@@ -93,12 +93,13 @@ def ensure_catalogue(stripe) -> dict:
                                                          "meter": meter.id}),
         "STRIPE_PRICE_BASE_EXTRA_AGENT": price("proof_base_extra_agent", "MolTrust Base extra agent (proof)",
                                                unit_amount=600, recurring=monthly),
-        "STRIPE_PRICE_SCALE_EXTRA_AGENT": price("proof_scale_extra_agent", "MolTrust Scale extra agent (proof)",
+        "STRIPE_PRICE_SCALE_OVERAGE_SLOT": price("proof_scale_extra_agent", "MolTrust Scale extra agent (proof)",
                                                 unit_amount=350, recurring=monthly),
         "STRIPE_METER_EVENT_RECEIPTS": event_name,
     }
     portal = next((c for c in stripe.billing_portal.Configuration.list(limit=100).auto_paging_iter()
-                   if (c.metadata or {}).get("proof") == "checkout-api-1216" and c.active), None)
+                   if (c.to_dict().get("metadata") or {}).get("proof") == "checkout-api-1216"
+                   and c.active), None)
     if portal is None:
         portal = stripe.billing_portal.Configuration.create(
             business_profile={"headline": "MolTrust (test mode)"},
@@ -361,9 +362,9 @@ def main() -> int:
     ap.add_argument("--cli-since", type=int)
     ap.add_argument("--parts", default="checkout,lifecycle,meter,agents")
     a = ap.parse_args()
-    key = os.environ.get("STRIPE_TEST_SECRET_KEY", "")
+    key = os.environ.get("STRIPE_SECRET_KEY_TEST", "")
     if not key.startswith(("sk_test_", "rk_test_")):
-        print("refused: STRIPE_TEST_SECRET_KEY is missing or not a test-mode key")
+        print("refused: STRIPE_SECRET_KEY_TEST is missing or not a test-mode key")
         return 2
     whsec = "whsec_proof_" + secrets.token_hex(16)
     _env_for_app(key, whsec)

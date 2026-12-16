@@ -48,13 +48,17 @@ PUBLIC_MAIL_DOMAINS_FILE = Path(__file__).resolve().parent.parent / "config" / "
 
 # Environment names of the catalogue. Values are Stripe object ids (or the meter's
 # event name) of the mode the secret key belongs to; they are not secrets.
+# STRIPE_PRICE_BASE_MONTHLY and STRIPE_PRICE_SCALE_OVERAGE_SLOT already exist on
+# the server and point at the live v2 prices (read 2026-12-16). STRIPE_PRICE_SCALE
+# and STRIPE_PRICE_PROFESSIONAL are taken by archived CHF prices and must not be
+# reused; hence STRIPE_PRICE_SCALE_MONTHLY.
 ENV = {
-    "base": "STRIPE_PRICE_BASE",
-    "scale": "STRIPE_PRICE_SCALE",
-    "verifier_pro": "STRIPE_PRICE_VERIFIER_PRO",
+    "base": "STRIPE_PRICE_BASE_MONTHLY",
+    "scale": "STRIPE_PRICE_SCALE_MONTHLY",
+    "verifier_pro": "STRIPE_PRICE_VERIFIER_PRO_MONTHLY",
     "receipt_overage": "STRIPE_PRICE_RECEIPT_OVERAGE",
     "base_extra_agent": "STRIPE_PRICE_BASE_EXTRA_AGENT",
-    "scale_extra_agent": "STRIPE_PRICE_SCALE_EXTRA_AGENT",
+    "scale_extra_agent": "STRIPE_PRICE_SCALE_OVERAGE_SLOT",
     "meter_event": "STRIPE_METER_EVENT_RECEIPTS",
     "portal_login_url": "STRIPE_PORTAL_LOGIN_URL",
 }

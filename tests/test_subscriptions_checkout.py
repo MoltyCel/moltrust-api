@@ -33,12 +33,12 @@ KEY_G2 = "mt_test_subs_g2_00000000000000000"
 KEY_G3 = "mt_test_subs_g3_00000000000000000"
 
 CATALOG = {
-    "STRIPE_PRICE_BASE": "price_test_base",
-    "STRIPE_PRICE_SCALE": "price_test_scale",
-    "STRIPE_PRICE_VERIFIER_PRO": "price_test_pro",
+    "STRIPE_PRICE_BASE_MONTHLY": "price_test_base",
+    "STRIPE_PRICE_SCALE_MONTHLY": "price_test_scale",
+    "STRIPE_PRICE_VERIFIER_PRO_MONTHLY": "price_test_pro",
     "STRIPE_PRICE_RECEIPT_OVERAGE": "price_test_overage",
     "STRIPE_PRICE_BASE_EXTRA_AGENT": "price_test_base_agent",
-    "STRIPE_PRICE_SCALE_EXTRA_AGENT": "price_test_scale_agent",
+    "STRIPE_PRICE_SCALE_OVERAGE_SLOT": "price_test_scale_agent",
     "STRIPE_METER_EVENT_RECEIPTS": "moltrust_receipts_test",
     "STRIPE_PORTAL_LOGIN_URL": "https://billing.stripe.com/p/login/test_portal",
 }
@@ -192,7 +192,7 @@ def test_missing_configuration_is_503_and_nothing_happens(client, db, stripe_rec
         monkeypatch.delenv(k, raising=False)
     r = _checkout(client, KEY_A)
     assert r.status_code == 503
-    assert r.json()["missing"] == "STRIPE_PRICE_VERIFIER_PRO"
+    assert r.json()["missing"] == "STRIPE_PRICE_VERIFIER_PRO_MONTHLY"
     assert stripe_rec.sessions == [] and mails == [] and db.confirmations == {}
 
 
@@ -530,3 +530,9 @@ def test_every_catalogue_value_comes_from_the_environment(monkeypatch):
     cfg = subs.CatalogConfig.from_env()
     assert set(cfg.values.values()) == set(CATALOG.values())
     assert set(subs.ENV.values()) == set(CATALOG)
+
+
+def test_archived_chf_price_names_are_not_read():
+    """STRIPE_PRICE_SCALE and STRIPE_PRICE_PROFESSIONAL hold archived CHF prices on
+    the server (read 2026-12-16); a checkout reading them would fail at Stripe."""
+    assert not {"STRIPE_PRICE_SCALE", "STRIPE_PRICE_PROFESSIONAL"} & set(subs.ENV.values())

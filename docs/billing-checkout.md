@@ -1,14 +1,14 @@
 # Self-service checkout with a 28-day trial
 
-ops CHECKOUT-API-1216, decision of 2026-12-16 (variant A). Code: `app/subscriptions.py`, hooks in `app/billing.py`. Tests: `tests/test_subscriptions_checkout.py`. Test-mode run: `STRIPE_TEST_SECRET_KEY=sk_test_… scripts/stripe_testmode_proof.sh` (fires Stripe CLI events if the CLI is installed, then `scripts/stripe_testmode_proof.py`).
+ops CHECKOUT-API-1216, decision of 2026-12-16 (variant A). Code: `app/subscriptions.py`, hooks in `app/billing.py`. Tests: `tests/test_subscriptions_checkout.py`. Test-mode run: `STRIPE_SECRET_KEY_TEST=sk_test_… scripts/stripe_testmode_proof.sh` (fires Stripe CLI events if the CLI is installed, then `scripts/stripe_testmode_proof.py`).
 
 ## Plans
 
 | `tier` | Stripe line items | Trial | Card |
 |---|---|---|---|
-| `base` | `STRIPE_PRICE_BASE` × 1 | 28 days | only after the trial |
-| `scale` | `STRIPE_PRICE_SCALE` × 1 | 28 days | only after the trial |
-| `verifier_pro` | `STRIPE_PRICE_VERIFIER_PRO` × 1, `STRIPE_PRICE_RECEIPT_OVERAGE` (metered) | 28 days | only after the trial |
+| `base` | `STRIPE_PRICE_BASE_MONTHLY` × 1 | 28 days | only after the trial |
+| `scale` | `STRIPE_PRICE_SCALE_MONTHLY` × 1 | 28 days | only after the trial |
+| `verifier_pro` | `STRIPE_PRICE_VERIFIER_PRO_MONTHLY` × 1, `STRIPE_PRICE_RECEIPT_OVERAGE` (metered) | 28 days | only after the trial |
 | `verifier_usage` | `STRIPE_PRICE_RECEIPT_OVERAGE` (metered) | none | at checkout |
 
 With a trial the session carries `mode=subscription`, `payment_method_collection=if_required`, `subscription_data.trial_period_days=28` and `subscription_data.trial_settings.end_behavior.missing_payment_method=pause` (Stripe: docs.stripe.com/billing/subscriptions/trials/free-trials, "Checkout" under "pause"). Without one, `payment_method_collection=always`.
@@ -49,20 +49,20 @@ Signature check as before (`STRIPE_WEBHOOK_SECRET`, `stripe.Webhook.construct_ev
 `python -m scripts.stripe_meter_sync [--month YYYY-MM]`:
 
 - unreported rows of `evidence_overage_events` (BELEG-ZAEHLUNG-1216) → one meter event per account and run on `STRIPE_METER_EVENT_RECEIPTS`, `value` = number of receipts, `identifier` = hash of the rows (Stripe deduplicates retries for at least 24 h); rows are marked reported only after Stripe accepted the event. Accounts without a Stripe customer are counted as `no_customer` and left unreported.
-- number of agents (`agent_payer`) of each account with an active Base or Scale subscription, minus the included 2 or 75 → quantity of `STRIPE_PRICE_BASE_EXTRA_AGENT` / `STRIPE_PRICE_SCALE_EXTRA_AGENT`, `proration_behavior=none` (the next invoice carries the new count).
+- number of agents (`agent_payer`) of each account with an active Base or Scale subscription, minus the included 2 or 75 → quantity of `STRIPE_PRICE_BASE_EXTRA_AGENT` / `STRIPE_PRICE_SCALE_OVERAGE_SLOT`, `proration_behavior=none` (the next invoice carries the new count).
 
 ## Configuration
 
-Only from the environment (`~/.moltrust_secrets` on the server); test and live mode have different ids. No product, price or meter id in the code.
+Only from the environment (`~/.moltrust_secrets` on the server); test and live mode have different ids. No product, price or meter id in the code. `STRIPE_PRICE_BASE_MONTHLY` and `STRIPE_PRICE_SCALE_OVERAGE_SLOT` already exist on the server and point at the live v2 prices (`mt_v2_base_monthly`, `mt_v2_scale_overage_slot`, read 2026-12-16). `STRIPE_PRICE_SCALE` and `STRIPE_PRICE_PROFESSIONAL` hold archived CHF prices and are not read.
 
 | Variable | Value |
 |---|---|
-| `STRIPE_PRICE_BASE` | Base, USD 19 / month |
-| `STRIPE_PRICE_SCALE` | Scale, USD 299 / month |
-| `STRIPE_PRICE_VERIFIER_PRO` | Verifier Pro, USD 399 / month |
+| `STRIPE_PRICE_BASE_MONTHLY` | Base, USD 19 / month |
+| `STRIPE_PRICE_SCALE_MONTHLY` | Scale, USD 299 / month |
+| `STRIPE_PRICE_VERIFIER_PRO_MONTHLY` | Verifier Pro, USD 399 / month |
 | `STRIPE_PRICE_RECEIPT_OVERAGE` | metered on the receipts meter, USD 1 per 10,000 (`unit_amount_decimal` 0.01 cent) |
 | `STRIPE_PRICE_BASE_EXTRA_AGENT` | USD 6 per agent above 2 |
-| `STRIPE_PRICE_SCALE_EXTRA_AGENT` | USD 3.50 per agent above 75 |
+| `STRIPE_PRICE_SCALE_OVERAGE_SLOT` | USD 3.50 per agent above 75 |
 | `STRIPE_METER_EVENT_RECEIPTS` | `event_name` of the meter |
 | `STRIPE_PORTAL_LOGIN_URL` | login link of the customer portal configuration |
 
