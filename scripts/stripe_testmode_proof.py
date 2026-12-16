@@ -257,7 +257,17 @@ def part_lifecycle(stripe, h: Harness) -> dict:
         out["after_trial_without_card"] = stripe.Subscription.retrieve(sub.id).status
         pm = stripe.PaymentMethod.attach("pm_card_visa", customer=cus.id)
         stripe.Customer.modify(cus.id, invoice_settings={"default_payment_method": pm.id})
-        stripe.Subscription.resume(sub.id, billing_cycle_anchor="now")
+        resumed = stripe.Subscription.resume(sub.id, billing_cycle_anchor="now").to_dict()
+        # Stripe: the invoice of a resume must be paid before the subscription is active again.
+        inv = resumed.get("latest_invoice")
+        inv_id = inv.get("id") if isinstance(inv, dict) else inv
+        if inv_id:
+            invoice = stripe.Invoice.retrieve(inv_id)
+            if invoice.status == "draft":
+                invoice = stripe.Invoice.finalize_invoice(inv_id)
+            if invoice.status == "open":
+                stripe.Invoice.pay(inv_id, payment_method=pm.id)
+            out["resume_invoice"] = stripe.Invoice.retrieve(inv_id).status
         stripe.test_helpers.TestClock.advance(clock.id, frozen_time=started + 29 * day + 7200)
         _wait_clock(stripe, clock.id)
         out["after_resume"] = stripe.Subscription.retrieve(sub.id).status
