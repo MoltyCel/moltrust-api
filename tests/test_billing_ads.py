@@ -361,7 +361,9 @@ def test_ads_checkout_when_already_pro_is_409(client, db, stripe_checkout):
 
 
 def test_other_tiers_reject_quantity(client, db):
-    r = client.post("/billing/checkout", json={"tier": "base", "quantity": 2})
+    # "slot" stays on the lookup_key path; base/scale moved to app/subscriptions.py
+    # (ops CHECKOUT-API-1216), which needs X-API-Key and refuses quantity there.
+    r = client.post("/billing/checkout", json={"tier": "slot", "quantity": 2})
     assert r.status_code == 400
 
 

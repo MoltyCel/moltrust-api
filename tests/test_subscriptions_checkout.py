@@ -363,6 +363,12 @@ def test_canceled_subscription_does_not_block(client, db, catalog, stripe_rec, m
     assert _checkout(client, KEY_A, "verifier_usage").status_code == 200
 
 
+def test_quantity_is_refused(client, db, catalog, stripe_rec, mails):
+    r = _checkout(client, KEY_A, "base", quantity=2)
+    assert r.status_code == 400
+    assert stripe_rec.sessions == [] and mails == []
+
+
 def test_ads_and_slot_stay_on_their_own_path(catalog):
     assert "ads_pro" not in subs.SUBSCRIPTION_TIERS and "slot" not in subs.SUBSCRIPTION_TIERS
 

@@ -346,6 +346,7 @@ def session_params(tier: str, customer_id: str, payer_ref: str, trial: bool,
     """Arguments for stripe.checkout.Session.create. Raises NotConfigured."""
     if tier not in SUBSCRIPTION_TIERS:
         raise ValueError(tier)
+    trial = trial and tier in TRIAL_TIERS  # verifier_usage never has a trial
     meta = {"tier": tier, "payer_ref": payer_ref, "trial": "1" if trial else "0",
             "source": "checkout-api-1216"}
     if tier == USAGE_TIER:
