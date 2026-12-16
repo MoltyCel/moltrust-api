@@ -258,7 +258,15 @@ def part_lifecycle(stripe, h: Harness) -> dict:
         pm = stripe.PaymentMethod.attach("pm_card_visa", customer=cus.id)
         stripe.Customer.modify(cus.id, invoice_settings={"default_payment_method": pm.id})
         stripe.Subscription.resume(sub.id, billing_cycle_anchor="now")
+        stripe.test_helpers.TestClock.advance(clock.id, frozen_time=started + 29 * day + 7200)
+        _wait_clock(stripe, clock.id)
         out["after_resume"] = stripe.Subscription.retrieve(sub.id).status
+        out["overage_item_after_trial"] = subs.ensure_overage_item(sub.id)
+        out["overage_item_again"] = subs.ensure_overage_item(sub.id)
+        items = stripe.Subscription.retrieve(sub.id).to_dict()["items"]["data"]
+        out["items_after"] = [{"metered": (i["price"].get("recurring") or {}).get("usage_type") == "metered",
+                               "is_overage_price": i["price"]["id"] == os.environ["STRIPE_PRICE_RECEIPT_OVERAGE"]}
+                              for i in items]
         stripe.Subscription.cancel(sub.id)
         time.sleep(5)
         types = {"customer.subscription.created", "customer.subscription.updated",

@@ -162,7 +162,8 @@ def test_session_params_trial_carries_the_four_required_settings(catalog):
     assert p["subscription_data"]["trial_period_days"] == 28
     assert p["payment_method_collection"] == "if_required"
     assert p["subscription_data"]["trial_settings"]["end_behavior"]["missing_payment_method"] == "pause"
-    assert p["line_items"] == [{"price": "price_test_pro", "quantity": 1}, {"price": "price_test_overage"}]
+    # Stripe refuses metered items while a subscription pauses at trial end.
+    assert p["line_items"] == [{"price": "price_test_pro", "quantity": 1}]
     assert p["subscription_data"]["metadata"]["tier"] == "verifier_pro"
     assert p["subscription_data"]["metadata"]["payer_ref"] == "pyr_1"
 
@@ -177,6 +178,23 @@ def test_session_params_agent_plans(catalog, tier, price):
 def test_session_params_without_trial_need_a_card(catalog):
     p = subs.session_params("base", "cus_1", "pyr_1", False, subs.CatalogConfig.from_env())
     assert _trial(p) == NO_TRIAL
+
+
+def test_session_params_pro_without_trial_carries_the_overage_item(catalog):
+    p = subs.session_params("verifier_pro", "cus_1", "pyr_1", False, subs.CatalogConfig.from_env())
+    assert p["line_items"] == [{"price": "price_test_pro", "quantity": 1}, {"price": "price_test_overage"}]
+    assert _trial(p) == NO_TRIAL
+
+
+def test_no_session_mixes_pause_and_metered(catalog):
+    """Negative case for the Stripe rule above, over every tier."""
+    cfg = subs.CatalogConfig.from_env()
+    for tier in subs.SUBSCRIPTION_TIERS:
+        for trial in (True, False):
+            p = subs.session_params(tier, "cus_1", "pyr_1", trial, cfg)
+            pauses = p["subscription_data"].get("trial_settings") is not None
+            metered = any("quantity" not in li for li in p["line_items"])
+            assert not (pauses and metered), (tier, trial)
 
 
 def test_session_params_usage_is_metered_only_and_needs_a_card(catalog):
@@ -502,6 +520,37 @@ def test_scale_includes_75_agents(db, catalog, stripe_rec):
     db.agents["pyr_a"] = 80
     assert _run(subs.sync_agent_quantity(_conn(db), "pyr_a"))["extra_agents"] == 5
     assert stripe_rec.items_created[-1]["price"] == "price_test_scale_agent"
+
+
+def _pro_sub(monkeypatch, status, items, behavior="pause"):
+    calls = {"modify": [], "create": []}
+    monkeypatch.setattr(stripe.Subscription, "retrieve", staticmethod(
+        lambda sid, **kw: stripe.Subscription.construct_from(
+            {"id": sid, "status": status, "items": {"object": "list", "data": items},
+             "trial_settings": {"end_behavior": {"missing_payment_method": behavior}}}, "k")))
+    monkeypatch.setattr(stripe.Subscription, "modify",
+                        staticmethod(lambda sid, **kw: calls["modify"].append(kw)))
+    monkeypatch.setattr(stripe.SubscriptionItem, "create",
+                        staticmethod(lambda **kw: calls["create"].append(kw)))
+    return calls
+
+
+def test_pro_gets_the_overage_item_after_the_trial(catalog, monkeypatch):
+    calls = _pro_sub(monkeypatch, "active", [{"id": "si_1", "price": {"id": "price_test_pro"}}])
+    assert subs.ensure_overage_item("sub_p") == "added"
+    assert calls["modify"] == [{"trial_settings": {"end_behavior": {"missing_payment_method": "create_invoice"}}}]
+    assert calls["create"] == [{"subscription": "sub_p", "price": "price_test_overage"}]
+
+
+@pytest.mark.parametrize("status,items,expected", [
+    ("trialing", [], "not_active"),
+    ("paused", [], "not_active"),
+    ("active", [{"id": "si_2", "price": {"id": "price_test_overage"}}], "present"),
+])
+def test_pro_overage_item_silent_cases(catalog, monkeypatch, status, items, expected):
+    calls = _pro_sub(monkeypatch, status, items)
+    assert subs.ensure_overage_item("sub_p") == expected
+    assert calls == {"modify": [], "create": []}
 
 
 def test_account_without_agent_plan_is_skipped(db, catalog, stripe_rec):

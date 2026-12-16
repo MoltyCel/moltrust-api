@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Hand usage to Stripe (ops CHECKOUT-API-1216).
 
+0. Verifier Pro subscriptions that left their trial get the metered overage
+   item (Stripe refuses it while the subscription would pause at trial end).
 1. Receipts over the verifier quota (rows of evidence_overage_events from
    BELEG-ZAEHLUNG-1216 with reported_at NULL) go to the Stripe meter named in
    STRIPE_METER_EVENT_RECEIPTS, one meter event per account and run.
@@ -41,6 +43,7 @@ async def run(month, skip_agents) -> int:
                                  password=os.getenv("MOLTSTACK_DB_PW") or None)
     try:
         try:
+            pro_items = await subs.sync_overage_items(conn, cfg)
             overage = await subs.report_overage(conn, cfg, month)
             agents = [] if skip_agents else await subs.sync_all_agent_quantities(conn, cfg)
         except subs.NotConfigured as e:
@@ -54,7 +57,8 @@ async def run(month, skip_agents) -> int:
     changed = sum(1 for a in agents if a and a["action"] != "unchanged")
     print(f"stripe_meter_sync: ok meter_events={overage['events']} receipts={overage['receipts']} "
           f"no_customer={overage['no_customer']} agent_subscriptions={len(agents)} "
-          f"agent_items_changed={changed}")
+          f"agent_items_changed={changed} "
+          f"pro_overage_items_added={sum(1 for p in pro_items if p['action'] == 'added')}")
     return 0
 
 

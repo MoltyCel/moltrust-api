@@ -353,7 +353,14 @@ def session_params(tier: str, customer_id: str, payer_ref: str, trial: bool,
     else:
         line_items = [{"price": cfg.get(tier), "quantity": 1}]
         if tier == "verifier_pro":
-            line_items.append({"price": cfg.get("receipt_overage")})
+            overage = cfg.get("receipt_overage")
+            # Stripe refuses metered items on a subscription that pauses at trial
+            # end (test mode, 2026-12-16: "Subscriptions configured to pause at
+            # trial end can't add or update items with metered prices"). With a
+            # trial the overage item is added once the trial converted
+            # (ensure_overage_item); usage during a trial is not billed anyway.
+            if not trial:
+                line_items.append({"price": overage})
     sub_data: dict = {"metadata": meta}
     params = dict(
         customer=customer_id,
@@ -575,6 +582,36 @@ async def sync_agent_quantity(conn, payer_ref: str, cfg: Optional[CatalogConfig]
         stripe.SubscriptionItem.modify(item["id"], quantity=want, proration_behavior="none")
         action = "updated"
     return {"subscription": sid, "tier": tier, "agents": agents, "extra_agents": want, "action": action}
+
+
+def ensure_overage_item(subscription_id: str, cfg: Optional[CatalogConfig] = None) -> str:
+    """Give a Verifier Pro subscription that left its trial the metered overage item.
+
+    While a subscription is set to pause at trial end Stripe refuses metered
+    items, so the trial setting goes to `create_invoice` first; it has no effect
+    once the trial is over. Returns what happened."""
+    cfg = cfg or CatalogConfig.from_env()
+    price = cfg.get("receipt_overage")
+    sub = stripe.Subscription.retrieve(subscription_id).to_dict()
+    if sub.get("status") != "active":
+        return "not_active"
+    items = (sub.get("items") or {}).get("data") or []
+    if any((i.get("price") or {}).get("id") == price for i in items):
+        return "present"
+    behavior = ((sub.get("trial_settings") or {}).get("end_behavior") or {}).get("missing_payment_method")
+    if behavior == "pause":
+        stripe.Subscription.modify(subscription_id, trial_settings={
+            "end_behavior": {"missing_payment_method": "create_invoice"}})
+    stripe.SubscriptionItem.create(subscription=subscription_id, price=price)
+    return "added"
+
+
+async def sync_overage_items(conn, cfg: Optional[CatalogConfig] = None) -> list:
+    rows = await conn.fetch(
+        "SELECT stripe_subscription_id FROM billing_subscriptions WHERE active = true "
+        "AND tier = 'verifier_pro' ORDER BY stripe_subscription_id")
+    return [{"subscription": r["stripe_subscription_id"],
+             "action": ensure_overage_item(r["stripe_subscription_id"], cfg)} for r in rows]
 
 
 async def sync_all_agent_quantities(conn, cfg: Optional[CatalogConfig] = None) -> list:
