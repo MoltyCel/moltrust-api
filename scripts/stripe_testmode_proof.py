@@ -147,7 +147,7 @@ class Harness:
         return {"Stripe-Signature": f"t={t},v1={sig}", "Content-Type": "application/json"}
 
     def replay(self, event: dict) -> dict:
-        payload = json.dumps(event).encode()
+        payload = json.dumps(event, default=str).encode()
         r = self.client.post("/billing/webhook", content=payload, headers=self.sign(payload))
         obj = event["data"]["object"]
         row = self.db.subs.get(obj.get("id")) or {}
@@ -278,7 +278,7 @@ def part_lifecycle(stripe, h: Harness) -> dict:
                                  "portal_link_in_text": os.environ["STRIPE_PORTAL_LOGIN_URL"] in m["text"]}
                                 for m in h.mails if m["subject"].startswith("Your MolTrust trial ends")]
         if events:
-            payload = json.dumps(events[0]).encode()
+            payload = json.dumps(events[0], default=str).encode()
             bad = h.client.post("/billing/webhook", content=payload,
                                 headers=h.sign(payload, secret="whsec_wrong_" + secrets.token_hex(8)))
             out["wrong_signature_http"] = bad.status_code
@@ -318,11 +318,17 @@ def part_meter(stripe, h: Harness) -> dict:
     sub = stripe.Subscription.create(customer=cus.id, items=p["line_items"],
                                      metadata=p["subscription_data"]["metadata"])
     h.db.accounts["pyr_proof_m"] = {"stripe_customer_id": cus.id, "email": None}
-    base = max([e["id"] for e in h.db.overage] or [0])
+    # Row ids unique per run: the meter identifier is derived from them.
+    base = int(time.time()) * 10
     h.db.overage += [{"id": base + i, "account_ref": "pyr_proof_m", "month_key": time.strftime("%Y-%m"),
                       "reported_at": None} for i in (1, 2, 3)]
     first = asyncio.run(subs.report_overage(_Conn(h.db)))
     again = asyncio.run(subs.report_overage(_Conn(h.db)))
+    # A run that sent and stopped before marking: the same rows again.
+    for e in h.db.overage:
+        if e["account_ref"] == "pyr_proof_m":
+            e["reported_at"] = None
+    resent = asyncio.run(subs.report_overage(_Conn(h.db)))
     meter_id = next(m.id for m in stripe.billing.Meter.list(limit=100).auto_paging_iter()
                     if m.event_name == os.environ["STRIPE_METER_EVENT_RECEIPTS"])
     now = int(time.time())
@@ -336,6 +342,7 @@ def part_meter(stripe, h: Harness) -> dict:
             break
         time.sleep(15)
     out = {"subscription_status": sub.status, "first_run": first, "second_run": again,
+           "same_rows_unmarked_again": resent,
            "meter_summary_value": total,
            "rows_marked_reported": sum(1 for e in h.db.overage if e["account_ref"] == "pyr_proof_m"
                                        and e["reported_at"] is not None)}

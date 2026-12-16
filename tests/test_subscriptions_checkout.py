@@ -463,7 +463,7 @@ def test_overage_events_go_to_the_meter_once(db, catalog, stripe_rec):
                   for i in (1, 2, 3)]
     db.overage.append({"id": 4, "account_ref": "key:abc", "month_key": "2027-01", "reported_at": None})
     out = _run(subs.report_overage(_conn(db)))
-    assert out == {"accounts": 1, "events": 1, "receipts": 3, "no_customer": 1}
+    assert out == {"accounts": 1, "events": 1, "receipts": 3, "no_customer": 1, "already_at_stripe": 0}
     ev = stripe_rec.meter_events[0]
     assert ev["event_name"] == "moltrust_receipts_test"
     assert ev["payload"] == {"stripe_customer_id": "cus_a", "value": "3"}
@@ -483,6 +483,35 @@ def test_stripe_error_leaves_overage_unreported(db, catalog, stripe_rec, monkeyp
 
     monkeypatch.setattr(stripe.billing.MeterEvent, "create", staticmethod(boom))
     with pytest.raises(stripe.APIConnectionError):
+        _run(subs.report_overage(_conn(db)))
+    assert db.overage[0]["reported_at"] is None
+
+
+def test_rows_stripe_already_has_are_marked_not_stuck(db, catalog, stripe_rec, monkeypatch):
+    """Stripe test mode, 2026-12-16: a repeated identifier is an InvalidRequestError.
+    Rows sent by a run that stopped before marking must not block every later run."""
+    db.accounts["pyr_a"]["stripe_customer_id"] = "cus_a"
+    db.overage = [{"id": 1, "account_ref": "pyr_a", "month_key": "2027-01", "reported_at": None}]
+
+    def dup(**kw):
+        raise stripe.InvalidRequestError(
+            f"An event already exists with identifier {kw['identifier']}.", "identifier")
+
+    monkeypatch.setattr(stripe.billing.MeterEvent, "create", staticmethod(dup))
+    out = _run(subs.report_overage(_conn(db)))
+    assert (out["events"], out["already_at_stripe"]) == (0, 1)
+    assert db.overage[0]["reported_at"] == "now"
+
+
+def test_other_invalid_request_leaves_rows_unreported(db, catalog, stripe_rec, monkeypatch):
+    db.accounts["pyr_a"]["stripe_customer_id"] = "cus_a"
+    db.overage = [{"id": 1, "account_ref": "pyr_a", "month_key": "2027-01", "reported_at": None}]
+
+    def bad(**kw):
+        raise stripe.InvalidRequestError("No active meter found for event_name", "event_name")
+
+    monkeypatch.setattr(stripe.billing.MeterEvent, "create", staticmethod(bad))
+    with pytest.raises(stripe.InvalidRequestError):
         _run(subs.report_overage(_conn(db)))
     assert db.overage[0]["reported_at"] is None
 

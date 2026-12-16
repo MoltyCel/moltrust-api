@@ -56,7 +56,8 @@ async def run(month, skip_agents) -> int:
         await conn.close()
     changed = sum(1 for a in agents if a and a["action"] != "unchanged")
     print(f"stripe_meter_sync: ok meter_events={overage['events']} receipts={overage['receipts']} "
-          f"no_customer={overage['no_customer']} agent_subscriptions={len(agents)} "
+          f"no_customer={overage['no_customer']} already_at_stripe={overage['already_at_stripe']} "
+          f"agent_subscriptions={len(agents)} "
           f"agent_items_changed={changed} "
           f"pro_overage_items_added={sum(1 for p in pro_items if p['action'] == 'added')}")
     return 0

@@ -529,7 +529,7 @@ async def report_overage(conn, cfg: Optional[CatalogConfig] = None, month: Optio
         args.append(month)
     sql += " GROUP BY e.account_ref, a.stripe_customer_id ORDER BY e.account_ref"
     rows = await conn.fetch(sql, *args)
-    out = {"accounts": 0, "events": 0, "receipts": 0, "no_customer": 0}
+    out = {"accounts": 0, "events": 0, "receipts": 0, "no_customer": 0, "already_at_stripe": 0}
     for r in rows:
         ids = list(r["ids"])
         if not r["stripe_customer_id"]:
@@ -537,18 +537,32 @@ async def report_overage(conn, cfg: Optional[CatalogConfig] = None, month: Optio
             continue
         ident = "evq_" + hashlib.sha256(
             (r["account_ref"] + ":" + ",".join(map(str, ids))).encode()).hexdigest()[:48]
-        stripe.billing.MeterEvent.create(
-            event_name=event_name,
-            payload={"stripe_customer_id": r["stripe_customer_id"], "value": str(len(ids))},
-            identifier=ident,
-            timestamp=ts,
-        )
+        try:
+            stripe.billing.MeterEvent.create(
+                event_name=event_name,
+                payload={"stripe_customer_id": r["stripe_customer_id"], "value": str(len(ids))},
+                identifier=ident,
+                timestamp=ts,
+            )
+        except stripe.InvalidRequestError as e:
+            # Stripe answers a repeated identifier with an error (test mode,
+            # 2026-12-16), it does not drop it silently. The same identifier means
+            # the same rows: an earlier run sent them and stopped before marking.
+            # Anything else stays an error and leaves the rows unreported.
+            if not _identifier_exists(e):
+                raise
+            out["already_at_stripe"] += len(ids)
+        else:
+            out["events"] += 1
         await conn.execute(
             "UPDATE evidence_overage_events SET reported_at = now() WHERE id = ANY($1::bigint[])", ids)
         out["accounts"] += 1
-        out["events"] += 1
         out["receipts"] += len(ids)
     return out
+
+
+def _identifier_exists(e: Exception) -> bool:
+    return "already exists with identifier" in str(getattr(e, "user_message", None) or e)
 
 
 def extra_agents(tier: str, agents: int) -> int:
