@@ -18,12 +18,24 @@ class FakeDB:
         self.accounts_seen: dict = {} # (key_fp, month_key) -> set of account_id
         self.payments: set = set()
         self.statements: list = []
+        # evidence quota (app/evidence_quota.py)
+        self.agent_payer: dict = {}   # did -> payer_ref
+        self.ev_ops: dict = {}        # (account_ref, month_key, op_id) -> kind
+        self.ev_meter: dict = {}      # (account_ref, month_key, kind) -> {used, overage, warned_80_at}
+        self.ev_overage: list = []    # (account_ref, month_key, op_id)
 
     # -- helpers for tests
-    def add_key(self, key, payer_ref=None, email="buyer@example.com", customer=None):
-        self.api_keys[key] = {"payer_ref": payer_ref, "email": email}
+    def add_key(self, key, payer_ref=None, email="buyer@example.com", customer=None,
+                owner_did=None):
+        self.api_keys[key] = {"payer_ref": payer_ref, "email": email, "owner_did": owner_did}
         if payer_ref:
             self.accounts.setdefault(payer_ref, {"stripe_customer_id": customer, "email": email})
+
+    def bind_agent(self, did, payer_ref):
+        self.agent_payer[did] = payer_ref
+
+    def ev_used(self, account_ref, month_key, kind="evidence"):
+        return (self.ev_meter.get((account_ref, month_key, kind)) or {}).get("used", 0)
 
     def add_sub(self, sub_id, payer_ref, tier="ads_pro", quantity=1, active=True):
         self.subs[sub_id] = {"stripe_subscription_id": sub_id, "payer_ref": payer_ref,
@@ -71,11 +83,33 @@ class FakeConn:
                 if r["payer_ref"] == a[0] and r["tier"] == a[1] and r["active"]:
                     return r["stripe_subscription_id"]
             return None
+        if "SELECT payer_ref FROM agent_payer WHERE did" in sql:
+            return d.agent_payer.get(a[0])
+        if "SELECT email FROM accounts WHERE payer_ref" in sql:
+            return (d.accounts.get(a[0]) or {}).get("email")
+        if "SELECT kind FROM evidence_ops" in sql:
+            return d.ev_ops.get((a[0], a[1], a[2]))
+        if "SELECT used FROM evidence_meter" in sql:
+            return (d.ev_meter.get((a[0], a[1], a[2])) or {}).get("used")
+        if "UPDATE evidence_meter SET warned_80_at = now()" in sql:
+            row = d.ev_meter.get((a[0], a[1], a[2]))
+            if row is None or row.get("warned_80_at") is not None:
+                return None
+            row["warned_80_at"] = "now"
+            return 1
+        if "SELECT count(*) FROM evidence_overage_events" in sql:
+            return sum(1 for e in d.ev_overage if e[0] == a[0] and e[1] == a[1])
         return None
 
     async def fetchrow(self, sql, *a):
         d = self.db
         d.statements.append(sql)
+        if "k.owner_did AS did" in sql:
+            k = d.api_keys.get(a[0])
+            if k is None:
+                return None
+            acc = d.accounts.get(k["payer_ref"]) or {}
+            return {"did": k.get("owner_did"), "email": acc.get("email") or k["email"]}
         if "FROM api_keys k LEFT JOIN accounts a" in sql:
             k = d.api_keys.get(a[0])
             if k is None:
@@ -105,6 +139,22 @@ class FakeConn:
         self.db.statements.append(sql)
         if "SELECT account_id FROM ads_account_seen" in sql:
             return [{"account_id": x} for x in sorted(self.db.accounts_seen.get((a[0], a[1]), ()))]
+        if "SELECT tier FROM billing_subscriptions" in sql and "ANY(" in sql:
+            return [{"tier": r["tier"]} for r in self.db.subs.values()
+                    if r["payer_ref"] == a[0] and r["active"] and r["tier"] in a[1]]
+        if "SELECT kind, used, overage, warned_80_at FROM evidence_meter" in sql:
+            return [{"kind": k[2], **v} for k, v in self.db.ev_meter.items()
+                    if k[0] == a[0] and k[1] == a[1]]
+        if "FROM evidence_meter m LEFT JOIN accounts a" in sql:
+            out = []
+            for (ref, mk, kind), v in sorted(self.db.ev_meter.items()):
+                if mk == a[0] and kind == a[1]:
+                    out.append({"account_ref": ref, "used": v["used"], "overage": v["overage"],
+                                "stripe_customer_id": (self.db.accounts.get(ref) or {}).get(
+                                    "stripe_customer_id"),
+                                "unreported": sum(1 for e in self.db.ev_overage
+                                                  if e[0] == ref and e[1] == mk)})
+            return out
         return []
 
     async def execute(self, sql, *a):
@@ -128,4 +178,18 @@ class FakeConn:
             d.accounts.setdefault(a[0], {"stripe_customer_id": None, "email": a[1]})
         elif "UPDATE api_keys SET payer_ref" in sql:
             d.api_keys.setdefault(a[1], {"email": None})["payer_ref"] = a[0]
+        elif "INSERT INTO evidence_ops" in sql:
+            d.ev_ops.setdefault((a[0], a[1], a[2]), a[3])
+        elif "INSERT INTO evidence_meter" in sql:
+            row = d.ev_meter.setdefault((a[0], a[1], a[2]),
+                                        {"used": 0, "overage": 0, "warned_80_at": None})
+            row["used"] += 1
+            row["overage"] += a[3]
+        elif "INSERT INTO evidence_overage_events" in sql:
+            if (a[0], a[1], a[2]) not in d.ev_overage:
+                d.ev_overage.append((a[0], a[1], a[2]))
+        elif "UPDATE evidence_meter SET warned_80_at = NULL" in sql:
+            row = d.ev_meter.get((a[0], a[1], a[2]))
+            if row is not None:
+                row["warned_80_at"] = None
         return "OK"

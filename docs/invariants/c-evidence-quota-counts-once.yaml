@@ -1,0 +1,39 @@
+id: c-evidence-quota-counts-once
+titel: Jeder Vorgang zaehlt genau einmal - Zaehlerstand gleich Zahl der gezaehlten Vorgaenge, Mehrverbrauch gleich Zahl der Zaehlerereignisse
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: sql
+  # evidence_meter.used ist die Summe, evidence_ops traegt je Vorgang eine Zeile
+  # (Schluessel Konto, Monat, Vorgang). Weicht die Summe von der Zeilenzahl ab,
+  # wurde ein Vorgang doppelt gezaehlt oder ohne Zeile gezaehlt. Dasselbe fuer den
+  # Mehrverbrauch: evidence_meter.overage gegen evidence_overage_events, die der
+  # Stripe-Meter-Uebergabe als Quelle dienen. Schweigeprobe: im Normalbetrieb
+  # schreibt app/evidence_quota.py charge() beides in derselben Transaktion,
+  # das Ergebnis ist 0.
+  wert: |
+    SELECT count(*) FROM evidence_meter m
+    WHERE m.used <> (SELECT count(*) FROM evidence_ops o
+                     WHERE o.account_ref = m.account_ref AND o.month_key = m.month_key
+                       AND o.kind = m.kind)
+       OR (m.kind = 'evidence' AND m.overage <> (
+             SELECT count(*) FROM evidence_overage_events e
+             WHERE e.account_ref = m.account_ref AND e.month_key = m.month_key))
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, Job BELEG-ZAEHLUNG-1216 (Preisentscheidung Lars 16.12.2026, Koordinationsissue
+  moltrust-security#31 Kommentar 7763179372). Die Pruefstelle zahlt je Beleg: gratis 10.000,
+  100.000 oder 1 Mio. je Kalendermonat, darueber 402 (gratis) bzw. Mehrverbrauch (bezahlt).
+  Die Regel lautet: jeder Vorgang (Mandat plus Transaktion) zaehlt genau einmal, auch wenn
+  er ueber /enforce/check und /enforce/check-with-evidence laeuft; Nachrechnen und
+  /enforce/ratify zaehlen nie; Vorgaenge eigener Agenten gehen auf den Agenten-Plan. Ein
+  doppelt gezaehlter Vorgang stellt dem Kunden einen Beleg in Rechnung, den er nicht
+  bekommen hat, und schickt eine Gratis-Pruefstelle vorzeitig in den 402. Aufrufer mit
+  X-MolTrust-DID ohne Schluessel (Invariante c-did-header-self-id-on-enforce-check) zaehlen
+  auf das Konto ihrer DID, ohne Konto auf die DID selbst. Die Regeln selbst prueft
+  c-evidence-quota-rules (tests/test_evidence_quota.py).

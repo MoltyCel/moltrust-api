@@ -9,7 +9,8 @@ file against the deployed checkout. What it holds:
 - the receipt signature uses the receipt key, never the registry key;
 - no receipt key: 503, no receipt.
 
-No database: the auth dependency is overridden, the endpoint writes nothing.
+No database: the auth dependency is overridden; the one write, the evidence
+quota count, goes to the in-memory meter of tests/ads_fakes.py.
 """
 import base64
 import copy
@@ -288,7 +289,11 @@ def test_cli_accepts_receipt_and_trust_list_as_is(receipt_key, tmp_path, capsys)
 @pytest.fixture
 def client(monkeypatch):
     import app.main as m
+    from tests.ads_fakes import FakeDB
     monkeypatch.setattr(m.limiter, "enabled", False)
+    # The evidence quota counts every receipt (ops BELEG-ZAEHLUNG-1216); without a
+    # meter the endpoint answers 503. An in-memory one stands in here.
+    monkeypatch.setattr(m, "db_pool", FakeDB().pool())
     m.app.dependency_overrides[m.verify_api_key_or_did] = lambda: {
         "auth_method": "did", "did": "did:moltrust:0000000000000000"}
     try:

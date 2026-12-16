@@ -1,0 +1,38 @@
+id: c-evidence-quota-rules
+titel: Die Zaehlregeln der Belegstufe halten - fremder Agent aufs Kontingent, eigener auf den Agenten-Plan, einmal je Vorgang, Nachrechnen nie, 402 bei 100 % gratis
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt tests/test_evidence_quota.py gegen den deployten Checkout. Kein Netz,
+  # keine Datenbank: der Test nimmt den Speicher-Zaehler aus tests/ads_fakes.py.
+  # Geprueft wird je Regel ein Ausloeser und daneben der Normalfall, der schweigt:
+  #  - Beleg ueber fremden Agenten zaehlt aufs Kontingent, Vorgang eines eigenen
+  #    Agenten auf den Agenten-Plan, Mandat ohne Principal als fremd;
+  #  - derselbe Vorgang zweimal (auch /enforce/check nach check-with-evidence) zaehlt
+  #    einmal, zwei Vorgaenge zaehlen zweimal; DENY und PENDING zaehlen wie PERMIT;
+  #  - /enforce/ratify und /enforce/trust-list schreiben nichts in den Zaehler;
+  #  - Mail bei 80 % einmal je Monat mit dem Link zum naechsten Abo, 402 mit
+  #    demselben Link bei 100 % (gratis), Mehrverbrauch als Zaehlerereignis (bezahlt);
+  #  - ohne Datenbank 503, nie ein ungezaehltes Verdikt;
+  #  - POST /evidence/charge deckt MolCheck aus dem Kontingent eines Plan-Schluessels.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_evidence_quota.py >/tmp/inv-evidence-quota.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-evidence-quota.out; echo "evidence-quota-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "evidence-quota-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, Job BELEG-ZAEHLUNG-1216 (Preisentscheidung Lars 16.12.2026, Koordinationsissue
+  moltrust-security#31 Kommentar 7763179372; Definition des Belegs in moltrust-security
+  ops/preis/vorschlag.md, Abschnitt "Was ein Beleg ist"). Vorher waren /enforce/check und
+  /enforce/check-with-evidence ohne Kontingent frei, gezaehlt wurde nur fuer ads-Mandate
+  (app/ads_plan.py). Faellt eine Regel, zahlt entweder der Kunde fuer etwas, das frei sein
+  soll (Nachrechnen, eigene Agenten, Wiederholung), oder die Pruefstelle bekommt ueber das
+  Gratis-Kontingent hinaus Belege ohne Abo. Gegenstueck fuer die Daten:
+  c-evidence-quota-counts-once.
