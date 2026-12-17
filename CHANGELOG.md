@@ -4,6 +4,23 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops EVIDENCE-DID-QUOTA-1217 — the DID header alone reaches no account
+
+- `POST /enforce/check` and `POST /enforce/check-with-evidence` with only
+  `X-MolTrust-DID`: still `200`, but the receipt counts under the client
+  address (IPv4 /24, IPv6 /64), on the free plan, as a receipt about a foreign
+  agent. It no longer counts on the account the DID is bound to, nor under the
+  DID. Calls from one address share one count, whatever DID they name.
+- To count on the DID's account (and on the agent plan for its own agents),
+  send `X-API-Key`, or sign the request with the key of the DID (RFC 9421:
+  `Signature-Input`, `Signature`, `Content-Digest`), as on `/vc/aae/submit`.
+  A signature that is present and does not verify is `401` on every endpoint
+  that takes the DID header (`/enforce/*`, `/vc/aae/challenge`,
+  `/extendedAgentCard`), never a fallback to the header.
+- `GET /evidence/usage` with only `X-MolTrust-DID` is `401`; with a key or a
+  signed request unchanged.
+- Reported externally on 17.12.2026.
+
 ## Live with the deploy of ops EXT-HASSAN-1214 — credits are taken before the call runs
 
 - Every priced call charged to a credit balance: the credits are taken before

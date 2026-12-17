@@ -1445,22 +1445,73 @@ def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
     return x_api_key
 
 
-def verify_api_key_or_did(
+def _api_key_auth(x_api_key: str) -> dict:
+    """{"auth_method": "api_key", "key_id"} for a known key, else 401.
+
+    Compared against every key without short-circuiting, as in verify_api_key.
+    """
+    if len(x_api_key) > 128:
+        raise HTTPException(401, "Invalid API key")
+    provided = x_api_key.encode("utf-8", "surrogateescape")
+    matched = False
+    for known in API_KEYS:
+        if secrets.compare_digest(provided, known.encode("utf-8", "surrogateescape")):
+            matched = True
+    if not matched:
+        raise HTTPException(401, "Invalid API key")
+    return {"auth_method": "api_key", "key_id": x_api_key}
+
+
+def _has_request_signature(request: Request) -> bool:
+    return bool(request.headers.get("signature-input") or request.headers.get("signature"))
+
+
+async def _signature_auth(request: Request) -> dict:
+    """{"auth_method": "signature", "did", "proof"} for a request signed with the
+    key in force of the DID (RFC 9421, app/enforcement/request_signature.py), else
+    401. Spends the nonce."""
+    if not db_pool:
+        raise HTTPException(503, "Database unavailable")
+    body = await request.body()
+    async with db_pool.acquire() as conn:
+        try:
+            proof = await _request_signature.verify_request(
+                conn, method=request.method, path=request.url.path,
+                headers=request.headers, body=body)
+        except _request_signature.SignatureError as e:
+            raise HTTPException(401, f"request signature rejected: {e}")
+    proof["request_body"] = body.decode("utf-8", "replace")
+    return {"auth_method": "signature", "did": proof["did"], "proof": proof}
+
+
+async def verify_api_key_or_did(
     request: Request,
     x_api_key: str | None = Header(None, alias="X-API-Key"),
     x_moltrust_did: str | None = Header(None, alias="X-MolTrust-DID"),
 ) -> dict:
-    """Auth helper: accepts either API key OR DID header. At least one required."""
+    """Auth for endpoints where X-MolTrust-DID is self-identification
+    (/enforce/check, /enforce/check-with-evidence, /enforce/ratify,
+    /vc/aae/challenge, /extendedAgentCard). One of, in this order:
+
+    - X-API-Key: {"auth_method": "api_key", "key_id"}
+    - a request signed by the DID (RFC 9421): {"auth_method": "signature", "did", "proof"}
+    - X-MolTrust-DID alone: {"auth_method": "did", "did", "client"}
+
+    The header alone names a DID and proves nothing. Whatever reads or books on
+    an account must not take it for the DID's account: app/evidence_quota.py
+    counts such a call under the anonymised client address, and /evidence/usage
+    refuses it (ops EVIDENCE-DID-QUOTA-1217). A signature that is present but
+    does not verify is 401, not a fallback to the header.
+    """
     if x_api_key:
-        if len(x_api_key) > 128:
-            raise HTTPException(401, "Invalid API key")
-        if x_api_key in API_KEYS:
-            return {"auth_method": "api_key", "key_id": x_api_key}
-        raise HTTPException(401, "Invalid API key")
+        return _api_key_auth(x_api_key)
+    if _has_request_signature(request):
+        return await _signature_auth(request)
     if x_moltrust_did:
         if not DID_PATTERN.match(x_moltrust_did):
             raise HTTPException(401, "Invalid DID format")
-        return {"auth_method": "did", "did": x_moltrust_did}
+        return {"auth_method": "did", "did": x_moltrust_did,
+                "client": _anonymize_ip(_get_client_ip(request))}
     raise HTTPException(401, "Authentication required: provide X-API-Key OR X-MolTrust-DID header")
 
 
@@ -1502,20 +1553,9 @@ async def verify_api_key_or_signature(
     into a foreign DID's record.
     """
     if x_api_key:
-        return verify_api_key_or_did(request, x_api_key=x_api_key, x_moltrust_did=None)
-    if request.headers.get("signature-input") or request.headers.get("signature"):
-        if not db_pool:
-            raise HTTPException(503, "Database unavailable")
-        body = await request.body()
-        async with db_pool.acquire() as conn:
-            try:
-                proof = await _request_signature.verify_request(
-                    conn, method=request.method, path=request.url.path,
-                    headers=request.headers, body=body)
-            except _request_signature.SignatureError as e:
-                raise HTTPException(401, f"request signature rejected: {e}")
-        proof["request_body"] = body.decode("utf-8", "replace")
-        return {"auth_method": "signature", "did": proof["did"], "proof": proof}
+        return _api_key_auth(x_api_key)
+    if _has_request_signature(request):
+        return await _signature_auth(request)
     if request.headers.get("x-moltrust-did"):
         raise HTTPException(401, _DID_HEADER_NOT_AUTH)
     raise HTTPException(
