@@ -1,0 +1,33 @@
+id: c-did-web-document-id-matches
+titel: An external did:web resolves only to a document whose id is the requested DID
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Runs the pinning tests against the deployed checkout: a host that serves a
+  # document with a foreign, missing or different id gets 404 didNotResolved,
+  # a correct document comes back unchanged (silence probe). The tests stub
+  # DNS and the connection, nothing leaves the host.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE: no checkout"; exit 0; }
+    out=$(./venv/bin/python -m pytest -q -p no:cacheprovider tests/test_did_web_document_id.py 2>&1 | tail -1)
+    case "$out" in
+      *failed*|*error*) echo "FAIL: $out" ;;
+      *passed*) echo "did-web-id=ok; $out" ;;
+      *) echo "UNREADABLE: $out" ;;
+    esac
+erwartung:
+  operator: contains
+  wert: "did-web-id=ok;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report (ops EXT-1216-K4). _resolve_did_web_external
+  returned whatever JSON object the did:web host served, so /identity/resolve
+  could hand out a document for did:web:<host> whose id named another DID
+  (for example a did:moltrust) and whose keys were the host's. DID Core 1.0,
+  5.1.1 requires the id to be the resolved DID. The same report showed the
+  Python resolver of the PyPI package moltrust accepting such a document and
+  putting the DID into the request path unencoded; that half is fixed in
+  MoltyCel/moltrust-sdk.

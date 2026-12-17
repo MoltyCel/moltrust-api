@@ -1,0 +1,35 @@
+id: c-score-writer-needs-holder-proof
+titel: No wallet attestation that feeds the trust score was written for a DID without a registered, unrevoked holder
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # wallet_attestations.wallet_score is added to the trust score
+  # (app/swarm/trust_score.py, compute_wallet_attestation_bonus). Since the
+  # fix in moltguard the writer (POST /guard/api/wallet/attest) needs a wallet
+  # signature over a nonce naming the DID and a holder-binding proof with the
+  # DID's registered key. A row from the last 24 hours for a DID that is not
+  # registered, or is revoked, came in without that proof.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'attest-without-holder-24h=' || count(*) || ';'
+      FROM wallet_attestations wa
+      LEFT JOIN agents a ON a.did = wa.did
+     WHERE wa.attested_at > now() - interval '24 hours'
+       AND (a.did IS NULL OR a.revoked_at IS NOT NULL);
+erwartung:
+  operator: contains
+  wert: "attest-without-holder-24h=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report (ops EXT-1216-K4). POST /api/wallet/attest in
+  moltguard took {wallet, did} from the body with no key, no wallet signature
+  and no proof for the DID, and upserted wallet_attestations, whose
+  wallet_score (up to +20) the scorer adds for 30 minutes. Anyone could raise
+  a DID's score by naming a funded public address, or zero another DID's term.
+  Stock on 17.12.2026: 9 rows, none bound to the DID's wallet, last write
+  24.10.2026, no row inside the 30-minute window. The moltguard holder-binding
+  invariant (docs/invariants/holder-binding-before-signing.md there) now also
+  covers writers of score inputs; this check watches the data.
