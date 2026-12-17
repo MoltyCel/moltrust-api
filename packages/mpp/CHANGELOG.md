@@ -20,6 +20,10 @@
   `shadow_score` only when `trust_score` is `null` or missing. Up to 1.0.4 a
   present `shadow_score` always won, so `trust_score` was never read; a
   `trust_score` of 0 now counts as 0.
+- A wallet whose DID is revoked (`revoked` set or grade `REVOKED` in the
+  `/wallet` answer) scores 0. The API answers such a wallet with
+  `trust_score: null`, so the fallback would otherwise have scored it by its
+  `shadow_score` (25-40).
 
 ### Unchanged
 

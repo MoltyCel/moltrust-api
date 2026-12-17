@@ -15,10 +15,14 @@ async function getScore(wallet) {
       res.on('end', () => {
         try {
           const json = JSON.parse(data);
+          // A wallet whose DID is revoked scores 0. /wallet answers it with
+          // trust_score null, so without this line the shadow_score below
+          // (25-40) would stand in for it.
+          const revoked = Boolean(json.revoked) || json.grade === 'REVOKED';
           // trust_score is the score of a registered wallet; shadow_score is
           // only the activity estimate for wallets without one. `??` keeps a
           // trust_score of 0 as 0.
-          const score = json.trust_score ?? json.shadow_score ?? 0;
+          const score = revoked ? 0 : (json.trust_score ?? json.shadow_score ?? 0);
           scoreCache.set(wallet, { score, ts: Date.now() });
           resolve(score);
         } catch { resolve(null); }

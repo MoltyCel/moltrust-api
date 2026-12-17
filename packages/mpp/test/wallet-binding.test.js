@@ -107,6 +107,20 @@ test('trust_score null falls back to shadow_score', async () => {
   assert.strictEqual(await scoreFor(w, { found: true, shadow_score: 31, trust_score: null }), 31);
 });
 
+// /wallet answers a wallet whose DID is revoked with trust_score null,
+// grade REVOKED and revoked {at, reason}; its shadow_score must not stand in.
+test('a wallet of a revoked DID scores 0, not its shadow_score', async () => {
+  const w = '0x3000000000000000000000000000000000000005';
+  const body = { found: true, shadow_score: 38, trust_score: null, grade: 'REVOKED',
+    revoked: { at: '2026-12-01T00:00:00Z', reason: 'key_compromise' }, verified: false };
+  assert.strictEqual(await scoreFor(w, body), 0);
+});
+
+test('grade REVOKED alone is enough', async () => {
+  const w = '0x3000000000000000000000000000000000000006';
+  assert.strictEqual(await scoreFor(w, { found: true, shadow_score: 38, trust_score: null, grade: 'REVOKED' }), 0);
+});
+
 test('an unknown wallet scores 0', async () => {
   const w = '0x3000000000000000000000000000000000000004';
   assert.strictEqual(await scoreFor(w, { wallet: w, found: false }), 0);
