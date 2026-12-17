@@ -453,6 +453,28 @@ def test_signature_block_passes_fragment_coda_and_a_real_coda_still_fails(echte_
     assert _g1x(echte_regeln(MA.scan_text(coda, "hello@moltrust.ch")))
 
 
+def test_stored_system_mail_becomes_internal_and_is_not_posted_as_a_job(root):
+    """17.12.2026: 10 of 15 backlog job drafts were our own Daily Stats and Security Report."""
+    stats = MA.verarbeiten(mail(von="info@moltrust.ch", an="info@moltrust.ch",
+                                betreff="MolTrust Daily Stats — 2026-12-10 07:00 UTC", mid="<ds@m>"),
+                           modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
+                           kb={}, vor=[], scan=scan_pass)
+    with MA._vorschlaege_gesperrt() as d:     # as stored before "intern" existed
+        d[stats["id"]].update({"kategorie": "Sicherheitsmeldung", "prioritaet": "sofort",
+                               "status": "wartet"})
+    kunde = MA.verarbeiten(mail(betreff="Bug in /y", mid="<by@m>"),
+                           modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[], scan=scan_pass)
+    for v in (stats, kunde):
+        MA._anhaengen("sicherheit-offen.jsonl", {"ts": "x", "vorschlag": v["id"]})
+    MA._alte_vermerke_umstellen()
+    d = MA._lesen_json(MA.VORSCHLAEGE)
+    assert d[stats["id"]]["kategorie"] == "intern" and d[stats["id"]]["status"] == "ohne_vorschlag"
+    assert d[stats["id"]]["kategorie_vorher"] == "Sicherheitsmeldung"
+    assert d[kunde["id"]]["kategorie"] == "Sicherheitsmeldung"          # silence probe
+    gh = GH()
+    assert MA.sicherheit_nachtragen(gh) == 1 and "Daily Stats" not in gh.posted[0]
+
+
 def test_reporter_list_comes_from_the_private_repo_and_its_last_copy(root, monkeypatch):
     monkeypatch.setattr(MA, "MELDER", {})
     gh = GH()
