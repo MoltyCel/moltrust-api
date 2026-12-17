@@ -78,3 +78,23 @@ def test_bridge_simple_defaults_unchanged():
     body = SimpleBridgeRequest(external_did="did:example:abc")
     assert body.label == ""
     assert body.platform == "external"
+
+
+def test_invariant_file_reads():
+    """The guard is in the catalogue scripts/selftest.py loads, and it parses."""
+    from pathlib import Path
+    import yaml
+    path = (Path(__file__).resolve().parent.parent / "docs" / "invariants"
+            / "c-agent-text-fields-charset.yaml")
+    inv = yaml.safe_load(path.read_text())
+    assert inv["id"] == path.stem
+    assert inv["abfrage"]["art"] == "sql"
+    assert inv["erwartung"] == {"operator": "contains", "wert": "markup-agents=0;"}
+    assert "17.12.2026" in inv["herkunft"]
+
+
+def test_one_rule_for_all_display_name_routes():
+    """The registration routes and app/text_fields.py hold the same pattern."""
+    from app import text_fields
+    from app.main import DISPLAY_NAME_PATTERN
+    assert text_fields.DISPLAY_NAME_RE.pattern == DISPLAY_NAME_PATTERN.pattern

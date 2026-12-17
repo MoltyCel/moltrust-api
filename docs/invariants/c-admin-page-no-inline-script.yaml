@@ -1,0 +1,40 @@
+id: c-admin-page-no-inline-script
+titel: moltrust.ch/admin/ runs no inline script and declares script-src 'self'
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The admin page shows values that come from outside: agent names and
+  # platforms, caller User-Agents and request paths. The page escapes each one
+  # (moltrust-web tests/test_admin_escaping.py), and the Content-Security-Policy
+  # makes a missed one inert: no inline script, no on*= handler, script only
+  # from the own origin. This reads the served page, not the repo.
+  wert: |
+    UA='moltrust-selftest/1.0 (c-admin-page-no-inline-script)'
+    d=$(mktemp -d)
+    c=$(curl -s -m 20 -A "$UA" -o "$d/p" -w '%{http_code}' https://moltrust.ch/admin/)
+    if [ "$c" = 000 ]; then echo "UNREADABLE: moltrust.ch nicht erreichbar"; rm -rf "$d"; exit 0; fi
+    csp=$(grep -ciE "<meta[^>]*content-security-policy[^>]*script-src 'self'" "$d/p")
+    unsafe=$(grep -ciE "<meta[^>]*content-security-policy[^>]*script-src[^;\"]*unsafe-inline" "$d/p")
+    inline=$(grep -oiE '<script[^>]*>' "$d/p" | grep -vci 'src=')
+    handlers=$(grep -ciE '<[a-z][^>]*[[:space:]]on[a-z]+[[:space:]]*=' "$d/p")
+    rm -rf "$d"
+    echo "http=$c csp=$csp unsafe_inline=$unsafe inline_scripts=$inline handlers=$handlers"
+    if [ "$c" = 200 ] && [ "$csp" -ge 1 ] && [ "$unsafe" = 0 ] && [ "$inline" = 0 ] && [ "$handlers" = 0 ]; then
+      echo "ADMIN PAGE CSP OK"
+    fi
+erwartung:
+  operator: contains
+  wert: "ADMIN PAGE CSP OK"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report. The admin page built its tables with innerHTML
+  from API values without escaping, kept the admin token in localStorage and
+  sent no Content-Security-Policy. A stored agent name and an unauthenticated
+  User-Agent or request path ran as script in the admin's session. Fixed in
+  moltrust-web#461 (escaping everywhere, script moved to /assets/js/admin.js,
+  CSP meta with script-src 'self'). This check fails when an inline script, an
+  on*= handler or 'unsafe-inline' comes back.

@@ -4900,21 +4900,36 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         if not _verify_wallet_signature(body.moltrust_did, body.wallet_address, body.chain, body.nonce, body.proof):
             raise HTTPException(401, "Bridge signature verification failed")
 
-        # Check for existing bridge
-        existing = await conn.fetchval(
-            "SELECT moltrust_did FROM did_bridges WHERE external_did = $1",
+        # Check for existing bridge. A row without a control proof (bridge-simple,
+        # wallet_address '') never blocks this proven bridge: it is replaced.
+        # A proven row of another DID stays (docs/invariants/c-bridge-proof-precedence.yaml).
+        existing = await conn.fetchrow(
+            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1",
             body.external_did
         )
-        if existing:
-            if existing == body.moltrust_did:
-                return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": body.moltrust_did}
+        if existing and existing["moltrust_did"] == body.moltrust_did \
+                and _bridge_proof.has_control_proof(existing):
+            return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": body.moltrust_did}
+        if existing and _bridge_proof.has_control_proof(existing):
             raise HTTPException(409, "External DID already bridged to another MolTrust DID")
 
-        # Create bridge
-        await conn.execute(
-            "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-            body.external_did, body.moltrust_did, body.chain, body.wallet_address
-        )
+        if existing:
+            # Conditional on the row still being unproven: a concurrent proof
+            # that got there first keeps its row, this one gets 409.
+            replaced = await conn.fetchval(
+                "UPDATE did_bridges SET moltrust_did = $2, chain = $3, wallet_address = $4 "
+                "WHERE external_did = $1 AND coalesce(btrim(wallet_address), '') = '' "
+                "RETURNING moltrust_did",
+                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+            )
+            if replaced is None:
+                raise HTTPException(409, "External DID already bridged to another MolTrust DID")
+        else:
+            # Create bridge
+            await conn.execute(
+                "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
+                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+            )
 
     return {
         "status": "bridged",
@@ -4925,6 +4940,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
 
 
 from app import bridge_proof as _bridge_proof  # noqa: E402 - next to the bridge routes that use it
+from app import text_fields as _text_fields  # noqa: E402 - used by the request models below
 
 
 class SimpleBridgeRequest(BaseModel):
@@ -4938,6 +4954,17 @@ class SimpleBridgeRequest(BaseModel):
         if not v.startswith("did:"):
             raise ValueError("External DID must start with did:")
         return v
+
+    # label becomes agents.display_name: same rule as the registration routes.
+    @field_validator("label")
+    @classmethod
+    def validate_label(cls, v):
+        return _text_fields.optional_display_name(v)
+
+    @field_validator("platform")
+    @classmethod
+    def validate_platform(cls, v):
+        return _text_fields.platform(v)
 
 
 @app.post("/identity/bridge-simple")
@@ -5022,6 +5049,10 @@ async def resolve_external_did(request: Request, external_did: str):
         "moltrust_did": bridge["moltrust_did"],
         "chain": bridge["chain"],
         "bridged_at": bridge["created_at"].isoformat() + "Z" if bridge["created_at"] else None,
+        # "none": the caller attached the external DID to its own DID without
+        # proving control of it (bridge-simple, harness). A relying party that
+        # needs ownership checks this field (docs/invariants/c-bridge-proof-precedence.yaml).
+        "control_proof": "wallet_signature" if _bridge_proof.has_control_proof(bridge) else "none",
         "document": _build_did_document(row, history, erc_state),
     }
 
@@ -7815,6 +7846,19 @@ class ERC8004RegisterRequest(BaseModel):
         if v is not None and not re.match(r"^0x[a-fA-F0-9]{40}$", v):
             raise ValueError("Invalid Ethereum address")
         return v
+
+    # The name becomes agents.display_name and the platform agents.platform,
+    # the same columns the other registration routes fill: same rule
+    # (app/text_fields.py, docs/invariants/c-agent-text-fields-charset.yaml).
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v):
+        return _text_fields.display_name(v)
+
+    @field_validator("platform")
+    @classmethod
+    def check_platform(cls, v):
+        return _text_fields.platform(v)
 
 
 class ERC8004ValidateRequest(BaseModel):

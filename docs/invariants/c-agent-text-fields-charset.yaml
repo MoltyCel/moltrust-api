@@ -1,0 +1,38 @@
+id: c-agent-text-fields-charset
+titel: No agent stored since the fix carries markup characters in its name or platform
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # Every route that writes agents.display_name or agents.platform from a
+  # request applies the character rule in app/text_fields.py (letters, digits,
+  # `_ - .` and space; platform `[a-zA-Z0-9_-]`). This counts rows created
+  # after the fix whose name or platform holds a character that can open
+  # markup or break out of an attribute. Rows from before the fix stay out
+  # (cutoff), they are handled as data, not as a check. The total comes first
+  # and ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    WITH recent AS (
+      SELECT display_name, platform FROM agents
+       WHERE created_at >= timestamp '2026-12-18 00:00:00'
+    ), bad AS (
+      SELECT 1 FROM recent
+       WHERE coalesce(display_name, '') ~ '[<>"''&`]'
+          OR coalesce(platform, '') ~ '[<>"''&`]'
+    )
+    SELECT 'markup-agents=' || (SELECT count(*) FROM bad) || ';'
+           || ' agents-since-cutoff=' || (SELECT count(*) FROM recent);
+erwartung:
+  operator: contains
+  wert: "markup-agents=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report. POST /identity/erc8004/register stored `name`
+  and `platform` without the character rule the other registration routes
+  apply, and POST /identity/bridge-simple copied `label` into display_name the
+  same way. Stored markup reached a page that built HTML from it. The rule is
+  now one module (app/text_fields.py) used by both request models; the page
+  escapes on output as well. Behaviour per field: tests/test_identity_text_fields.py
+  and tests/test_bridge_proof_precedence.py.

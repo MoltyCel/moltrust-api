@@ -182,3 +182,16 @@ async def test_bridge_simple_label_with_markup_writes_nothing(async_client, cred
     assert await _row(ext) == []
     async with db_pool.acquire() as conn:
         assert await conn.fetchval("SELECT display_name FROM agents WHERE did = $1", did) == "anonymous"
+
+
+def test_invariant_file_reads():
+    """The guard is in the catalogue scripts/selftest.py loads, and it parses."""
+    from pathlib import Path
+    import yaml
+    path = (Path(__file__).resolve().parent.parent / "docs" / "invariants"
+            / "c-bridge-proof-precedence.yaml")
+    inv = yaml.safe_load(path.read_text())
+    assert inv["id"] == path.stem
+    assert inv["abfrage"]["art"] == "sql"
+    assert inv["erwartung"] == {"operator": "contains", "wert": "claimed-bound-wallets=0;"}
+    assert "17.12.2026" in inv["herkunft"]

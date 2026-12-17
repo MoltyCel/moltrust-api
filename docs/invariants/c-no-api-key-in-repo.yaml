@@ -1,0 +1,29 @@
+id: c-no-api-key-in-repo
+titel: No full MolTrust API key in the tracked files of this public repository
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Keys are minted as "mt_" + 32 hex characters (app/main.py,
+  # app/usage_register.py). Quotes in docs keep the prefix only (mt_859040…).
+  # Reads the deployed checkout; a value is never printed, only the count and
+  # the file names.
+  wert: |
+    co="$HOME/moltstack"
+    if ! git -C "$co" rev-parse HEAD >/dev/null 2>&1; then echo "UNREADABLE: kein Checkout unter $co"; exit 0; fi
+    hits=$(git -C "$co" grep -IlE 'mt_[0-9a-fA-F]{32}' HEAD -- . | sed 's/^HEAD://' | tr '\n' ' ')
+    n=$(git -C "$co" grep -IoE 'mt_[0-9a-fA-F]{32}' HEAD -- . | grep -vcE ':mt_0{32}$')
+    echo "key-shaped=$n; files: ${hits:-none}"
+erwartung:
+  operator: contains
+  wert: "key-shaped=0;"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report. docs/audits/aeoess_1717_mention_20260424.md
+  quoted a partner's request header with a full, live API key (from the
+  partner's own public comment). The key was deactivated on 17.12.2026 and the
+  quote cut to its prefix (moltrust-api#1203); history was not rewritten. This
+  check fails when a key-shaped string lands in the deployed tree again.
