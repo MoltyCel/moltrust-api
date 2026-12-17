@@ -361,7 +361,9 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
         elif typ == "text/html" and not any(not t.startswith("[Anhang") for t in teile):
             with contextlib.suppress(Exception):
                 teile.append(_html_zu_text(teil.get_content()))
-    kopf = {h: str(msg.get(h, "")) for h in
+    # All values of a header, not the first: Authentication-Results comes once
+    # per hop, and the list's own DKIM pass sits in the second one.
+    kopf = {h: " | ".join(str(x) for x in (msg.get_all(h, []) or [])) for h in
             ("Authentication-Results", "Reply-To", "Return-Path", "List-Unsubscribe",
              "Precedence", "List-Id", "X-Spam-Flag", "X-Spam-Status")}
     name, adr = email.utils.parseaddr(str(msg.get("From", "")))
@@ -407,11 +409,29 @@ def _domain(adr: str) -> str:
     return adr.rsplit("@", 1)[-1].lower() if "@" in adr else ""
 
 
+_DKIM_PASS = re.compile(r"(?i)\bdkim=pass\b[^;|]*?\bheader\.d=([\w.-]+)")
+
+
+def ueber_liste(mail: Mail) -> bool:
+    """A mailing list re-signed the mail: List-Id plus a DKIM pass for the list's domain.
+
+    Measured 17.12.2026: 121 of 291 mails were flagged as phishing for
+    dmarc=fail, most of them IETF list mail from gmail.com senders. The list
+    rewrites the message, the sender's DKIM breaks, ietf.org signs it again.
+    """
+    m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", ""))
+    if not m:
+        return False
+    liste = m.group(1).lower()
+    return any(liste == d.lower() or liste.endswith("." + d.lower())
+               for d in _DKIM_PASS.findall(mail.kopf.get("Authentication-Results", "")))
+
+
 def regeln(mail: Mail) -> dict:
     """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool}."""
     text = f"{mail.betreff}\n{mail.text}"
     phish, werbung = [], []
-    if _AUTH_FAIL.search(mail.kopf.get("Authentication-Results", "")):
+    if _AUTH_FAIL.search(mail.kopf.get("Authentication-Results", "")) and not ueber_liste(mail):
         phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen")
     reply_to = _adresse(mail.kopf.get("Reply-To", ""))
     if reply_to and _domain(reply_to) and _domain(reply_to) != _domain(mail.absender):
@@ -532,7 +552,9 @@ def einordnen(mail: Mail, modell=None) -> Einordnung:
     kat, prio = d["kategorie"], d["prioritaet"]
     noetig = bool(d.get("antwort_noetig"))
     quelle = "modell"
-    if r["werbung"] and kat not in ("Rechnung", "Sicherheitsmeldung", "Behörde/Recht/Steuer"):
+    # A standards list carries List-Unsubscribe as well; it is not an advert.
+    if r["werbung"] and kat not in ("Rechnung", "Sicherheitsmeldung", "Behörde/Recht/Steuer",
+                                    "Standards"):
         kat, quelle = "Werbung", "regel+modell"
     if kat in OHNE_VORSCHLAG:
         prio, noetig = "ohne Antwort", False
@@ -586,6 +608,30 @@ def entwerfen(mail: Mail, e: Einordnung, modell, *, kb: dict | None = None,
     d = modell(system, user) if modell else None
     antwort = str((d or {}).get("antwort") or "").strip()
     return antwort or None
+
+
+_GRUSS = re.compile(
+    r"(?i)^((best|kind|warm|many)\s+)?(regards|wishes)|^(viele|beste|freundliche|liebe|herzliche)\s+grüße"
+    r"|^mit\s+(freundlichen|besten)\s+grüßen|^grüße|^(thanks|thank you|danke|cheers)")
+
+
+def scan_text(entwurf: str, empfaenger: str) -> str:
+    """The draft without closing line and signature, which the scan reads.
+
+    Measured 17.12.2026: 15 of 16 drafts blocked on g1x_fragment_coda, the
+    verbless short last sentence, and that sentence was "Lars Kroehl MolTrust".
+    A signature has no verb by design; the text above it is what gets scanned.
+    """
+    ident = IDENTITAETEN.get(empfaenger, IDENTITAETEN["info@moltrust.ch"])
+    weg = {ident.name.lower(), *(z.strip().lower() for z in ident.signatur.splitlines())}
+    zeilen = entwurf.rstrip().splitlines()
+    while zeilen:
+        z = zeilen[-1].strip().rstrip(",.")
+        if not z or z.lower() in weg or (len(z) <= 40 and _GRUSS.match(z)):
+            zeilen.pop()
+            continue
+        break
+    return "\n".join(zeilen).strip() or entwurf
 
 
 def pflichtscan(text: str, kb: dict | None = None, scan=None) -> tuple[bool, str]:
@@ -1119,7 +1165,7 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
         entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor)
         if entwurf:
-            ok, zeile = pflichtscan(entwurf, kb, scan)
+            ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan)
             v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
         else:
             v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
@@ -1414,7 +1460,7 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     entwurf = entwerfen(mail, e, modell, kb=kb, aenderung=aenderung, vorige=alt.get("entwurf") or "")
     if not entwurf:
         return None
-    ok, zeile = pflichtscan(entwurf, kb, scan)
+    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):

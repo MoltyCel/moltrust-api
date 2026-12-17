@@ -640,6 +640,60 @@ def test_security_job_draft_that_cannot_post_is_filed(root):
     assert MA._zeilen("sicherheit-offen.jsonl")[0]["vorschlag"] == v["id"]
 
 
+IETF_KOPF = {
+    "List-Id": "SPICE <spice.ietf.org>",
+    "List-Unsubscribe": "<mailto:spice-leave@ietf.org>",
+    "Authentication-Results": "mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=gmail.com",
+}
+
+
+def _ietf(**kw):
+    m = mail(von="Anna <anna.dev@gmail.com>", betreff="Re: [SPICE] draft-ietf-spice-x review",
+             text="I agree with the change to section 4 and the proposed wording.", kopf=IETF_KOPF, **kw)
+    return m
+
+
+def test_list_mail_resigned_by_the_list_is_not_phishing():
+    m = _ietf()
+    m.kopf["Authentication-Results"] += (" | mx.infomaniak.com; dkim=pass (2048-bit key) header.d=ietf.org"
+                                         " header.i=@ietf.org; dkim=fail reason=\"signature verification"
+                                         " failed\" header.d=gmail.com")
+    assert MA.ueber_liste(m)
+    e = MA.einordnen(m, Modell(kategorie="Standards", prioritaet="Woche", noetig=False))
+    assert e.kategorie == "Standards"
+
+
+def test_auth_failure_without_the_lists_signature_stays_phishing():
+    """Negative case: List-Id alone, no DKIM pass for the list's domain."""
+    m = _ietf()
+    m.kopf["Authentication-Results"] += " | mx.infomaniak.com; dkim=pass header.d=evil.example"
+    assert not MA.ueber_liste(m)
+    assert MA.einordnen(m, Modell(kategorie="Standards")).kategorie == "Phishing-Verdacht"
+
+
+def test_all_authentication_results_headers_are_read():
+    raw = roh(kopf={"List-Id": "<spice.ietf.org>"})
+    raw = (b"Authentication-Results: a; dmarc=fail header.from=gmail.com\r\n"
+           b"Authentication-Results: b; dkim=pass header.d=ietf.org\r\n" + raw)
+    m = MA.zerlegen(raw, KONTO, "INBOX", 1)
+    assert "dmarc=fail" in m.kopf["Authentication-Results"]
+    assert MA.ueber_liste(m)
+
+
+def test_scan_reads_the_draft_without_closing_and_signature():
+    entwurf = ("Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\n"
+               "Viele Grüße\nLars Kroehl\nMolTrust")
+    assert MA.scan_text(entwurf, "lars@moltrust.ch") == \
+        "Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."
+    kri = "Hello,\n\nthe invoice follows on Monday.\n\nBest regards,\nLars Kersten Kroehl\nCryptoKRI GmbH"
+    assert MA.scan_text(kri, "kersten.kroehl@cryptokri.ch").endswith("Monday.")
+    gesehen = []
+    v = MA.verarbeiten(mail(), modell=Modell(antwort=entwurf), kb={}, vor=[],
+                       scan=lambda t: gesehen.append(t) or scan_pass(t))
+    assert gesehen == ["Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."]
+    assert v["entwurf"].endswith("Lars Kroehl\nMolTrust")      # the mail keeps its signature
+
+
 def test_look_back_digest_not_delivered_is_retried_without_reclassifying(root):
     _stand_ohne_rueckblick(root)
     mails = {6: roh(mid="<d-1@x.org>")}
