@@ -43,3 +43,9 @@ herkunft: >
   auf ein Konto. Der Header allein zaehlt je anonymisierter Client-Adresse auf dem
   Gratis-Plan, und /evidence/usage verlangt Schluessel oder Signatur. Gegenstueck, das
   den Header auf /enforce/check offen haelt: c-did-header-self-id-on-enforce-check.
+  Abwaegung (Entscheidung Lars 17.12.2026): Header-Aufrufe werden je IPv4 /24 bzw.
+  IPv6 /64 gezaehlt, nicht gar nicht. Ohne Zaehlung gaebe es wieder unbegrenzte
+  Gratis-Belege ueber wechselnde DIDs, also den Ausgangsfund. Der Preis: alle
+  Header-Aufrufer im selben Netz teilen sich einen Gratis-Zaehler; wer dort das
+  Kontingent aufbraucht, bringt die anderen in den 402. Schluessel oder Signatur
+  heben das auf.
