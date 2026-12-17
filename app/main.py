@@ -23,6 +23,7 @@ from app.sports import (
     get_prediction_history, get_prediction_stats, compute_calibration_score,
 )
 from app import egress as _egress
+from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import register_hint as _register_hint
 from app import usage_register as _usage_register
 from app import renewal as _renewal
@@ -4228,9 +4229,10 @@ async def _resolve_did_web_external(did: str) -> dict:
     if resp.status != 200:
         raise HTTPException(404, f"didNotResolved: HTTP {resp.status}")
     try:
-        return json.loads(resp.body)
+        doc = json.loads(resp.body)
     except ValueError:
         raise HTTPException(502, "didDocument is not valid JSON")
+    return require_did_web_document_for(did, doc)
 
 
 # DID Resolution v1, section 11: an error type that has no URL of its own is

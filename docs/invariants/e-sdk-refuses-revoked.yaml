@@ -1,0 +1,56 @@
+id: e-sdk-refuses-revoked
+titel: The published @moltrust/sdk refuses a revoked DID in AgentTrust.verify()
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest @moltrust/sdk from npm into a temporary directory and
+  # runs AgentTrust.verify() against a 127.0.0.1 stub that answers like
+  # /skill/trust-score for a revoked DID (trust_score 0, grade REVOKED,
+  # revoked {at, reason}, flags ["revoked"]). Silence probe in the same run:
+  # a normal DID with score 80 still verifies. Nothing goes to api.moltrust.ch.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    cd "$d" && npm init -y >/dev/null 2>&1
+    if ! npm install --no-save --ignore-scripts --no-audit --no-fund @moltrust/sdk@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/sdk"; exit 0
+    fi
+    node - <<'EOF'
+    const http = require('http');
+    const ver = require('@moltrust/sdk/package.json').version;
+    const { AgentTrust } = require('@moltrust/sdk');
+    const bodies = {
+      revoked: { did: 'did:moltrust:revoked0000000001', trust_score: 0.0, grade: 'REVOKED',
+        revoked: { at: '2026-12-01T00:00:00Z', reason: 'key_compromise' }, withheld: false, flags: ['revoked'] },
+      good: { did: 'did:moltrust:good000000000001', trust_score: 80, grade: 'A', withheld: false, flags: [] },
+    };
+    const srv = http.createServer((req, res) => {
+      const b = req.url.includes('revoked') ? bodies.revoked : bodies.good;
+      res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(b));
+    }).listen(0, '127.0.0.1', async () => {
+      const apiBase = 'http://127.0.0.1:' + srv.address().port;
+      try {
+        const r = await AgentTrust.verify(bodies.revoked.did, { apiBase });
+        const g = await AgentTrust.verify(bodies.good.did, { apiBase });
+        if (g.verified !== true) console.log(`UNREADABLE: silence probe failed on ${ver}`);
+        else console.log(r.verified === false ? `sdk-revoked=refused; ${ver}` : `sdk-revoked=AFFIRMED; ${ver}`);
+      } catch (e) { console.log('UNREADABLE: ' + e.name); }
+      srv.close();
+    });
+    EOF
+erwartung:
+  operator: contains
+  wert: "sdk-revoked=refused;"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report (ops EXT-1216-K4). @moltrust/sdk 1.1.0 (and the
+  middleware since 1.0.0) read only `withheld` from /skill/trust-score and
+  returned verified: true for a revoked DID, because minScore defaults to 0
+  and the revoked field, grade and flag were never read. The Python SDK
+  answered the same DID with False. Fixed in moltrust-sdk (1.1.1); this check
+  stays at warn until that version is on npm, then it guards the published
+  package against a regression. Same class as c-no-endpoint-affirms-a-revoked-did
+  (07.10.2026) on the API side.
