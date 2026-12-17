@@ -405,3 +405,327 @@ async def test_key_without_an_agent_is_401_and_names_both_ways_out(async_client)
         async with db_pool.acquire() as conn:
             await conn.execute("DELETE FROM api_keys WHERE key = $1", api_key)
         API_KEYS.discard(api_key)
+
+
+# ---------------------------------------------------------------------------
+# Group C — metered WRITE routes: no write without a charge
+# ---------------------------------------------------------------------------
+# A paid route that stores something must not keep that write when the request
+# is answered 402. The read-route race test above cannot show this: a GET that
+# ran and was then answered 402 leaves nothing behind. A POST that stores a
+# sports prediction or a compliance assessment does.
+#
+# Two concurrent calls at a balance that covers exactly one. A rendezvous inside
+# the handler holds the first call until the second has arrived there too (or
+# until a short timeout), so the outcome does not depend on scheduling: if the
+# middleware lets both calls into the handler, both arrive and both write.
+#
+# Invariant: docs/invariants/c-no-write-without-charge.yaml.
+
+import datetime as _dt
+import uuid as _uuid_mod
+
+_COMMIT = "POST /sports/predictions/commit"
+_ASSESS = "POST /compliance/assess"
+
+
+class _Rendezvous:
+    """Hold each caller until `n` callers arrived, or `timeout` seconds passed."""
+
+    def __init__(self, n: int = 2, timeout: float = 2.0):
+        self.n = n
+        self.timeout = timeout
+        self.arrived = 0
+        self._all_here = asyncio.Event()
+
+    async def wait(self):
+        self.arrived += 1
+        if self.arrived >= self.n:
+            self._all_here.set()
+        try:
+            await asyncio.wait_for(self._all_here.wait(), self.timeout)
+        except asyncio.TimeoutError:
+            pass
+
+
+@pytest.fixture
+def _write_route_rig(monkeypatch):
+    """No rate limit, no on-chain anchoring for the write-route tests."""
+    import app.main as m
+
+    async def _no_anchor(*a, **k):
+        return None
+
+    monkeypatch.setattr(m, "anchor_to_base", _no_anchor)
+    monkeypatch.setattr(m.limiter, "enabled", False, raising=False)
+    return m
+
+
+def _future_iso() -> str:
+    dt = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=3)
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def _commit_body(did: str) -> dict:
+    return {
+        "agent_did": did,
+        "event_id": f"test-evt-{_uuid_mod.uuid4().hex[:12]}",
+        "prediction": {"winner": "home"},
+        "event_start": _future_iso(),
+    }
+
+
+async def _ledger(conn, did: str, ref: str) -> tuple[int, int]:
+    """(charged, refunded) credits for one DID and one endpoint."""
+    charged = await conn.fetchval(
+        "SELECT COALESCE(SUM(amount), 0) FROM credit_transactions "
+        "WHERE from_did = $1 AND tx_type = 'api_call' AND reference = $2",
+        did, ref,
+    )
+    refunded = await conn.fetchval(
+        "SELECT COALESCE(SUM(amount), 0) FROM credit_transactions "
+        "WHERE to_did = $1 AND tx_type = 'api_refund' AND reference = $2",
+        did, ref,
+    )
+    return int(charged), int(refunded)
+
+
+async def test_concurrent_commits_402_keeps_no_prediction(
+        async_client, credit_test_agent, _write_route_rig, monkeypatch):
+    """Balance = one commit, two concurrent commits: one 200, one 402, one row."""
+    from app.main import db_pool
+    m = _write_route_rig
+
+    did, api_key = await credit_test_agent(balance=1)
+
+    meet = _Rendezvous(n=2)
+    real_anchor_for_agents = m.anchor_for_agents
+
+    async def _held_anchor_for_agents(*a, **k):
+        await meet.wait()
+        return await real_anchor_for_agents(*a, **k)
+
+    monkeypatch.setattr(m, "anchor_for_agents", _held_anchor_for_agents)
+
+    try:
+        responses = await asyncio.gather(*[
+            async_client.post("/sports/predictions/commit", json=_commit_body(did),
+                              headers={"X-API-Key": api_key})
+            for _ in range(2)
+        ])
+        codes = sorted(r.status_code for r in responses)
+        assert codes == [200, 402], (
+            f"expected one 200 and one 402, got {codes}: "
+            f"{[r.text[:160] for r in responses]}"
+        )
+        refused = next(r for r in responses if r.status_code == 402)
+        assert refused.json().get("error") == "insufficient_credits"
+
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetchval(
+                "SELECT COUNT(*) FROM sports_predictions WHERE agent_did = $1", did)
+            assert rows == 1, (
+                f"expected exactly 1 stored prediction, got {rows}: the call "
+                f"answered 402 kept its write"
+            )
+            balance = await conn.fetchval(
+                "SELECT balance FROM credit_balances WHERE did = $1", did)
+            assert balance == 0, f"expected balance 0, got {balance}"
+            charged, refunded = await _ledger(conn, did, _COMMIT)
+            assert charged - refunded == 1, (
+                f"expected one net charge, got charged={charged} refunded={refunded}")
+    finally:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM sports_predictions WHERE agent_did = $1", did)
+
+
+async def test_concurrent_assessments_402_keeps_no_assessment(
+        async_client, credit_test_agent, _write_route_rig, monkeypatch):
+    """Balance = one assessment (2 credits), two concurrent: one 200, one 402, one row."""
+    from app.main import db_pool
+    m = _write_route_rig
+
+    did, api_key = await credit_test_agent(balance=2)
+
+    meet = _Rendezvous(n=2)
+    real_owner_check = m._require_did_owner_or_admin
+
+    async def _held_owner_check(*a, **k):
+        await real_owner_check(*a, **k)
+        await meet.wait()
+
+    monkeypatch.setattr(m, "_require_did_owner_or_admin", _held_owner_check)
+
+    body = {"did": did, "use_case": "ticket triage", "intended_purpose": "routing"}
+    try:
+        responses = await asyncio.gather(*[
+            async_client.post("/compliance/assess", json=body,
+                              headers={"X-API-Key": api_key})
+            for _ in range(2)
+        ])
+        codes = sorted(r.status_code for r in responses)
+        assert codes == [200, 402], (
+            f"expected one 200 and one 402, got {codes}: "
+            f"{[r.text[:160] for r in responses]}"
+        )
+
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetchval(
+                "SELECT COUNT(*) FROM compliance_assessments WHERE did = $1", did)
+            assert rows == 1, (
+                f"expected exactly 1 stored assessment, got {rows}: the call "
+                f"answered 402 kept its write"
+            )
+            balance = await conn.fetchval(
+                "SELECT balance FROM credit_balances WHERE did = $1", did)
+            assert balance == 0, f"expected balance 0, got {balance}"
+            charged, refunded = await _ledger(conn, did, _ASSESS)
+            assert charged - refunded == 2, (
+                f"expected one net charge of 2, got charged={charged} refunded={refunded}")
+    finally:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM compliance_assessments WHERE did = $1", did)
+
+
+# --- Schweigeprobe: normal operation stays as it was -------------------------
+
+async def test_sequential_commit_one_row_one_charge(
+        async_client, credit_test_agent, _write_route_rig):
+    """A paid commit with enough credits: 200, one row, one charge, no refund."""
+    from app.main import db_pool
+
+    did, api_key = await credit_test_agent(balance=5)
+    try:
+        resp = await async_client.post("/sports/predictions/commit",
+                                       json=_commit_body(did),
+                                       headers={"X-API-Key": api_key})
+        assert resp.status_code == 200, f"{resp.status_code} {resp.text[:200]}"
+
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetchval(
+                "SELECT COUNT(*) FROM sports_predictions WHERE agent_did = $1", did)
+            assert rows == 1, f"expected 1 stored prediction, got {rows}"
+            balance = await conn.fetchval(
+                "SELECT balance FROM credit_balances WHERE did = $1", did)
+            assert balance == 4, f"expected balance 4, got {balance}"
+            charged, refunded = await _ledger(conn, did, _COMMIT)
+            assert (charged, refunded) == (1, 0), (
+                f"expected charged=1 refunded=0, got {charged}/{refunded}")
+    finally:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM sports_predictions WHERE agent_did = $1", did)
+
+
+async def test_failed_commit_costs_nothing_net(
+        async_client, credit_test_agent, _write_route_rig):
+    """A commit the handler refuses (409 duplicate) leaves the balance as it was."""
+    from app.main import db_pool
+
+    did, api_key = await credit_test_agent(balance=5)
+    body = _commit_body(did)
+    try:
+        first = await async_client.post("/sports/predictions/commit", json=body,
+                                        headers={"X-API-Key": api_key})
+        assert first.status_code == 200, f"{first.status_code} {first.text[:200]}"
+        again = await async_client.post("/sports/predictions/commit", json=body,
+                                        headers={"X-API-Key": api_key})
+        assert again.status_code == 409, f"{again.status_code} {again.text[:200]}"
+
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetchval(
+                "SELECT COUNT(*) FROM sports_predictions WHERE agent_did = $1", did)
+            assert rows == 1, f"expected 1 stored prediction, got {rows}"
+            balance = await conn.fetchval(
+                "SELECT balance FROM credit_balances WHERE did = $1", did)
+            assert balance == 4, f"the refused call must cost nothing, balance {balance}"
+            charged, refunded = await _ledger(conn, did, _COMMIT)
+            assert charged - refunded == 1, (
+                f"expected one net charge, got charged={charged} refunded={refunded}")
+    finally:
+        async with db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM sports_predictions WHERE agent_did = $1", did)
+
+
+async def test_raising_handler_costs_nothing_net(
+        async_client, credit_test_agent, _write_route_rig, monkeypatch):
+    """A handler that raises leaves the balance as it was."""
+    from app.main import db_pool
+    m = _write_route_rig
+
+    did, api_key = await credit_test_agent(balance=5)
+
+    def _boom(**kwargs):
+        raise RuntimeError("simulated handler failure (test_raising_handler_costs_nothing_net)")
+
+    monkeypatch.setattr(m._compliance, "classify", _boom)
+
+    try:
+        resp = await async_client.post(
+            "/compliance/assess", headers={"X-API-Key": api_key},
+            json={"did": did, "use_case": "x", "intended_purpose": "y"})
+        assert resp.status_code >= 500, f"{resp.status_code} {resp.text[:200]}"
+    except RuntimeError:
+        pass  # the transport re-raises the app's exception; the 500 went out
+
+    async with db_pool.acquire() as conn:
+        balance = await conn.fetchval(
+            "SELECT balance FROM credit_balances WHERE did = $1", did)
+        assert balance == 5, f"a failed call must cost nothing, balance {balance}"
+        charged, refunded = await _ledger(conn, did, _ASSESS)
+        assert charged == refunded, (
+            f"expected no net charge, got charged={charged} refunded={refunded}")
+        rows = await conn.fetchval(
+            "SELECT COUNT(*) FROM compliance_assessments WHERE did = $1", did)
+        assert rows == 0, f"expected no stored assessment, got {rows}"
+
+
+async def test_refused_call_is_charged_then_refunded_in_the_ledger(
+        async_client, credit_test_agent, _write_route_rig):
+    """The charge comes before the handler, so a refused call shows both rows.
+
+    credit_transactions is append-only: the refund is its own row, inflow to the
+    caller, same reference, balance_after back at the starting balance.
+    """
+    from app.main import db_pool
+
+    did, _ = await credit_test_agent(balance=5)
+    _, other_key = await credit_test_agent(balance=5)
+
+    # Foreign DID: the handler answers 403 after the middleware charged.
+    resp = await async_client.post(
+        "/sports/predictions/commit", json=_commit_body(did),
+        headers={"X-API-Key": other_key})
+    assert resp.status_code == 403, f"{resp.status_code} {resp.text[:200]}"
+
+    async with db_pool.acquire() as conn:
+        other_did = await conn.fetchval(
+            "SELECT owner_did FROM api_keys WHERE key = $1", other_key)
+        rows = await conn.fetch(
+            "SELECT from_did, to_did, amount, tx_type, reference, balance_after "
+            "FROM credit_transactions WHERE $1 IN (from_did, to_did) "
+            "ORDER BY id", other_did)
+        assert [r["tx_type"] for r in rows] == ["api_call", "api_refund"], rows
+        call, back = rows
+        assert (call["from_did"], call["to_did"], call["amount"], call["balance_after"]) \
+            == (other_did, None, 1, 4)
+        assert (back["from_did"], back["to_did"], back["amount"], back["balance_after"]) \
+            == (None, other_did, 1, 5)
+        assert call["reference"] == back["reference"] == _COMMIT
+        balance = await conn.fetchval(
+            "SELECT balance FROM credit_balances WHERE did = $1", other_did)
+        assert balance == 5
+
+
+def test_no_write_without_charge_invariant_is_catalogued():
+    """The guard is in the catalogue scripts/selftest.py loads, and it parses."""
+    from pathlib import Path
+    import yaml
+    path = (Path(__file__).resolve().parent.parent / "docs" / "invariants"
+            / "c-no-write-without-charge.yaml")
+    inv = yaml.safe_load(path.read_text())
+    assert inv["id"] == path.stem
+    assert inv["abfrage"]["art"] == "sql"
+    assert inv["erwartung"] == {"operator": "contains", "wert": "uncharged-writers=0;"}
+    for table in ("sports_predictions", "compliance_assessments", "credit_transactions"):
+        assert table in inv["abfrage"]["wert"]
+    assert "api_refund" in inv["abfrage"]["wert"]

@@ -1187,89 +1187,77 @@ async def credit_middleware(request: Request, call_next):
             }, source="402-credits"),
         )
 
-    # Execute the actual request
-    response = await call_next(request)
+    # MEDIUM-2: Atomic deduct, taken BEFORE the handler (ops EXT-HASSAN-1214,
+    # app/credit_charge.py). Same single UPDATE ... WHERE balance >= cost and
+    # the same api_call ledger row as before. Until 17.12.2026 the charge came
+    # after call_next: a concurrent call that lost the race was answered 402
+    # with its handler's write already stored. Now a request answered 402
+    # never reaches the handler.
+    # - DB-error path: 500 instead of silent 2xx, handler not run
+    # - UPDATE=0 (balance too low, no row, race): 402, handler not run
+    from app import credit_charge as _credit_charge
+    try:
+        ref = _credit_charge.endpoint_ref(method, path)
+        new_balance = await _credit_charge.charge(db_pool, caller_did, cost, ref)
+    except Exception as e:
+        # Log only the exception class — `e` itself can serialise
+        # asyncpg connection strings (with the password) and similar
+        # operational secrets into the log line.
+        logger.error("Credit deduction DB error for %s: %s", caller_did, type(e).__name__)
+        return JSONResponse(
+            status_code=500,
+            content={"error": "credit_processing_error",
+                     "detail": "Credit deduction failed unexpectedly."},
+        )
 
-    # MEDIUM-2: Atomic deduct — single UPDATE with balance check prevents race conditions.
-    # Schema-aligned per docs/specs/2026-05-14_credit-middleware-schema-alignment.md V2:
-    # - WHERE did = $2 (not agent_did)
-    # - INSERT into (from_did, to_did, amount, tx_type, reference, description, balance_after)
-    # - amount is positive (CHECK amount > 0); direction encoded in tx_type='api_call'
-    # - balance_after via UPDATE...RETURNING (race-free, no second SELECT)
-    # - Free-Ride-Race fix: 402 on UPDATE=0 instead of silent 2xx
-    # - DB-error path: 500 instead of silent 2xx
-    if response.status_code < 400:
-        deduct_failed = False
+    if new_balance is None:
+        logger.warning("Credit deduct: insufficient/race for %s (cost=%s)", caller_did, cost)
         try:
-            async with db_pool.acquire() as conn:
-                async with conn.transaction():
-                    from app.credits import resolve_endpoint_key
-                    ref = resolve_endpoint_key(method, path)
-                    # Atomarer Deduct: WHERE balance >= cost schliesst Race + Insufficient
-                    # in einem Statement. RETURNING liefert balance_after race-free.
-                    new_balance = await conn.fetchval(
-                        "UPDATE credit_balances "
-                        "SET balance = balance - $1, updated_at = NOW() "
-                        "WHERE did = $2 AND balance >= $1 "
-                        "RETURNING balance",
-                        cost, caller_did,
-                    )
-                    if new_balance is None:
-                        # 0 Zeilen: Balance zu niedrig, DID unbekannt, oder Race-Fenster.
-                        # Kein Ledger-Eintrag. Transaktion ist effektiv leer -> sauberer Abschluss.
-                        deduct_failed = True
-                        logger.warning(
-                            "Credit deduct: insufficient/race for %s (cost=%s)",
-                            caller_did, cost,
-                        )
-                    else:
-                        await conn.execute(
-                            "INSERT INTO credit_transactions "
-                            "(from_did, to_did, amount, tx_type, reference, "
-                            "description, balance_after) "
-                            "VALUES ($1, NULL, $2, 'api_call', $3, $4, $5)",
-                            caller_did, cost, ref, f"API call: {ref}", new_balance,
-                        )
-                        # Operator-level budget meter — no-op for unmetered
-                        # agents (no operator_did) and partner-exempt platforms
-                        # (Ownify / Aeoess / AgentNexus). Telegram alert is
-                        # fire-and-forget inside record_spend_event itself.
-                        # Convert credits → CHF at the call boundary; budget.py
-                        # works in CHF internally.
-                        from app.budget import record_spend_event
-                        await record_spend_event(
-                            conn, caller_did, "api_call",
-                            amount_chf=cost * CREDIT_CHF_RATE,
-                        )
-        except Exception as e:
-            # Unerwarteter DB-Fehler: NIEMALS stiller 2xx-Erfolg.
-            # Log only the exception class — `e` itself can serialise
-            # asyncpg connection strings (with the password) and similar
-            # operational secrets into the log line.
-            logger.error("Credit deduction DB error for %s: %s", caller_did, type(e).__name__)
-            return JSONResponse(
-                status_code=500,
-                content={"error": "credit_processing_error",
-                         "detail": "Credit deduction failed unexpectedly."},
-            )
+            async with db_pool.acquire() as _c:
+                await _c.execute(
+                    "INSERT INTO insufficient_credit_events (did, cost, balance, endpoint) "
+                    "VALUES ($1, $2, $3, $4)",
+                    caller_did, cost, None, path[:200],
+                )
+        except Exception:
+            pass
+        return JSONResponse(
+            status_code=402,
+            content=_register_hint.with_hint({
+                "error": "insufficient_credits",
+                "detail": "Not enough credits for this call.",
+            }, source="402-credits"),
+        )
 
-        if deduct_failed:
-            try:
-                async with db_pool.acquire() as _c:
-                    await _c.execute(
-                        "INSERT INTO insufficient_credit_events (did, cost, balance, endpoint) "
-                        "VALUES ($1, $2, $3, $4)",
-                        caller_did, cost, None, path[:200],
-                    )
-            except Exception:
-                pass
-            return JSONResponse(
-                status_code=402,
-                content={
-                    "error": "insufficient_credits",
-                    "detail": "Not enough credits for this call.",
-                },
+    # Failed calls stay free: a handler that raises or answers >= 400 gets the
+    # charge back as an api_refund ledger row. A cancelled request keeps the
+    # charge; whether its handler wrote is unknown, and charged is the
+    # stricter side.
+    try:
+        response = await call_next(request)
+    except Exception:
+        await _credit_charge.refund(db_pool, caller_did, cost, ref, "raised")
+        raise
+    if response.status_code >= 400:
+        await _credit_charge.refund(db_pool, caller_did, cost, ref,
+                                    f"answered {response.status_code}")
+        return response
+
+    # Operator-level budget meter — no-op for unmetered agents (no
+    # operator_did) and partner-exempt platforms (Ownify / Aeoess /
+    # AgentNexus). Counts successful calls only, as before; it runs after the
+    # handler because a refunded call is not spend. Telegram alert is
+    # fire-and-forget inside record_spend_event itself. Credits → CHF at the
+    # call boundary; budget.py works in CHF internally.
+    try:
+        from app.budget import record_spend_event
+        async with db_pool.acquire() as conn:
+            await record_spend_event(
+                conn, caller_did, "api_call",
+                amount_chf=cost * CREDIT_CHF_RATE,
             )
+    except Exception as e:
+        logger.error("budget spend event failed for %s: %s", caller_did, type(e).__name__)
 
     return response
 

@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS credit_balances (
 -- tx_type convention (Python-side discipline, no DB CHECK on values):
 --   'grant'    — Inflow:  from_did=NULL, to_did=recipient
 --   'api_call' — Outflow: from_did=caller, to_did=NULL
+--   'api_refund' — Inflow: from_did=NULL, to_did=caller; returns an api_call
+--                  charge whose handler failed (same reference, app/credit_charge.py)
 --   'transfer' — both set; emits 2 rows per transfer (sender side + receiver side)
 -- amount is ALWAYS positive (CHECK > 0); direction is encoded in tx_type + from/to.
 CREATE TABLE IF NOT EXISTS credit_transactions (
