@@ -37,6 +37,11 @@ def optional_display_name(v: str) -> str:
 
 
 def platform(v: str) -> str:
-    if not isinstance(v, str) or not PLATFORM_RE.match(v):
+    """Surrounding whitespace is trimmed first: callers send " Test " and the
+    routes normalise case themselves (tests/test_test_platform_no_anchor.py)."""
+    if not isinstance(v, str):
         raise ValueError(PLATFORM_MSG)
-    return v.strip()
+    v = v.strip()
+    if not PLATFORM_RE.match(v):
+        raise ValueError(PLATFORM_MSG)
+    return v
