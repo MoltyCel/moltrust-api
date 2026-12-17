@@ -188,7 +188,7 @@ On kevinkaylie's questions:
                                                             
   # Request                                                                                                                                                                                               
   POST https://api.moltrust.ch/guard/governance/validate-capabilities                                                                                                                                     
-  X-API-Key: mt_8590400e3f30bcd6d9e1542a77c955f1                                                                                                                                                          
+  X-API-Key: mt_859040…                                                                                                                                                          
                                                                                                                                                                                                           
   {                                                                                                                                                                                                       
     "agent_did": "did:agentnexus:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",                                                                                                                       
