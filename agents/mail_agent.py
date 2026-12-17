@@ -1578,7 +1578,7 @@ def _kb_laden() -> dict:
 
 SICHERHEIT_REPO = "MoltyCel/moltrust-security"
 SICHERHEIT_ISSUE = 31
-GH_TOKEN_VAR = "MAIL_AGENT_GH_TOKEN"
+MAIL_TOKEN_VAR = "MAIL_AGENT_GH_TOKEN"
 KOMMENTAR_PREFIX = "Mail-Agent:"
 KLARTEXT_MAX = 120
 LARS_GIT = {"name": "Lars Kroehl", "email": "lars@moltrust.ch"}
@@ -1591,7 +1591,7 @@ class GitHub:
 
     def __init__(self, env=None, post=None):
         env = os.environ if env is None else env
-        self.token = (env.get(GH_TOKEN_VAR) or "").strip()
+        self.token = (env.get(MAIL_TOKEN_VAR) or "").strip()
         self._http = post
 
     def anfrage(self, methode: str, pfad: str, *, json_body=None, params=None, roh: bool = False):
@@ -1913,7 +1913,7 @@ def ablage_rueckblick(c, konto: Konto, zustand: dict) -> None:
 
 
 def _blob_sha(daten: bytes) -> str:
-    return hashlib.sha1(b"blob %d\0" % len(daten) + daten).hexdigest()  # noqa: S324 (git's id)
+    return hashlib.sha1(b"blob %d\0" % len(daten) + daten, usedforsecurity=False).hexdigest()
 
 
 def pr_ablegen(dateien: list[tuple[str, bytes]], titel: str, text: str, gh: GitHub) -> dict:
@@ -1994,7 +1994,7 @@ def ablage_schritt(c, konto: Konto, zustand: dict, gh: GitHub, *, pr_fn=None,
     if not offen:
         return []
     if not gh.token and pr_fn is None:
-        return [f"{konto.name}: Ablage {len(offen)} offen, kein {GH_TOKEN_VAR}"]
+        return [f"{konto.name}: Ablage {len(offen)} offen, kein {MAIL_TOKEN_VAR}"]
     pr_fn = pr_fn or (lambda dateien, titel, text: pr_ablegen(dateien, titel, text, gh))
     kommentar_fn = kommentar_fn or (lambda t: kommentar(t, gh))
     zuerst = [o for o in offen if any(o["betreff"].lstrip().startswith(z) for z in MELDER_ZUERST)]
