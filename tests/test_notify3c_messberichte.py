@@ -142,6 +142,8 @@ BLEIBT = {
         1, "A mail with a reply draft and Senden/Aendern/Verwerfen/Spaeter; nothing is sent without Lars' press (ops MAIL-AGENT-1216)."),
     ("agents/mail_agent.py", "sammeln"): (
         1, "The 08:00/20:00 mail digest: what came in without a reply; Lars decides whether one needs one after all."),
+    ("agents/mail_agent.py", "rueckblick_melden"): (
+        1, "The one-off look-back digest per mailbox from 10.12.2026: mails, drafts and which ones Lars answered; he decides what gets a reply (ops MAIL-AGENT-1216, 17.12.2026)."),
     ("agents/mail_agent.py", "handle"): (
         1, "After Aendern: the prompt Lars answers with the change he wants."),
     ("agents/mail_agent.py", "_antwort"): (

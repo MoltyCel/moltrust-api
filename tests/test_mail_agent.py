@@ -28,14 +28,20 @@ def root(tmp_path, monkeypatch):
 def roh(*, von="Anna Muster <anna@example.org>", an="lars@moltrust.ch",
         betreff="Frage zur Integration", text="Hallo, wir möchten die API testen. "
         "Können Sie uns sagen, wie wir einen Testzugang bekommen? Vielen Dank und Grüße",
-        kopf: dict | None = None, delivered="lars@moltrust.ch") -> bytes:
+        kopf: dict | None = None, delivered="lars@moltrust.ch", mid="<orig-1@example.org>",
+        refs="<earlier@example.org>", in_reply_to="", datum="") -> bytes:
     m = EmailMessage()
     m["From"] = von
     m["To"] = an
     m["Delivered-To"] = delivered
     m["Subject"] = betreff
-    m["Message-ID"] = "<orig-1@example.org>"
-    m["References"] = "<earlier@example.org>"
+    m["Message-ID"] = mid
+    if refs:
+        m["References"] = refs
+    if in_reply_to:
+        m["In-Reply-To"] = in_reply_to
+    if datum:
+        m["Date"] = datum
     for k, v in (kopf or {}).items():
         m[k] = v
     m.set_content(text)
@@ -302,12 +308,26 @@ def test_smtp_failure_marks_error_and_does_not_retry():
 # ── Reading never changes the mailbox ──
 
 class Imap:
-    def __init__(self, uidnext=50, validity=7, uids=()):
+    """Fake IMAP with an INBOX and a sent folder. Records every command."""
+
+    def __init__(self, uidnext=50, validity=7, uids=(), mails=None, gesendet=None,
+                 sent_attr=True):
         self.uidnext, self.validity, self.uids = uidnext, validity, list(uids)
+        self.mails = mails or {}            # inbox uid -> raw bytes
+        self.gesendet = gesendet or {}      # sent uid -> raw bytes
+        self.sent_attr = sent_attr
+        self.ordner = None
         self.befehle = []
+
+    def list(self):
+        attr = "\\HasNoChildren \\Sent" if self.sent_attr else "\\HasNoChildren"
+        # Like info@ on 17.12.2026: two folders carry \Sent, one name has a space.
+        return "OK", [b'(\\HasNoChildren) "/" INBOX', f'({attr}) "/" Sent'.encode(),
+                      f'({attr}) "/" "Sent Messages"'.encode()]
 
     def select(self, ordner, readonly=False):
         self.befehle.append(("select", ordner, readonly))
+        self.ordner = ordner.strip('"')
         return "OK", [b"1"]
 
     def status(self, ordner, was):
@@ -315,12 +335,20 @@ class Imap:
 
     def uid(self, cmd, *args):
         self.befehle.append(("uid", cmd) + tuple(str(a) for a in args))
+        im_sent = self.ordner == "Sent"
         if cmd == "SEARCH":
-            if args and args[-1].startswith('"'):
+            if (args and args[-1].startswith('"')) or self.ordner == "Sent Messages":
                 return "OK", [b""]
-            return "OK", [" ".join(str(u) for u in self.uids).encode()]
+            alle = sorted(self.gesendet) if im_sent else (self.uids or sorted(self.mails))
+            return "OK", [" ".join(str(u) for u in alle).encode()]
         if cmd == "FETCH":
-            return "OK", [(b"1 (BODY[] {10}", roh())]
+            quelle = self.gesendet if im_sent else self.mails
+            out = []
+            for u in (int(x) for x in str(args[0]).split(",")):
+                daten = quelle.get(u, roh() if not im_sent else None)
+                if daten is not None:
+                    out += [(f"{u} (UID {u} BODY[] {{10}}".encode(), daten), b")"]
+            return "OK", out
         raise AssertionError(f"unexpected UID {cmd}")
 
     def logout(self):
@@ -342,12 +370,12 @@ def test_run_reads_with_peek_and_readonly_and_advances_the_mark(root):
     angeboten = []
     erg = MA.lauf(env=ENV, modell=Modell(prioritaet="sofort"), kb_laden=dict, scan=scan_pass,
                   imap=lambda k, pw: c, anbieten_fn=lambda v: angeboten.append(v) or True,
-                  sicherheit_fn=lambda v: True)
+                  sicherheit_fn=lambda v: True, rueckblick_melden_fn=lambda k: True)
     assert erg["neu"] == 2 and erg["angeboten"] == 2
     assert MA._lesen_json(MA.ZUSTAND)["info/INBOX"]["letzte_uid"] == 11
     befehle = [b for b in c.befehle if b[0] == "uid"]
     assert all(b[1] in ("SEARCH", "FETCH") for b in befehle)
-    assert all(any("BODY.PEEK[]" in x for x in b) for b in befehle if b[1] == "FETCH")
+    assert all(any(x.startswith("(BODY.PEEK[") for x in b) for b in befehle if b[1] == "FETCH")
     assert all(b[2] is True for b in c.befehle if b[0] == "select")
     assert set(erg["ohne_zugang"]) == {"MAIL_HELLO_APP_PASSWORD", "MAIL_CRYPTOKRI_APP_PASSWORD"}
 
@@ -403,3 +431,202 @@ def test_register_reads_the_heartbeat_the_agent_writes(root):
     # Negative case: a run that failed to log in is no declared silence.
     assert not any(re.search(rx, "0 neue Mails, Fehler: info: login error")
                    for rx in spec["silence_ok"].values())
+    assert re.search(spec["silence_ok"]["voriger_lauf"],
+                     "voriger Lauf läuft noch, dieser ausgelassen")
+
+
+# ── Sent folder (Lars, 17.12.2026, comment 7798970188) ──
+
+def _antwort_von_lars(auf: str, refs: str = "") -> bytes:
+    return roh(von="Lars Kroehl <lars@moltrust.ch>", an="anna@example.org",
+               betreff="Re: Frage zur Integration", text="Danke, Zugang kommt morgen.",
+               mid="<lars-1@moltrust.ch>", in_reply_to=auf, refs=refs or auf)
+
+
+def _stand(root, **extra):
+    (root / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
+    z = {"info/INBOX": {"uidvalidity": 7, "letzte_uid": 9},
+         "rueckblick_erledigt": {"info": {"ts": "x", "anzahl": 0}}}
+    z.update(extra)
+    (root / "data" / "mail_agent" / "zustand.json").write_text(json.dumps(z))
+
+
+def _lauf(c, **kw):
+    kw.setdefault("modell", Modell())
+    return MA.lauf(env=ENV, kb_laden=dict, scan=scan_pass, imap=lambda k, pw: c,
+                   anbieten_fn=kw.pop("anbieten_fn", lambda v: True),
+                   sicherheit_fn=lambda v: True, edit=kw.pop("edit", lambda mid, t: True),
+                   rueckblick_melden_fn=kw.pop("rueckblick_melden_fn", lambda k: True), **kw)
+
+
+def _vorschlaege():
+    return list(MA._lesen_json(MA.VORSCHLAEGE).values())
+
+
+def test_answered_mail_gets_no_draft(root):
+    _stand(root)
+    c = Imap(uidnext=11, mails={10: roh(mid="<q-1@example.org>")},
+             gesendet={3: _antwort_von_lars("<q-1@example.org>")})
+    modell = Modell()
+    erg = _lauf(c, modell=modell)
+    assert erg["neu"] == 1 and not erg["fehler"]
+    v = _vorschlaege()[0]
+    assert v["status"] == "beantwortet" and not v["entwurf"]
+    assert v["hinweis"] == "von Lars beantwortet"
+    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    # Both sent folders are read with EXAMINE and BODY.PEEK only.
+    assert ("select", "Sent", True) in c.befehle
+    assert ("select", '"Sent Messages"', True) in c.befehle
+    assert all(b[2] is True for b in c.befehle if b[0] == "select")
+    texte = []
+    MA.sammeln(send=lambda t, **k: texte.append(t) or 1, anbieten_fn=lambda vid: True)
+    assert "von Lars beantwortet" in texte[0]
+
+
+def test_reply_after_the_draft_withdraws_it_without_a_new_message(root):
+    _stand(root)
+    c = Imap(uidnext=11, mails={10: roh(mid="<q-2@example.org>")})
+    _lauf(c)
+    vid, v = next(iter(MA._lesen_json(MA.VORSCHLAEGE).items()))
+    assert v["status"] == "wartet" and v["entwurf"]
+    with MA._vorschlaege_gesperrt() as d:
+        d[vid].update({"status": "offen", "telegram_message_id": 555})
+    # Lars answers by hand; the next run sees it in the sent folder.
+    c2 = Imap(uidnext=11, gesendet={4: _antwort_von_lars("<q-2@example.org>")})
+    bearbeitet, angeboten = [], []
+    erg = _lauf(c2, edit=lambda mid, t: bearbeitet.append((mid, t)) or True,
+                anbieten_fn=lambda x: angeboten.append(x) or True)
+    assert erg["zurueckgezogen"] == 1
+    v = MA._lesen_json(MA.VORSCHLAEGE)[vid]
+    assert v["status"] == "zurueckgezogen" and v["grund"] == "von Lars beantwortet"
+    assert bearbeitet and bearbeitet[0][0] == 555 and "Erledigt" in bearbeitet[0][1]
+    assert angeboten == []
+    with pytest.raises(MA.VersandVerweigert):
+        MA.senden(vid, "tg-cq:1", smtp=Smtp(), ablegen=lambda *a: "Sent", env=ENV,
+                  freigeschaltet=True)
+    # Nothing new in the digest either.
+    r = MA.sammeln(send=lambda t, **k: 1, anbieten_fn=lambda x: True)
+    assert r["angeboten"] == 0 and r["ohne"] == 0
+
+
+def test_silence_probe_unanswered_mail_in_an_answered_thread_gets_a_draft(root):
+    """Schweigeprobe: Lars answered the first mail of the thread, not the second."""
+    _stand(root)
+    zweite = roh(mid="<q-4@example.org>", in_reply_to="<lars-1@moltrust.ch>",
+                 refs="<q-3@example.org> <lars-1@moltrust.ch>",
+                 text="Danke. Eine Frage noch: gibt es auch eine Sandbox? Viele Grüße")
+    c = Imap(uidnext=11, mails={10: zweite},
+             gesendet={3: _antwort_von_lars("<q-3@example.org>")})
+    erg = _lauf(c)
+    assert erg["neu"] == 1 and erg["zurueckgezogen"] == 0
+    v = _vorschlaege()[0]
+    assert v["status"] == "wartet" and v["entwurf"]
+    # Lars' own reply in the thread was read as context, read-only.
+    fetches = [b for b in c.befehle if b[:2] == ("uid", "FETCH")]
+    assert any(b[2] == "3" and b[3] == "(BODY.PEEK[])" for b in fetches)
+
+
+def test_own_sent_mails_in_the_thread_are_draft_context(root):
+    zweite = MA.zerlegen(roh(mid="<q-6@example.org>", refs="<q-5@example.org>"),
+                         KONTO, "INBOX", 10)
+    g = MA.Gesendet(ordner=["Sent", "Sent Messages"], beantwortet={"<q-5@example.org>"},
+                    bezuege={("Sent", 3): {"<q-5@example.org>"}, ("Sent", 4): {"<fremd@x.org>"}})
+    c = Imap(gesendet={3: _antwort_von_lars("<q-5@example.org>"),
+                       4: _antwort_von_lars("<x@y.org>")})
+    vor = MA.verlauf_gesendet(c, "INBOX", zweite, g, KONTO)
+    assert len(vor) == 1 and "Zugang kommt morgen" in vor[0]
+    assert c.befehle[-1] == ("select", "INBOX", True)
+    assert not MA.ist_beantwortet(zweite, g)
+
+
+def test_missing_sent_folder_is_a_finding(root):
+    _stand(root)
+    erg = _lauf(Imap(uidnext=11, mails={10: roh()}, sent_attr=False))
+    assert erg["fehler"] and "Sent" in erg["fehler"][0] and erg["neu"] == 0
+
+
+# ── One-off look-back from 10.12.2026 (Lars, 17.12.2026, comment 7798878728) ──
+
+def _stand_ohne_rueckblick(root):
+    (root / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "mail_agent" / "zustand.json").write_text(
+        json.dumps({"info/INBOX": {"uidvalidity": 7, "letzte_uid": 20}}))
+
+
+def test_look_back_runs_once_even_when_started_twice(root):
+    _stand_ohne_rueckblick(root)
+    mails = {
+        5: roh(mid="<alt@x.org>", datum="Tue, 09 Dec 2026 22:30:00 +0000"),  # 23:30 MEZ on 09.12.
+        6: roh(mid="<r-1@x.org>", datum="Tue, 09 Dec 2026 23:30:00 +0000"),  # 00:30 MEZ on 10.12.
+        7: roh(mid="<r-2@x.org>", datum="Mon, 15 Dec 2026 10:00:00 +0000",
+               von="Lars privat <kta1kri@gmail.com>"),
+        8: roh(mid="<r-3@x.org>", datum="Tue, 16 Dec 2026 10:00:00 +0000"),
+    }
+    meldungen = []
+    for _ in range(2):
+        c = Imap(uidnext=21, mails=mails, gesendet={3: _antwort_von_lars("<r-3@x.org>")})
+        _lauf(c, rueckblick_melden_fn=lambda k: meldungen.append(k.name) or True)
+    vs = _vorschlaege()
+    assert len(vs) == 3                                   # uid 5 is before the cut-off
+    assert len(MA._zeilen(MA.EINORDNUNG)) == 3            # classified once, not twice
+    assert meldungen == ["info"]                          # one digest per mailbox, once
+    z = MA._lesen_json(MA.ZUSTAND)
+    assert z["rueckblick_erledigt"]["info"]["anzahl"] == 3
+    assert "info" not in z.get("rueckblick_offen", {})
+    chat = next(v for v in vs if v["absender"] == "kta1kri@gmail.com")
+    assert chat["hinweis"] == "im Chat geführt" and not chat["entwurf"]
+    assert next(v for v in vs if v["message_id"] == "<r-3@x.org>")["status"] == "beantwortet"
+    offen = next(v for v in vs if v["message_id"] == "<r-1@x.org>")
+    assert offen["status"] == "wartet" and offen["entwurf"] and offen["rueckblick"]
+    # The regular digest does not offer look-back drafts one by one.
+    angeboten = []
+    MA.sammeln(send=lambda t, **k: 1, anbieten_fn=lambda x: angeboten.append(x) or True)
+    assert angeboten == []
+
+
+def test_look_back_offers_only_sofort_on_its_own(root):
+    _stand_ohne_rueckblick(root)
+    angeboten = []
+    _lauf(Imap(uidnext=21, mails={6: roh(mid="<s-1@x.org>")}),
+          modell=Modell(prioritaet="sofort"), anbieten_fn=lambda x: angeboten.append(x) or True)
+    assert len(angeboten) == 1
+    _stand_ohne_rueckblick(root)
+    _lauf(Imap(uidnext=21, mails={7: roh(mid="<s-2@x.org>")}),
+          modell=Modell(prioritaet="Woche"), anbieten_fn=lambda x: angeboten.append(x) or True)
+    assert len(angeboten) == 1
+
+
+def test_look_back_digest_is_one_message_per_mailbox(root):
+    for kat in ("Kunde/Anfrage", "Werbung"):
+        v = MA.verarbeiten(mail(), modell=Modell(kategorie=kat), kb={}, vor=[], scan=scan_pass,
+                           rueckblick=True)
+    texte = []
+    assert MA.rueckblick_melden(KONTO, send=lambda t, **k: texte.append(t) or 1)
+    assert len(texte) == 1 and "Rücklauf info@moltrust.ch" in texte[0]
+    assert "2 eingeordnet" in texte[0] and "Senden gesperrt" in texte[0]
+    assert v["rueckblick"]
+
+
+def test_look_back_is_chunked_and_resumes(root, monkeypatch):
+    monkeypatch.setattr(MA, "RUECKBLICK_JE_LAUF", 2)
+    _stand_ohne_rueckblick(root)
+    mails = {u: roh(mid=f"<c-{u}@x.org>") for u in (1, 2, 3)}
+    meldungen = []
+    erg = _lauf(Imap(uidnext=21, mails=mails),
+                rueckblick_melden_fn=lambda k: meldungen.append(1) or True)
+    assert erg["rueckblick"] == ["info 1 offen"] and meldungen == []
+    erg = _lauf(Imap(uidnext=21, mails=mails),
+                rueckblick_melden_fn=lambda k: meldungen.append(1) or True)
+    assert erg["rueckblick"] == ["info erledigt (3)"] and meldungen == [1]
+    assert len(MA._zeilen(MA.EINORDNUNG)) == 3
+
+
+def test_look_back_digest_not_delivered_is_retried_without_reclassifying(root):
+    _stand_ohne_rueckblick(root)
+    mails = {6: roh(mid="<d-1@x.org>")}
+    erg = _lauf(Imap(uidnext=21, mails=mails), rueckblick_melden_fn=lambda k: False)
+    assert erg["rueckblick"] == ["info Sammelmeldung nicht zugestellt"]
+    assert "info" not in MA._lesen_json(MA.ZUSTAND).get("rueckblick_erledigt", {})
+    erg = _lauf(Imap(uidnext=21, mails=mails), rueckblick_melden_fn=lambda k: True)
+    assert erg["rueckblick"] == ["info erledigt (1)"]
+    assert len(MA._zeilen(MA.EINORDNUNG)) == 1
