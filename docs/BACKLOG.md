@@ -557,7 +557,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** Das D1-Schema führt `tool_allowlist` als `Obligation`-Flag, aber **ohne Inhaltsmodell** (welche Tools konkret erlaubt sind). In v1 daher **deklarativ/inert** — DARF nicht für Enforcement herangezogen werden, bis ein Tool-Constraint-Inhaltsmodell entschieden ist. Reviewer-Optionen (nicht entschieden, **nicht erfunden**): `ToolConstraint[]` direkt im Schema vs. externer Referenz-Hash. **Ausdrücklich KEIN D1-Blocker** (Lars-Entscheidung) — eigenes Follow-up. Relevant erst, sobald `obligations` tatsächlich enforced werden.
 
 ### §9.2 global: Debit-vor-call_next für alle 12 paid Routes (sauberer Endzustand)
-- **Status:** Open
+- **Status:** Debit-vor-`call_next` seit 2026-12-17 für alle bepreisten Routen umgesetzt (ops EXT-HASSAN-1214, siehe „Credit-Middleware process-wide-Scope + Inversion" unten). Offen bleibt die Doppel-Belastung bei Retry ohne `Idempotency-Key`.
 - **Aufwand:** L
 - **Added:** 2026-05-18
 - **Source:** Idempotency-Spec D1 (PR #34) — Lars: Option A (keyed-only vor call_next) bestätigt
@@ -622,7 +622,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** `agent-card.json` ist aktuell identisch unter `api.moltrust.ch/.well-known/` und `moltrust.ch/.well-known/` ausgeliefert, ohne kanonische Quelle. Entscheidung (OD-8): `api.moltrust.ch/.well-known/...` = kanonisch, `moltrust.ch/.well-known/...` = generierter Mirror. Mirror-Generierungs-Pipeline aufsetzen (cron, post-merge-hook, oder build-time). Plus RFC 8594 `Deprecation`/`Sunset`-Header für deprecated Endpoints implementieren. Hängt nicht von "API-Versionierung Single-Source" ab, aber thematisch verwandt — sinnvoll im selben Sprint oder direkt danach.
 
 ### Credit-Middleware process-wide-Scope + Inversion debit-vor-call_next
-- **Status:** Open
+- **Status:** (b) Inversion DONE 2026-12-17 (ops EXT-HASSAN-1214, `app/credit_charge.py`): Debit vor `call_next` mit demselben atomaren UPDATE, 402 ohne Handler-Aufruf, Rückbuchung als `api_refund`-Ledgerzeile bei Handler-Status >= 400 oder Exception. Anlass: ein Request, der mit 402 beantwortet wurde, behielt seinen gespeicherten Schreibvorgang (`POST /sports/predictions/commit`, `POST /compliance/assess`); die Annahme „Race-Fenster nur auf lesenden Routen" trug nicht. Invariante `docs/invariants/c-no-write-without-charge.yaml`. (a) process-wide-Scope bleibt Open.
 - **Aufwand:** L
 - **Added:** 2026-05-15
 - **Source:** GPT-5 Cross-Review der Credit-Middleware-Spec V2 (CRITICAL A "Preferred"-Variante), bewusst Out-of-Scope des heutigen Sprints (Spec V2.1 Section 9.2)

@@ -4,6 +4,19 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops EXT-HASSAN-1214 — credits are taken before the call runs
+
+- Every priced call charged to a credit balance: the credits are taken before
+  the endpoint runs. A call the balance does not cover is answered `402
+  insufficient_credits` and does nothing; until now a call that lost a
+  concurrent race could be answered 402 after the endpoint had already stored
+  its result (`POST /sports/predictions/commit`, `POST /compliance/assess`).
+- Every such 402 now carries `register_hint`, as the early 402 already did.
+- A call answered `>= 400`, or failing with a server error, still costs
+  nothing. `GET /credits/transactions/{did}` shows it as an `api_call` row and
+  an `api_refund` row (inflow, same `reference`) instead of no row.
+- Free tier, paid plans and the answer of a successful call are unchanged.
+
 ## Live with the deploy of ops ADOPT-6-NUDGE — watch hint on repeated public lookups
 
 - `GET /identity/verify/{did}` and `GET /skill/trust-score/{did}` without an

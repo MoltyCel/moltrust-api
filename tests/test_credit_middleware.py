@@ -677,3 +677,55 @@ async def test_raising_handler_costs_nothing_net(
         rows = await conn.fetchval(
             "SELECT COUNT(*) FROM compliance_assessments WHERE did = $1", did)
         assert rows == 0, f"expected no stored assessment, got {rows}"
+
+
+async def test_refused_call_is_charged_then_refunded_in_the_ledger(
+        async_client, credit_test_agent, _write_route_rig):
+    """The charge comes before the handler, so a refused call shows both rows.
+
+    credit_transactions is append-only: the refund is its own row, inflow to the
+    caller, same reference, balance_after back at the starting balance.
+    """
+    from app.main import db_pool
+
+    did, _ = await credit_test_agent(balance=5)
+    _, other_key = await credit_test_agent(balance=5)
+
+    # Foreign DID: the handler answers 403 after the middleware charged.
+    resp = await async_client.post(
+        "/sports/predictions/commit", json=_commit_body(did),
+        headers={"X-API-Key": other_key})
+    assert resp.status_code == 403, f"{resp.status_code} {resp.text[:200]}"
+
+    async with db_pool.acquire() as conn:
+        other_did = await conn.fetchval(
+            "SELECT owner_did FROM api_keys WHERE key = $1", other_key)
+        rows = await conn.fetch(
+            "SELECT from_did, to_did, amount, tx_type, reference, balance_after "
+            "FROM credit_transactions WHERE $1 IN (from_did, to_did) "
+            "ORDER BY id", other_did)
+        assert [r["tx_type"] for r in rows] == ["api_call", "api_refund"], rows
+        call, back = rows
+        assert (call["from_did"], call["to_did"], call["amount"], call["balance_after"]) \
+            == (other_did, None, 1, 4)
+        assert (back["from_did"], back["to_did"], back["amount"], back["balance_after"]) \
+            == (None, other_did, 1, 5)
+        assert call["reference"] == back["reference"] == _COMMIT
+        balance = await conn.fetchval(
+            "SELECT balance FROM credit_balances WHERE did = $1", other_did)
+        assert balance == 5
+
+
+def test_no_write_without_charge_invariant_is_catalogued():
+    """The guard is in the catalogue scripts/selftest.py loads, and it parses."""
+    from pathlib import Path
+    import yaml
+    path = (Path(__file__).resolve().parent.parent / "docs" / "invariants"
+            / "c-no-write-without-charge.yaml")
+    inv = yaml.safe_load(path.read_text())
+    assert inv["id"] == path.stem
+    assert inv["abfrage"]["art"] == "sql"
+    assert inv["erwartung"] == {"operator": "contains", "wert": "uncharged-writers=0;"}
+    for table in ("sports_predictions", "compliance_assessments", "credit_transactions"):
+        assert table in inv["abfrage"]["wert"]
+    assert "api_refund" in inv["abfrage"]["wert"]

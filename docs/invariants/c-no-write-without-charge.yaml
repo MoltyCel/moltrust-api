@@ -1,0 +1,65 @@
+id: c-no-write-without-charge
+titel: No metered write is stored without a charge
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # The two metered routes that store a row per call: POST
+  # /sports/predictions/commit (sports_predictions, 1 credit) and POST
+  # /compliance/assess with a DID (compliance_assessments, 2 credits). Neither
+  # is covered by the hourly free tier (app/free_tier.py). Each stored row needs
+  # one net charge of the same DID on the same endpoint: api_call rows minus
+  # api_refund rows in credit_transactions (app/credit_charge.py). A DID with
+  # more rows than net charges kept a write it did not pay for.
+  # DIDs on a paid plan are excluded: the payer bypass meters them in
+  # payer_usage_meter and never touches the ledger. An assessment the admin key
+  # records for another DID is charged to the admin key's DID and shows up
+  # here; that is a finding to look at, not a reason to widen the query.
+  # Rows before the cutoff stay out of the count; charges are read from five
+  # minutes before it, because the charge precedes the write. The total comes
+  # first and ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    WITH w AS (
+      SELECT agent_did AS did, 'POST /sports/predictions/commit' AS ref, count(*) AS n
+        FROM sports_predictions
+       WHERE created_at >= timestamptz '2026-12-18 00:00:00+00'
+       GROUP BY agent_did
+      UNION ALL
+      SELECT did, 'POST /compliance/assess', count(*)
+        FROM compliance_assessments
+       WHERE did IS NOT NULL
+         AND created_at >= timestamptz '2026-12-18 00:00:00+00'
+       GROUP BY did
+    ), c AS (
+      SELECT coalesce(from_did, to_did) AS did, reference AS ref,
+             sum(CASE tx_type WHEN 'api_call' THEN 1 ELSE -1 END) AS n
+        FROM credit_transactions
+       WHERE tx_type IN ('api_call', 'api_refund')
+         AND reference IN ('POST /sports/predictions/commit', 'POST /compliance/assess')
+         AND created_at >= timestamptz '2026-12-18 00:00:00+00' - interval '5 minutes'
+       GROUP BY 1, 2
+    ), bad AS (
+      SELECT w.did FROM w
+        LEFT JOIN c ON c.did = w.did AND c.ref = w.ref
+       WHERE w.n > coalesce(c.n, 0)
+         AND NOT EXISTS (SELECT 1 FROM agent_payer ap WHERE ap.did = w.did)
+    )
+    SELECT 'uncharged-writers=' || (SELECT count(*) FROM bad) || ';'
+           || ' writes-since-cutoff=' || (SELECT coalesce(sum(n), 0) FROM w);
+erwartung:
+  operator: contains
+  wert: "uncharged-writers=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report: a request answered 402 kept its stored write.
+  credit_middleware charged after the handler. With a balance that covered one
+  call, two concurrent POST /sports/predictions/commit both passed the
+  non-atomic pre-check, both stored a commitment (publicly verifiable via
+  GET /sports/predictions/verify/{hash}), one was charged and the other was
+  answered 402 with its commitment still stored; the same on
+  POST /compliance/assess. Since ops EXT-HASSAN-1214 the middleware charges
+  before the handler and refunds a failed call (app/credit_charge.py). This
+  invariant catches a write without a charge if the order is reversed again.
+  Behaviour per route: tests/test_credit_middleware.py (group C).
