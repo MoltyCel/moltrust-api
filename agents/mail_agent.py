@@ -1866,7 +1866,16 @@ def intern_pruefen(v: dict, mail: Mail, zustand: dict, abgleich: Abgleich, gh: G
 # ── Reporter filing: .eml under ops/redteam/extern/ through a PR ──
 
 class AblageFehler(Exception):
-    """The filing could not be completed; the queue stays as it is."""
+    """The filing could not be completed; the queue stays as it is.
+
+    `nummer` and `pfade` are set when a PR was opened but not merged, so the
+    next run can resolve that PR instead of leaving the mails stuck.
+    """
+
+    def __init__(self, text: str, *, nummer: int | None = None, pfade: list[str] | None = None):
+        super().__init__(text)
+        self.nummer = nummer
+        self.pfade = pfade or []
 
 
 def _slug(s: str) -> str:
@@ -1992,12 +2001,114 @@ def pr_ablegen(dateien: list[tuple[str, bytes]], titel: str, text: str, gh: GitH
     except AblageFehler:
         gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
         raise
-    st, m = gh.anfrage("PUT", f"/repos/{r}/pulls/{pr['number']}/merge",
-                       json_body={"merge_method": "squash", "commit_title": f"{titel} (#{pr['number']})"})
-    if st != 200 or not (m or {}).get("sha"):
-        raise AblageFehler(f"Squash-Merge von #{pr['number']} HTTP {st}, PR bleibt offen")
+    sha, grund = pr_mergen(pr["number"], titel, gh)
+    if not sha:
+        raise AblageFehler(f"Squash-Merge von #{pr['number']} {grund}, PR bleibt offen",
+                           nummer=pr["number"], pfade=pfade)
     gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
-    return {"pr": pr.get("html_url"), "nummer": pr["number"], "commit": m["sha"], "pfade": pfade}
+    return {"pr": pr.get("html_url"), "nummer": pr["number"], "commit": sha, "pfade": pfade}
+
+
+# GitHub computes mergeability after a PR is opened; a merge right after the
+# POST can answer 405 (seen 17.12.2026 14:30 UTC on moltrust-security#35).
+MERGE_VERSUCHE = 5
+MERGE_PAUSE_S = 3.0
+
+
+def _warten(s: float) -> None:
+    import time
+    time.sleep(s)
+
+
+def pr_mergen(nummer: int, titel: str, gh: GitHub) -> tuple[str | None, str]:
+    """Squash-merge PR `nummer`, retrying while GitHub still computes mergeability.
+
+    Returns (merge sha, "") or (None, reason). A PR that is already merged
+    counts as merged. A conflict (mergeable false) stops at once: retrying
+    cannot fix it.
+    """
+    r = SICHERHEIT_REPO
+    grund = ""
+    for i in range(MERGE_VERSUCHE):
+        st, m = gh.anfrage("PUT", f"/repos/{r}/pulls/{nummer}/merge",
+                           json_body={"merge_method": "squash", "commit_title": f"{titel} (#{nummer})"})
+        if st == 200 and (m or {}).get("sha"):
+            return m["sha"], ""
+        grund = f"HTTP {st}"
+        st2, p = gh.anfrage("GET", f"/repos/{r}/pulls/{nummer}")
+        if st2 == 200 and isinstance(p, dict):
+            if p.get("merged") and p.get("merge_commit_sha"):
+                return p["merge_commit_sha"], ""
+            if p.get("state") != "open":
+                return None, f"{grund}, PR {p.get('state')}"
+            if p.get("mergeable") is False:
+                return None, f"{grund}, Konflikt"
+        if i + 1 < MERGE_VERSUCHE:
+            _warten(MERGE_PAUSE_S * (i + 1))
+    return None, grund
+
+
+def ablage_haengend(konto: Konto, zustand: dict, gh: GitHub) -> tuple[list[dict], list[str]]:
+    """Resolve this mailbox's queued mails whose filing PR stayed open.
+
+    Merged now (or mergeable on retry): the group counts as filed and is
+    returned for the closing step. Conflict or closed: the PR is closed, its
+    branch deleted, and the mails go back into the queue; the next filing
+    finds the path taken on main and numbers the file. Unknown state: stays.
+    """
+    r = SICHERHEIT_REPO
+    haengend = [o for o in zustand.get("ablage_offen", [])
+                if o.get("konto") == konto.name and o.get("haengt")]
+    je_pr: dict[int, list[dict]] = {}
+    for o in haengend:
+        n = o.get("haengt_pr")
+        if n is None:
+            treffer = re.search(r"#(\d+)", o["haengt"])
+            n = int(treffer.group(1)) if treffer else None
+        if n is None:
+            o.pop("haengt", None)           # no PR to resolve: file again
+            continue
+        je_pr.setdefault(int(n), []).append(o)
+    fertig, out = [], []
+    for n, gruppe in je_pr.items():
+        st, p = gh.anfrage("GET", f"/repos/{r}/pulls/{n}")
+        if st != 200 or not isinstance(p, dict):
+            out.append(f"{konto.name}: PR #{n} nicht lesbar (HTTP {st})")
+            continue
+        sha = p.get("merge_commit_sha") if p.get("merged") else None
+        if not sha and p.get("state") == "open":
+            titel = re.sub(r"\s*\(#\d+\)$", "", p.get("title") or "")
+            sha, grund = pr_mergen(n, titel, gh)
+        else:
+            grund = f"PR {p.get('state')}"
+        zweig = (p.get("head") or {}).get("ref", "")
+        if sha:
+            if zweig.startswith("mail-agent/"):
+                gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
+            pfade = [o.get("haengt_pfad") for o in gruppe]
+            if not all(pfade):
+                st, f = gh.anfrage("GET", f"/repos/{r}/pulls/{n}/files")
+                namen = [x.get("filename") for x in (f or [])] if st == 200 else []
+                pfade = namen if len(namen) == len(gruppe) else [None] * len(gruppe)
+            if not all(pfade):
+                out.append(f"{konto.name}: PR #{n} gemergt, Pfade nicht zuzuordnen")
+                continue
+            fertig.append({"gruppe": gruppe, "erg": {"pr": p.get("html_url"), "nummer": n,
+                                                     "commit": sha, "pfade": pfade}})
+            continue
+        if grund.endswith("Konflikt") or p.get("state") != "open":
+            if p.get("state") == "open":
+                gh.anfrage("PATCH", f"/repos/{r}/pulls/{n}", json_body={"state": "closed"})
+            if zweig.startswith("mail-agent/"):
+                gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
+            for o in gruppe:
+                for k in ("haengt", "haengt_pr", "haengt_pfad"):
+                    o.pop(k, None)
+            out.append(f"{konto.name}: PR #{n} geschlossen ({grund}), {len(gruppe)} neu eingereiht")
+        else:
+            out.append(f"{konto.name}: PR #{n} weiter offen ({grund})")
+    _schreiben_json(ZUSTAND, zustand)
+    return fertig, out
 
 
 def ablage_schritt(c, konto: Konto, zustand: dict, gh: GitHub, *, pr_fn=None,
@@ -2008,19 +2119,24 @@ def ablage_schritt(c, konto: Konto, zustand: dict, gh: GitHub, *, pr_fn=None,
     follows in PRs of at most ABLAGE_JE_PR files. One comment per PR names
     sender, subject, path and commit, never the content.
     """
+    kommentar_fn = kommentar_fn or (lambda t: kommentar(t, gh))
+    out = []
+    if gh.token and any(o.get("konto") == konto.name and o.get("haengt")
+                        for o in zustand.get("ablage_offen", [])):
+        fertig, out = ablage_haengend(konto, zustand, gh)
+        for f in fertig:
+            out.append(_ablage_abschliessen(konto, zustand, f["gruppe"], f["erg"], kommentar_fn))
     offen = [o for o in zustand.get("ablage_offen", []) if o.get("konto") == konto.name
              and not o.get("haengt")]
     if not offen:
-        return []
+        return out
     if not gh.token and pr_fn is None:
-        return [f"{konto.name}: Ablage {len(offen)} offen, kein {MAIL_TOKEN_VAR}"]
+        return out + [f"{konto.name}: Ablage {len(offen)} offen, kein {MAIL_TOKEN_VAR}"]
     pr_fn = pr_fn or (lambda dateien, titel, text: pr_ablegen(dateien, titel, text, gh))
-    kommentar_fn = kommentar_fn or (lambda t: kommentar(t, gh))
     zuerst = [o for o in offen if any(o["betreff"].lstrip().startswith(z) for z in MELDER_ZUERST)]
     rest = [o for o in offen if o not in zuerst]
     gruppen = ([zuerst] if zuerst else []) + [rest[i:i + ABLAGE_JE_PR]
                                               for i in range(0, len(rest), ABLAGE_JE_PR)]
-    out = []
     for gruppe in gruppen:
         dateien, pfad_je = [], {}
         for o in gruppe:
@@ -2045,37 +2161,43 @@ def ablage_schritt(c, konto: Konto, zustand: dict, gh: GitHub, *, pr_fn=None,
         except AblageFehler as e:
             log.warning(f"filing: {e}")
             out.append(f"{konto.name}: Ablage wartet ({e})")
-            if "bleibt offen" in str(e):
-                for o in gruppe:
-                    o["haengt"] = str(e)
+            if e.nummer is not None:
+                for o, p in zip(gruppe, e.pfade or [None] * len(gruppe)):
+                    o.update({"haengt": str(e), "haengt_pr": e.nummer, "haengt_pfad": p})
                 _schreiben_json(ZUSTAND, zustand)
             break
-        erledigt = _lesen_json("ablage.json")
-        # pr_ablegen returns one path per file, in order (a renamed one included).
-        for o, p in zip(gruppe, erg["pfade"]):
-            erledigt[o["schluessel"]] = {"pfad": p, "commit": erg["commit"], "pr": erg["pr"],
-                                         "ts": _iso()}
-        _schreiben_json("ablage.json", erledigt)
-        schluessel = {o["schluessel"] for o in gruppe}
-        zustand["ablage_offen"] = [o for o in zustand.get("ablage_offen", [])
-                                   if o["schluessel"] not in schluessel]
-        _schreiben_json(ZUSTAND, zustand)
-        with _vorschlaege_gesperrt() as d:
-            for v in d.values():
-                k = (v.get("message_id") or "").strip().lower()
-                if k in erledigt and v.get("absender") in MELDER:
-                    v.update({"hinweis": AN_CHAT, "ablage": erledigt[k]["pfad"]})
-        zeilen = [f"- {klartext(o['absender'])} · Betreff: {klartext(o['betreff'])} · "
-                  f"`{erledigt[o['schluessel']]['pfad']}`" for o in gruppe]
-        kopf = (f"{KOMMENTAR_PREFIX} {len(gruppe)} Melder-Mail(s) aus {konto.login} abgelegt, "
-                + (f"PR {erg['pr']} (Squash {erg['commit'][:7]})." if erg["commit"]
-                   else "lagen schon auf main.")
-                + " Inhalt nicht hier, nur Absender, Betreff und Pfad.")
-        url = kommentar_fn(kopf + "\n\n" + "\n".join(zeilen))
-        out.append(f"{konto.name}: {len(gruppe)} abgelegt"
-                   + (f" ({erg['commit'][:7]})" if erg["commit"] else "")
-                   + ("" if url else ", Kommentar nicht gepostet"))
+        out.append(_ablage_abschliessen(konto, zustand, gruppe, erg, kommentar_fn))
     return out
+
+
+def _ablage_abschliessen(konto: Konto, zustand: dict, gruppe: list[dict], erg: dict,
+                         kommentar_fn) -> str:
+    """Record a filed group, mark its drafts, post one comment. Returns the status line."""
+    erledigt = _lesen_json("ablage.json")
+    # pr_ablegen returns one path per file, in order (a renamed one included).
+    for o, p in zip(gruppe, erg["pfade"]):
+        erledigt[o["schluessel"]] = {"pfad": p, "commit": erg["commit"], "pr": erg["pr"],
+                                     "ts": _iso()}
+    _schreiben_json("ablage.json", erledigt)
+    schluessel = {o["schluessel"] for o in gruppe}
+    zustand["ablage_offen"] = [o for o in zustand.get("ablage_offen", [])
+                               if o["schluessel"] not in schluessel]
+    _schreiben_json(ZUSTAND, zustand)
+    with _vorschlaege_gesperrt() as d:
+        for v in d.values():
+            k = (v.get("message_id") or "").strip().lower()
+            if k in erledigt and v.get("absender") in MELDER:
+                v.update({"hinweis": AN_CHAT, "ablage": erledigt[k]["pfad"]})
+    zeilen = [f"- {klartext(o['absender'])} · Betreff: {klartext(o['betreff'])} · "
+              f"`{erledigt[o['schluessel']]['pfad']}`" for o in gruppe]
+    kopf = (f"{KOMMENTAR_PREFIX} {len(gruppe)} Melder-Mail(s) aus {konto.login} abgelegt, "
+            + (f"PR {erg['pr']} (Squash {erg['commit'][:7]})." if erg["commit"]
+               else "lagen schon auf main.")
+            + " Inhalt nicht hier, nur Absender, Betreff und Pfad.")
+    url = kommentar_fn(kopf + "\n\n" + "\n".join(zeilen))
+    return (f"{konto.name}: {len(gruppe)} abgelegt"
+            + (f" ({erg['commit'][:7]})" if erg["commit"] else "")
+            + ("" if url else ", Kommentar nicht gepostet"))
 
 
 # ── Digest at 08:00 and 20:00 UTC ──
