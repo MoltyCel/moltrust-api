@@ -1,0 +1,56 @@
+id: e-mpp-wallet-only-from-source
+titel: The published @moltrust/mpp takes the payer wallet only from the credential source
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest @moltrust/mpp from npm (no dependencies, mppx is a
+  # peer) and calls extractWalletFromMPP() offline with three credentials:
+  # payload.address only and top-level from only must name no wallet, a
+  # did:pkh source must name its address (silence probe). Then getScore()
+  # against a replayed /wallet body for a revoked DID must give 0.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    cd "$d" && npm init -y >/dev/null 2>&1
+    if ! npm install --no-save --ignore-scripts --no-audit --no-fund --legacy-peer-deps @moltrust/mpp@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/mpp"; exit 0
+    fi
+    node - <<'EOF'
+    const https = require('https');
+    const { EventEmitter } = require('events');
+    const ver = require('@moltrust/mpp/package.json').version;
+    const mpp = require('@moltrust/mpp');
+    const A = '0x2222222222222222222222222222222222222222';
+    const P = '0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00';
+    const h = (c) => ({ headers: { authorization: 'Payment ' + Buffer.from(JSON.stringify(
+      { challenge: { id: 't', intent: 'charge', method: 'tempo', realm: 't', request: {} }, ...c })).toString('base64url') } });
+    const viaAddress = mpp.extractWalletFromMPP(h({ payload: { type: 'hash', hash: '0x' + 'ab'.repeat(32), address: A } }));
+    const viaFrom = mpp.extractWalletFromMPP(h({ payload: { type: 'hash', hash: '0x' + 'ab'.repeat(32) }, from: A }));
+    const viaSource = mpp.extractWalletFromMPP(h({ payload: { type: 'transaction', signature: '0x12' }, source: 'did:pkh:eip155:4217:' + P }));
+    if (String(viaSource).toLowerCase() !== P.toLowerCase()) { console.log(`UNREADABLE: silence probe failed on ${ver}`); process.exit(0); }
+    https.get = (url, cb) => { const r = new EventEmitter(); process.nextTick(() => { cb(r);
+      r.emit('data', JSON.stringify({ found: true, shadow_score: 38, trust_score: null, grade: 'REVOKED', revoked: { at: 'x' } })); r.emit('end'); });
+      return new EventEmitter(); };
+    mpp.getScore('0x3000000000000000000000000000000000000009').then((s) => {
+      const bad = [];
+      if (viaAddress) bad.push('payload.address');
+      if (viaFrom) bad.push('from');
+      if (s !== 0) bad.push('revoked=' + s);
+      console.log(bad.length ? `mpp-wallet=UNBOUND ${bad.join(',')}; ${ver}` : `mpp-wallet=source-only; ${ver}`);
+    });
+    EOF
+erwartung:
+  operator: contains
+  wert: "mpp-wallet=source-only;"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report (ops EXT-1216-K4). @moltrust/mpp up to 1.0.4 fell
+  back to payload.address and a top-level from when the credential had no
+  source. mppx binds only source to the payer and settles against the
+  on-chain sender, so a payer could pass requireScore under another wallet's
+  score. getScore also preferred shadow_score over trust_score, and a revoked
+  wallet (trust_score null) was scored by its shadow_score. Fixed in
+  moltrust-api packages/mpp 1.0.5; warn until that version is on npm.

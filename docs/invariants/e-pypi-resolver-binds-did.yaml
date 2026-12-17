@@ -1,0 +1,60 @@
+id: e-pypi-resolver-binds-did
+titel: The published PyPI package moltrust resolves a DID only to its own document and encodes it in the path
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest moltrust wheel from PyPI into a throwaway venv (with
+  # its one dependency, httpx) and runs MolTrustResolver against an
+  # httpx.MockTransport: a document with another DID's id must raise
+  # didNotResolved, a DID with "/../" or "?" must reach the API as one
+  # encoded path segment, a matching document must resolve (silence probe).
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    python3 -m venv "$d/v" >/dev/null 2>&1 || { echo "UNREADABLE: venv"; exit 0; }
+    "$d/v/bin/pip" install -q --no-cache-dir moltrust >/dev/null 2>&1 || { echo "UNREADABLE: pip install moltrust"; exit 0; }
+    "$d/v/bin/python" -I - <<'EOF'
+    import importlib.metadata as md
+    import httpx
+    from moltrust import MolTrustResolver
+    ver = md.version("moltrust")
+    OTHER = "did:moltrust:0123456789abcdef"
+    seen = []
+    def api(req):
+        seen.append(req.url.raw_path.decode())
+        want = "did:moltrust:good0000000000001"
+        body = {"id": want} if "good" in req.url.raw_path.decode() else {"id": OTHER}
+        return httpx.Response(200, json=body)
+    r = MolTrustResolver(http_client=httpx.Client(transport=httpx.MockTransport(api)))
+    try:
+        ok = r.resolve("did:moltrust:good0000000000001")
+    except Exception as e:
+        print(f"UNREADABLE: silence probe failed on {ver}: {type(e).__name__}"); raise SystemExit(0)
+    bad = []
+    try:
+        r.resolve("did:web:host.example"); bad.append("foreign-id")
+    except Exception:
+        pass
+    for did in ("did:moltrust:x/../../../.well-known/did.json", "did:moltrust:abc?debug=1"):
+        try:
+            r.resolve(did)
+        except Exception:
+            pass
+    if any(("/.well-known/" in p) or ("?" in p) for p in seen):
+        bad.append("raw-path")
+    print(f"resolver=UNBOUND {','.join(bad)}; {ver}" if bad else f"resolver=bound; {ver}")
+    EOF
+erwartung:
+  operator: contains
+  wert: "resolver=bound;"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report (ops EXT-1216-K4). MolTrustResolver in moltrust
+  0.2.0 and 0.2.1 accepted any 200 body with an id, so resolve("did:web:<host>")
+  could return a document whose id named another DID with the host's keys;
+  and it put the DID into the request path unencoded, so "/../" and "?" in a
+  DID chose the endpoint and the query. Fixed in moltrust-sdk (0.2.2), the API
+  side in c-did-web-document-id-matches. Warn until 0.2.2 is on PyPI.
