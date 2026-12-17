@@ -754,6 +754,9 @@ pipelines:
       # Not "^0 neue Mails" alone: a failed login also starts with that.
       keine_neuen_mails: "^0 neue Mails, 0 sofort angeboten"
       sammel_leer: "^sammel: 0 angeboten, 0 ohne Antwort"
+      # 17.12.2026: the one-off look-back from 10.12. can outlast a 15-minute
+      # slot; the next run skips under the run lock and says so.
+      voriger_lauf: "^voriger Lauf läuft noch"
     kosten_erwartung:
       min: 0.0
       max: 3.0

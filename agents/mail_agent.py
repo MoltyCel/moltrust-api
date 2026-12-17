@@ -25,6 +25,10 @@ Rules this module is built around:
   Sending happens in exactly one function, senden(), which refuses without an
   approval id and claims the proposal under a file lock before the SMTP call,
   so a second press or a re-delivered callback sends nothing.
+- The sent folder (\\Sent) is read the same way. A mail Lars has answered there
+  gets no draft, and an open draft is withdrawn once his answer shows up
+  (Lars, 17.12.2026). A one-off look-back reads the mail from 10.12.2026 on,
+  exactly once per account (rueckblick_erledigt in zustand.json).
 - Sending is locked during the trial (VERSAND_FREIGESCHALTET). It is opened by
   a PR after Lars' go, not by a variable that a crontab line could set.
 - No password reaches a log, a report or Telegram: errors are logged by type.
@@ -123,6 +127,29 @@ PREFIX = "ma|"
 VERBEN = ("send", "edit", "drop", "later", "wrong")
 
 MAX_JE_LAUF = 30            # mails per mailbox and run; the rest waits for the next run
+
+# ── One-off look-back (Lars, 17.12.2026 08:38 MEZ, issue comment 7798878728) ──
+#
+# The first run with working credentials also reads every mail received from
+# 10.12.2026 00:00 MEZ on, once per account. IMAP SEARCH SINCE compares dates
+# only, so the search starts a day early and the Date header cuts exactly.
+# Done is recorded per account in zustand.json, field rueckblick_erledigt; after
+# that only the UID mark counts. The look-back is chunked so one run stays
+# inside the 15-minute rhythm, and a mail already in the store is never
+# classified twice.
+RUECKBLICK_AB = dt.datetime(2026, 12, 9, 23, 0, tzinfo=dt.timezone.utc)
+RUECKBLICK_SUCHE = "09-Dec-2026"
+RUECKBLICK_JE_LAUF = 15
+# Senders whose mails Lars handles in the chat: classified, no draft.
+IM_CHAT_GEFUEHRT = frozenset({"kta1kri@gmail.com"})
+
+# ── Sent folder (Lars, 17.12.2026 08:42 MEZ, issue comment 7798970188) ──
+#
+# The folder with the \Sent attribute is read with EXAMINE as well. A sent mail
+# whose In-Reply-To or References names an incoming Message-ID marks that mail
+# as answered by Lars: no draft, and an open draft is withdrawn.
+GESENDET_TAGE = 30          # how far back the sent folder is read each run
+GESENDET_KONTEXT = 3        # own sent mails in the same thread as draft context
 TEXT_MAX = 12_000           # characters of a mail the model sees
 VORMAILS_MAX = 3            # earlier mails of the same sender as context
 VORMAIL_ZEICHEN = 1500
@@ -663,19 +690,38 @@ def _smtp_senden(konto: Konto, pw: str, m) -> None:
         s.send_message(m)
 
 
+_LIST_ZEILE = re.compile(r'^\((?P<attr>[^)]*)\) (?:"[^"]*"|NIL) (?P<name>.+)$')
+
+
+def gesendet_ordner_alle(c) -> list[str]:
+    """Every folder with the \\Sent attribute (RFC 6154).
+
+    More than one is normal: measured 17.12.2026, info@ has "Sent" and
+    "Sent Messages", both flagged \\Sent; hello@ has "Sent Messages".
+    """
+    typ, boxen = c.list()
+    out = []
+    for b in boxen or []:
+        s = b.decode(errors="replace") if isinstance(b, bytes) else str(b)
+        m = _LIST_ZEILE.match(s.strip())
+        if m and "\\sent" in m.group("attr").lower().split():
+            name = m.group("name").strip()
+            out.append(name[1:-1] if name.startswith('"') and name.endswith('"') else name)
+    return out
+
+
+def gesendet_ordner(c) -> str | None:
+    alle = gesendet_ordner_alle(c)
+    return alle[0] if alle else None
+
+
 def _gesendet_ablegen(konto: Konto, pw: str, m) -> str:
     """Copy into the Sent folder. Returns the folder name or "" on failure."""
     try:
         with imaplib.IMAP4_SSL(konto.host, konto.imap_port, timeout=60) as c:
             c.login(konto.login, pw)
-            ordner = "Sent"
-            typ, boxen = c.list()
-            for b in boxen or []:
-                s = b.decode(errors="replace")
-                if "\\Sent" in s:
-                    ordner = s.rsplit(" ", 1)[-1].strip('"')
-                    break
-            c.append(ordner, "\\Seen", imaplib.Time2Internaldate(_jetzt()),
+            ordner = gesendet_ordner(c) or "Sent"
+            c.append(f'"{ordner}"', "\\Seen", imaplib.Time2Internaldate(_jetzt()),
                      m.as_bytes(policy=email.policy.SMTP))
             return ordner
     except Exception as e:
@@ -901,6 +947,136 @@ def vormails(c, ordner: str, mail: Mail, konto: Konto) -> list[str]:
     return out
 
 
+_MSGID = re.compile(r"<[^<>\s]+>")
+
+
+def _ids(*werte: str) -> set[str]:
+    return {x.lower() for w in werte for x in _MSGID.findall(w or "")}
+
+
+def thread_ids(mail: Mail) -> set[str]:
+    return _ids(mail.message_id, mail.in_reply_to, mail.references)
+
+
+@dataclass
+class Gesendet:
+    """What the sent folder says, read once per account and run."""
+    ordner: list[str] = field(default_factory=list)
+    beantwortet: set[str] = field(default_factory=set)   # incoming Message-IDs answered
+    # (sent folder, uid) -> the ids that sent mail refers to
+    bezuege: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+
+    def im_thread(self, mail: Mail) -> list[tuple[str, int]]:
+        t = thread_ids(mail)
+        return sorted(k for k, ids in self.bezuege.items() if ids & t)
+
+
+def _sel(c, ordner: str) -> None:
+    """EXAMINE, never SELECT: nothing in the folder can change."""
+    name = ordner if ordner.startswith('"') or " " not in ordner else f'"{ordner}"'
+    typ, _ = c.select(name, readonly=True)
+    if typ != "OK":
+        raise RuntimeError(f"EXAMINE {ordner} -> {typ}")
+
+
+def gesendet_lesen(c, seit: dt.datetime) -> Gesendet:
+    """Headers of our own sent mails since `seit`, read-only.
+
+    Only In-Reply-To and References are fetched (BODY.PEEK of three header
+    fields); the bodies are read later, and only for the thread of a draft.
+    A missing \\Sent folder raises: without it, "answered" cannot be told and
+    a draft would be offered for a mail Lars has already answered.
+    """
+    alle = gesendet_ordner_alle(c)
+    if not alle:
+        raise RuntimeError("kein Ordner mit Attribut \\Sent")
+    g = Gesendet(ordner=alle)
+    for ordner in alle:
+        _sel(c, ordner)
+        typ, d = c.uid("SEARCH", None, "SINCE", seit.strftime("%d-%b-%Y"))
+        uids = [int(x) for x in (d[0].split() if d and d[0] else [])]
+        for i in range(0, len(uids), 100):
+            teil = ",".join(str(u) for u in uids[i:i + 100])
+            typ, d = c.uid("FETCH", teil, "(BODY.PEEK[HEADER.FIELDS (IN-REPLY-TO REFERENCES)])")
+            for stueck in d or []:
+                if not (isinstance(stueck, tuple) and len(stueck) > 1):
+                    continue
+                m = re.search(rb"UID (\d+)", stueck[0])
+                if not m:
+                    continue
+                kopf = email.message_from_bytes(stueck[1], policy=email.policy.default)
+                ids = _ids(str(kopf.get("In-Reply-To", "")), str(kopf.get("References", "")))
+                g.bezuege[(ordner, int(m.group(1)))] = ids
+                g.beantwortet |= ids
+    return g
+
+
+def ist_beantwortet(mail: Mail, g: Gesendet | None) -> bool:
+    """Answered = a sent mail names exactly this Message-ID. Not the thread:
+    a later mail in a thread Lars answered before still needs its own reply."""
+    return bool(g and mail.message_id and mail.message_id.strip().lower() in g.beantwortet)
+
+
+def verlauf_gesendet(c, ordner: str, mail: Mail, g: Gesendet | None, konto: Konto) -> list[str]:
+    """Our own sent mails in the thread of `mail`, as draft context. Read-only;
+    `ordner` is selected again afterwards."""
+    treffer = g.im_thread(mail)[-GESENDET_KONTEXT:] if g else []
+    if not treffer:
+        return []
+    out = []
+    try:
+        for so, uid in treffer:
+            _sel(c, so)
+            roh = _hole(c, uid)
+            if roh:
+                alt = zerlegen(roh, konto, so, uid)
+                out.append(f"(sent by Lars) Date: {alt.datum}\nSubject: {alt.betreff}\n"
+                           f"{alt.text[:VORMAIL_ZEICHEN]}")
+    finally:
+        _sel(c, ordner)
+    return out
+
+
+def zurueckziehen(konto: Konto, g: Gesendet, *, edit=None) -> int:
+    """Withdraw open drafts of mails Lars has answered since. Returns the count.
+
+    The Telegram message is edited in place to "erledigt" without buttons; no
+    new message goes out.
+    """
+    offen = ("wartet", "offen", "spaeter")
+    n, zu_bearbeiten = 0, []
+    with _vorschlaege_gesperrt() as d:
+        for vid, v in d.items():
+            if v.get("konto") != konto.name or v.get("status") not in offen:
+                continue
+            if (v.get("message_id") or "").strip().lower() not in g.beantwortet:
+                continue
+            v.update({"status": "zurueckgezogen", "grund": "von Lars beantwortet",
+                      "zurueckgezogen_at": _iso()})
+            n += 1
+            if v.get("telegram_message_id"):
+                zu_bearbeiten.append((v["telegram_message_id"], v))
+    if zu_bearbeiten:
+        if edit is None:
+            from agents import reply_radar
+            chat = notify.chat_id_for(notify.STATS)
+            edit = lambda mid, text: reply_radar.edit_message(chat, mid, text)  # noqa: E731
+        for mid, v in zu_bearbeiten:
+            edit(mid, f"✅ Erledigt, von Lars beantwortet: {html.escape(v.get('absender') or '')}"
+                      f" · {html.escape((v.get('betreff') or '')[:200])}")
+    return n
+
+
+def _vor_stichtag(mail: Mail) -> bool:
+    try:
+        t = email.utils.parsedate_to_datetime(mail.datum)
+    except (TypeError, ValueError, IndexError):
+        return False
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return t < RUECKBLICK_AB
+
+
 def _modell_aus_env():
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not key:
@@ -909,13 +1085,22 @@ def _modell_aus_env():
 
 
 def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
-                jetzt: dt.datetime | None = None) -> dict:
-    """Classify one mail, draft if needed, store the proposal. Returns it."""
+                jetzt: dt.datetime | None = None, beantwortet: bool = False,
+                rueckblick: bool = False) -> dict:
+    """Classify one mail, draft if needed, store the proposal. Returns it.
+
+    `beantwortet`: Lars' own reply is in the sent folder; classified, no draft.
+    `rueckblick`: part of the one-off look-back; reported in one digest per
+    mailbox, offered on its own only at priority "sofort".
+    """
     e = einordnen(mail, modell)
+    im_chat = rueckblick and mail.absender in IM_CHAT_GEFUEHRT
     _anhaengen(EINORDNUNG, {"ts": _iso(jetzt), "konto": mail.konto, "uid": mail.uid,
                             "postfach": mail.empfaenger, "absender_domain": _domain(mail.absender),
                             "prioritaet": e.prioritaet, "kategorie": e.kategorie,
-                            "quelle": e.quelle, "antwort_noetig": e.antwort_noetig})
+                            "quelle": e.quelle, "antwort_noetig": e.antwort_noetig,
+                            "rueckblick": rueckblick, "beantwortet": beantwortet,
+                            "im_chat": im_chat})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          "message_id": mail.message_id, "references": mail.references,
          "absender": mail.absender, "absender_name": mail.absender_name,
@@ -923,8 +1108,12 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
          "prioritaet": e.prioritaet, "kategorie": e.kategorie, "begruendung": e.begruendung,
          "kurzfassung": e.kurzfassung, "sprache": e.sprache, "quelle": e.quelle,
          "fassung": 1, "erstellt_at": _iso(jetzt), "entwurf": None, "scan": None,
-         "scan_ok": False, "status": "ohne_vorschlag"}
-    if e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
+         "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick}
+    if im_chat:
+        v["hinweis"] = "im Chat geführt"
+    elif beantwortet:
+        v.update({"status": "beantwortet", "hinweis": "von Lars beantwortet"})
+    elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
         entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor)
         if entwurf:
             ok, zeile = pflichtscan(entwurf, kb, scan)
@@ -942,7 +1131,7 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
 
 
 def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
-         anbieten_fn=None, sicherheit_fn=None) -> dict:
+         anbieten_fn=None, sicherheit_fn=None, edit=None, rueckblick_melden_fn=None) -> dict:
     """One 15-minute run over every account. Returns counts for the heartbeat."""
     env = os.environ if env is None else env
     imap = imap or _imap
@@ -950,7 +1139,8 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
     sicherheit_fn = sicherheit_fn or sicherheit_melden
     modell = modell if modell is not None else _modell_aus_env()
     zustand = _lesen_json(ZUSTAND)
-    erg = {"neu": 0, "angeboten": 0, "ohne_zugang": [], "fehler": [], "marke": []}
+    erg = {"neu": 0, "angeboten": 0, "ohne_zugang": [], "fehler": [], "marke": [],
+           "zurueckgezogen": 0, "rueckblick": []}
     kb = None
     for konto in KONTEN:
         pw = passwort(konto, env)
@@ -963,38 +1153,129 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
             erg["fehler"].append(f"{konto.name}: login {type(ex).__name__}")
             continue
         try:
+            g = gesendet_lesen(c, _jetzt() - dt.timedelta(days=GESENDET_TAGE))
+            erg["zurueckgezogen"] += zurueckziehen(konto, g, edit=edit)
+
+            def eine(ordner, uid, *, rueckblick=False):
+                nonlocal kb
+                roh = _hole(c, uid)
+                if roh is None:
+                    raise RuntimeError(f"uid {uid} nicht lesbar")
+                mail = zerlegen(roh, konto, ordner, uid)
+                if rueckblick and (_vor_stichtag(mail) or _schon_im_speicher(mail)):
+                    return None
+                if kb is None:
+                    kb = (kb_laden or _kb_laden)()
+                vor = vormails(c, ordner, mail, konto) + verlauf_gesendet(c, ordner, mail, g, konto)
+                v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan,
+                                beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick)
+                erg["neu"] += 1
+                if v["kategorie"] == "Sicherheitsmeldung":
+                    sicherheit_fn(v)
+                if v["status"] == "wartet" and v["prioritaet"] == "sofort":
+                    erg["angeboten"] += bool(anbieten_fn(v["id"]))
+                return v
+
             for ordner in konto.ordner:
                 schluessel = f"{konto.name}/{ordner}"
                 uids, neu_stand, grund = neue_uids(c, ordner, zustand.get(schluessel, {}))
                 if grund:
                     erg["marke"].append(f"{schluessel}: {grund}")
                     zustand[schluessel] = neu_stand
+                    _schreiben_json(ZUSTAND, zustand)
                     continue
                 for uid in uids[:MAX_JE_LAUF]:
-                    roh = _hole(c, uid)
-                    if roh is None:
-                        erg["fehler"].append(f"{schluessel}: uid {uid} nicht lesbar")
-                        break
-                    mail = zerlegen(roh, konto, ordner, uid)
-                    if kb is None:
-                        kb = (kb_laden or _kb_laden)()
-                    vor = vormails(c, ordner, mail, konto)
-                    v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan)
-                    erg["neu"] += 1
-                    if v["kategorie"] == "Sicherheitsmeldung":
-                        sicherheit_fn(v)
-                    if v["status"] == "wartet" and v["prioritaet"] == "sofort":
-                        erg["angeboten"] += bool(anbieten_fn(v["id"]))
+                    eine(ordner, uid)
                     neu_stand["letzte_uid"] = uid
                     zustand[schluessel] = neu_stand
                     _schreiben_json(ZUSTAND, zustand)
+            erg["rueckblick"] += rueckblick_schritt(c, konto, zustand, eine,
+                                                     melden=rueckblick_melden_fn)
         except Exception as ex:
-            erg["fehler"].append(f"{konto.name}: {type(ex).__name__}")
+            erg["fehler"].append(f"{konto.name}: {type(ex).__name__}: {str(ex)[:80]}"
+                                 if isinstance(ex, RuntimeError) else
+                                 f"{konto.name}: {type(ex).__name__}")
         finally:
             with contextlib.suppress(Exception):
                 c.logout()
     _schreiben_json(ZUSTAND, zustand)
     return erg
+
+
+def _schon_im_speicher(mail: Mail) -> bool:
+    k = mail.kennung()
+    return any(v.get("mail") == k for v in _lesen_json(VORSCHLAEGE).values())
+
+
+def rueckblick_schritt(c, konto: Konto, zustand: dict, eine, *, melden=None) -> list[str]:
+    """One chunk of the one-off look-back for one account. Returns status lines.
+
+    State: zustand["rueckblick_offen"][konto] holds the UIDs still to read,
+    zustand["rueckblick_erledigt"][konto] marks it done (time, count). Once done,
+    it never runs again for that account, however often it is started.
+    """
+    erledigt = zustand.setdefault("rueckblick_erledigt", {})
+    if konto.name in erledigt:
+        return []
+    offen_alle = zustand.setdefault("rueckblick_offen", {})
+    ordner = konto.ordner[0]
+    _sel(c, ordner)
+    if konto.name not in offen_alle:
+        typ, d = c.uid("SEARCH", None, "SINCE", RUECKBLICK_SUCHE)
+        offen_alle[konto.name] = sorted(int(x) for x in (d[0].split() if d and d[0] else []))
+        zustand.setdefault("rueckblick_zahl", {})[konto.name] = 0
+        _schreiben_json(ZUSTAND, zustand)
+    offen = offen_alle[konto.name]
+    for uid in list(offen[:RUECKBLICK_JE_LAUF]):
+        if eine(ordner, uid, rueckblick=True) is not None:
+            zustand["rueckblick_zahl"][konto.name] += 1
+        offen.remove(uid)
+        _schreiben_json(ZUSTAND, zustand)
+    if offen:
+        return [f"{konto.name} {len(offen)} offen"]
+    if not (melden or rueckblick_melden)(konto):
+        return [f"{konto.name} Sammelmeldung nicht zugestellt"]
+    erledigt[konto.name] = {"ts": _iso(), "anzahl": zustand["rueckblick_zahl"][konto.name]}
+    offen_alle.pop(konto.name, None)
+    _schreiben_json(ZUSTAND, zustand)
+    return [f"{konto.name} erledigt ({erledigt[konto.name]['anzahl']})"]
+
+
+def rueckblick_melden(konto: Konto, send=None) -> bool:
+    """One digest per mailbox for the look-back; "sofort" went out on its own."""
+    send = send or notify.send_telegram_message
+    d = _lesen_json(VORSCHLAEGE)
+    vs = sorted((v for v in d.values() if v.get("rueckblick") and v.get("konto") == konto.name
+                 and v.get("status") != "ersetzt"),
+                key=lambda v: (PRIORITAETEN.index(v["prioritaet"])
+                               if v.get("prioritaet") in PRIORITAETEN else 9,
+                               v.get("erstellt_at", "")))
+    je_kat: dict[str, int] = {}
+    for v in vs:
+        je_kat[v["kategorie"]] = je_kat.get(v["kategorie"], 0) + 1
+
+    def zusatz(v):
+        if v.get("hinweis") in ("im Chat geführt", "von Lars beantwortet"):
+            return " · " + v["hinweis"]
+        if v.get("status") == "zurueckgezogen":
+            return " · von Lars beantwortet"
+        if v.get("entwurf"):
+            return " · Entwurf" + (" (einzeln gemeldet)" if v.get("prioritaet") == "sofort" else "")
+        return ""
+    liste = [f"{v['prioritaet']} · {v['kategorie']} · {v['absender']} – {v['betreff'][:60]}{zusatz(v)}"
+             for v in vs[:25]]
+    if len(vs) > 25:
+        liste.append(f"und {len(vs) - 25} weitere")
+    h = html.escape
+    text = (f"\U0001f4ec <b>Mail-Rücklauf {h(konto.login)} ab 10.12.2026</b>: {len(vs)} eingeordnet, "
+            f"{sum(1 for v in vs if v.get('entwurf'))} mit Entwurf, "
+            f"{sum(1 for v in vs if v.get('hinweis') == 'von Lars beantwortet' or v.get('status') == 'zurueckgezogen')}"
+            f" von Lars beantwortet, {sum(1 for v in vs if v.get('hinweis') == 'im Chat geführt')} im Chat geführt. "
+            + ", ".join(f"{k} {n}" for k, n in sorted(je_kat.items(), key=lambda x: -x[1]))
+            + ("" if VERSAND_FREIGESCHALTET else ". Probebetrieb: Senden gesperrt."))
+    if liste:
+        text += "\n<pre>" + h("\n".join(liste)) + "</pre>"
+    return bool(send(text, channel=notify.STATS, parse_mode="HTML", art="mail-sammel"))
 
 
 def _kb_laden() -> dict:
@@ -1059,16 +1340,19 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
     jetzt = jetzt or _jetzt()
     d = _lesen_json(VORSCHLAEGE)
     seit = _lesen_json("sammel.json").get("letzte", "")
-    neu_ohne = [v for v in d.values() if v.get("status") == "ohne_vorschlag"
-                and v.get("erstellt_at", "") > seit]
+    # Look-back mails have their own digest per mailbox (rueckblick_melden).
+    neu_ohne = [v for v in d.values() if v.get("status") in ("ohne_vorschlag", "beantwortet")
+                and not v.get("rueckblick") and v.get("erstellt_at", "") > seit]
     anzubieten = [vid for vid, v in d.items()
-                  if (v.get("status") == "wartet" and v.get("prioritaet") != "sofort")
+                  if (v.get("status") == "wartet" and v.get("prioritaet") != "sofort"
+                      and not v.get("rueckblick"))
                   or v.get("status") == "spaeter"]
     if not neu_ohne and not anzubieten:
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})
         return {"gesendet": False, "angeboten": 0, "ohne": 0}
     h = html.escape
     liste = [f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
+             + (" · von Lars beantwortet" if v.get("status") == "beantwortet" else "")
              for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
@@ -1153,7 +1437,18 @@ def bericht(seit: str = "") -> str:
            "Je Priorität: " + ", ".join(f"{p} {je_prio.get(p, 0)}" for p in PRIORITAETEN) + ".",
            f"Entwürfe: {len(entwuerfe)}, davon Pflichtscan bestanden "
            f"{sum(1 for v in entwuerfe if v.get('scan_ok'))}.",
-           f"Als falsch eingeordnet markiert: {len(falsch)}."]
+           f"Als falsch eingeordnet markiert: {len(falsch)}.",
+           f"Von Lars beantwortet (kein Entwurf): "
+           f"{sum(1 for z in zeilen if z.get('beantwortet'))}, Entwurf danach zurückgezogen: "
+           f"{sum(1 for v in d.values() if v.get('status') == 'zurueckgezogen')}, "
+           f"im Chat geführt: {sum(1 for z in zeilen if z.get('im_chat'))}."]
+    zst = _lesen_json(ZUSTAND)
+    rb = zst.get("rueckblick_erledigt") or {}
+    out.append("Rücklauf ab 10.12.2026: " + (", ".join(
+        f"{k} {e.get('anzahl')} Mails (erledigt {str(e.get('ts', ''))[:16]})" for k, e in rb.items())
+        or "noch nicht erledigt")
+        + (f"; offen: {', '.join(f'{k} {len(u)}' for k, u in (zst.get('rueckblick_offen') or {}).items())}"
+           if zst.get("rueckblick_offen") else "") + ".")
     for v in falsch[:20]:
         out.append(f"  {v.get('erstellt_at', '')[:16]} {v.get('empfaenger')}: {v.get('kategorie')}"
                    f"/{v.get('prioritaet')} (Quelle {v.get('quelle')})")
@@ -1206,6 +1501,14 @@ def main(argv=None) -> int:
         heartbeat("ok", f"sammel: {r['angeboten']} angeboten, {r['ohne']} ohne Antwort")
         return 0
     fehlend = fehlende_zugaenge()
+    # One run at a time: the look-back's model calls can outlast 15 minutes,
+    # and two runs over the same UIDs would classify a mail twice.
+    sperre = open(paths.ensure(_pfad("lauf.lock")), "w")
+    try:
+        fcntl.flock(sperre, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        heartbeat("ok", "voriger Lauf läuft noch, dieser ausgelassen")
+        return 0
     erg = lauf()
     if erg["fehler"]:
         heartbeat("fehler", f"{erg['neu']} neue Mails, Fehler: {'; '.join(erg['fehler'])[:300]}")
@@ -1215,7 +1518,9 @@ def main(argv=None) -> int:
         return 0
     teil = f"; ohne Zugang: {', '.join(fehlend)}" if fehlend else ""
     marke = f"; Startmarke: {', '.join(erg['marke'])}" if erg["marke"] else ""
-    heartbeat("ok", f"{erg['neu']} neue Mails, {erg['angeboten']} sofort angeboten{teil}{marke}")
+    rb = f"; Rücklauf: {', '.join(erg['rueckblick'])}" if erg["rueckblick"] else ""
+    zz = f"; {erg['zurueckgezogen']} zurückgezogen (beantwortet)" if erg["zurueckgezogen"] else ""
+    heartbeat("ok", f"{erg['neu']} neue Mails, {erg['angeboten']} sofort angeboten{teil}{marke}{rb}{zz}")
     return 0
 
 
