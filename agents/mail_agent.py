@@ -139,7 +139,10 @@ MAX_JE_LAUF = 30            # mails per mailbox and run; the rest waits for the 
 # classified twice.
 RUECKBLICK_AB = dt.datetime(2026, 12, 9, 23, 0, tzinfo=dt.timezone.utc)
 RUECKBLICK_SUCHE = "09-Dec-2026"
-RUECKBLICK_JE_LAUF = 15
+# Measured 17.12.2026: about 10 s per mail (two model calls); info@ has 319
+# mails since 09.12. 50 per run is under ten minutes, the run lock covers
+# the rest.
+RUECKBLICK_JE_LAUF = 50
 # Senders whose mails Lars handles in the chat: classified, no draft.
 IM_CHAT_GEFUEHRT = frozenset({"kta1kri@gmail.com"})
 
@@ -1170,7 +1173,8 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
                 v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan,
                                 beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick)
                 erg["neu"] += 1
-                if v["kategorie"] == "Sicherheitsmeldung":
+                # A report Lars already handles in the chat needs no second job draft.
+                if v["kategorie"] == "Sicherheitsmeldung" and v.get("hinweis") != "im Chat geführt":
                     sicherheit_fn(v)
                 if v["status"] == "wartet" and v["prioritaet"] == "sofort":
                     erg["angeboten"] += bool(anbieten_fn(v["id"]))
@@ -1319,8 +1323,15 @@ def sicherheit_melden(v: dict, post=None) -> bool:
 
         def post(t):
             r1 = httpx.post(f"{base}/comments", headers=h, json={"body": t}, timeout=30)
+            if r1.status_code != 201:
+                # 17.12.2026: the server token answered 404 for this repo and
+                # five drafts were filed without a word in the log.
+                log.warning(f"security job draft: comment HTTP {r1.status_code}, filed only")
+                return False
             r2 = httpx.post(f"{base}/labels", headers=h, json={"labels": ["needs-chat"]}, timeout=30)
-            return r1.status_code == 201 and r2.status_code in (200, 201)
+            if r2.status_code not in (200, 201):
+                log.warning(f"security job draft: label HTTP {r2.status_code}")
+            return r2.status_code in (200, 201)
     try:
         ok = bool(post(text))
     except Exception as e:
