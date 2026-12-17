@@ -1,0 +1,44 @@
+id: c-bridge-proof-precedence
+titel: No bound wallet's own did:pkh is held by another DID through a bridge without proof
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # POST /identity/bridge (wallet signature) replaces a bridge-simple row
+  # (wallet_address '') of another DID since the fix, so an unproven claim can
+  # no longer lock the owner out. What stays visible in the data is the claim
+  # itself: a did:pkh of a wallet that is bound to a MolTrust DID (agents.
+  # wallet_address, written only by POST /identity/bind after a signature),
+  # bridged without proof to a different DID. Rows created after the fix
+  # count (cutoff). Expected 0; a hit is either a claim the owner has not
+  # answered yet or a route that writes did_bridges past the rule.
+  wert: |
+    WITH recent AS (
+      SELECT b.external_did, b.moltrust_did FROM did_bridges b
+       WHERE b.created_at >= timestamp '2026-12-18 00:00:00'
+         AND coalesce(btrim(b.wallet_address), '') = ''
+         AND b.external_did LIKE 'did:pkh:eip155:%'
+    ), bad AS (
+      SELECT 1 FROM recent r
+        JOIN agents a
+          ON lower(a.wallet_address) = lower(split_part(r.external_did, ':', 5))
+       WHERE a.did <> r.moltrust_did
+         AND coalesce(btrim(a.wallet_address), '') <> ''
+    )
+    SELECT 'claimed-bound-wallets=' || (SELECT count(*) FROM bad) || ';'
+           || ' unproven-pkh-bridges=' || (SELECT count(*) FROM recent);
+erwartung:
+  operator: contains
+  wert: "claimed-bound-wallets=0;"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report. POST /identity/bridge-simple mapped any external
+  DID to the caller's DID without proof, and POST /identity/bridge answered the
+  real owner with 409 because the row existed; no route removed it. GET
+  /identity/resolve-external returned the claimant without saying the bridge
+  had no proof. Since the fix a proven bridge replaces an unproven row,
+  resolve-external carries control_proof ("wallet_signature" | "none"), and
+  this check reports claims on bound wallets. Severity warn: a claim alone no
+  longer blocks anyone. Behaviour: tests/test_bridge_proof_precedence.py.
