@@ -39,7 +39,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Request, HTTPException, Depends
 from pydantic import BaseModel
 
-from app.admin_auth import verify_session
+from app.admin_auth import verify_session, admin_token_from
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
 
@@ -212,10 +212,11 @@ async def _read_secret(conn, username, key):
 # Auth dependencies
 # ---------------------------------------------------------------------------
 def _admin_session(request: Request):
-    """Existing moltrust.ch/admin session (Bearer or admin_token cookie)."""
-    token = request.headers.get("authorization", "").replace("Bearer ", "").strip()
-    if not token:
-        token = request.cookies.get("admin_token", "")
+    """Existing moltrust.ch/admin session (Bearer or admin_token cookie).
+
+    A cookie without the admin web client header and origin is refused with 403
+    (app/admin_auth.py)."""
+    token = admin_token_from(request)
     return verify_session(token) if token else None
 
 

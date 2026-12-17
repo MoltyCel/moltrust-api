@@ -1,0 +1,42 @@
+id: c-admin-token-not-in-web-storage
+titel: The served admin page script keeps the admin token out of Web Storage and sends the session cookie
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads the script the page actually references (with its ?v= cache key),
+  # not the repository file. A missing page or script is UNREADABLE and fails,
+  # it never counts as clean.
+  wert: |
+    WEB=https://moltrust.ch
+    UA='moltrust-selftest/1.0 (c-admin-token-not-in-web-storage)'
+    d=$(mktemp -d)
+    p=$(curl -s -m 20 -A "$UA" -o "$d/page" -w '%{http_code}' "$WEB/admin/")
+    src=$(grep -o 'src="/assets/js/admin\.js[^"]*"' "$d/page" | head -n1 | cut -d'"' -f2)
+    if [ "$p" != 200 ] || [ -z "$src" ]; then echo "UNREADABLE: admin page http=$p script=${src:-none}"; rm -rf "$d"; exit 0; fi
+    s=$(curl -s -m 20 -A "$UA" -o "$d/js" -w '%{http_code}' "$WEB$src")
+    n=$(wc -c < "$d/js" | tr -d ' ')
+    hits=$(grep -cE "(localStorage|sessionStorage)[[:space:]]*\.[[:space:]]*(setItem|getItem)[[:space:]]*\([[:space:]]*['\"](admin_token|rad_elev)" "$d/js")
+    inc=$(grep -cE "credentials:[[:space:]]*'include'" "$d/js")
+    rm -rf "$d"
+    echo "script=$src http=$s bytes=$n storage-hits=$hits credentials-include=$inc"
+    if [ "$s" = 200 ] && [ "$n" -gt 1000 ] && [ "$hits" = 0 ] && [ "$inc" -gt 0 ]; then echo "ADMIN TOKEN NOT IN WEB STORAGE"; fi
+erwartung:
+  operator: contains
+  wert: "ADMIN TOKEN NOT IN WEB STORAGE"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, external report: the admin token sat in localStorage, readable by
+  any script on the page. Since then the API gives the admin page the session
+  only as an HttpOnly cookie (Secure, SameSite=Strict, Path=/admin, host-only;
+  app/admin_auth.py) and refuses a cookie without the X-Admin-Client header and
+  the moltrust.ch origin. The page script (moltrust-web assets/js/admin.js)
+  holds no token, sends credentials: 'include', and keeps the reseller
+  elevation token in memory only. A Web Storage read or write of admin_token or
+  rad_elev in the served script means a token is readable by page scripts
+  again. Behaviour per route: tests/test_admin_cookie_session.py; the web side:
+  moltrust-web tests/test_admin_escaping.py. Fails until the web change is
+  deployed.
