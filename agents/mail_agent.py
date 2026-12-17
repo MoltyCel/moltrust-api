@@ -1788,7 +1788,7 @@ def sicherheit_nachtragen(gh: GitHub) -> int:
             continue
         ids.append(vid)
         v = d.get(vid) or {}
-        if v.get("absender") in MELDER:
+        if v.get("absender") in MELDER or _ist_systemmail_gespeichert(v):
             continue
         zeilen.append(f"- {klartext(v.get('absender') or '?')} · {v.get('empfaenger') or '?'} · "
                       f"{(v.get('erstellt_at') or '')[:16]}Z · Betreff: {klartext(v.get('betreff') or '')} "
@@ -1803,12 +1803,31 @@ def sicherheit_nachtragen(gh: GitHub) -> int:
     return len(zeilen)
 
 
+def _ist_systemmail_gespeichert(v: dict) -> bool:
+    betreff = " ".join((v.get("betreff") or "").split())
+    return v.get("absender") in EIGENE_ABSENDER and \
+        any(re.search(m, betreff) for m, _, _ in SYSTEM_MAILS)
+
+
 def _alte_vermerke_umstellen() -> None:
-    """"im Chat geführt" is gone (Lars, 17.12.2026): stored reporter mails become "an Chat übergeben"."""
+    """Stored proposals follow the rules of 17.12.2026.
+
+    "im Chat geführt" becomes "an Chat übergeben". Our own system mail stored
+    before the category "intern" existed becomes "intern": measured 17.12.2026,
+    10 of 15 job drafts posted from the backlog were Daily Stats and Security
+    Report mails filed as security reports. An open entry is closed without a
+    message; the category change is marked, the classification log keeps the
+    original line for the trial report.
+    """
     with _vorschlaege_gesperrt() as d:
         for v in d.values():
             if v.get("hinweis") == "im Chat geführt":
                 v["hinweis"] = AN_CHAT
+            if v.get("kategorie") != "intern" and _ist_systemmail_gespeichert(v):
+                v.update({"kategorie_vorher": v.get("kategorie"), "kategorie": "intern",
+                          "prioritaet": "ohne Antwort", "umgestellt_at": _iso()})
+                if v.get("status") in ("wartet", "offen", "spaeter"):
+                    v["status"] = "ohne_vorschlag"
 
 
 # ── Our own system mails: is there a job for the finding? ──
