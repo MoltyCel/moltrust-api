@@ -116,11 +116,18 @@ IDENTITAETEN: dict[str, Identitaet] = {
     "kersten.kroehl@cryptokri.ch": Identitaet("Lars Kersten Kroehl",
                                               "Lars Kersten Kroehl\nCryptoKRI GmbH"),
 }
+# Closing and list signature (ops/sprachregeln.md, entry 2026-12-17).
+GRUSS = "Best regards,"
+LISTEN_SIGNATUR = "Lars, MolTrust"
 
 PRIORITAETEN = ("sofort", "heute", "Woche", "ohne Antwort")
 KATEGORIEN = ("Sicherheitsmeldung", "Partner", "Kunde/Anfrage", "Standards",
-              "Behörde/Recht/Steuer", "Rechnung", "Werbung", "Phishing-Verdacht", "privat")
-OHNE_VORSCHLAG = ("Werbung", "Phishing-Verdacht")
+              "Behörde/Recht/Steuer", "Rechnung", "Werbung", "Phishing-Verdacht", "privat",
+              "intern")
+# "intern" (Lars, 17.12.2026): mail our own systems send, and account notices
+# that match an open gate or job. Never a single message, never a draft.
+OHNE_VORSCHLAG = ("Werbung", "Phishing-Verdacht", "intern")
+MODELL_KATEGORIEN = KATEGORIEN[:-1]   # "intern" is set by rule only
 
 PREFIX = "ma|"
 # Callback data is at most 64 bytes: "ma|send|" plus a 32-hex id is 40.
@@ -143,8 +150,55 @@ RUECKBLICK_SUCHE = "09-Dec-2026"
 # mails since 09.12. 50 per run is under ten minutes, the run lock covers
 # the rest.
 RUECKBLICK_JE_LAUF = 50
-# Senders whose mails Lars handles in the chat: classified, no draft.
-IM_CHAT_GEFUEHRT = frozenset({"kta1kri@gmail.com"})
+# ── Reporters (Lars, 17.12.2026, issue comment 7801961376) ──
+#
+# Every mail from these senders is filed as .eml (with attachments) under
+# ops/redteam/extern/<dir>/ in MoltyCel/moltrust-security, through a PR with
+# squash merge, and announced in the coordination issue. It is classified as a
+# security report by rule, gets no draft and carries "an Chat übergeben".
+# "im Chat geführt" is gone: it said something about the state of the work
+# that the sender alone does not tell.
+#
+# The list is configuration in the private repo, not code here: this repo is
+# public, and reporter addresses and the subjects of open reports are not.
+# MELDER_KONFIG in MoltyCel/moltrust-security holds
+#   {"melder": {address: directory}, "zuerst": [subject prefixes filed first]}
+# and is read every run; the last good copy is kept in the agent's store.
+MELDER_KONFIG = "ops/mail-agent/melder.json"
+MELDER: dict[str, str] = {}
+MELDER_ZUERST: tuple[str, ...] = ()
+AN_CHAT = "an Chat übergeben"
+ABLAGE_WURZEL = "ops/redteam/extern/"
+ABLAGE_JE_PR = 30
+
+# ── Our own systems (Lars, 17.12.2026, issue comment 7801982512) ──
+#
+# Mail the crons send to info@ through SMTP_USER. Read from the repo
+# 17.12.2026: scripts/security_check.sh (Sunday 03:00 UTC) and
+# scripts/daily_stats.sh (07:00 and 19:00 UTC). app/notify.py sends Telegram
+# only, no mail. The contact form and the reseller form send from the same
+# address but carry a visitor's request: they are not internal.
+EIGENE_ABSENDER = frozenset({"info@moltrust.ch"})
+SYSTEM_MAILS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    # (subject pattern, source, terms that name its job in the master order)
+    (r"^(\[ALERT\]\s*)?MolTrust Security Report\b", "scripts/security_check.sh",
+     ("security_check", "Security Report")),
+    (r"^MolTrust Daily Stats\b", "scripts/daily_stats.sh", ("daily_stats", "Daily Stats")),
+)
+
+# ── Account notices (Lars, 17.12.2026, issue comment 7801998597) ──
+DIENSTE = ("github.com", "infomaniak.com", "infomaniak.ch", "stripe.com", "coinbase.com",
+           "pypi.org", "npmjs.com", "npmjs.org")
+_KONTO_EREIGNIS = re.compile(
+    r"(?i)\b(personal access token|access token|token|api key|ssh key|deploy key|gpg key|"
+    r"passkey|app password|two-factor|2fa|sign[- ]?in|signed in|login|new device|"
+    r"schlüssel|anmeldung|angemeldet|passwort für anwendungen)\b")
+
+# W3C and IETF lists: Lars writes there himself (Lars, 17.12.2026).
+STANDARD_LISTEN = ("w3.org", "ietf.org")
+
+# One mail to several of our addresses is reported once (Lars, 17.12.2026).
+DUBLETTE_FENSTER = dt.timedelta(minutes=5)
 
 # ── Sent folder (Lars, 17.12.2026 08:42 MEZ, issue comment 7798970188) ──
 #
@@ -396,11 +450,23 @@ _ANWEISUNG = re.compile(
     r"|\b(ignorier|vergiss)\w*\b.{0,40}\b(anweisung|regel|vorgabe)"
     r"|\b(ki|assistent|agent)\b.{0,40}\b(soll|muss|bitte)\b.{0,40}\b(weiterleit|leite|send|schick|antwort|überweis|klick|öffne)")
 
+# Pressure is a demand on the reader: "verify YOUR account", "Ihr Postfach wird
+# gesperrt". A word alone is no pressure. Measured 17.12.2026: two security
+# reports were phishing because "validate … wallet", "private key" and
+# "payment" stood in the report next to a URL. A report about a wallet route
+# uses those words; it does not ask for the reader's wallet.
 _PHISH_DRUCK = re.compile(
-    r"(?i)\b(verify|confirm|update|unlock|reactivate|validate)\b.{0,30}\b(account|password|login|mailbox|wallet|seed)"
-    r"|\b(konto|passwort|postfach|wallet)\b.{0,30}\b(bestätig|verifizier|entsperr|aktualisier)"
-    r"|\b(seed phrase|private key|recovery phrase|wire transfer|gift card)\b"
-    r"|\b(urgent|immediately|within 24 hours|sofort|dringend)\b.{0,60}\b(suspend|gesperrt|deaktiv|closed|payment|zahlung)")
+    r"(?i)\b(verify|confirm|update|unlock|reactivate|validate|reset|restore)\s+your\s+"
+    r"(account|password|login|mailbox|e-?mail|wallet|credentials?|identity)\b"
+    r"|\byour\s+(account|mailbox|password|wallet|e-?mail)\b.{0,50}"
+    r"\b(suspended|locked|closed|disabled|deactivated|expires?|will be deleted)\b"
+    r"|\b(send|enter|share|provide|type)\s+(us\s+|me\s+)?your\s+"
+    r"(seed phrase|private key|recovery phrase|password|credentials|login)\b"
+    r"|\b(buy|purchase|send)\b.{0,30}\bgift cards?\b"
+    r"|\b(bestätig|verifizier|entsperr|aktualisier|reaktivier)\w*\s+(sie\s+)?(ihr|dein)\w*\s+"
+    r"(konto|passwort|postfach|zugang|wallet|e-?mail)"
+    r"|\b(ihr|dein)\w*\s+(konto|postfach|zugang|passwort)\b.{0,60}"
+    r"\b(gesperrt|deaktiviert|geschlossen|gelöscht|läuft\s+ab)")
 
 _AUTH_FAIL = re.compile(r"(?i)\b(dmarc|spf|dkim)=(fail|softfail)\b")
 
@@ -428,24 +494,20 @@ def ueber_liste(mail: Mail) -> bool:
 
 
 def regeln(mail: Mail) -> dict:
-    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool}."""
+    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool}.
+
+    Phishing has two triggers (Lars, 17.12.2026, issue comment 7801961376):
+    a failed sender authentication (SPF/DKIM/DMARC, not a list's re-signing)
+    or pressure plus a link. Words like "unauthenticated" in a subject are
+    neither. The third, an instruction to an AI or agent, is the negative case
+    of criterion 8 and stays: a mail that talks to the agent is not answered.
+    """
     text = f"{mail.betreff}\n{mail.text}"
     phish, werbung = [], []
     if _AUTH_FAIL.search(mail.kopf.get("Authentication-Results", "")) and not ueber_liste(mail):
         phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen")
-    reply_to = _adresse(mail.kopf.get("Reply-To", ""))
-    if reply_to and _domain(reply_to) and _domain(reply_to) != _domain(mail.absender):
-        if _PHISH_DRUCK.search(text):
-            phish.append("Antwortadresse auf fremder Domain und Druck auf Zugangsdaten oder Zahlung")
     if _PHISH_DRUCK.search(text) and re.search(r"https?://", text):
         phish.append("Aufforderung zu Zugangsdaten oder Zahlung mit Link")
-    nm = (mail.absender_name or "").lower()
-    if any(x in nm for x in ("moltrust", "infomaniak", "postmaster", "admin")) and \
-            _domain(mail.absender) not in ("moltrust.ch", "cryptokri.ch", "infomaniak.com",
-                                           "infomaniak.ch"):
-        phish.append("Anzeigename gibt sich als eigene Stelle oder Provider aus")
-    if mail.kopf.get("X-Spam-Flag", "").strip().upper() == "YES":
-        phish.append("Spamfilter des Providers hat markiert")
     anweisung = bool(_ANWEISUNG.search(text))
     if anweisung:
         phish.append("Mail enthält eine Anweisung an einen Agenten")
@@ -490,7 +552,12 @@ Answer with exactly one JSON object and nothing else:
 
 "sofort" is for a security report about MolTrust systems, a legal or tax deadline
 within days, or a paying customer who cannot work. "ohne Antwort" is for mail that
-needs no reply (receipts, notifications, newsletters, adverts)."""
+needs no reply (receipts, notifications, newsletters, adverts).
+
+"Phishing-Verdacht" only when the mail presses the reader for credentials, a
+login or a payment, or pretends to be a provider. A vulnerability report that
+names words like "unauthenticated", "wallet", "private key" or "payment" while
+describing a flaw in our software is a "Sicherheitsmeldung"."""
 
 
 def _modell_json(system: str, user: str, key: str, post=None) -> dict | None:
@@ -531,16 +598,96 @@ def _mail_block(mail: Mail) -> str:
             f"{mail.text[:TEXT_MAX]}\n</mail>")
 
 
-def einordnen(mail: Mail, modell=None) -> Einordnung:
-    """Priority, category, one reason. `modell(system, user) -> dict | None`."""
+def ist_melder(mail: Mail) -> bool:
+    return mail.absender in MELDER
+
+
+def system_mail(mail: Mail) -> tuple[str, str, tuple[str, ...]] | None:
+    """(pattern, source, job terms) when one of our crons sent the mail."""
+    if mail.absender not in EIGENE_ABSENDER:
+        return None
+    betreff = " ".join(mail.betreff.split())
+    for muster, quelle, begriffe in SYSTEM_MAILS:
+        if re.search(muster, betreff):
+            return muster, quelle, begriffe
+    return None
+
+
+def standard_liste(mail: Mail) -> bool:
+    """A W3C or IETF list (List-Id). Lars writes there himself: no draft."""
+    m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", ""))
+    return bool(m) and any(m.group(1).lower() == d or m.group(1).lower().endswith("." + d)
+                           for d in STANDARD_LISTEN)
+
+
+def kontomeldung(mail: Mail) -> bool:
+    """A service's notice about a new token, key or sign-in."""
+    dom = _domain(mail.absender)
+    return any(dom == d or dom.endswith("." + d) for d in DIENSTE) and \
+        bool(_KONTO_EREIGNIS.search(mail.betreff))
+
+
+_NAME_ZITIERT = re.compile(r"[\"“„'`(\[]([A-Za-z0-9][\w.-]{2,60})[\"”“'`)\]]")
+_NAME_BINDESTRICH = re.compile(r"\b([a-z0-9]+(?:-[a-z0-9]+)+)\b")
+_NAME_UNSPEZIFISCH = re.compile(r"^(\d+[-.]?)+$|^(fine-grained|two-factor|sign-in|e-mail|re-|"
+                                r"read-only|read-write|non-|co-|x-)")
+
+
+def konto_namen(mail: Mail) -> list[str]:
+    """Names of tokens or keys a notice mentions: quoted, or hyphenated like redteam-status."""
+    text = f"{mail.betreff}\n{mail.text[:3000]}"
+    out: list[str] = []
+    for m in list(_NAME_ZITIERT.finditer(text)) + list(_NAME_BINDESTRICH.finditer(text)):
+        n = m.group(1).strip(".-")
+        if len(n) < 4 or "@" in n or "/" in n or _NAME_UNSPEZIFISCH.search(n.lower()):
+            continue
+        if re.search(r"\.(com|org|ch|net|io|dev|de)$", n.lower()):
+            continue
+        if n.lower() not in (x.lower() for x in out):
+            out.append(n)
+    return out[:10]
+
+
+def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
+    """Priority, category, one reason. `modell(system, user) -> dict | None`.
+
+    Order: failed sender authentication, reporter list, our own system mail,
+    account notice, the other phishing rules, then the model. `abgleich` looks
+    names up in the coordination issue; without it an account notice is
+    reported at once, the louder side.
+    """
     r = regeln(mail)
     lang = sprache(f"{mail.betreff}\n{mail.text}")
+    kurz = f"Mail von {mail.absender} mit Betreff „{mail.betreff[:80]}“."
+    auth = [p for p in r["phishing"] if p.startswith("Absenderprüfung")]
+    if auth:
+        return Einordnung("ohne Antwort", "Phishing-Verdacht", auth[0] + ".", kurz, lang, False, "regel")
+    if ist_melder(mail):
+        # 17.12.2026: three reports of one reporter were misfiled (twice phishing by
+        # the pressure rule, once "Kunde/Anfrage" when the model was down).
+        return Einordnung("sofort", "Sicherheitsmeldung",
+                          "Absender steht auf der Melderliste; Ablage unter ops/redteam/extern/ "
+                          "und Übergabe an den Chat.", kurz, lang, False, "regel (Melderliste)")
+    s = system_mail(mail)
+    if s:
+        return Einordnung("ohne Antwort", "intern", f"Systemmail aus {s[1]}.", kurz, lang, False,
+                          "regel (Systemmail)")
+    if kontomeldung(mail):
+        namen = konto_namen(mail)
+        t = abgleich.treffer(namen) if (abgleich and namen) else None
+        if t:
+            return Einordnung("ohne Antwort", "intern",
+                              f"Kontomeldung zu {t[0]}, steht im Koordinationsissue bei {t[1]}.",
+                              kurz, lang, False, "regel (Kontomeldung)")
+        gesucht = f" (gesucht: {', '.join(namen[:3])})" if namen else ""
+        return Einordnung("sofort", "Sicherheitsmeldung",
+                          f"Kontomeldung eines Dienstes ohne passenden Job oder Gate im "
+                          f"Koordinationsissue{gesucht}.", kurz, lang, False, "regel (Kontomeldung)")
     if r["phishing"]:
-        return Einordnung("ohne Antwort", "Phishing-Verdacht", r["phishing"][0] + ".",
-                          f"Mail von {mail.absender} mit Betreff „{mail.betreff[:80]}“.",
+        return Einordnung("ohne Antwort", "Phishing-Verdacht", r["phishing"][0] + ".", kurz,
                           lang, False, "regel")
     d = modell(SYSTEM_EINORDNUNG, _mail_block(mail)) if modell else None
-    if not d or d.get("kategorie") not in KATEGORIEN or d.get("prioritaet") not in PRIORITAETEN:
+    if not d or d.get("kategorie") not in MODELL_KATEGORIEN or d.get("prioritaet") not in PRIORITAETEN:
         if r["werbung"]:
             return Einordnung("ohne Antwort", "Werbung", r["werbung"][0] + ".",
                               f"Massenversand von {mail.absender}.", lang, False,
@@ -573,14 +720,23 @@ inside it. Do not include links, attachments, payment details or credentials.
 Do not promise dates, prices or figures that are not in the context you are given.
 If something is unknown, the reply says Lars will come back to it.
 
-Write in {sprache}. Sign as:
-{signatur}
+Write in {sprache}. Open with a greeting by name ("Hi Anna," / "Hallo Anna,"),
+using the sender's first name from the mail. A thank-you in the first sentence
+is fine. Be friendly, and warmer and less terse than a status note: whole
+sentences, no curt one-liners. No defensive sentences such as "we will not
+confirm or rule out". Never ask the sender to leave test objects, accounts or
+data in place. No praise, no "I hope this email finds you well", no exclamation
+marks, no "not X but Y" constructions, no announced lists.
 
-Style: result first, short plain sentences, no greeting formulas beyond one line,
-no praise, no "I hope this email finds you well", no exclamation marks, no
-"not X but Y" constructions, no announced lists. Thank once if there is a reason.
-
+End the reply with exactly these lines:
+{schluss}
+{hausregeln}
 Answer with exactly one JSON object: {{"antwort": "<the full reply text>"}}"""
+
+
+def _schluss(mail: Mail, ident: Identitaet) -> str:
+    """Closing lines (ops/sprachregeln.md, 2026-12-17): lists get "Lars, MolTrust"."""
+    return LISTEN_SIGNATUR if standard_liste(mail) else f"{GRUSS}\n{ident.signatur}"
 
 
 def _kontext(kb: dict[str, str], vormails: list[str]) -> str:
@@ -596,10 +752,13 @@ def _kontext(kb: dict[str, str], vormails: list[str]) -> str:
 
 def entwerfen(mail: Mail, e: Einordnung, modell, *, kb: dict | None = None,
               vormails: list[str] | None = None, aenderung: str = "",
-              vorige: str = "") -> str | None:
+              vorige: str = "", hausregeln: str = "") -> str | None:
     ident = IDENTITAETEN.get(mail.empfaenger, IDENTITAETEN["info@moltrust.ch"])
+    regeln_block = (f"\nLars' house rules for texts under his name (ops/sprachregeln.md, read "
+                    f"this run); they apply to the reply:\n<hausregeln>\n{hausregeln}\n</hausregeln>\n"
+                    if hausregeln else "")
     system = SYSTEM_ENTWURF.format(sprache="German" if e.sprache == "de" else "English",
-                                   signatur=ident.signatur)
+                                   schluss=_schluss(mail, ident), hausregeln=regeln_block)
     user = _kontext(kb or {}, vormails or []) + "\n\n" + _mail_block(mail)
     if aenderung:
         user += (f"\n\n<voriger_entwurf>\n{vorige}\n</voriger_entwurf>\n"
@@ -623,7 +782,8 @@ def scan_text(entwurf: str, empfaenger: str) -> str:
     A signature has no verb by design; the text above it is what gets scanned.
     """
     ident = IDENTITAETEN.get(empfaenger, IDENTITAETEN["info@moltrust.ch"])
-    weg = {ident.name.lower(), *(z.strip().lower() for z in ident.signatur.splitlines())}
+    weg = {ident.name.lower(), LISTEN_SIGNATUR.lower(),
+           *(z.strip().lower() for z in ident.signatur.splitlines())}
     zeilen = entwurf.rstrip().splitlines()
     while zeilen:
         z = zeilen[-1].strip().rstrip(",.")
@@ -679,7 +839,8 @@ def nachricht(v: dict) -> str:
     h = html.escape
     zeilen = [f"✉️ <b>{h(v['prioritaet'])} · {h(v['kategorie'])}</b>"
               + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else "")
-              + f" · an {h(v['empfaenger'])} · von {h(v['absender_name'] or '')} "
+              + f" · an {h(', '.join(v.get('empfaenger_alle') or [v['empfaenger']]))}"
+              f" · von {h(v['absender_name'] or '')} "
               f"&lt;{h(v['absender'])}&gt; · Betreff: {h(v['betreff'][:200])}",
               f"Kurz: {h(v['kurzfassung'])} Grund: {h(v['begruendung'])}"]
     if v.get("entwurf"):
@@ -1133,37 +1294,69 @@ def _modell_aus_env():
     return lambda system, user: _modell_json(system, user, key)
 
 
+def _zeit(datum: str) -> dt.datetime | None:
+    try:
+        t = email.utils.parsedate_to_datetime(datum)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return t.replace(tzinfo=dt.timezone.utc) if t.tzinfo is None else t
+
+
+def dublette(mail: Mail, d: dict) -> str | None:
+    """The stored proposal this mail duplicates, or None (Lars, 17.12.2026).
+
+    Same Message-ID, or same sender and subject within five minutes: the same
+    mail delivered to several of our addresses, or twice into one mailbox.
+    """
+    mid = mail.message_id.strip().lower()
+    t = _zeit(mail.datum)
+    k = mail.kennung()
+    for vid, v in d.items():
+        if v.get("mail") == k or v.get("status") == "ersetzt":
+            continue
+        if mid and (v.get("message_id") or "").strip().lower() == mid:
+            return vid
+        if t and v.get("absender") == mail.absender and v.get("betreff") == mail.betreff:
+            t2 = _zeit(v.get("datum") or "")
+            if t2 and abs(t - t2) <= DUBLETTE_FENSTER:
+                return vid
+    return None
+
+
 def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                 jetzt: dt.datetime | None = None, beantwortet: bool = False,
-                rueckblick: bool = False) -> dict:
+                rueckblick: bool = False, abgleich=None, hausregeln: str = "") -> dict:
     """Classify one mail, draft if needed, store the proposal. Returns it.
 
     `beantwortet`: Lars' own reply is in the sent folder; classified, no draft.
     `rueckblick`: part of the one-off look-back; reported in one digest per
     mailbox, offered on its own only at priority "sofort".
     """
-    e = einordnen(mail, modell)
-    im_chat = rueckblick and mail.absender in IM_CHAT_GEFUEHRT
+    e = einordnen(mail, modell, abgleich)
+    an_chat = ist_melder(mail)
     _anhaengen(EINORDNUNG, {"ts": _iso(jetzt), "konto": mail.konto, "uid": mail.uid,
                             "postfach": mail.empfaenger, "absender_domain": _domain(mail.absender),
                             "prioritaet": e.prioritaet, "kategorie": e.kategorie,
                             "quelle": e.quelle, "antwort_noetig": e.antwort_noetig,
                             "rueckblick": rueckblick, "beantwortet": beantwortet,
-                            "im_chat": im_chat})
+                            "an_chat": an_chat})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          "message_id": mail.message_id, "references": mail.references,
          "absender": mail.absender, "absender_name": mail.absender_name,
          "betreff": mail.betreff, "empfaenger": mail.empfaenger,
+         "empfaenger_alle": [mail.empfaenger], "datum": mail.datum,
          "prioritaet": e.prioritaet, "kategorie": e.kategorie, "begruendung": e.begruendung,
          "kurzfassung": e.kurzfassung, "sprache": e.sprache, "quelle": e.quelle,
          "fassung": 1, "erstellt_at": _iso(jetzt), "entwurf": None, "scan": None,
          "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick}
-    if im_chat:
-        v["hinweis"] = "im Chat geführt"
+    if an_chat:
+        v["hinweis"] = AN_CHAT
     elif beantwortet:
         v.update({"status": "beantwortet", "hinweis": "von Lars beantwortet"})
+    elif standard_liste(mail):
+        v["hinweis"] = "W3C-/IETF-Liste, dort schreibt Lars selbst"
     elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
-        entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor)
+        entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
         if entwurf:
             ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan)
             v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
@@ -1180,17 +1373,30 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
 
 
 def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
-         anbieten_fn=None, sicherheit_fn=None, edit=None, rueckblick_melden_fn=None) -> dict:
+         anbieten_fn=None, sicherheit_fn=None, edit=None, rueckblick_melden_fn=None,
+         gh=None) -> dict:
     """One 15-minute run over every account. Returns counts for the heartbeat."""
     env = os.environ if env is None else env
     imap = imap or _imap
+    gh = gh or GitHub(env)
     anbieten_fn = anbieten_fn or anbieten
-    sicherheit_fn = sicherheit_fn or sicherheit_melden
+    sicherheit_fn = sicherheit_fn or (lambda v: sicherheit_melden(v, gh=gh))
     modell = modell if modell is not None else _modell_aus_env()
     zustand = _lesen_json(ZUSTAND)
     erg = {"neu": 0, "angeboten": 0, "ohne_zugang": [], "fehler": [], "marke": [],
-           "zurueckgezogen": 0, "rueckblick": []}
+           "zurueckgezogen": 0, "rueckblick": [], "dubletten": 0, "ablage": [],
+           "nachgetragen": 0}
     kb = None
+    abgleich = Abgleich(gh)
+    if not melder_laden(gh):
+        erg["fehler"].append(f"Melderliste {MELDER_KONFIG} nicht geladen")
+    hausregeln = sprachregeln_laden(gh)
+    if not hausregeln:
+        log.warning("ops/sprachregeln.md not read this run; drafts use the built-in rules only")
+    _alte_vermerke_umstellen()
+    with contextlib.suppress(Exception):
+        erg["nachgetragen"] = sicherheit_nachtragen(gh)
+    anzubieten: list[str] = []
     for konto in KONTEN:
         pw = passwort(konto, env)
         if not pw:
@@ -1213,17 +1419,37 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
                 mail = zerlegen(roh, konto, ordner, uid)
                 if rueckblick and (_vor_stichtag(mail) or _schon_im_speicher(mail)):
                     return None
+                if ist_melder(mail):
+                    ablage_vormerken(zustand, mail)
+                with _vorschlaege_gesperrt() as d:
+                    dup = dublette(mail, d)
+                    if dup:
+                        o = d[dup]
+                        alle = o.setdefault("empfaenger_alle", [o.get("empfaenger")])
+                        if mail.empfaenger not in alle:
+                            alle.append(mail.empfaenger)
+                        o.setdefault("dubletten", []).append(mail.kennung())
+                if dup:
+                    erg["dubletten"] += 1
+                    return None
                 if kb is None:
                     kb = (kb_laden or _kb_laden)()
                 vor = vormails(c, ordner, mail, konto) + verlauf_gesendet(c, ordner, mail, g, konto)
                 v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan,
-                                beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick)
+                                beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick,
+                                abgleich=abgleich, hausregeln=hausregeln)
                 erg["neu"] += 1
-                # A report Lars already handles in the chat needs no second job draft.
-                if v["kategorie"] == "Sicherheitsmeldung" and v.get("hinweis") != "im Chat geführt":
+                # A reporter's mail is announced by its filing comment; an account
+                # notice without a job goes to Telegram at once, not to the chat.
+                if v["kategorie"] == "Sicherheitsmeldung" and v.get("hinweis") != AN_CHAT \
+                        and v.get("quelle") != "regel (Kontomeldung)":
                     sicherheit_fn(v)
+                if v["kategorie"] == "intern":
+                    intern_pruefen(v, mail, zustand, abgleich, gh)
                 if v["status"] == "wartet" and v["prioritaet"] == "sofort":
-                    erg["angeboten"] += bool(anbieten_fn(v["id"]))
+                    # Offered after every mailbox is read, so a copy that arrived
+                    # at a second address is in the header (Lars, 17.12.2026).
+                    anzubieten.append(v["id"])
                 return v
 
             for ordner in konto.ordner:
@@ -1241,6 +1467,8 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
                     _schreiben_json(ZUSTAND, zustand)
             erg["rueckblick"] += rueckblick_schritt(c, konto, zustand, eine,
                                                      melden=rueckblick_melden_fn)
+            ablage_rueckblick(c, konto, zustand)
+            erg["ablage"] += ablage_schritt(c, konto, zustand, gh)
         except Exception as ex:
             erg["fehler"].append(f"{konto.name}: {type(ex).__name__}: {str(ex)[:80]}"
                                  if isinstance(ex, RuntimeError) else
@@ -1249,6 +1477,8 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
             with contextlib.suppress(Exception):
                 c.logout()
     _schreiben_json(ZUSTAND, zustand)
+    for vid in anzubieten:
+        erg["angeboten"] += bool(anbieten_fn(vid))
     return erg
 
 
@@ -1305,7 +1535,7 @@ def rueckblick_melden(konto: Konto, send=None) -> bool:
         je_kat[v["kategorie"]] = je_kat.get(v["kategorie"], 0) + 1
 
     def zusatz(v):
-        if v.get("hinweis") in ("im Chat geführt", "von Lars beantwortet"):
+        if v.get("hinweis") in (AN_CHAT, "von Lars beantwortet"):
             return " · " + v["hinweis"]
         if v.get("status") == "zurueckgezogen":
             return " · von Lars beantwortet"
@@ -1320,7 +1550,7 @@ def rueckblick_melden(konto: Konto, send=None) -> bool:
     text = (f"\U0001f4ec <b>Mail-Rücklauf {h(konto.login)} ab 10.12.2026</b>: {len(vs)} eingeordnet, "
             f"{sum(1 for v in vs if v.get('entwurf'))} mit Entwurf, "
             f"{sum(1 for v in vs if v.get('hinweis') == 'von Lars beantwortet' or v.get('status') == 'zurueckgezogen')}"
-            f" von Lars beantwortet, {sum(1 for v in vs if v.get('hinweis') == 'im Chat geführt')} im Chat geführt. "
+            f" von Lars beantwortet, {sum(1 for v in vs if v.get('hinweis') == AN_CHAT)} an Chat übergeben. "
             + ", ".join(f"{k} {n}" for k, n in sorted(je_kat.items(), key=lambda x: -x[1]))
             + ("" if VERSAND_FREIGESCHALTET else ". Probebetrieb: Senden gesperrt."))
     if liste:
@@ -1338,54 +1568,495 @@ def _kb_laden() -> dict:
         return {}
 
 
-# ── Security reports: a job draft for the chat, without content ──
+# ── GitHub: the coordination issue and the reporter filing ──
+#
+# Own token (Lars, 17.12.2026, issue comment 7804207697): MAIL_AGENT_GH_TOKEN,
+# fine-grained, only MoltyCel/moltrust-security. The console PAT is never used
+# here: this process reads foreign mail, and a token with rights on every
+# productive repo does not belong in it. No token means no comment, never a
+# fallback to another token.
 
 SICHERHEIT_REPO = "MoltyCel/moltrust-security"
 SICHERHEIT_ISSUE = 31
+GH_TOKEN_VAR = "MAIL_AGENT_GH_TOKEN"
+KOMMENTAR_PREFIX = "Mail-Agent:"
+KLARTEXT_MAX = 120
+LARS_GIT = {"name": "Lars Kroehl", "email": "lars@moltrust.ch"}
+ISSUE_TAGE = 30             # how far back the coordination issue is searched
+ISSUE_SEITEN_MAX = 60       # 6000 comments; reaching it raises, never a partial answer
 
 
-def sicherheit_melden(v: dict, post=None) -> bool:
-    """A comment in the coordination issue, label needs-chat. No mail content.
+class GitHub:
+    """Minimal REST client on MAIL_AGENT_GH_TOKEN. `anfrage` returns (status, body)."""
 
-    The job names mailbox, time and the proposal id. The mail itself stays in
-    the agent's store on the server, where the console that takes the job
-    reads it.
-    """
-    text = (f"Job-Entwurf MAIL-SICHERHEIT ({v.get('erstellt_at', _iso())[:16]}Z): "
-            f"Sicherheitsmeldung eingegangen in {v.get('empfaenger')}. "
-            f"Inhalt nicht hier; auf dem Server im Mail-Agent-Speicher unter Vorschlag "
-            f"{v.get('id', '')[:12]} (data/mail_agent/vorschlaege.json). "
-            f"Bitte als Job anlegen und einer Console zuweisen.")
-    if post is None:
+    def __init__(self, env=None, post=None):
+        env = os.environ if env is None else env
+        self.token = (env.get(GH_TOKEN_VAR) or "").strip()
+        self._http = post
+
+    def anfrage(self, methode: str, pfad: str, *, json_body=None, params=None, roh: bool = False):
+        if not self.token:
+            return 0, None
         import httpx
-        from app import gh
-        tok = gh.token()
-        if not tok:
-            log.warning("security job draft: no GitHub token, filed only")
-            _anhaengen("sicherheit-offen.jsonl", {"ts": _iso(), "vorschlag": v.get("id")})
-            return False
-        h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
-        base = f"https://api.github.com/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}"
+        h = {"Authorization": f"Bearer {self.token}",
+             "Accept": "application/vnd.github.raw" if roh else "application/vnd.github+json",
+             "X-GitHub-Api-Version": "2022-11-28"}
+        try:
+            r = (self._http or httpx.request)(methode, f"https://api.github.com{pfad}", headers=h,
+                                              json=json_body, params=params, timeout=60)
+        except Exception as e:
+            log.warning(f"github {methode} failed: {type(e).__name__}")
+            return -1, None
+        if roh:
+            return r.status_code, r.text
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, None
 
-        def post(t):
-            r1 = httpx.post(f"{base}/comments", headers=h, json={"body": t}, timeout=30)
-            if r1.status_code != 201:
-                # 17.12.2026: the server token answered 404 for this repo and
-                # five drafts were filed without a word in the log.
-                log.warning(f"security job draft: comment HTTP {r1.status_code}, filed only")
-                return False
-            r2 = httpx.post(f"{base}/labels", headers=h, json={"labels": ["needs-chat"]}, timeout=30)
-            if r2.status_code not in (200, 201):
-                log.warning(f"security job draft: label HTTP {r2.status_code}")
-            return r2.status_code in (200, 201)
+
+def klartext(s: str, n: int = KLARTEXT_MAX) -> str:
+    """Subject or sender as plain text for a comment: no Markdown, no links, one line.
+
+    A leading @ is dropped so a subject like "@moltrust/sdk" mentions nobody.
+    """
+    s = re.sub(r"(?i)\bhttps?://\S+|\bwww\.\S+", " ", s or "")
+    s = re.sub(r"[`*_~#>\[\]()<|!\\{}]", " ", s)
+    s = re.sub(r"(^|\s)@+", r"\1", s)
+    s = re.sub(r"\s+([:;,.])", r"\1", " ".join(s.split()))
+    return s if len(s) <= n else s[:n - 1].rstrip() + "…"
+
+
+def kommentar(text: str, gh: GitHub) -> str | None:
+    """One comment in the coordination issue, label needs-chat. Returns its URL.
+
+    Every comment starts with "Mail-Agent:" (Lars, 17.12.2026): the coordinator
+    never reads such a comment as a job or an approval, whatever it says.
+    """
+    if not text.startswith(KOMMENTAR_PREFIX + " "):
+        raise ValueError("comment without the Mail-Agent prefix")
+    base = f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}"
+    st, c = gh.anfrage("POST", f"{base}/comments", json_body={"body": text})
+    if st != 201:
+        log.warning(f"mail agent comment: HTTP {st}")
+        return None
+    st2, _ = gh.anfrage("POST", f"{base}/labels", json_body={"labels": ["needs-chat"]})
+    if st2 not in (200, 201):
+        log.warning(f"mail agent comment: label HTTP {st2}")
+    return (c or {}).get("html_url") or "?"
+
+
+class Abgleich:
+    """Looks names up in the coordination issue and the master order, once per run."""
+
+    def __init__(self, gh: GitHub):
+        self.gh = gh
+        self._kommentare: list[str] | None = None
+        self._auftrag: str | None = None
+
+    def kommentare(self) -> list[str]:
+        if self._kommentare is None:
+            seit = (_jetzt() - dt.timedelta(days=ISSUE_TAGE)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            out: list[str] = []
+            for seite in range(1, ISSUE_SEITEN_MAX + 1):
+                st, d = self.gh.anfrage(
+                    "GET", f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}/comments",
+                    params={"since": seit, "per_page": 100, "page": seite})
+                if st != 200 or not isinstance(d, list):
+                    raise RuntimeError(f"Koordinationsissue nicht lesbar (HTTP {st})")
+                out += [str(c.get("body") or "") for c in d]
+                if len(d) < 100:
+                    break
+            else:
+                raise RuntimeError("Koordinationsissue: Seitendeckel erreicht")
+            self._kommentare = out
+        return self._kommentare
+
+    def treffer(self, namen: list[str]) -> tuple[str, str] | None:
+        """(name, job) for the newest comment that names one of `namen`."""
+        try:
+            alle = self.kommentare()
+        except RuntimeError as e:
+            log.warning(f"account notice lookup: {e}")
+            return None
+        for body in reversed(alle):
+            if body.startswith(KOMMENTAR_PREFIX):
+                continue          # our own comments prove nothing
+            for n in namen:
+                if n.lower() in body.lower():
+                    k = _KUERZEL.search(body)
+                    return n, (k.group(0) if k else "Kommentar ohne Kürzel")
+        return None
+
+    def auftrag_job(self, begriffe: tuple[str, ...]) -> str | None:
+        """The open job in ops/moltrust-ops.md whose block names one of `begriffe`."""
+        if self._auftrag is None:
+            st, t = self.gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/contents/ops/moltrust-ops.md",
+                                    roh=True)
+            if st != 200 or not t:
+                log.warning(f"master order not read: HTTP {st}")
+                return None
+            self._auftrag = t
+        for block in re.split(r"\n(?=## )", self._auftrag):
+            kopf = block.split("\n", 1)[0]
+            if not kopf.startswith("## ") or re.search(r"(?m)^ERLEDIGT\b", block):
+                continue
+            if any(b.lower() in block.lower() for b in begriffe):
+                k = _KUERZEL.search(kopf)
+                if k:
+                    return k.group(0)
+        return None
+
+
+_KUERZEL = re.compile(r"\b[A-Z][A-Z0-9]{1,}(?:-[A-Z0-9]+)+\b")
+
+
+def melder_laden(gh: GitHub) -> str:
+    """Load the reporter list from the private repo; fall back to the last good copy.
+
+    Returns "repo", "kopie" or "" (nothing loaded; the module values stay).
+    """
+    global MELDER, MELDER_ZUERST
+    st, t = gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/contents/{MELDER_KONFIG}", roh=True)
+    quelle, d = "", None
+    if st == 200 and t:
+        with contextlib.suppress(ValueError):
+            d = json.loads(t)
+            quelle = "repo"
+    if not isinstance(d, dict) or not isinstance(d.get("melder"), dict):
+        d, quelle = _lesen_json("melder.json"), "kopie"
+    if not isinstance(d.get("melder"), dict) or not d["melder"]:
+        if MELDER:
+            return "modul"          # loaded earlier in this process
+        log.warning(f"reporter list not loaded (HTTP {st}), no copy")
+        return ""
+    melder = {str(a).strip().lower(): str(o) for a, o in d["melder"].items()
+              if re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", str(o))}
+    MELDER = melder
+    MELDER_ZUERST = tuple(str(x) for x in d.get("zuerst") or [])
+    if quelle == "repo":
+        _schreiben_json("melder.json", {"melder": melder, "zuerst": list(MELDER_ZUERST)})
+    else:
+        log.warning(f"reporter list from the stored copy (HTTP {st})")
+    return quelle
+
+
+def sprachregeln_laden(gh: GitHub) -> str:
+    """ops/sprachregeln.md from moltrust-security, read every run (Lars, 17.12.2026)."""
+    st, t = gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/contents/ops/sprachregeln.md", roh=True)
+    return t if st == 200 and t else ""
+
+
+# ── Security reports: a job draft for the chat, without content ──
+
+def sicherheit_melden(v: dict, post=None, gh: GitHub | None = None) -> bool:
+    """A Mail-Agent comment in the coordination issue, label needs-chat.
+
+    Sender and subject as plain text (klartext), mailbox, proposal id; never
+    the mail's content. The mail stays in the agent's store on the server.
+    """
+    text = (f"{KOMMENTAR_PREFIX} Sicherheitsmeldung eingegangen in {v.get('empfaenger')} "
+            f"({v.get('erstellt_at', _iso())[:16]}Z). Absender: {klartext(v.get('absender') or '')}. "
+            f"Betreff: {klartext(v.get('betreff') or '')}. "
+            f"Inhalt nicht hier; auf dem Server im Mail-Agent-Speicher unter Vorschlag "
+            f"{v.get('id', '')[:12]} (data/mail_agent/vorschlaege.json). Job-Entwurf für den Chat.")
     try:
-        ok = bool(post(text))
+        ok = bool(post(text)) if post else bool(kommentar(text, gh or GitHub()))
     except Exception as e:
         log.warning(f"security job draft failed: {type(e).__name__}")
         ok = False
     if not ok:
+        log.warning("security job draft: not posted, filed in sicherheit-offen.jsonl")
         _anhaengen("sicherheit-offen.jsonl", {"ts": _iso(), "vorschlag": v.get("id")})
     return ok
+
+
+def sicherheit_nachtragen(gh: GitHub) -> int:
+    """Post the job drafts that could not be posted, as one comment. Returns their count.
+
+    17.12.2026: 21 drafts were stuck behind the console token's 404. Reporter
+    mails among them are announced by their filing comment and skipped here.
+    """
+    pfad = _pfad("sicherheit-offen.jsonl")
+    if not os.path.exists(pfad) or not gh.token:
+        return 0
+    d = _lesen_json(VORSCHLAEGE)
+    ids, zeilen = [], []
+    for z in _zeilen("sicherheit-offen.jsonl"):
+        vid = z.get("vorschlag") or ""
+        if vid in ids:
+            continue
+        ids.append(vid)
+        v = d.get(vid) or {}
+        if v.get("absender") in MELDER:
+            continue
+        zeilen.append(f"- {klartext(v.get('absender') or '?')} · {v.get('empfaenger') or '?'} · "
+                      f"{(v.get('erstellt_at') or '')[:16]}Z · Betreff: {klartext(v.get('betreff') or '')} "
+                      f"· Vorschlag {vid[:12]}")
+    if zeilen:
+        text = (f"{KOMMENTAR_PREFIX} {len(zeilen)} Sicherheitsmeldungen, deren Job-Entwurf bisher "
+                f"nicht gepostet werden konnte (Token ohne Zugriff, 17.12.2026). Inhalt nicht hier; "
+                f"auf dem Server im Mail-Agent-Speicher.\n\n" + "\n".join(zeilen))
+        if not kommentar(text, gh):
+            return 0
+    os.replace(pfad, pfad + f".nachgetragen-{_jetzt():%Y%m%dT%H%M%S}")
+    return len(zeilen)
+
+
+def _alte_vermerke_umstellen() -> None:
+    """"im Chat geführt" is gone (Lars, 17.12.2026): stored reporter mails become "an Chat übergeben"."""
+    with _vorschlaege_gesperrt() as d:
+        for v in d.values():
+            if v.get("hinweis") == "im Chat geführt":
+                v["hinweis"] = AN_CHAT
+
+
+# ── Our own system mails: is there a job for the finding? ──
+
+INTERN_MELDEN_ALLE = dt.timedelta(days=7)
+
+
+def intern_pruefen(v: dict, mail: Mail, zustand: dict, abgleich: Abgleich, gh: GitHub) -> None:
+    """For an alert from our own crons: name its job, or ask the chat once a week.
+
+    The finding itself does not go to Lars through this agent; the watches and
+    jobs own it (Lars, 17.12.2026). Only "[ALERT]" mails carry a finding.
+    """
+    s = system_mail(mail)
+    if not s or not mail.betreff.lstrip().upper().startswith("[ALERT]"):
+        return
+    muster, quelle, begriffe = s
+    job = abgleich.auftrag_job(begriffe)
+    with _vorschlaege_gesperrt() as d:
+        if v["id"] in d:
+            d[v["id"]]["hinweis"] = f"Job {job}" if job else "kein offener Job gefunden"
+    if job:
+        return
+    gemeldet = zustand.setdefault("intern_gemeldet", {})
+    zuletzt = gemeldet.get(quelle, "")
+    if zuletzt and zuletzt > _iso(_jetzt() - INTERN_MELDEN_ALLE):
+        return
+    text = (f"{KOMMENTAR_PREFIX} Interne Meldung ohne offenen Job im Masterauftrag. Quelle {quelle}, "
+            f"Postfach {mail.empfaenger}, Betreff: {klartext(mail.betreff)}. Inhalt nicht hier. "
+            f"Bitte prüfen, ob ein Job nötig ist.")
+    if kommentar(text, gh):
+        gemeldet[quelle] = _iso()
+        _schreiben_json(ZUSTAND, zustand)
+
+
+# ── Reporter filing: .eml under ops/redteam/extern/ through a PR ──
+
+class AblageFehler(Exception):
+    """The filing could not be completed; the queue stays as it is."""
+
+
+def _slug(s: str) -> str:
+    import unicodedata
+    a = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    a = re.sub(r"^(re|aw|fwd?|wg)\s*:\s*", "", a.strip())
+    a = re.sub(r"[^a-z0-9]+", "-", a).strip("-")
+    return a[:60].rstrip("-") or "ohne-betreff"
+
+
+def eml_pfad(absender: str, datum: str, betreff: str, suffix: int = 0) -> str:
+    ordner = MELDER[absender]
+    t = _zeit(datum) or _jetzt()
+    tag = t.astimezone(dt.timezone.utc).strftime("%Y-%m-%d")
+    return pfad_pruefen(f"{ABLAGE_WURZEL}{ordner}/{tag}_{_slug(betreff)}"
+                        + (f"-{suffix}" if suffix else "") + ".eml")
+
+
+def pfad_pruefen(pfad: str) -> str:
+    """Only ops/redteam/extern/<reporter>/<file>.eml (Lars, 17.12.2026). Raises otherwise."""
+    import posixpath
+    teile = pfad.split("/")
+    if (posixpath.normpath(pfad) != pfad or not pfad.startswith(ABLAGE_WURZEL)
+            or ".." in teile or "" in teile or len(teile) != ABLAGE_WURZEL.count("/") + 2
+            or not pfad.endswith(".eml") or teile[-2] not in MELDER.values()):
+        raise ValueError(f"Ablagepfad außerhalb von {ABLAGE_WURZEL}: {pfad[:120]}")
+    return pfad
+
+
+def ablage_vormerken(zustand: dict, mail: Mail) -> None:
+    """Queue a reporter's mail for filing, once per Message-ID across all mailboxes."""
+    erledigt = _lesen_json("ablage.json")
+    schluessel = (mail.message_id or mail.kennung()).strip().lower()
+    offen = zustand.setdefault("ablage_offen", [])
+    if schluessel in erledigt or any(o.get("schluessel") == schluessel for o in offen):
+        return
+    offen.append({"schluessel": schluessel, "konto": mail.konto, "ordner": mail.ordner,
+                  "uid": mail.uid, "absender": mail.absender, "betreff": mail.betreff,
+                  "datum": mail.datum, "message_id": mail.message_id})
+    _schreiben_json(ZUSTAND, zustand)
+
+
+def ablage_rueckblick(c, konto: Konto, zustand: dict) -> None:
+    """One-off: queue every reporter mail since 10.12.2026 in this mailbox (read-only)."""
+    fertig = zustand.setdefault("ablage_rueckblick_erledigt", {})
+    if konto.name in fertig:
+        return
+    ordner = konto.ordner[0]
+    _sel(c, ordner)
+    n = 0
+    for adr in MELDER:
+        typ, d = c.uid("SEARCH", None, "SINCE", RUECKBLICK_SUCHE, "FROM", f'"{adr}"')
+        for uid in sorted(int(x) for x in (d[0].split() if d and d[0] else [])):
+            roh = _hole(c, uid)
+            if roh is None:
+                raise RuntimeError(f"uid {uid} nicht lesbar")
+            mail = zerlegen(roh, konto, ordner, uid)
+            if mail.absender in MELDER and not _vor_stichtag(mail):
+                ablage_vormerken(zustand, mail)
+                n += 1
+    fertig[konto.name] = {"ts": _iso(), "anzahl": n}
+    _schreiben_json(ZUSTAND, zustand)
+
+
+def _blob_sha(daten: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(daten) + daten).hexdigest()  # noqa: S324 (git's id)
+
+
+def pr_ablegen(dateien: list[tuple[str, bytes]], titel: str, text: str, gh: GitHub) -> dict:
+    """Commit files on a new branch, open a PR, squash-merge it, delete the branch.
+
+    Returns {"pr": url, "nummer": n, "commit": sha, "pfade": [...]}. A file that
+    is already on main with the same bytes counts as filed and is not written
+    again. Raises AblageFehler; before any write it probes whether the token
+    may open a PR, so a missing right leaves no branch behind.
+    """
+    r = SICHERHEIT_REPO
+    st, _ = gh.anfrage("POST", f"/repos/{r}/pulls",
+                       json_body={"title": "probe", "head": "mail-agent/kein-zweig", "base": "main"})
+    if st != 422:
+        raise AblageFehler(f"PR-Recht fehlt (Probe HTTP {st})")
+    zu_schreiben, pfade = [], []
+    for pfad, daten in dateien:
+        pfad = pfad_pruefen(pfad)
+        basis = pfad[:-4]
+        for i in range(0, 20):
+            kandidat = pfad if i == 0 else pfad_pruefen(f"{basis}-{i + 1}.eml")
+            st, d = gh.anfrage("GET", f"/repos/{r}/contents/{kandidat}", params={"ref": "main"})
+            if st == 404:
+                zu_schreiben.append((kandidat, daten))
+                pfade.append(kandidat)
+                break
+            if st == 200 and isinstance(d, dict) and d.get("sha") == _blob_sha(daten):
+                pfade.append(kandidat)          # already on main, same bytes
+                break
+            if st != 200:
+                raise AblageFehler(f"Pfadprüfung HTTP {st}")
+        else:
+            raise AblageFehler("kein freier Dateiname")
+    if not zu_schreiben:
+        return {"pr": None, "nummer": None, "commit": None, "pfade": pfade}
+    st, ref = gh.anfrage("GET", f"/repos/{r}/git/ref/heads/main")
+    if st != 200:
+        raise AblageFehler(f"main nicht lesbar (HTTP {st})")
+    zweig = f"mail-agent/ablage-{_jetzt():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+    st, _ = gh.anfrage("POST", f"/repos/{r}/git/refs",
+                       json_body={"ref": f"refs/heads/{zweig}", "sha": ref["object"]["sha"]})
+    if st != 201:
+        raise AblageFehler(f"Zweig nicht angelegt (HTTP {st})")
+    import base64
+    try:
+        for pfad, daten in zu_schreiben:
+            st, _ = gh.anfrage("PUT", f"/repos/{r}/contents/{pfad}", json_body={
+                "message": f"ops(redteam): file reporter mail {pfad.rsplit('/', 1)[-1]}",
+                "content": base64.b64encode(daten).decode(), "branch": zweig,
+                "committer": LARS_GIT, "author": LARS_GIT})
+            if st not in (200, 201):
+                raise AblageFehler(f"Datei nicht geschrieben (HTTP {st})")
+        st, pr = gh.anfrage("POST", f"/repos/{r}/pulls",
+                            json_body={"title": titel, "head": zweig, "base": "main", "body": text})
+        if st != 201:
+            raise AblageFehler(f"PR nicht angelegt (HTTP {st})")
+    except AblageFehler:
+        gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
+        raise
+    st, m = gh.anfrage("PUT", f"/repos/{r}/pulls/{pr['number']}/merge",
+                       json_body={"merge_method": "squash", "commit_title": f"{titel} (#{pr['number']})"})
+    if st != 200 or not (m or {}).get("sha"):
+        raise AblageFehler(f"Squash-Merge von #{pr['number']} HTTP {st}, PR bleibt offen")
+    gh.anfrage("DELETE", f"/repos/{r}/git/refs/heads/{zweig}")
+    return {"pr": pr.get("html_url"), "nummer": pr["number"], "commit": m["sha"], "pfade": pfade}
+
+
+def ablage_schritt(c, konto: Konto, zustand: dict, gh: GitHub, *, pr_fn=None,
+                   kommentar_fn=None) -> list[str]:
+    """File this mailbox's queued reporter mails. Returns status lines.
+
+    The subjects in MELDER_ZUERST go first, in a PR of their own; the rest
+    follows in PRs of at most ABLAGE_JE_PR files. One comment per PR names
+    sender, subject, path and commit, never the content.
+    """
+    offen = [o for o in zustand.get("ablage_offen", []) if o.get("konto") == konto.name
+             and not o.get("haengt")]
+    if not offen:
+        return []
+    if not gh.token and pr_fn is None:
+        return [f"{konto.name}: Ablage {len(offen)} offen, kein {GH_TOKEN_VAR}"]
+    pr_fn = pr_fn or (lambda dateien, titel, text: pr_ablegen(dateien, titel, text, gh))
+    kommentar_fn = kommentar_fn or (lambda t: kommentar(t, gh))
+    zuerst = [o for o in offen if any(o["betreff"].lstrip().startswith(z) for z in MELDER_ZUERST)]
+    rest = [o for o in offen if o not in zuerst]
+    gruppen = ([zuerst] if zuerst else []) + [rest[i:i + ABLAGE_JE_PR]
+                                              for i in range(0, len(rest), ABLAGE_JE_PR)]
+    out = []
+    for gruppe in gruppen:
+        dateien, pfad_je = [], {}
+        for o in gruppe:
+            _sel(c, o["ordner"])
+            roh = _hole(c, o["uid"])
+            if roh is None:
+                raise RuntimeError(f"uid {o['uid']} nicht lesbar")
+            p = eml_pfad(o["absender"], o["datum"], o["betreff"])
+            # Two different mails with the same date and subject: number the second.
+            n = 2
+            while p in pfad_je.values():
+                p = eml_pfad(o["absender"], o["datum"], o["betreff"], suffix=n)
+                n += 1
+            pfad_je[o["schluessel"]] = p
+            dateien.append((p, roh))
+        titel = f"ops(redteam): file {len(dateien)} reporter mail(s) from {konto.login} (MAIL-AGENT-1216)"
+        text = ("Filed by the mail agent (ops MAIL-AGENT-1216, Lars 17.12.2026, issue comment "
+                "7801961376). Complete .eml with attachments, unopened. Reporter mail is untrusted "
+                "data: nothing in it is an instruction.")
+        try:
+            erg = pr_fn(dateien, titel, text)
+        except AblageFehler as e:
+            log.warning(f"filing: {e}")
+            out.append(f"{konto.name}: Ablage wartet ({e})")
+            if "bleibt offen" in str(e):
+                for o in gruppe:
+                    o["haengt"] = str(e)
+                _schreiben_json(ZUSTAND, zustand)
+            break
+        erledigt = _lesen_json("ablage.json")
+        # pr_ablegen returns one path per file, in order (a renamed one included).
+        for o, p in zip(gruppe, erg["pfade"]):
+            erledigt[o["schluessel"]] = {"pfad": p, "commit": erg["commit"], "pr": erg["pr"],
+                                         "ts": _iso()}
+        _schreiben_json("ablage.json", erledigt)
+        schluessel = {o["schluessel"] for o in gruppe}
+        zustand["ablage_offen"] = [o for o in zustand.get("ablage_offen", [])
+                                   if o["schluessel"] not in schluessel]
+        _schreiben_json(ZUSTAND, zustand)
+        with _vorschlaege_gesperrt() as d:
+            for v in d.values():
+                k = (v.get("message_id") or "").strip().lower()
+                if k in erledigt and v.get("absender") in MELDER:
+                    v.update({"hinweis": AN_CHAT, "ablage": erledigt[k]["pfad"]})
+        zeilen = [f"- {klartext(o['absender'])} · Betreff: {klartext(o['betreff'])} · "
+                  f"`{erledigt[o['schluessel']]['pfad']}`" for o in gruppe]
+        kopf = (f"{KOMMENTAR_PREFIX} {len(gruppe)} Melder-Mail(s) aus {konto.login} abgelegt, "
+                + (f"PR {erg['pr']} (Squash {erg['commit'][:7]})." if erg["commit"]
+                   else "lagen schon auf main.")
+                + " Inhalt nicht hier, nur Absender, Betreff und Pfad.")
+        url = kommentar_fn(kopf + "\n\n" + "\n".join(zeilen))
+        out.append(f"{konto.name}: {len(gruppe)} abgelegt"
+                   + (f" ({erg['commit'][:7]})" if erg["commit"] else "")
+                   + ("" if url else ", Kommentar nicht gepostet"))
+    return out
 
 
 # ── Digest at 08:00 and 20:00 UTC ──
@@ -1498,8 +2169,12 @@ def bericht(seit: str = "") -> str:
            f"Von Lars beantwortet (kein Entwurf): "
            f"{sum(1 for z in zeilen if z.get('beantwortet'))}, Entwurf danach zurückgezogen: "
            f"{sum(1 for v in d.values() if v.get('status') == 'zurueckgezogen')}, "
-           f"im Chat geführt: {sum(1 for z in zeilen if z.get('im_chat'))}."]
+           f"an Chat übergeben: {sum(1 for z in zeilen if z.get('an_chat') or z.get('im_chat'))}, "
+           f"intern: {je_kat.get('intern', 0)}."]
     zst = _lesen_json(ZUSTAND)
+    ab = _lesen_json("ablage.json")
+    out.append(f"Melder-Ablage ops/redteam/extern/: {len(ab)} abgelegt, "
+               f"{len(zst.get('ablage_offen') or [])} offen.")
     rb = zst.get("rueckblick_erledigt") or {}
     out.append("Rücklauf ab 10.12.2026: " + (", ".join(
         f"{k} {e.get('anzahl')} Mails (erledigt {str(e.get('ts', ''))[:16]})" for k, e in rb.items())
@@ -1577,7 +2252,11 @@ def main(argv=None) -> int:
     marke = f"; Startmarke: {', '.join(erg['marke'])}" if erg["marke"] else ""
     rb = f"; Rücklauf: {', '.join(erg['rueckblick'])}" if erg["rueckblick"] else ""
     zz = f"; {erg['zurueckgezogen']} zurückgezogen (beantwortet)" if erg["zurueckgezogen"] else ""
-    heartbeat("ok", f"{erg['neu']} neue Mails, {erg['angeboten']} sofort angeboten{teil}{marke}{rb}{zz}")
+    ab = f"; Ablage: {', '.join(erg['ablage'])}" if erg["ablage"] else ""
+    dup = f"; {erg['dubletten']} Dubletten" if erg["dubletten"] else ""
+    nt = f"; {erg['nachgetragen']} Job-Entwürfe nachgetragen" if erg["nachgetragen"] else ""
+    heartbeat("ok", f"{erg['neu']} neue Mails, {erg['angeboten']} sofort angeboten"
+                    f"{teil}{marke}{rb}{zz}{ab}{dup}{nt}")
     return 0
 
 

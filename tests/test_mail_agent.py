@@ -22,6 +22,8 @@ LARS = 4242
 def root(tmp_path, monkeypatch):
     monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path))
     monkeypatch.setattr(notify, "chat_id_for", lambda ch: str(LARS))
+    # The real reporter list lives in the private repo (MELDER_KONFIG).
+    monkeypatch.setattr(MA, "MELDER", {"reporter@example.net": "reporter-a"})
     return tmp_path
 
 
@@ -345,7 +347,8 @@ class Imap:
             quelle = self.gesendet if im_sent else self.mails
             out = []
             for u in (int(x) for x in str(args[0]).split(",")):
-                daten = quelle.get(u, roh() if not im_sent else None)
+                # One Message-ID per UID: the same ID twice is a duplicate now.
+                daten = quelle.get(u, roh(mid=f"<uid-{u}@example.org>") if not im_sent else None)
                 if daten is not None:
                     out += [(f"{u} (UID {u} BODY[] {{10}}".encode(), daten), b")"]
             return "OK", out
@@ -391,8 +394,10 @@ def test_security_report_job_draft_carries_no_content():
                        kb={}, vor=[], scan=scan_pass)
     gepostet = []
     assert MA.sicherheit_melden(v, post=lambda t: gepostet.append(t) or True)
-    assert "Sicherheitsmeldung" in gepostet[0]
-    assert "SQL" not in gepostet[0] and "/auth" not in gepostet[0] and "anna@" not in gepostet[0]
+    assert gepostet[0].startswith("Mail-Agent: Sicherheitsmeldung")
+    # Subject and sender as plain text (7804207697); the body never.
+    assert "SQL" not in gepostet[0] and "injection" not in gepostet[0]
+    assert "Vulnerability in /auth endpoint" in gepostet[0]
 
 
 def test_digest_lists_no_reply_mails_and_offers_lower_priorities():
@@ -559,7 +564,7 @@ def test_look_back_runs_once_even_when_started_twice(root):
         5: roh(mid="<alt@x.org>", datum="Tue, 09 Dec 2026 22:30:00 +0000"),  # 23:30 MEZ on 09.12.
         6: roh(mid="<r-1@x.org>", datum="Tue, 09 Dec 2026 23:30:00 +0000"),  # 00:30 MEZ on 10.12.
         7: roh(mid="<r-2@x.org>", datum="Mon, 15 Dec 2026 10:00:00 +0000",
-               von="Lars privat <kta1kri@gmail.com>"),
+               von="Reporter <reporter@example.net>"),
         8: roh(mid="<r-3@x.org>", datum="Tue, 16 Dec 2026 10:00:00 +0000"),
     }
     meldungen = []
@@ -573,8 +578,8 @@ def test_look_back_runs_once_even_when_started_twice(root):
     z = MA._lesen_json(MA.ZUSTAND)
     assert z["rueckblick_erledigt"]["info"]["anzahl"] == 3
     assert "info" not in z.get("rueckblick_offen", {})
-    chat = next(v for v in vs if v["absender"] == "kta1kri@gmail.com")
-    assert chat["hinweis"] == "im Chat geführt" and not chat["entwurf"]
+    chat = next(v for v in vs if v["absender"] == "reporter@example.net")
+    assert chat["hinweis"] == "an Chat übergeben" and not chat["entwurf"]
     assert next(v for v in vs if v["message_id"] == "<r-3@x.org>")["status"] == "beantwortet"
     offen = next(v for v in vs if v["message_id"] == "<r-1@x.org>")
     assert offen["status"] == "wartet" and offen["entwurf"] and offen["rueckblick"]
@@ -624,7 +629,7 @@ def test_look_back_is_chunked_and_resumes(root, monkeypatch):
 def test_security_report_handled_in_the_chat_gets_no_second_job_draft(root):
     _stand_ohne_rueckblick(root)
     gemeldet = []
-    mails = {6: roh(mid="<k-1@x.org>", von="Lars privat <kta1kri@gmail.com>"),
+    mails = {6: roh(mid="<k-1@x.org>", von="Reporter <reporter@example.net>"),
              7: roh(mid="<k-2@x.org>")}
     MA.lauf(env=ENV, modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
             kb_laden=dict, scan=scan_pass, imap=lambda k, pw: Imap(uidnext=21, mails=mails),
