@@ -2411,6 +2411,12 @@ def test_only_one_token_name_is_read():
     import pathlib
     root = pathlib.Path(__file__).resolve().parent.parent
     offenders = []
+    # One named exception, per file, never a fallback: the mail agent reads
+    # foreign mail and holds its own token, scoped to the private ops repo,
+    # so the console token is not in that process (Lars, 17.12.2026, ops
+    # MAIL-AGENT-1216). It reads only that name; the console name is not
+    # stripped for it, so a fallback to MOLTYCEL_GH_TOKEN there still fails.
+    eigener_token = {"mail_agent.py": "MAIL_AGENT_GH_TOKEN"}
     for p in list(root.glob("agents/*.py")) + list(root.glob("scripts/*.py")) \
             + list(root.glob("app/*.py")) + list(root.glob("workers/**/*.py")):
         if p.name in ("gh.py",):
@@ -2420,7 +2426,11 @@ def test_only_one_token_name_is_read():
             # fallback chains found on 2026-10-05 named MOLTYCEL_GH_TOKEN
             # first and GH_TOKEN second, so that skip hid exactly the shape
             # the test is for. Strip the right name, then look.
-            if "GH_TOKEN" not in line.replace("MOLTYCEL_GH_TOKEN", ""):
+            if p.name in eigener_token:
+                rest = line.replace(eigener_token[p.name], "")
+            else:
+                rest = line.replace("MOLTYCEL_GH_TOKEN", "")
+            if "GH_TOKEN" not in rest:
                 continue
             if line.lstrip().startswith("#") or "gh.NAME" in line:
                 continue
