@@ -38,22 +38,31 @@ async function runTests() {
   const req5 = { headers: { authorization: 'MPP ' + Buffer.from(JSON.stringify(cred5)).toString('base64') } };
   check('MPP prefix compat', extractWalletFromMPP(req5) === TEST_WALLET);
 
-  console.log('Test 6: payload.address fallback');
+  console.log('Test 6: payload.address is not a wallet source');
   const cred6 = { challenge: {}, payload: { address: TEST_WALLET } };
   const req6 = { headers: { authorization: 'Payment ' + Buffer.from(JSON.stringify(cred6)).toString('base64') } };
-  check('payload.address', extractWalletFromMPP(req6) === TEST_WALLET);
+  check('payload.address ignored', extractWalletFromMPP(req6) === null);
 
-  console.log('Test 7: from field fallback');
+  console.log('Test 7: top-level from is not a wallet source');
   const cred7 = { challenge: {}, payload: {}, from: TEST_WALLET };
   const req7 = { headers: { authorization: 'Payment ' + Buffer.from(JSON.stringify(cred7)).toString('base64') } };
-  check('from field', extractWalletFromMPP(req7) === TEST_WALLET);
+  check('from ignored', extractWalletFromMPP(req7) === null);
 
   console.log('Test 8: requireScore returns middleware');
   check('function returned', typeof requireScore({ minScore: 60 }) === 'function');
 
-  console.log('Test 9: getScore returns number');
-  const score = await getScore(TEST_WALLET);
-  check('number returned', typeof score === 'number');
+  console.log('Test 9: getScore returns number (API reply replayed, no network)');
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+  const originalGet = https.get;
+  https.get = (url, cb) => {
+    const r = new EventEmitter();
+    process.nextTick(() => { cb(r); r.emit('data', JSON.stringify({ found: true, shadow_score: 30, trust_score: 72 })); r.emit('end'); });
+    return new EventEmitter();
+  };
+  let score;
+  try { score = await getScore(TEST_WALLET); } finally { https.get = originalGet; }
+  check('number returned', score === 72);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) process.exit(1);
