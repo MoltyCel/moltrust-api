@@ -471,7 +471,7 @@ PREDICTIONS = "SELECT count(*) FROM sports_predictions WHERE agent_did = $1"
 
 def _prediction(did):
     start = (datetime.datetime.now(datetime.timezone.utc)
-             + datetime.timedelta(days=3)).isoformat()
+             + datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"agent_did": did, "event_id": f"test:{uuid.uuid4().hex[:12]}",
             "prediction": {"outcome": "home_win"}, "event_start": start}
 

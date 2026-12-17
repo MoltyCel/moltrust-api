@@ -30,6 +30,7 @@ from app import track_record_score as _track_record_score
 from app import referral as _referral
 from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
+from app import revocation_guard as _revocation_guard
 from app import board as _board
 from app import public_count as _public_count
 from app import agent_profile as _agent_profile
@@ -636,16 +637,10 @@ async def did_revoked_refusal(conn, did: str) -> JSONResponse | None:
     app/enforcement/did_key.py, so every route that writes on behalf of the
     owner of an API key asks the same row here, on every call: one indexed
     primary-key read, no cache, so a revocation takes effect with the next
-    request. Callers return the response before they write anything.
+    request. Callers return the response before they write anything. A failed
+    lookup is a 503, never a pass (app/revocation_guard.py).
     """
-    revoked = await revocation_for_did(conn, did)
-    if not revoked:
-        return None
-    return JSONResponse(status_code=403, content={
-        "detail": "the DID this API key belongs to is revoked",
-        "code": "did_revoked",
-        "revoked": revoked,
-    })
+    return await _revocation_guard.refusal(conn, did)
 
 
 # --- IP Enrichment ---
@@ -3084,6 +3079,9 @@ async def rate_agent(request: Request, body: RateRequest, api_key: str = Depends
             caller_did = await resolve_did_from_api_key(conn, api_key)
             if caller_did != body.from_did:
                 raise HTTPException(403, "from_did must match your authenticated agent DID")
+            refused = await _revocation_guard.refusal(conn, caller_did)
+            if refused:
+                return refused
             await conn.execute(
                 "INSERT INTO ratings (from_did, to_did, score, created_at) VALUES ($1, $2, $3, $4)",
                 body.from_did, body.to_did, body.score, datetime.datetime.utcnow()
@@ -3134,6 +3132,10 @@ async def create_interaction_proof_endpoint(request: Request, req: InteractionPr
                 "error": "invalid_signing_sequence",
                 "messages": signing_result["errors"],
             })
+    # A revoked key owner records nothing: before the row and the anchor.
+    refused = await _revocation_guard.refuse_revoked_key(db_pool, req.api_key)
+    if refused:
+        return refused
     from app.swarm.interaction_proof import create_interaction_proof
     async with db_pool.acquire() as conn:
         try:
@@ -3160,6 +3162,12 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
             _hybrid.require_hybrid_available()
         except _hybrid.HybridUnavailable as e:
             return _hybrid_unavailable_response(e.reason)
+    # Neither a revoked endorser nor a revoked endorsed DID: the row would
+    # count in /skill/trust-score.
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, req.api_key, {"endorsed": req.endorsed_did})
+    if refused:
+        return refused
     async with db_pool.acquire() as conn:
         try:
             vc = await issue_endorsement(
@@ -5039,6 +5047,9 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if caller_did != body.moltrust_did:
             raise HTTPException(403, "API key does not own this DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Verify bridge exists and carries a control proof (app/bridge_proof.py).
         # A bridge from /identity/bridge-simple is a label, not a proof.
@@ -5513,6 +5524,11 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
     # Only the subject's own key (or admin) may have the registry sign for it.
     # Before anything is signed, stored or charged (app/sign_guard.py).
     await _require_did_owner_or_admin(request, api_key, body.subject_did)
+    # Nothing is signed by or for a revoked DID (app/revocation_guard.py).
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, api_key, {"subject": body.subject_did})
+    if refused:
+        return refused
     # Which type the registry signs is not the caller's choice (ops CRED-2410).
     refusal = credential_type_refusal(body.credential_type,
                                       admin=_sign_guard.is_admin(request))
@@ -5675,6 +5691,9 @@ async def issue_track_record(
         owner_did = await resolve_did_from_api_key(conn, api_key)
         if owner_did != did:
             raise HTTPException(403, "API key does not own this DID")
+        refused = await _revocation_guard.refusal(conn, owner_did)
+        if refused:
+            return refused
 
         agent = await conn.fetchrow(
             "SELECT wallet_address, wallet_chain, wallet_bound_at FROM agents WHERE did = $1",
@@ -5815,6 +5834,9 @@ async def renew_credential(
         owner_did = await resolve_did_from_api_key(conn, api_key)
         if owner_did != did:
             raise HTTPException(403, "API key does not own this DID")
+        refused = await _revocation_guard.refusal(conn, owner_did)
+        if refused:
+            return refused
 
         # Due means inside the renewal lead, expired included. Asking earlier
         # is answered rather than refused: the date it would be due is in the
@@ -5900,6 +5922,23 @@ async def verify_vc(request: Request, body: VerifyVCRequest, background_tasks: B
             result = {**result, "valid": False, "revoked": True,
                       "revoked_at": revoked_at,
                       "error": "credential has been revoked by the issuer"}
+    # The subject's DID can be revoked while the credential is not: a valid
+    # signature over a revoked subject is not a valid credential. The status
+    # goes next to the signature result as `subject_revoked` ({did, at,
+    # reason} or null); a lookup that fails is a 503, never a pass.
+    if result.get("valid"):
+        try:
+            subject_revoked = await _revocation_guard.subject_revocation(
+                db_pool, _revocation_guard.subject_did_of(body.credential))
+        except _revocation_guard.LookupUnavailable:
+            return JSONResponse(status_code=503, content={
+                "valid": None, "error": _revocation_guard.UNAVAILABLE_CODE,
+                "detail": "the subject's revocation status could not be read",
+                "checks": result.get("checks", [])})
+        result = {**result, "subject_revoked": subject_revoked}
+        if subject_revoked:
+            result = {**result, "valid": False,
+                      "error": "the credential subject's DID has been revoked"}
     # What the presentation was authenticated with: the API key's DID and an
     # optional RFC 9421 holder signature (ops V6 profile). Checked for every
     # presentation and returned in every answer under the same fields.
@@ -6030,6 +6069,10 @@ async def compliance_declaration(request: Request, body: ComplianceDeclarationRe
     # Object-level authz: minting a MolTrust-signed conformity VC for a DID is
     # restricted to that DID's owner (or admin) — no impersonation.
     await _require_did_owner_or_admin(request, api_key, body.subject_did)
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, api_key, {"subject": body.subject_did})
+    if refused:
+        return refused
     nb = None
     if body.notified_body:
         nb = {
@@ -7941,6 +7984,9 @@ async def erc8004_validate(request: Request, body: ERC8004ValidateRequest, api_k
     # The subject is a third party by design, so no ownership check; the caller
     # has to be an agent, before anything is signed or sent (app/sign_guard.py).
     caller_did = await _sign_guard.require_bound_key(db_pool, api_key)
+    refused = await _revocation_guard.refuse_revoked(db_pool, caller_did)
+    if refused:
+        return refused
 
     onchain = await resolve_onchain_agent(body.erc8004_agent_id)
     if "error" in onchain:
@@ -8055,6 +8101,9 @@ async def sports_predict_commit(request: Request, body: PredictionCommitRequest,
         caller_did = await resolve_did_from_api_key(conn, x_api_key)
         if caller_did != body.agent_did:
             raise HTTPException(403, "API key does not own this agent DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Verify agent exists
         if not await _sp_agent_exists(conn, body.agent_did):
@@ -8296,6 +8345,9 @@ async def signal_provider_register(request: Request, body: SignalProviderRegiste
         caller_did = await resolve_did_from_api_key(conn, x_api_key)
         if caller_did != body.agent_did:
             raise HTTPException(403, "API key does not own this agent DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Verify agent exists
         if not await _sp_agent_exists(conn, body.agent_did):
@@ -8508,6 +8560,9 @@ async def fantasy_lineup_commit(request: Request, body: FantasyLineupCommitReque
         caller_did = await resolve_did_from_api_key(conn, x_api_key)
         if caller_did != body.agent_did:
             raise HTTPException(403, "API key does not own this agent DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         if not await _sp_agent_exists(conn, body.agent_did):
             raise HTTPException(404, f"Agent {body.agent_did} not registered")
@@ -9881,6 +9936,9 @@ async def configure_delegation(request: Request, api_key: str = Depends(verify_a
             expected = os.environ.get("ADMIN_KEY", "")
             if not expected or not admin_key or not secrets.compare_digest(admin_key, expected):
                 raise HTTPException(403, "Not authorized to configure delegation for this DID")
+        refused = await _revocation_guard.refusal(conn, caller_did, {"subject": did})
+        if refused:
+            return refused
 
         await conn.execute("""
             INSERT INTO agent_delegation_config (did, delegation_permitted, max_depth, constraint_mode, updated_at)
@@ -9929,6 +9987,10 @@ async def delegation_create(request: Request, body: DelegationCreateRequest, api
         is_admin = os.environ.get("ADMIN_KEY", "") and admin_key == os.environ.get("ADMIN_KEY", "")
         if caller_did != body.delegator_did and not is_admin:
             raise HTTPException(403, "caller must be the delegator (or admin)")
+        refused = await _revocation_guard.refusal(
+            conn, caller_did, {"delegator": body.delegator_did, "audience": body.audience_did})
+        if refused:
+            return refused
         # Policy gate: agent_delegation_config (tolerate absent table/row).
         problem = await _ucan.policy_problem(conn, body.delegator_did, len(body.proofs))
         if problem is not None:
@@ -10074,6 +10136,9 @@ async def anchors_batch(request: Request, body: AnchorsBatchRequest, api_key: st
         # key with no agent behind it gets the root and the proofs only if it
         # does not ask for one (app/sign_guard.py).
         caller_did = await _sign_guard.require_bound_key(db_pool, api_key)
+        refused = await _revocation_guard.refuse_revoked(db_pool, caller_did)
+        if refused:
+            return refused
         async with db_pool.acquire() as conn:
             tx, status = await anchor_calldata_for_agents(
                 conn, [caller_did], f"MolTrust/anchors/v1/{root}")
@@ -10310,6 +10375,10 @@ async def issue_music_credential(request: Request, body: MusicCredentialRequest,
     # only that agent's own key (or admin) may ask for it. Before the hash,
     # the insert and the anchor (app/sign_guard.py).
     await _require_did_owner_or_admin(request, x_api_key, body.agent_did)
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, x_api_key, {"subject": body.agent_did})
+    if refused:
+        return refused
     # Build track hash from metadata
     hash_input = f"{body.agent_did}|{body.tool}|{body.track_title}|{body.rights}|{datetime.datetime.utcnow().isoformat()}"
     track_hash = _hashlib.sha256(hash_input.encode()).hexdigest()
