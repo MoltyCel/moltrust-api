@@ -15,7 +15,10 @@ async function getScore(wallet) {
       res.on('end', () => {
         try {
           const json = JSON.parse(data);
-          const score = json.shadow_score || json.trust_score || 0;
+          // trust_score is the score of a registered wallet; shadow_score is
+          // only the activity estimate for wallets without one. `??` keeps a
+          // trust_score of 0 as 0.
+          const score = json.trust_score ?? json.shadow_score ?? 0;
           scoreCache.set(wallet, { score, ts: Date.now() });
           resolve(score);
         } catch { resolve(null); }
@@ -31,13 +34,13 @@ async function getScore(wallet) {
  * {
  *   challenge: { id, intent, method, realm, request: { amount, currency, recipient } },
  *   payload: { signature: "0x..." },
- *   source: "<chainId>:<address>"   ← payer address lives here
+ *   source: "did:pkh:eip155:<chainId>:<address>"   ← payer address lives here
  * }
  *
- * Fallback paths for other MPP implementations:
- * - credential.source (format: "chainId:0xAddress" or just "0xAddress")
- * - credential.payload.address
- * - credential.from
+ * Only `source` is read ("did:pkh:eip155:<chainId>:0xAddress",
+ * "<chainId>:0xAddress" or "0xAddress"). It is the one field mppx binds to
+ * the payer. `payload.address` and a top-level `from` are not verified by
+ * mppx, so a credential without a source names no wallet.
  */
 function extractWalletFromMPP(req) {
   const auth = req.headers['authorization'] || '';
@@ -56,25 +59,12 @@ function extractWalletFromMPP(req) {
   try {
     const json = JSON.parse(Buffer.from(match[1], 'base64').toString('utf8'));
 
-    // Primary: source field (mppx format — "chainId:0xAddress")
-    if (json.source) {
-      const parts = String(json.source).split(':');
-      const addr = parts.find(p => /^0x[0-9a-fA-F]{40}$/.test(p));
-      if (addr) return addr;
-      // If source is just an address
-      if (/^0x[0-9a-fA-F]{40}$/.test(json.source)) return json.source;
-    }
-
-    // Fallback: challenge.request.recipient (merchant, not payer — skip)
-    // Fallback: payload.address
-    if (json.payload?.address && /^0x[0-9a-fA-F]{40}$/.test(json.payload.address))
-      return json.payload.address;
-
-    // Fallback: from field
-    if (json.from && /^0x[0-9a-fA-F]{40}$/.test(json.from))
-      return json.from;
-
-    return null;
+    // The address is the last segment of the source. Nothing else in the
+    // credential is a fallback: mppx settles a credential without a source
+    // against the on-chain sender, which need not be any address named here.
+    if (typeof json.source !== 'string') return null;
+    const addr = json.source.split(':').pop();
+    return /^0x[0-9a-fA-F]{40}$/.test(addr) ? addr : null;
   } catch { return null; }
 }
 

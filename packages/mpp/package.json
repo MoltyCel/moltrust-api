@@ -1,6 +1,6 @@
 {
   "name": "@moltrust/mpp",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "MolTrust trust score middleware for MPP (Machine Payments Protocol) endpoints",
   "main": "index.js",
   "types": "index.d.ts",
