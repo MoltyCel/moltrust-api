@@ -31,9 +31,13 @@ Rules, each with a test in tests/test_evidence_quota.py:
   from the quota of a plan key instead of asking for USDC.
 
 The account is the payer_ref of the API key. A key without an account counts
-under its fingerprint; a DID-header caller counts under the account its DID is
-bound to, else under the DID itself. Invariants: docs/invariants/
-c-evidence-quota-counts-once.yaml (data) and c-evidence-quota-rules.yaml (tests).
+under its fingerprint. A request signed by the DID (RFC 9421) counts under the
+account its DID is bound to, else under the DID itself. X-MolTrust-DID alone
+proves nothing and never counts on an account or a DID: it counts under the
+anonymised client address (ADDRESS_PREFIX), on the free plan (ops
+EVIDENCE-DID-QUOTA-1217). Invariants: docs/invariants/
+c-evidence-quota-counts-once.yaml (data), c-evidence-quota-rules.yaml (tests) and
+c-did-header-books-no-account.yaml (tests).
 
 No fallback in the permitting direction: without a database the boundary
 answers 503, never an uncounted 200.
@@ -78,6 +82,10 @@ OVERAGE_USD_PER_10K = 1
 WARN_RATIO = 0.8
 
 KIND_EVIDENCE = "evidence"
+
+# account_ref prefix of callers with X-MolTrust-DID alone: one bucket per
+# anonymised client address, never an account (ops EVIDENCE-DID-QUOTA-1217).
+ADDRESS_PREFIX = "addr:"
 KIND_AGENT_PLAN = "agent_plan"
 
 ENTERPRISE_URL = "https://moltrust.ch/enterprise/"
@@ -208,11 +216,26 @@ async def ensure_tables(conn) -> None:
 
 # ── who pays ─────────────────────────────────────────────────────────────────
 
+def _address_fp(client: str) -> str:
+    return hashlib.sha256(("evidence-address\n" + client).encode("utf-8")).hexdigest()[:32]
+
+
 async def account_for(conn, auth: dict) -> dict:
     """{account_ref, payer_ref, caller_did, email, auth_method} for an auth dict of
-    verify_api_key_or_did."""
+    verify_api_key_or_did.
+
+    Only a key or a request signature by the DID reaches an account. The DID
+    header alone (auth_method "did") proves nothing: it is counted under the
+    anonymised client address, with no account, no DID and no mail, and nothing
+    is read about the DID it names (ops EVIDENCE-DID-QUOTA-1217)."""
     from app.accounts import payer_ref_for_did, payer_ref_for_key
     method = auth.get("auth_method")
+    if method == "did":
+        client = auth.get("client") or "unknown"
+        return {"account_ref": ADDRESS_PREFIX + _address_fp(client), "payer_ref": None,
+                "caller_did": None, "email": None, "auth_method": method}
+    if method not in ("api_key", "signature"):
+        raise ValueError(f"unknown auth method {method!r}")
     if method == "api_key":
         key = auth.get("key_id") or ""
         payer_ref = await payer_ref_for_key(conn, key)
@@ -228,12 +251,13 @@ async def account_for(conn, auth: dict) -> dict:
     did = auth.get("did")
     if not did:
         raise ValueError("auth carries neither key nor DID")
+    # A verified signature: the DID's account, else the DID itself.
     payer_ref = await payer_ref_for_did(conn, did)
     email = None
     if payer_ref:
         email = await conn.fetchval("SELECT email FROM accounts WHERE payer_ref = $1", payer_ref)
     return {"account_ref": payer_ref or ("did:" + did), "payer_ref": payer_ref,
-            "caller_did": did, "email": email, "auth_method": method or "did"}
+            "caller_did": did, "email": email, "auth_method": method}
 
 
 async def plan_for(conn, account: dict) -> str:

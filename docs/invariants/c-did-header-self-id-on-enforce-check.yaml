@@ -32,3 +32,8 @@ herkunft: >
   bekommt je DID ein neues Gratis-Kontingent. Bewusst hingenommen, weil die strengere
   Fassung (Schluessel Pflicht) diese Pruefung und den SDK-Weg braeche. Die Probe hier
   schickt jedes Mal denselben Vorgang und zaehlt damit einmal im Monat.
+  Geaendert 17.12.2026 (ops EVIDENCE-DID-QUOTA-1217, externe Meldung): der Header
+  allein zaehlt nicht mehr auf das Konto der DID oder auf die DID, sondern je
+  anonymisierter Client-Adresse (Gratis-Plan). Wer DIDs wechselt, bekommt damit kein
+  neues Kontingent mehr. Auf ein Konto bucht nur ein Schluessel oder eine signierte
+  Anfrage (c-did-header-books-no-account). Die Antwort hier bleibt 200.

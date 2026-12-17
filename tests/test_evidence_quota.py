@@ -152,18 +152,22 @@ def test_own_agent_of_another_account_is_foreign(client, db):
     assert db.ev_used("pyr_free", MK, eq.KIND_AGENT_PLAN) == 0
 
 
-def test_did_header_caller_checking_itself_is_agent_plan(client, db):
+def test_did_header_alone_naming_itself_is_not_an_own_agent(client, db):
+    """The header proves nothing (ops EVIDENCE-DID-QUOTA-1217): no agent plan, no DID
+    bucket. The signed variant is in tests/test_evidence_did_header.py."""
     did = "did:moltrust:1234567890abcdef"
     r = _check(client, {"X-MolTrust-DID": did}, mandate=_mandate(principal=did))
     assert r.status_code == 200, r.text
-    assert db.ev_used("did:" + did, MK, eq.KIND_AGENT_PLAN) == 1
+    assert db.ev_used("did:" + did, MK, eq.KIND_AGENT_PLAN) == 0
     assert db.ev_used("did:" + did, MK) == 0
+    assert r.headers["X-MolTrust-Receipt-Kind"] == "evidence"
 
 
-def test_did_header_caller_counts_under_its_bound_account(client, db):
+def test_did_header_alone_never_counts_on_the_bound_account(client, db):
     r = _check(client, {"X-MolTrust-DID": OWN_DID})
     assert r.status_code == 200, r.text
-    assert db.ev_used("pyr_operator", MK) == 1
+    assert db.ev_used("pyr_operator", MK) == 0
+    assert [k[0] for k in db.ev_meter if k[0].startswith(eq.ADDRESS_PREFIX)]
 
 
 # ── rule 3: every operation exactly once ──────────────────────────────────────
@@ -464,7 +468,9 @@ def test_without_the_right_token_the_operator_call_counts(client, db, monkeypatc
         headers[eq.PREPAID_HEADER] = presented
     r = _check(client, headers)
     assert r.status_code == 200, r.text
-    assert db.ev_used("did:" + OPERATOR_DID, MK) == 1
+    # Counted under the client address: the header alone reaches no DID or account.
+    assert [v["used"] for k, v in db.ev_meter.items()
+            if k[0].startswith(eq.ADDRESS_PREFIX)] == [1]
 
 
 # ── example answers, word for word (docs/evidence-quota.md) ───────────────────

@@ -1,0 +1,51 @@
+id: c-did-header-books-no-account
+titel: Keine Buchung auf ein Konto aus einem unsignierten Identitaetsheader - X-MolTrust-DID allein zaehlt je Client-Adresse und liest keine Kontodaten
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Zwei Teile, beide muessen halten:
+  #  1. tests/test_evidence_did_header.py gegen den deployten Checkout, ohne Netz
+  #     und ohne Datenbank (Speicher-Zaehler aus tests/ads_fakes.py). Ausloeser:
+  #     der Header allein nennt eine gebundene DID -> nichts auf deren Konto,
+  #     kein Mehrverbrauch auf deren Karte, kein 402 aus deren Kontingent, kein
+  #     Agenten-Plan, Zaehlung je Client-Adresse; /evidence/usage mit dem Header
+  #     allein -> 401 ohne Kontodaten; fremder Schluessel und wiederholte Nonce
+  #     -> 401. Schweigeproben: X-API-Key und eine nach RFC 9421 signierte
+  #     Anfrage buchen auf das Konto der DID, signiertes /evidence/usage -> 200.
+  #  2. Live: GET /evidence/usage nur mit dem Header der eigenen Test-DID muss
+  #     401 sein. Liest und schreibt nichts.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_evidence_did_header.py >/tmp/inv-did-header-books.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-did-header-books.out; \
+    u=$(curl -s -o /dev/null -w '%{http_code}' -m 20 https://api.moltrust.ch/evidence/usage \
+      -H 'X-MolTrust-DID: did:moltrust:a2f9415d27094890'); \
+    echo "tests-rc=$rc usage-header-only=$u"; \
+    [ "$rc" = 0 ] && [ "$u" = 401 ] && echo "did-header-books-no-account=ok"
+erwartung:
+  operator: contains
+  wert: "did-header-books-no-account=ok"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026, externe Meldung, Job EVIDENCE-DID-QUOTA-1217. Seit der Belegzaehlung
+  (BELEG-ZAEHLUNG-1216, 16.12.2026) buchten /enforce/check und
+  /enforce/check-with-evidence einen Aufruf, der nur X-MolTrust-DID trug, auf das Konto,
+  an das die genannte DID gebunden ist; /evidence/usage zeigte mit demselben Header
+  dessen Zaehlerstand. Der Header beweist nichts: wer eine fremde DID nannte, verbrauchte
+  deren Kontingent, erzeugte Mehrverbrauch auf deren Karte oder schickte ein
+  Gratis-Konto in den 402. Seit dem Fix bucht nur ein Schluessel oder eine Anfrage, die
+  mit dem Schluessel der DID signiert ist (RFC 9421, app/enforcement/request_signature.py),
+  auf ein Konto. Der Header allein zaehlt je anonymisierter Client-Adresse auf dem
+  Gratis-Plan, und /evidence/usage verlangt Schluessel oder Signatur. Gegenstueck, das
+  den Header auf /enforce/check offen haelt: c-did-header-self-id-on-enforce-check.
+  Abwaegung (Entscheidung Lars 17.12.2026): Header-Aufrufe werden je IPv4 /24 bzw.
+  IPv6 /64 gezaehlt, nicht gar nicht. Ohne Zaehlung gaebe es wieder unbegrenzte
+  Gratis-Belege ueber wechselnde DIDs, also den Ausgangsfund. Der Preis: alle
+  Header-Aufrufer im selben Netz teilen sich einen Gratis-Zaehler; wer dort das
+  Kontingent aufbraucht, bringt die anderen in den 402. Schluessel oder Signatur
+  heben das auf.

@@ -21,7 +21,9 @@ At 80 % the account's mail address gets one mail per month with the link to the 
 - `POST /enforce/ratify`, `GET /enforce/trust-list` and offline verification with `moltrust-verify` never count.
 - Mandates with `"profile": "ads"` are counted by the Ads plan (`app/ads_plan.py`).
 
-The account is the `payer_ref` of the API key. A key without an account counts under its fingerprint; a request with only `X-MolTrust-DID` counts under the account of that DID, otherwise under the DID.
+The account is the `payer_ref` of the API key. A key without an account counts under its fingerprint. A request signed with the key of the DID (HTTP Message Signature, RFC 9421: `X-MolTrust-DID` plus `Signature-Input`, `Signature` and `Content-Digest`) counts under the account of that DID, otherwise under the DID.
+
+`X-MolTrust-DID` alone names a DID and proves nothing. Such a call never counts on an account or a DID: it counts under the client address (anonymised as in the request log: IPv4 /24, IPv6 /64), on the free plan, and is always a receipt about a foreign agent. Whichever DID it names, calls from one address share one count.
 
 ## Headers on every counted answer
 
@@ -58,7 +60,7 @@ X-MolTrust-Evidence-Overage: 1                                                  
 
 ## Count of an account
 
-`GET /evidence/usage?month=YYYY-MM` with `X-API-Key` (or `X-MolTrust-DID`):
+`GET /evidence/usage?month=YYYY-MM` with `X-API-Key`, or signed with the key of the DID (RFC 9421, `Content-Digest` over the empty body). `X-MolTrust-DID` alone is `401`:
 
 ```json
 {

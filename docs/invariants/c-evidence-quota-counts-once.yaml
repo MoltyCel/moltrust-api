@@ -35,6 +35,8 @@ herkunft: >
   /enforce/ratify zaehlen nie; Vorgaenge eigener Agenten gehen auf den Agenten-Plan. Ein
   doppelt gezaehlter Vorgang stellt dem Kunden einen Beleg in Rechnung, den er nicht
   bekommen hat, und schickt eine Gratis-Pruefstelle vorzeitig in den 402. Aufrufer mit
-  X-MolTrust-DID ohne Schluessel (Invariante c-did-header-self-id-on-enforce-check) zaehlen
-  auf das Konto ihrer DID, ohne Konto auf die DID selbst. Die Regeln selbst prueft
+  X-MolTrust-DID ohne Schluessel und ohne Signatur zaehlen seit 17.12.2026 je
+  anonymisierter Client-Adresse (account_ref addr:..., c-did-header-books-no-account),
+  nie auf ein Konto; signierte Anfragen auf das Konto ihrer DID, ohne Konto auf die DID
+  selbst. Die Regeln selbst prueft
   c-evidence-quota-rules (tests/test_evidence_quota.py).

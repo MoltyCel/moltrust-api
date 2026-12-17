@@ -31,11 +31,18 @@ def _pool():
     return db_pool
 
 
-def _auth(request: Request,
-          x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-          x_moltrust_did: Optional[str] = Header(None, alias="X-MolTrust-DID")) -> dict:
-    from app.main import verify_api_key_or_did
-    return verify_api_key_or_did(request, x_api_key=x_api_key, x_moltrust_did=x_moltrust_did)
+async def _auth(request: Request,
+                x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+                x_moltrust_did: Optional[str] = Header(None, alias="X-MolTrust-DID")) -> dict:
+    """A key or a request signed by the DID (RFC 9421). The usage report is account
+    data; X-MolTrust-DID alone names a DID and proves nothing, so it gets 401 with
+    the way to sign (ops EVIDENCE-DID-QUOTA-1217)."""
+    from app.main import _DID_HEADER_NOT_AUTH, verify_api_key_or_did
+    auth = await verify_api_key_or_did(request, x_api_key=x_api_key,
+                                       x_moltrust_did=x_moltrust_did)
+    if auth.get("auth_method") not in ("api_key", "signature"):
+        raise HTTPException(401, _DID_HEADER_NOT_AUTH)
+    return auth
 
 
 def _month(month: Optional[str]) -> Optional[str]:
@@ -79,8 +86,10 @@ async def evidence_usage(
     """Receipt count of the calling account: evidence quota (receipts about other
     agents), agent plan (operations of own agents), plan, limit and link to the next
     plan. One operation (mandate + transaction) counts once per month, whatever the
-    verdict; ratifying or recomputing a receipt never counts. Auth: X-API-Key, or
-    X-MolTrust-DID for a DID that counts on its own."""
+    verdict; ratifying or recomputing a receipt never counts. Auth: X-API-Key, or a
+    request signed with the key of the DID (RFC 9421, X-MolTrust-DID plus
+    Signature-Input, Signature and Content-Digest over the empty body).
+    X-MolTrust-DID alone is 401."""
     mk = _month(month)
     async with _pool().acquire() as conn:
         account = await eq.account_for(conn, auth)
