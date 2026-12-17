@@ -621,6 +621,25 @@ def test_look_back_is_chunked_and_resumes(root, monkeypatch):
     assert len(MA._zeilen(MA.EINORDNUNG)) == 3
 
 
+def test_security_report_handled_in_the_chat_gets_no_second_job_draft(root):
+    _stand_ohne_rueckblick(root)
+    gemeldet = []
+    mails = {6: roh(mid="<k-1@x.org>", von="Lars privat <kta1kri@gmail.com>"),
+             7: roh(mid="<k-2@x.org>")}
+    MA.lauf(env=ENV, modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
+            kb_laden=dict, scan=scan_pass, imap=lambda k, pw: Imap(uidnext=21, mails=mails),
+            anbieten_fn=lambda v: True, sicherheit_fn=lambda v: gemeldet.append(v["absender"]),
+            edit=lambda mid, t: True, rueckblick_melden_fn=lambda k: True)
+    assert gemeldet == ["anna@example.org"]
+
+
+def test_security_job_draft_that_cannot_post_is_filed(root):
+    v = MA.verarbeiten(mail(), modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[],
+                       scan=scan_pass)
+    assert not MA.sicherheit_melden(v, post=lambda t: False)
+    assert MA._zeilen("sicherheit-offen.jsonl")[0]["vorschlag"] == v["id"]
+
+
 def test_look_back_digest_not_delivered_is_retried_without_reclassifying(root):
     _stand_ohne_rueckblick(root)
     mails = {6: roh(mid="<d-1@x.org>")}
