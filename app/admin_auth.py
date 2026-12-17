@@ -73,3 +73,59 @@ def verify_session(token: str) -> dict | None:
 
 def invalidate_session(token: str):
     SESSIONS.pop(token, None)
+
+
+# ---------------------------------------------------------------------------
+# Browser session: HttpOnly cookie instead of a token the page script holds.
+#
+# The admin page used to keep the session token in localStorage, where every
+# script running on the page could read it and send it elsewhere. The browser
+# now gets the token only as a cookie it cannot read (HttpOnly), scoped to the
+# API host (no Domain attribute) and to /admin, and only sent on same-site
+# requests (SameSite=Strict). Tools keep using "Authorization: Bearer".
+#
+# A cookie is sent by the browser on its own, so a cookie-authenticated request
+# must also prove it comes from the admin page: it carries the custom header
+# below (which a cross-origin page cannot add without a CORS preflight that
+# the API answers only for its listed origins) and an Origin from
+# ADMIN_WEB_ORIGINS. Missing either -> 403, never a fallback to "allowed".
+# ---------------------------------------------------------------------------
+ADMIN_COOKIE = "admin_token"
+ADMIN_COOKIE_PATH = "/admin"
+ADMIN_CLIENT_HEADER = "x-admin-client"
+ADMIN_CLIENT_WEB = "web"
+ADMIN_WEB_ORIGINS = frozenset({"https://moltrust.ch", "https://www.moltrust.ch"})
+
+
+def is_web_client(request) -> bool:
+    return request.headers.get(ADMIN_CLIENT_HEADER, "") == ADMIN_CLIENT_WEB
+
+
+def admin_token_from(request) -> str:
+    """The admin session token of a request: the bearer header, else the cookie.
+
+    Returns "" when neither is present. A cookie without the admin web client
+    header or from an origin outside ADMIN_WEB_ORIGINS is refused with 403.
+    """
+    from fastapi import HTTPException
+
+    token = request.headers.get("authorization", "").replace("Bearer ", "").strip()
+    if token:
+        return token
+    token = request.cookies.get(ADMIN_COOKIE, "")
+    if not token:
+        return ""
+    if not is_web_client(request) or request.headers.get("origin", "") not in ADMIN_WEB_ORIGINS:
+        raise HTTPException(403, "cookie session requires the admin web client")
+    return token
+
+
+def set_admin_cookie(response, token: str, expires: datetime) -> None:
+    max_age = max(0, int((expires - datetime.now(timezone.utc)).total_seconds()))
+    response.set_cookie(ADMIN_COOKIE, token, max_age=max_age, path=ADMIN_COOKIE_PATH,
+                        secure=True, httponly=True, samesite="strict")
+
+
+def clear_admin_cookie(response) -> None:
+    response.delete_cookie(ADMIN_COOKIE, path=ADMIN_COOKIE_PATH,
+                           secure=True, httponly=True, samesite="strict")

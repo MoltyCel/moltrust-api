@@ -7659,6 +7659,9 @@ app.add_middleware(
         "http://localhost:3000",
         "http://localhost:8000",
     ],
+    # The admin page sends its HttpOnly session cookie (app/admin_auth.py).
+    # Origins stay an explicit list; credentials and "*" never go together.
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -11394,6 +11397,9 @@ from app.admin_auth import (
     verify_password, create_session, verify_session,
     invalidate_session, ADMIN_USERS,
 )
+from app.admin_auth import (
+    admin_token_from, is_web_client, set_admin_cookie, clear_admin_cookie,
+)
 
 
 class AdminLoginRequest(BaseModel):
@@ -11403,9 +11409,9 @@ class AdminLoginRequest(BaseModel):
 
 
 def _get_admin_session(request: Request) -> dict:
-    token = request.headers.get("Authorization", "").replace("Bearer ", "")
-    if not token:
-        token = request.cookies.get("admin_token", "")
+    # Bearer header, else the HttpOnly cookie of the admin page (403 without
+    # the web client header and origin, see app/admin_auth.py).
+    token = admin_token_from(request)
     session = verify_session(token)
     if not session:
         raise HTTPException(401, "Not authenticated")
@@ -11432,20 +11438,30 @@ async def admin_login(request: Request, body: AdminLoginRequest):
     token, expires = create_session(body.username)
     logger.info("admin login ok: user=%s ip=%s totp=%s required=%s",
                 body.username, ip, "yes" if totp_ok else "no", admin_totp.required())
-    return {
+    out = {
         "token": token,
         "username": body.username,
         "role": ADMIN_USERS[body.username]["role"],
         "expires_at": expires.isoformat(),
         "totp": totp_ok,
     }
+    if not is_web_client(request):
+        return out  # tools: token in the body, unchanged
+    # The admin page gets the token only as an HttpOnly cookie, never in the body.
+    out.pop("token")
+    resp = JSONResponse(out, headers={"Cache-Control": "no-store"})
+    set_admin_cookie(resp, token, expires)
+    return resp
 
 
 @app.post("/admin/logout")
 async def admin_logout(request: Request):
-    token = request.headers.get("Authorization", "").replace("Bearer ", "")
-    invalidate_session(token)
-    return {"status": "logged_out"}
+    token = admin_token_from(request)
+    if token:
+        invalidate_session(token)
+    resp = JSONResponse({"status": "logged_out"})
+    clear_admin_cookie(resp)
+    return resp
 
 
 # The Plausible share link for the admin dashboard's analytics tab. Until
