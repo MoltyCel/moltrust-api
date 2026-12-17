@@ -489,3 +489,113 @@ def test_reporter_list_comes_from_the_private_repo_and_its_last_copy(root, monke
     (root / "data" / "mail_agent" / "melder.json").unlink()
     monkeypatch.setattr(MA, "MELDER", {})
     assert MA.melder_laden(gh) == ""
+
+
+# ── A filing PR that does not merge at once (17.12.2026 14:30 UTC, #35: HTTP 405) ──
+
+class GHMerge(GH):
+    """Merge answers 405 a given number of times; GET /pulls/n reports a state."""
+
+    def __init__(self, fehl=0, pr=None, dateien=(), neu=77, **kw):
+        super().__init__(**kw)
+        self.fehl = fehl
+        self.pr = pr or {"state": "open", "merged": False, "mergeable": None}
+        self.dateien = list(dateien)
+        self.neu = neu                          # number of a PR opened in this run
+
+    def anfrage(self, methode, pfad, *, json_body=None, params=None, roh=False):
+        if (methode == "POST" and pfad.endswith("/pulls")
+                and json_body["head"] != "mail-agent/kein-zweig"):
+            self.calls.append((methode, pfad, json_body))
+            return 201, {"number": self.neu, "html_url": f"https://github.com/x/pull/{self.neu}"}
+        if methode == "PUT" and pfad.endswith("/merge"):
+            self.calls.append((methode, pfad, json_body))
+            if self.pr.get("mergeable") is False and f"/pulls/{self.neu}/" not in pfad:
+                return 405, {"message": "Pull Request is not mergeable"}
+            if self.fehl:
+                self.fehl -= 1
+                return 405, {"message": "Base branch was modified"}
+            return 200, {"sha": "abc1234def"}
+        if methode == "GET" and "/pulls/" in pfad:
+            self.calls.append((methode, pfad, json_body))
+            if pfad.endswith("/files"):
+                return 200, [{"filename": f} for f in self.dateien]
+            nummer = int(pfad.rsplit("/", 1)[1])
+            return 200, {"number": nummer, "html_url": f"https://github.com/x/pull/{nummer}",
+                         "title": "ops(redteam): file 1 reporter mail(s) from info@moltrust.ch",
+                         "head": {"ref": "mail-agent/ablage-x"}, **self.pr}
+        if methode == "PATCH" and "/pulls/" in pfad:
+            self.calls.append((methode, pfad, json_body))
+            self.pr["state"] = json_body["state"]
+            return 200, {}
+        return super().anfrage(methode, pfad, json_body=json_body, params=params, roh=roh)
+
+
+@pytest.fixture
+def ohne_pause(monkeypatch):
+    pausen = []
+    monkeypatch.setattr(MA, "_warten", pausen.append)
+    return pausen
+
+
+PFAD_D = "ops/redteam/extern/reporter-a/2026-12-12_product-d-3-0-a-route-returns-too-much.eml"
+
+
+def test_merge_is_retried_while_github_computes_mergeability(root, ohne_pause):
+    gh = GHMerge(fehl=2)
+    erg = MA.pr_ablegen([(PFAD_D, _melder_mails()[10])], "t", "x", gh)
+    assert erg["commit"] == "abc1234def" and erg["pfade"] == [PFAD_D]
+    assert len([c for c in gh.calls if c[1].endswith("/merge")]) == 3
+    assert len(ohne_pause) == 2
+
+
+def test_merge_gives_up_after_the_last_try_and_names_the_pr(root, ohne_pause):
+    m = _melder_mails()[10]
+    with pytest.raises(MA.AblageFehler) as e:
+        MA.pr_ablegen([(PFAD_D, m)], "t", "x", GHMerge(fehl=99))
+    assert e.value.nummer == 77 and e.value.pfade == [PFAD_D] and "bleibt offen" in str(e.value)
+    assert len(ohne_pause) == MA.MERGE_VERSUCHE - 1
+    # Silence probe: a merge that works at once never waits.
+    MA.pr_ablegen([(PFAD_D, m)], "t", "x", GHMerge(fehl=0))
+    assert len(ohne_pause) == MA.MERGE_VERSUCHE - 1
+
+
+def test_conflicting_filing_pr_is_closed_and_the_mail_filed_again_under_a_free_name(root, ohne_pause):
+    mails = {10: _melder_mails()[10]}
+    # Run 1: the merge never goes through, the mail stays queued with its PR.
+    erg = _lauf(Imap(uidnext=11, mails=mails), gh=GHMerge(fehl=99))
+    assert "bleibt offen" in erg["ablage"][0]
+    (o,) = MA._lesen_json(MA.ZUSTAND)["ablage_offen"]
+    assert o["haengt_pr"] == 77 and o["haengt_pfad"] == PFAD_D
+    # Meanwhile another filing took the path on main: the PR now conflicts.
+    gh = GHMerge(pr={"state": "open", "merged": False, "mergeable": False},
+                 vorhanden={PFAD_D: "other-bytes"}, neu=78)
+    erg = _lauf(Imap(uidnext=11, mails=mails), gh=gh)
+    assert ("PATCH", "/repos/MoltyCel/moltrust-security/pulls/77", {"state": "closed"}) in gh.calls
+    assert ("DELETE", "/repos/MoltyCel/moltrust-security/git/refs/heads/mail-agent/ablage-x",
+            None) in gh.calls
+    neu = [c[1].split("/contents/", 1)[1] for c in gh.calls if c[0] == "PUT" and "/contents/" in c[1]]
+    assert neu == [PFAD_D[:-4] + "-2.eml"]
+    assert erg["ablage"] == ["info: PR #77 geschlossen (HTTP 405, Konflikt), 1 neu eingereiht",
+                             "info: 1 abgelegt (abc1234)"]
+    assert MA._lesen_json(MA.ZUSTAND)["ablage_offen"] == []
+    assert len(gh.posted) == 1 and gh.posted[0].startswith("Mail-Agent: ")
+
+
+def test_stuck_pr_merged_meanwhile_counts_as_filed_without_writing_again(root, ohne_pause):
+    mails = {10: _melder_mails()[10]}
+    # State as the server wrote it before this fix: only the error text names the PR.
+    z = MA._lesen_json(MA.ZUSTAND)
+    z["info/INBOX"]["letzte_uid"] = 10
+    z["ablage_offen"] = [{"schluessel": "<k-0@g>", "konto": "info", "ordner": "INBOX", "uid": 10,
+                          "absender": "reporter@example.net", "betreff": "Product D 3.0: x",
+                          "datum": "", "message_id": "<k-0@g>",
+                          "haengt": "Squash-Merge von #35 HTTP 405, PR bleibt offen"}]
+    MA._schreiben_json(MA.ZUSTAND, z)
+    gh = GHMerge(pr={"state": "closed", "merged": True, "merge_commit_sha": "fff0001aaa"},
+                 dateien=[PFAD_D])
+    erg = _lauf(Imap(uidnext=11, mails=mails), gh=gh)
+    assert not [c for c in gh.calls if c[0] == "PUT"]
+    assert erg["ablage"] == ["info: 1 abgelegt (fff0001)"]
+    assert MA._lesen_json("ablage.json")["<k-0@g>"]["pfad"] == PFAD_D
+    assert MA._lesen_json(MA.ZUSTAND)["ablage_offen"] == []
