@@ -22,6 +22,7 @@ from app.sports import (
     insert_prediction, get_prediction_by_hash, agent_exists as _sp_agent_exists,
     get_prediction_history, get_prediction_stats, compute_calibration_score,
 )
+from app.prediction_count import event_id_date_error
 from app import egress as _egress
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import register_hint as _register_hint
@@ -8190,6 +8191,11 @@ async def sports_predict_commit(request: Request, body: PredictionCommitRequest,
         event_id = normalize_event_id(body.event_id)
         if not event_id or len(event_id) < 5:
             raise HTTPException(400, "event_id too short after normalization")
+        # The oracle settles against the day named in event_id, not against
+        # event_start (ops PRED-DATE-1216, kta1kri 16.12.2026).
+        date_error = event_id_date_error(event_id, body.event_start)
+        if date_error:
+            raise HTTPException(400, date_error)
 
         # Compute commitment hash
         commitment_hash = compute_commitment_hash(

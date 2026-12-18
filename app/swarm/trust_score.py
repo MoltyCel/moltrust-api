@@ -59,35 +59,29 @@ VERTICAL_TYPES = {
     "SkillEndorsementCredential",
 }
 
-# Who may settle a prediction that counts toward the score (ops TRUST-RING-1207,
-# kta1kri 07.12.2026). A positive list: the result oracle that
-# run_settlement_cycle reads. PATCH /sports/predictions/settle/{hash} lets the
-# owner settle with a result from the request body (source "manual"); such a
-# row stays in the owner's history and counts for nothing here.
-ORACLE_SETTLEMENT_SOURCES = ("api-football",)
-# Rows the oracle settled before the source was stamped carry the fixture_id
-# of the matched fixture and no source; the query below counts them too. The
-# manual route cannot write a top-level fixture_id: it builds the outcome from
-# result, score, source and a nested detail.
+# Which predictions count (app/prediction_count.py): settled by the result
+# oracle (ops TRUST-RING-1207, kta1kri 07.12.2026) and committed before the
+# kickoff of the settled game (ops PRED-DATE-1216, kta1kri 16.12.2026). The
+# public signal queries (app/signals.py) use the same predicate.
+from app.prediction_count import COUNTED_SQL, ORACLE_SETTLEMENT_SOURCES  # noqa: E402,F401
 
 
 async def compute_prediction_accuracy_bonus(conn, did: str) -> float:
     """
     Prediction accuracy bonus/malus for trust score.
-    Counts only predictions the result oracle settled (ORACLE_SETTLEMENT_SOURCES).
+    Counts only predictions that count (app/prediction_count.COUNTED_SQL):
+    oracle-settled and committed before kickoff.
     Requires >= 3 settled predictions to activate.
     Accuracy >= 60% → bonus up to +10
     Accuracy < 40% → malus down to -10
     Between 40-60% → 0 (neutral)
     """
     row = await conn.fetchrow(
-        """SELECT COUNT(*) as total,
+        f"""SELECT COUNT(*) as total,
                   SUM(CASE WHEN correct THEN 1 ELSE 0 END) as wins
            FROM sports_predictions
-           WHERE agent_did = $1 AND settled_at IS NOT NULL
-             AND (outcome->>'source' = ANY($2::text[])
-                  OR (outcome->>'source' IS NULL AND outcome ? 'fixture_id'))""",
-        did, list(ORACLE_SETTLEMENT_SOURCES)
+           WHERE agent_did = $1 AND {COUNTED_SQL}""",  # nosec B608 - the interpolated predicate is the module constant app/prediction_count.COUNTED_SQL; every value is bound as a parameter
+        did
     )
     if not row or row["total"] < 3:
         return 0.0

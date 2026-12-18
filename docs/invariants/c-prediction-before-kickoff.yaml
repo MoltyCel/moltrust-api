@@ -1,0 +1,44 @@
+id: c-prediction-before-kickoff
+titel: No oracle-settled prediction counts unless it was committed before the kickoff of the settled game
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # A row counts when the oracle settled it (source api-football) and it is
+  # not marked invalid (app/prediction_count.py). Such a row must carry the
+  # kickoff of the settled game, the kickoff must lie after created_at, and
+  # the date in event_id must not lie before the commit day (UTC). A row that
+  # breaks one of the three came in on a path that skips the guards in
+  # run_settlement_cycle or in POST /sports/predictions/commit.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'counted-prediction-not-before-kickoff=' || count(*) || ';'
+      FROM sports_predictions s
+     WHERE s.settled_at IS NOT NULL
+       AND s.outcome->>'source' = 'api-football'
+       AND NOT (s.outcome ? 'invalid')
+       AND (   NOT (s.outcome ? 'kickoff')
+            OR (s.outcome->>'kickoff')::timestamptz <= s.created_at
+            OR replace(substring(s.event_id from '^[^:]+:[^:]+:([0-9]{4}-?[0-9]{2}-?[0-9]{2}):'), '-', '')
+                 < to_char(s.created_at AT TIME ZONE 'UTC', 'YYYYMMDD'));
+erwartung:
+  operator: contains
+  wert: "counted-prediction-not-before-kickoff=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, reported by kta1kri (ops PRED-DATE-1216), checked against
+  429f835. POST /sports/predictions/commit checked only that event_start lay
+  in the future. The oracle (app/settlement.py) reads the date out of event_id,
+  asks API-Football for that day and stamps the row api-football, which is
+  what the prediction bonus counts. A commit with event_start a minute ahead
+  and the date of a game already played in event_id, or of a game earlier the
+  same day, came back oracle-settled and correct. Fixed by three guards: the
+  commit refuses a date in event_id that lies in the past or is not the day of
+  event_start; the settlement closes a row committed at or after the kickoff
+  of the found game as invalid, without a correct value; the bonus and the
+  public signal queries count through one predicate
+  (app/prediction_count.COUNTED_SQL). Stock on 16.12.2026: 15 rows, 5
+  settled, none by the oracle, so no bonus or rank was affected. Standing
+  test: tests/test_prediction_kickoff.py in the whole-suite CI job.

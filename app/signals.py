@@ -6,6 +6,12 @@ import datetime as _dt
 import logging
 from xml.sax.saxutils import escape
 
+# The public track record, recent signals and leaderboard count what the
+# prediction bonus counts: oracle-settled, committed before kickoff
+# (app/prediction_count.py, ops PRED-DATE-1216). A manually settled row stays
+# in the owner's history (GET /sports/predictions/history) and nowhere else.
+from app.prediction_count import COUNTED_SQL, counted_sql
+
 logger = logging.getLogger("moltrust.signals")
 
 
@@ -97,16 +103,16 @@ async def get_provider_by_did(conn, agent_did: str) -> dict | None:
 async def get_track_record(conn, agent_did: str) -> dict:
     """Aggregate prediction stats for a signal provider from sports_predictions."""
     row = await conn.fetchrow(
-        """
+        f"""
         SELECT
             COUNT(*) as total,
-            COUNT(*) FILTER (WHERE settled_at IS NOT NULL) as settled,
-            COUNT(*) FILTER (WHERE correct = true) as correct_count,
+            COUNT(*) FILTER (WHERE {COUNTED_SQL}) as settled,
+            COUNT(*) FILTER (WHERE {COUNTED_SQL} AND correct = true) as correct_count,
             AVG((prediction->>'confidence')::float)
                 FILTER (WHERE prediction ? 'confidence') as avg_confidence
         FROM sports_predictions
         WHERE agent_did = $1
-        """,
+        """,  # nosec B608 - the interpolated predicate is the module constant app/prediction_count.COUNTED_SQL; every value is bound as a parameter
         agent_did,
     )
     total = int(row["total"])
@@ -133,13 +139,13 @@ async def get_track_record(conn, agent_did: str) -> dict:
 async def get_recent_signals(conn, agent_did: str, limit: int = 10) -> list[dict]:
     """Get most recent settled predictions for a provider."""
     rows = await conn.fetch(
-        """
+        f"""
         SELECT commitment_hash, event_id, prediction, correct, created_at
         FROM sports_predictions
-        WHERE agent_did = $1 AND settled_at IS NOT NULL
+        WHERE agent_did = $1 AND {COUNTED_SQL}
         ORDER BY settled_at DESC
         LIMIT $2
-        """,
+        """,  # nosec B608 - the interpolated predicate is the module constant app/prediction_count.COUNTED_SQL; every value is bound as a parameter
         agent_did, limit,
     )
     result = []
@@ -159,22 +165,23 @@ async def get_recent_signals(conn, agent_did: str, limit: int = 10) -> list[dict
 
 async def get_leaderboard(conn, min_settled: int = 20, limit: int = 20) -> list[dict]:
     """Top signal providers ranked by accuracy (min_settled threshold)."""
+    counted = counted_sql("p")
     rows = await conn.fetch(
-        """
+        f"""
         SELECT
             sp.provider_id,
             sp.provider_name,
-            COUNT(*) FILTER (WHERE p.settled_at IS NOT NULL) as settled,
-            COUNT(*) FILTER (WHERE p.correct = true) as correct_count,
+            COUNT(*) FILTER (WHERE {counted}) as settled,
+            COUNT(*) FILTER (WHERE {counted} AND p.correct = true) as correct_count,
             COUNT(*) as total
         FROM signal_providers sp
         JOIN sports_predictions p ON p.agent_did = sp.agent_did
         GROUP BY sp.provider_id, sp.provider_name
-        HAVING COUNT(*) FILTER (WHERE p.settled_at IS NOT NULL) >= $1
-        ORDER BY (COUNT(*) FILTER (WHERE p.correct = true))::float /
-                 NULLIF(COUNT(*) FILTER (WHERE p.settled_at IS NOT NULL), 0) DESC
+        HAVING COUNT(*) FILTER (WHERE {counted}) >= $1
+        ORDER BY (COUNT(*) FILTER (WHERE {counted} AND p.correct = true))::float /
+                 NULLIF(COUNT(*) FILTER (WHERE {counted}), 0) DESC
         LIMIT $2
-        """,
+        """,  # nosec B608 - the interpolated predicate is the module constant app/prediction_count.COUNTED_SQL; every value is bound as a parameter
         min_settled, limit,
     )
     result = []
