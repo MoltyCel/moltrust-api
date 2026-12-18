@@ -1645,7 +1645,9 @@ def ietf_hash(message_id: str, liste: str) -> str:
     """URL hash of the IETF mail archive: base64url(sha1(Message-ID without <> + list)).
     Checked 18.12.2026 against a live agentproto message."""
     import base64
-    roh = hashlib.sha1((message_id.strip().strip("<>") + liste).encode()).digest()
+    # SHA-1 is the archive's own URL scheme, not a security property.
+    roh = hashlib.sha1((message_id.strip().strip("<>") + liste).encode(),  # nosec B324
+                       usedforsecurity=False).digest()
     return base64.urlsafe_b64encode(roh).decode().rstrip("=")
 
 
