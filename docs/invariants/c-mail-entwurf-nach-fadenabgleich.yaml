@@ -1,0 +1,28 @@
+id: c-mail-entwurf-nach-fadenabgleich
+titel: Every reply draft of the mail agent was written after a complete thread check with nothing younger in the thread
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-faden
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  18.12.2026 (ops MAIL-ABGLEICH-1218). A reply was drafted while a younger
+  answer from another participant already sat in the mailbox and had answered
+  the question. Since then the mail agent reads the thread before every draft:
+  mailbox folders and sent folder by In-Reply-To/References and subject, the
+  mails it stored from every mailbox, and the public archive of the list
+  (lists.w3.org, mailarchive.ietf.org). Something younger: no draft, a
+  Mail-Agent comment to the chat. This check reads the stored proposals
+  independently of that path: every draft from 2026-12-19 on must carry a
+  thread record that agents/voice_gate.faden_pruefen passes, and every
+  proposal stopped as "ueberholt" must have been reported (or be queued in
+  data/mail_agent/faden-offen.jsonl). Exit 1 lists the finding. External
+  communication under Lars' name is red class: no autofix.

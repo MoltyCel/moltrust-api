@@ -12,7 +12,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import ENV, Modell, mail, scan_pass
+from tests.test_mail_agent import ENV, Modell, faden_ruhig, mail, scan_pass
 
 FIVERR = dict(von="Fiverr <noreply@e.fiverr.com>", an="lars@moltrust.ch",
               betreff="You’ve got new messages from Plein Haus",
@@ -25,6 +25,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path))
     monkeypatch.setattr(notify, "chat_id_for", lambda ch: "4242")
     monkeypatch.setattr(MA, "MELDER", {})
+    monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)  # own tests: test_mail_abgleich.py
     (tmp_path / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
     return tmp_path
 

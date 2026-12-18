@@ -952,6 +952,32 @@ def scan(parts: list[str], source_text: str | None = None,
             "violations": v1 + v2, "docs": docs_fingerprint()}
 
 
+FADEN_REGEL = "g_faden"
+
+
+def faden_pruefen(faden: dict | None) -> tuple[str, str]:
+    """Thread check before a mail reply (ops MAIL-ABGLEICH-1218): ("pass"|"fail", reason).
+
+    18.12.2026: a reply was drafted while a younger answer from someone else
+    already sat in the mailbox and had answered the question. A mail draft
+    therefore passes only with a thread record the agent built itself before
+    drafting: mailbox and public list archive read, the newest message named
+    (date, sender), the archive link given, and nothing younger than the mail
+    being answered. No record, or an incomplete one, fails; the rule never
+    passes on a missing input.
+    """
+    if not faden:
+        return "fail", "kein Fadenabgleich vor dem Entwurf"
+    if not faden.get("geprueft"):
+        return "fail", "Fadenabgleich unvollständig: " + "; ".join(faden.get("fehler") or ["?"])
+    if faden.get("juenger"):
+        return "fail", f"jüngere Nachricht im Faden ({faden['juenger']} Fund(e))"
+    if not (faden.get("kopfzeile") and faden.get("juengste_datum") and faden.get("juengste_absender")
+            and faden.get("archiv")):
+        return "fail", "Kopfzeile des Fadenabgleichs unvollständig"
+    return "pass", ""
+
+
 def format_report(result: dict) -> str:
     mode = result.get("mode", "thread")
     lines = [f"Pre-send scan [{mode}]: " + ("PASS" if result["ok"] else "BLOCKED")]
