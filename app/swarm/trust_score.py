@@ -48,16 +48,34 @@ AGENT_CLASS_MODIFIER = {
     "copilot": -10.0,
 }
 
-VERTICAL_TYPES = {
-    "VerifiedSkillCredential",
-    "BuyerAgentCredential",
-    "AuthorizedAgentCredential",
-    "TravelAgentCredential",
-    "PredictionTrackCredential",
-    "ProductProvenanceCredential",
-    "AuthorizedResellerCredential",
-    "SkillEndorsementCredential",
+# The vertical a credential type stands for (ops TRUST-RING-LONG-1216, kta1kri
+# 16.12.2026). A vertical counts toward cross_vertical_bonus only when the
+# scored DID holds a valid credential of one of these types: subject_did is
+# the DID, not revoked, not expired. The vertical an endorser writes into an
+# endorsement is chosen by the endorser and counts for nothing on its own;
+# until this change it added up to 30 points (x GAMMA) without any credential.
+# SkillEndorsementCredential is gone from the list for the same reason: it is
+# what an endorser issues, not something the DID holds in a vertical.
+VERTICAL_CREDENTIALS = {
+    "VerifiedSkillCredential": "skill",
+    "BuyerAgentCredential": "shopping",
+    "TravelAgentCredential": "travel",
+    "PredictionTrackCredential": "prediction",
+    "ProductProvenanceCredential": "salesguard",
+    "AuthorizedResellerCredential": "salesguard",
+    "AuthorizedAgentCredential": "core",
 }
+VERTICAL_TYPES = frozenset(VERTICAL_CREDENTIALS)
+
+
+async def credentialed_verticals(conn, did: str) -> set:
+    """Verticals in which `did` holds a valid credential (VERTICAL_CREDENTIALS)."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT credential_type FROM credentials "
+        "WHERE subject_did = $1 AND credential_type = ANY($2::text[]) "
+        "AND revoked IS NOT TRUE AND (expires_at IS NULL OR expires_at > NOW())",
+        did, list(VERTICAL_CREDENTIALS))
+    return {VERTICAL_CREDENTIALS[r["credential_type"]] for r in rows}
 
 # Who may settle a prediction that counts toward the score (ops TRUST-RING-1207,
 # kta1kri 07.12.2026). A positive list: the result oracle that
@@ -283,8 +301,12 @@ async def compute_phase2_score(
     sybil_penalty = await compute_sybil_penalty(did, unique_endorsers, conn)
 
     # Circular endorsers (anti_collusion.circular_endorsers): their score
-    # depends on this DID, so they get the bootstrap weight, or a seed's
-    # base_score, and stay out of the propagated score.
+    # depends on this DID, at any distance, because they sit in its strongly
+    # connected component. They get the bootstrap weight, or a seed's
+    # base_score, and stay out of the propagated score: neither the weight nor
+    # propagated_score reads a value the component produced for itself. Every
+    # endorser outside the component has a score that does not depend on this
+    # DID (if this DID reached it, it would be inside).
     circular = await circular_endorsers(did, unique_endorsers, conn)
     endorser_seeds = await seed_scores(conn, unique_endorsers)
 
@@ -337,25 +359,15 @@ async def compute_phase2_score(
         if endorser_scores:
             propagated_score = sum(endorser_scores) / len(endorser_scores)
 
-    # 3. Cross-vertical bonus
-    skill_types = set()
-    for e in endorsements:
-        if e["vertical"]:
-            skill_types.add(e["vertical"])
-
-    # Also check credentials table for VC diversity
+    # 3. Cross-vertical bonus: only verticals with a valid credential of the
+    # DID (VERTICAL_CREDENTIALS). The endorsement's own vertical is the
+    # endorser's word and adds nothing. A failed lookup gives no bonus.
     try:
-        cred_types = await conn.fetch(
-            "SELECT DISTINCT credential_type FROM credentials "
-            "WHERE subject_did = $1", did
-        )
-        for c in cred_types:
-            if c["credential_type"] in VERTICAL_TYPES:
-                skill_types.add(c["credential_type"])
-    except Exception:
-        pass
+        verticals = await credentialed_verticals(conn, did)
+    except asyncpg.PostgresError:
+        verticals = set()
 
-    cross_vertical_bonus = min(len(skill_types) * 10, 30)
+    cross_vertical_bonus = min(len(verticals) * 10, 30)
 
     # 4. Interaction proof contribution (IPR + legacy)
     interaction_bonus = 0
