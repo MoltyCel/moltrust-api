@@ -620,6 +620,47 @@ def standard_liste(mail: Mail) -> bool:
                            for d in STANDARD_LISTEN)
 
 
+# A sender that takes no reply (ops MAIL-NOREPLY-1, 18.12.2026): a Fiverr
+# notice from <noreply@e.fiverr.com> got a reply draft addressed to that very
+# address. The local part decides, in any case and under any subdomain; a
+# "noreply" label in the domain (users.noreply.github.com) counts as well.
+_NOREPLY = re.compile(r"(?:^|[._+-])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[._+-])")
+
+
+def ist_noreply(adr: str) -> bool:
+    lokal, _, dom = (adr or "").strip().lower().rpartition("@")
+    if not lokal:
+        return False
+    return bool(_NOREPLY.search(lokal)) or any(t in ("noreply", "no-reply")
+                                                 for t in dom.split("."))
+
+
+def reply_to(mail: Mail) -> list[str]:
+    """Reply-To addresses of the mail, lowercased; kopf joins repeated headers with " | "."""
+    werte = [w for w in (mail.kopf.get("Reply-To") or "").split(" | ") if w.strip()]
+    return [a.strip().lower() for _, a in email.utils.getaddresses(werte) if a.strip()]
+
+
+def noreply_adresse(mail: Mail) -> str | None:
+    """The noreply address the mail answers to, Reply-To before From, or None.
+
+    A noreply From with a personal Reply-To still counts: _antwort_mail writes
+    to From, never to Reply-To, so the draft would reach the noreply address.
+    """
+    for a in reply_to(mail) + [mail.absender]:
+        if ist_noreply(a):
+            return a
+    return None
+
+
+def plattform(adr: str) -> str:
+    """The sending platform's domain without subdomains: e.fiverr.com -> fiverr.com."""
+    teile = [t for t in _domain(adr).split(".") if t]
+    n = 3 if (len(teile) >= 3 and len(teile[-1]) == 2
+              and teile[-2] in ("co", "com", "org", "net", "ac", "gov")) else 2
+    return ".".join(teile[-n:])
+
+
 def kontomeldung(mail: Mail) -> bool:
     """A service's notice about a new token, key or sign-in."""
     dom = _domain(mail.absender)
@@ -820,9 +861,9 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None) -> tuple[bool, str
 
 # ── Telegram ──
 
-def _kb(vid: str, mit_senden: bool) -> dict:
-    zeile1 = ([{"text": "✅ Senden", "callback_data": f"{PREFIX}send|{vid}"}] if mit_senden else []) + [
-        {"text": "✍️ Ändern", "callback_data": f"{PREFIX}edit|{vid}"}]
+def _kb(vid: str, mit_senden: bool, mit_aendern: bool = True) -> dict:
+    zeile1 = ([{"text": "✅ Senden", "callback_data": f"{PREFIX}send|{vid}"}] if mit_senden else []) + (
+        [{"text": "✍️ Ändern", "callback_data": f"{PREFIX}edit|{vid}"}] if mit_aendern else [])
     zeile2 = [{"text": "\U0001f5d1 Verwerfen", "callback_data": f"{PREFIX}drop|{vid}"},
               {"text": "⏰ Später", "callback_data": f"{PREFIX}later|{vid}"},
               {"text": "❓ Falsch eingeordnet", "callback_data": f"{PREFIX}wrong|{vid}"}]
@@ -860,7 +901,8 @@ def anbieten(vid: str, send=None) -> bool:
         if not v or v.get("status") not in ("offen", "wartet", "spaeter"):
             return False
         text = nachricht(v)
-        markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")))
+        markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")),
+                     mit_aendern=not v.get("noreply"))
         mid = send(text, channel=notify.STATS, parse_mode="HTML", reply_markup=markup,
                    art="mail-entwurf")
         if mid:
@@ -966,6 +1008,8 @@ def senden(vid: str, freigabe_id: str, *, smtp=None, ablegen=None, env=None,
                 raise VersandVerweigert(f"zu dieser Mail schon {o['status']} ({other_id[:8]})")
         if v.get("status") != "offen":
             raise VersandVerweigert(f"Status {v.get('status')}")
+        if v.get("noreply") or ist_noreply(v.get("absender", "")):
+            raise VersandVerweigert("Absender nimmt keine Antwort an (noreply)")
         if not (v.get("entwurf") and v.get("scan_ok")):
             raise VersandVerweigert("kein Entwurf mit bestandenem Pflichtscan")
         konto = next((k for k in KONTEN if k.name == v["konto"]), None)
@@ -1334,12 +1378,13 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     """
     e = einordnen(mail, modell, abgleich)
     an_chat = ist_melder(mail)
+    nr = noreply_adresse(mail)
     _anhaengen(EINORDNUNG, {"ts": _iso(jetzt), "konto": mail.konto, "uid": mail.uid,
                             "postfach": mail.empfaenger, "absender_domain": _domain(mail.absender),
                             "prioritaet": e.prioritaet, "kategorie": e.kategorie,
                             "quelle": e.quelle, "antwort_noetig": e.antwort_noetig,
                             "rueckblick": rueckblick, "beantwortet": beantwortet,
-                            "an_chat": an_chat})
+                            "an_chat": an_chat, "noreply": bool(nr)})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          "message_id": mail.message_id, "references": mail.references,
          "absender": mail.absender, "absender_name": mail.absender_name,
@@ -1348,13 +1393,20 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
          "prioritaet": e.prioritaet, "kategorie": e.kategorie, "begruendung": e.begruendung,
          "kurzfassung": e.kurzfassung, "sprache": e.sprache, "quelle": e.quelle,
          "fassung": 1, "erstellt_at": _iso(jetzt), "entwurf": None, "scan": None,
-         "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick}
+         "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick,
+         # Both keys mark a proposal made after MAIL-NOREPLY-1; pruefe_noreply reads them.
+         "reply_to": (reply_to(mail) or [""])[0], "noreply": plattform(nr) if nr else None}
     if an_chat:
         v["hinweis"] = AN_CHAT
     elif beantwortet:
         v.update({"status": "beantwortet", "hinweis": "von Lars beantwortet"})
     elif standard_liste(mail):
         v["hinweis"] = "W3C-/IETF-Liste, dort schreibt Lars selbst"
+    elif nr:
+        v["hinweis"] = (f"Kein Entwurf: {nr} nimmt keine Antwort an, "
+                        f"Antwort nur über die Plattform {v['noreply']}.")
+        if e.kategorie not in OHNE_VORSCHLAG and e.prioritaet == "sofort":
+            v["status"] = "wartet"  # Lars sees it at once, without a draft
     elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
         entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
         if entwurf:
@@ -2222,6 +2274,7 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
     h = html.escape
     liste = [f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
              + (" · von Lars beantwortet" if v.get("status") == "beantwortet" else "")
+             + (f" · noreply, Plattform {v['noreply']}" if v.get("noreply") else "")
              for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
@@ -2250,7 +2303,7 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     imap = imap or _imap
     d = _lesen_json(VORSCHLAEGE)
     alt = d.get(vid)
-    if not alt:
+    if not alt or alt.get("noreply") or ist_noreply(alt.get("absender", "")):
         return None
     konto = next((k for k in KONTEN if k.name == alt["konto"]), None)
     pw = passwort(konto, env) if konto else ""
@@ -2351,6 +2404,23 @@ def pruefe_versand() -> list[str]:
     return befunde
 
 
+def pruefe_noreply() -> list[str]:
+    """Invariant c-mail-kein-entwurf-an-noreply. Empty list = holds.
+
+    Reads the stored records, not the code path: no reply ever went to a
+    noreply address, and no proposal made since MAIL-NOREPLY-1 (it carries the
+    key "reply_to") holds a draft for a sender whose From or Reply-To is one.
+    """
+    befunde = [f"Versand {z.get('message_id')} an noreply-Adresse {z.get('empfaenger')}"
+               for z in _zeilen(VERSAND) if ist_noreply(z.get("empfaenger", ""))]
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "reply_to" not in v or not v.get("entwurf"):
+            continue
+        if v.get("noreply") or ist_noreply(v.get("absender", "")) or ist_noreply(v.get("reply_to", "")):
+            befunde.append(f"Vorschlag {vid[:12]}: Entwurf an noreply ({_domain(v.get('absender', ''))})")
+    return befunde
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2359,9 +2429,10 @@ def main(argv=None) -> int:
     g.add_argument("--sammel", action="store_true")
     g.add_argument("--bericht", nargs="?", const="", metavar="SEIT")
     g.add_argument("--pruefe-versand", action="store_true")
+    g.add_argument("--pruefe-noreply", action="store_true")
     a = ap.parse_args(argv)
-    if a.pruefe_versand:
-        befunde = pruefe_versand()
+    if a.pruefe_versand or a.pruefe_noreply:
+        befunde = pruefe_versand() if a.pruefe_versand else pruefe_noreply()
         for b in befunde:
             print(b)
         print(f"befunde={len(befunde)}")
