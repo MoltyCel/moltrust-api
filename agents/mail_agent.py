@@ -11,6 +11,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --bericht       # trial report: counts per category, misclassifications
     python3 agents/mail_agent.py --pruefe-versand  # invariant: every send has an approval id
     python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
+    python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
 
 Rules this module is built around:
 
@@ -1744,6 +1745,74 @@ def fadenabgleich(mail: Mail, *, c=None, ordner_liste: list[str] | None = None,
     return s
 
 
+def fadenstand_zeigen(message_id: str, *, env=None, imap=None, holen=None) -> tuple[int, list[str]]:
+    """The thread state of one incoming mail, read from the server (ops MAILQUELLE-IMAP-1218).
+
+    Same sources and the same check as a run: the mailbox over IMAP (INBOX and
+    every \\Sent folder, EXAMINE only), the agent's store, the list archive.
+    Prints times, places and addresses, never a subject or a body. Exit code
+    0 when the check is complete, 2 when it is not (a source failed or the
+    mail was not found on the server): nothing falls back to a local copy.
+    """
+    env = os.environ if env is None else env
+    imap = imap or _imap
+    mid = message_id.strip()
+    if not mid.startswith("<"):
+        mid = f"<{mid}>"
+    out = [f"Lauf {_iso()} fadenstand {mid}"]
+    gefunden = False
+    for konto in KONTEN:
+        pw = passwort(konto, env)
+        if not pw:
+            out.append(f"{konto.name}: ohne Zugang ({konto.passwort_var})")
+            continue
+        try:
+            c = imap(konto, pw)
+        except Exception as ex:
+            out.append(f"{konto.name}: Serverzugriff fehlgeschlagen: {type(ex).__name__}")
+            return 2, out
+        try:
+            gordner = gesendet_ordner_alle(c)
+            ordner_liste = list(konto.ordner) + [o for o in gordner if o not in konto.ordner]
+            for ordner in konto.ordner:
+                _sel(c, ordner)
+                typ, d = c.uid("SEARCH", None, "HEADER", "Message-ID", _imap_wert(mid))
+                if typ != "OK":
+                    out.append(f"{konto.name}: SEARCH {ordner} -> {typ}")
+                    return 2, out
+                uids = [int(x) for x in (d[0].split() if d and d[0] else [])]
+                for uid in uids:
+                    roh = _hole(c, uid)
+                    if roh is None:
+                        continue
+                    mail = zerlegen(roh, konto, ordner, uid)
+                    if mail.message_id.strip().lower() != mid.lower():
+                        continue
+                    gefunden = True
+                    s = fadenabgleich(mail, c=c, ordner_liste=ordner_liste, holen=holen)
+                    out.append(f"{konto.name}: Quellen {', '.join(ordner_liste)}; "
+                               f"gelesen {', '.join(s.gelesen) or 'nichts'}; "
+                               f"Fehler {'; '.join(s.fehler) or 'keine'}")
+                    out.append(f"  Anlass {_iso(s.anlass.zeit.astimezone(dt.timezone.utc))} "
+                               f"von {s.anlass.absender} ({s.anlass.ort})")
+                    for f in sorted(s.juengere, key=lambda x: x.zeit):
+                        out.append(f"  jünger {_iso(f.zeit.astimezone(dt.timezone.utc))} "
+                                   f"{f.quelle} von {f.absender} ({f.ort})")
+                    out.append(f"  juenger={len(s.juengere)} geprueft={s.geprueft}")
+                    if not s.geprueft:
+                        return 2, out
+        except (imaplib.IMAP4.error, OSError, RuntimeError) as ex:
+            out.append(f"{konto.name}: Serverzugriff fehlgeschlagen: {type(ex).__name__}")
+            return 2, out
+        finally:
+            with contextlib.suppress(Exception):
+                c.logout()
+    if not gefunden:
+        out.append("Mail auf dem Server nicht gefunden")
+        return 2, out
+    return 0, out
+
+
 def faden_melden(v: dict, faden: dict, post=None, gh: GitHub | None = None) -> bool:
     """A Mail-Agent comment to the chat: no draft, the thread has moved on.
 
@@ -2909,7 +2978,13 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-versand", action="store_true")
     g.add_argument("--pruefe-noreply", action="store_true")
     g.add_argument("--pruefe-faden", action="store_true")
+    g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
+    if a.fadenstand:
+        rc, zeilen = fadenstand_zeigen(a.fadenstand)
+        for z in zeilen:
+            print(z)
+        return rc
     if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden:
         befunde = (pruefe_versand() if a.pruefe_versand else
                    pruefe_noreply() if a.pruefe_noreply else pruefe_faden())
