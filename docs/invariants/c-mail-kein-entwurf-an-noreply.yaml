@@ -1,0 +1,26 @@
+id: c-mail-kein-entwurf-an-noreply
+titel: The mail agent drafts no reply for a sender that takes none (noreply in From or Reply-To), and never sends to one
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-noreply
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  18.12.2026 (ops MAIL-NOREPLY-1). A Fiverr notice from
+  <noreply@e.fiverr.com>, subject "You've got new messages from Plein Haus",
+  got a reply draft addressed to that very address. The agent now reports such
+  mail with its summary and the platform domain and drafts nothing. This check
+  reads the stored records, independently of that code path: no line in
+  data/mail_agent/versand.jsonl may name a noreply recipient, and no proposal
+  made since the fix (it carries the key "reply_to") may hold a draft while its
+  From or Reply-To is a noreply address (local part noreply, no-reply,
+  no_reply, donotreply, do-not-reply, any case, any subdomain). Exit 1 lists
+  the finding. Outward mail under Lars' name is red class: no autofix.
