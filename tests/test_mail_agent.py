@@ -24,7 +24,17 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(notify, "chat_id_for", lambda ch: str(LARS))
     # The real reporter list lives in the private repo (MELDER_KONFIG).
     monkeypatch.setattr(MA, "MELDER", {"reporter@example.net": "reporter-a"})
+    # The thread check (ops MAIL-ABGLEICH-1218) has its own tests in
+    # tests/test_mail_abgleich.py; here it reports a quiet thread.
+    monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)
     return tmp_path
+
+
+def faden_ruhig(mail, **kw):
+    anlass = MA.Fund("Anlass", MA._zeit(mail.datum) or MA._jetzt(), mail.absender,
+                     f"{mail.konto}/{mail.ordner} UID {mail.uid}", mail.message_id)
+    return MA.Fadenstand(zeit=MA._jetzt(), anlass=anlass, archiv="keine öffentliche Liste betroffen",
+                         gelesen=["Postfach", "Speicher"])
 
 
 def roh(*, von="Anna Muster <anna@example.org>", an="lars@moltrust.ch",

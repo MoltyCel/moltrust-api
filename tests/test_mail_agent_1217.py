@@ -16,7 +16,7 @@ import pytest
 from agents import mail_agent as MA
 from agents import voice_gate
 from app import notify
-from tests.test_mail_agent import ENV, Imap, Modell, mail, roh, scan_pass
+from tests.test_mail_agent import ENV, Imap, Modell, faden_ruhig, mail, roh, scan_pass
 
 LARS = 4242
 
@@ -29,6 +29,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(MA, "MELDER", {"reporter@example.net": "reporter-a",
                                        "second@example.org": "reporter-b"})
     monkeypatch.setattr(MA, "MELDER_ZUERST", ("Product E 1.1:", "Product F 2.0:"))
+    monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)  # own tests: test_mail_abgleich.py
     (tmp_path / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
     (tmp_path / "data" / "mail_agent" / "zustand.json").write_text(json.dumps({
         "info/INBOX": {"uidvalidity": 7, "letzte_uid": 9},

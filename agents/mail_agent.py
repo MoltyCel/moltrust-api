@@ -10,6 +10,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --sammel        # 08:00 and 20:00 UTC: digest + offers below "sofort"
     python3 agents/mail_agent.py --bericht       # trial report: counts per category, misclassifications
     python3 agents/mail_agent.py --pruefe-versand  # invariant: every send has an approval id
+    python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
 
 Rules this module is built around:
 
@@ -419,7 +420,7 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
     # per hop, and the list's own DKIM pass sits in the second one.
     kopf = {h: " | ".join(str(x) for x in (msg.get_all(h, []) or [])) for h in
             ("Authentication-Results", "Reply-To", "Return-Path", "List-Unsubscribe",
-             "Precedence", "List-Id", "X-Spam-Flag", "X-Spam-Status")}
+             "Precedence", "List-Id", "X-Spam-Flag", "X-Spam-Status", "To", "Cc", "List-Post")}
     name, adr = email.utils.parseaddr(str(msg.get("From", "")))
     return Mail(
         konto=konto.name, ordner=ordner, uid=uid,
@@ -835,14 +836,18 @@ def scan_text(entwurf: str, empfaenger: str) -> str:
     return "\n".join(zeilen).strip() or entwurf
 
 
-def pflichtscan(text: str, kb: dict | None = None, scan=None) -> tuple[bool, str]:
+def pflichtscan(text: str, kb: dict | None = None, scan=None,
+                faden: dict | None = None) -> tuple[bool, str]:
     """The pre-send scan (agents/voice_gate.py, reply mode) over a draft.
 
     Returns (ok, scan line). Rules in SCAN_NICHT_FUER_MAIL are run and shown
     but do not block. A scan that cannot run blocks: no scan line, no Senden.
+    `faden` is the thread record (Fadenstand.als_dict) the draft was written
+    after; voice_gate.faden_pruefen fails a draft without one (ops
+    MAIL-ABGLEICH-1218).
     """
+    from agents import voice_gate
     if scan is None:
-        from agents import voice_gate
         scan = lambda t: voice_gate.scan([t], mode="reply", refresh=True,  # noqa: E731
                                          sources=kb or {}, max_chars=6000)
     try:
@@ -850,6 +855,8 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None) -> tuple[bool, str
     except Exception as ex:
         return False, f"Pflichtscan (voice_gate, reply): nicht gelaufen ({type(ex).__name__}), kein Versand"
     fails = [k for g in ("gate1", "gate2") for k, v in (r.get(g) or {}).items() if v == "fail"]
+    if voice_gate.faden_pruefen(faden)[0] != "pass":
+        fails.append(voice_gate.FADEN_REGEL)
     blockierend = [k for k in fails if k not in SCAN_NICHT_FUER_MAIL]
     ausgenommen = [k for k in fails if k in SCAN_NICHT_FUER_MAIL]
     zeile = "Pflichtscan (voice_gate, reply): " + ("PASS" if not blockierend else
@@ -885,7 +892,10 @@ def nachricht(v: dict) -> str:
               f"&lt;{h(v['absender'])}&gt; · Betreff: {h(v['betreff'][:200])}",
               f"Kurz: {h(v['kurzfassung'])} Grund: {h(v['begruendung'])}"]
     if v.get("entwurf"):
-        zeilen.append(f"<pre>{h(v['entwurf'])}</pre>")
+        # The thread check is the header line of the draft (ops MAIL-ABGLEICH-1218),
+        # on the same line as the <pre> block so the four-line limit holds.
+        kopf = (v.get("faden") or {}).get("kopfzeile") or "Fadenabgleich: fehlt"
+        zeilen.append(f"{h(kopf)}<pre>{h(v['entwurf'])}</pre>")
         zeilen.append(h(v.get("scan") or "")
                       + ("" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt"))
     elif v.get("hinweis"):
@@ -1367,16 +1377,410 @@ def dublette(mail: Mail, d: dict) -> str | None:
     return None
 
 
+# ── Thread check before every draft (ops MAIL-ABGLEICH-1218, 18.12.2026) ──
+#
+# A reply was drafted while a younger answer from someone else already sat in
+# the mailbox and had answered the question. Before any draft (first version
+# or a new one after Ändern) the agent therefore reads every message of the
+# same thread since the mail being answered: in the mailbox (all read folders
+# and the sent folder, by In-Reply-To/References, and by subject from the
+# mail's date on), among the mails it has already stored from every mailbox,
+# and in the public archive of the list the mail went through (W3C, IETF).
+# The result is the header line of the draft. Something younger in the thread:
+# no draft, a Mail-Agent comment to the chat with the place it was found.
+# A check that could not run completely: no draft either. The draft scan
+# (voice_gate.faden_pruefen) refuses a draft without a complete record.
+#
+# The archive URL is built from the list name, never taken from a link in a
+# mail, and only these hosts are fetched.
+
+ARCHIV_HOSTS = ("lists.w3.org", "www.w3.org", "mailarchive.ietf.org")
+W3C_ARCHIV = "https://lists.w3.org/Archives/Public/"
+W3C_MID = "https://www.w3.org/mid/"
+IETF_ARCHIV = "https://mailarchive.ietf.org/arch/"
+ARCHIV_SEITEN_MAX = 80      # pages per check; reaching it raises, never a partial answer
+BETREFF_KERN_MIN = 12       # a subject match alone counts only for a subject this long
+_PRAEFIX = re.compile(r"^\s*((re|aw|fw|fwd|wg|antw)\s*(\[\d+\])?\s*:|\[[^\]]{1,40}\])\s*", re.I)
+
+
+class FadenFehler(Exception):
+    """A source of the thread check could not be read completely."""
+
+
+def betreff_kern(s: str) -> str:
+    """Subject without Re:/AW:/Fwd: and [list] tags, whitespace folded, lower case."""
+    s = " ".join((s or "").split())
+    while True:
+        t = _PRAEFIX.sub("", s, count=1)
+        if t == s:
+            break
+        s = t
+    return s.strip().lower()
+
+
+def liste_bestimmen(mail: Mail) -> tuple[str, str] | None:
+    """("w3c"|"ietf", list name) of the public list the mail went through, or None.
+
+    List-Id first; a copy delivered to us directly carries none, so To, Cc
+    and List-Post are read too. On w3.org only public-* addresses are lists.
+    """
+    m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", "")) or \
+        re.fullmatch(r"\s*([\w.-]+\.(?:w3|ietf)\.org)\s*", mail.kopf.get("List-Id", ""))
+    if m:
+        lid = m.group(1).lower()
+        for art, dom in (("w3c", ".w3.org"), ("ietf", ".ietf.org")):
+            if lid.endswith(dom):
+                return art, lid[:-len(dom)]
+    adressen = [a.lower() for _, a in email.utils.getaddresses(
+        [mail.kopf.get(h, "") for h in ("To", "Cc", "List-Post")])]
+    for a in adressen:
+        a = a.removeprefix("mailto:")
+        lokal, _, dom = a.partition("@")
+        if dom == "w3.org" and lokal.startswith("public-"):
+            return "w3c", lokal
+        if dom == "ietf.org" and lokal:
+            return "ietf", lokal
+    return None
+
+
+@dataclass
+class Fund:
+    quelle: str               # "Postfach", "Speicher" or "Archiv"
+    zeit: dt.datetime
+    absender: str
+    ort: str                  # folder and UID, proposal id, or archive URL
+    message_id: str = ""
+
+
+@dataclass
+class Fadenstand:
+    zeit: dt.datetime
+    anlass: Fund                                    # the mail being answered
+    juengere: list[Fund] = field(default_factory=list)
+    archiv: str = ""                                # archive link, or why there is none
+    gelesen: list[str] = field(default_factory=list)  # sources read completely
+    fehler: list[str] = field(default_factory=list)
+
+    @property
+    def geprueft(self) -> bool:
+        return not self.fehler and "Postfach" in self.gelesen and bool(self.archiv)
+
+    @property
+    def juengste(self) -> Fund:
+        return max(self.juengere, key=lambda f: f.zeit) if self.juengere else self.anlass
+
+    def kopfzeile(self) -> str:
+        j, utc = self.juengste, dt.timezone.utc
+        was = "jüngere Nachricht im Faden" if self.juengere else "keine jüngere Nachricht im Faden"
+        return (f"Fadenabgleich {self.zeit.astimezone(utc):%d.%m.%Y %H:%M}Z "
+                f"({', '.join(self.gelesen) or 'nichts'} gelesen): {was}; "
+                f"jüngste {j.zeit.astimezone(utc):%d.%m.%Y %H:%M}Z von {j.absender or '?'}"
+                f" ({j.ort}); Archiv: {self.archiv or 'nicht gelesen'}")
+
+    def als_dict(self) -> dict:
+        j = self.juengste
+        return {"geprueft": self.geprueft, "juenger": len(self.juengere),
+                "kopfzeile": self.kopfzeile(),
+                "juengste_datum": _iso(j.zeit.astimezone(dt.timezone.utc)),
+                "juengste_absender": j.absender, "juengste_ort": j.ort,
+                "archiv": self.archiv, "fehler": list(self.fehler), "gelesen": list(self.gelesen)}
+
+
+def _juenger(f: Fund, anlass: Fund, kern: str, ids: set[str], f_ids: set[str], f_kern: str) -> bool:
+    """Younger than the mail being answered and in its thread (ids, or a long equal subject)."""
+    if f.message_id and f.message_id.lower() == anlass.message_id.lower():
+        return False
+    if f.zeit <= anlass.zeit:
+        return False
+    return bool(f_ids & ids) or (len(kern) >= BETREFF_KERN_MIN and f_kern == kern)
+
+
+def _imap_wert(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def faden_postfach(c, mail: Mail, ordner_liste: list[str], anlass: Fund) -> list[Fund]:
+    """Younger messages of the thread in the folders of one mailbox, read-only.
+
+    Search by every Message-ID of the thread in In-Reply-To and References,
+    and by subject from the mail's date on. Raises FadenFehler when a folder
+    or a search answers anything but OK.
+    """
+    ids = thread_ids(mail)
+    kern = betreff_kern(mail.betreff)
+    seit = (anlass.zeit - dt.timedelta(days=1)).strftime("%d-%b-%Y")
+    funde: list[Fund] = []
+    for ordner in ordner_liste:
+        try:
+            _sel(c, ordner)
+        except RuntimeError as ex:
+            raise FadenFehler(str(ex)) from ex
+        uids: set[int] = set()
+        suchen = [("HEADER", h, i) for i in ids for h in ("In-Reply-To", "References")]
+        for s in suchen:
+            typ, d = c.uid("SEARCH", None, s[0], s[1], _imap_wert(s[2]))
+            if typ != "OK":
+                raise FadenFehler(f"SEARCH {ordner} -> {typ}")
+            uids |= {int(x) for x in (d[0].split() if d and d[0] else [])}
+        if len(kern) >= BETREFF_KERN_MIN and kern.isascii():
+            typ, d = c.uid("SEARCH", None, "SINCE", seit, "SUBJECT", _imap_wert(kern))
+            if typ != "OK":
+                raise FadenFehler(f"SEARCH {ordner} -> {typ}")
+            uids |= {int(x) for x in (d[0].split() if d and d[0] else [])}
+        for uid in sorted(uids):
+            typ, d = c.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS "
+                                              "(MESSAGE-ID FROM DATE SUBJECT IN-REPLY-TO REFERENCES)])")
+            if typ != "OK":
+                raise FadenFehler(f"FETCH {ordner} {uid} -> {typ}")
+            for stueck in d or []:
+                if not (isinstance(stueck, tuple) and len(stueck) > 1):
+                    continue
+                k = email.message_from_bytes(stueck[1], policy=email.policy.default)
+                t = _zeit(str(k.get("Date", "")))
+                if t is None:
+                    continue
+                f = Fund("Postfach", t, _adresse(str(k.get("From", ""))), f"{mail.konto}/{ordner} UID {uid}",
+                         str(k.get("Message-ID", "")).strip())
+                f_ids = _ids(f.message_id, str(k.get("In-Reply-To", "")), str(k.get("References", "")))
+                if _juenger(f, anlass, kern, ids, f_ids, betreff_kern(str(k.get("Subject", "")))):
+                    funde.append(f)
+    return funde
+
+
+def faden_speicher(mail: Mail, anlass: Fund, d: dict) -> list[Fund]:
+    """Younger mails of the thread the agent has stored from any of our mailboxes."""
+    ids, kern = thread_ids(mail), betreff_kern(mail.betreff)
+    funde = []
+    for vid, v in d.items():
+        t = _zeit(v.get("datum") or "")
+        if t is None:
+            continue
+        f = Fund("Speicher", t, v.get("absender") or "", f"Vorschlag {vid[:12]} ({v.get('konto')})",
+                 (v.get("message_id") or "").strip())
+        f_ids = _ids(f.message_id, v.get("in_reply_to") or "", v.get("references") or "")
+        if _juenger(f, anlass, kern, ids, f_ids, betreff_kern(v.get("betreff") or "")):
+            funde.append(f)
+    return funde
+
+
+def _http_holen(url: str) -> tuple[int, str, str]:
+    """(status, text, location) for one archive URL. Redirects are not followed."""
+    import httpx
+    r = httpx.get(url, timeout=30, follow_redirects=False,
+                  headers={"User-Agent": "moltrust-mail-agent/1 (thread check)"})
+    return r.status_code, r.text, r.headers.get("location", "")
+
+
+def _archiv_url(url: str) -> str:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme != "https" or u.hostname not in ARCHIV_HOSTS:
+        raise FadenFehler(f"Archiv-URL außerhalb der Positivliste: {u.hostname}")
+    return url
+
+
+_HM = {k: re.compile(rf'<!-- {k}="([^"]*)" -->') for k in ("isosent", "name", "email", "id", "inreplyto")}
+_W3C_EINTRAG = re.compile(r'<a id="msg\d+" href="(\d{4}\.html)">(.*?)</a>', re.S)
+
+
+def _w3c_seite(text: str) -> dict:
+    out = {k: html.unescape(m.group(1)) if (m := p.search(text)) else "" for k, p in _HM.items()}
+    return out
+
+
+def _monate(ab: dt.datetime, bis: dt.datetime) -> list[str]:
+    out, j, m = [], ab.year, ab.month
+    while (j, m) <= (bis.year, bis.month):
+        out.append(f"{j}{dt.date(j, m, 1):%b}")
+        j, m = (j + 1, 1) if m == 12 else (j, m + 1)
+    return out
+
+
+def faden_w3c(liste: str, mail: Mail, anlass: Fund, holen, jetzt: dt.datetime) -> tuple[list[Fund], str]:
+    """Younger messages in the W3C archive (Hypermail): thread index of every
+    month from the mail's month to now, entries with the same subject, each
+    page read for its sent time, sender and Message-ID."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,80}", liste):
+        raise FadenFehler(f"Listenname unlesbar: {liste!r}")
+    kern, ids = betreff_kern(mail.betreff), thread_ids(mail)
+    link = ""
+    mid = mail.message_id.strip().strip("<>")
+    if mid:
+        from urllib.parse import quote
+        st, _, ort = holen(_archiv_url(W3C_MID + quote(mid, safe="@=+._-$")))
+        if st in (301, 302, 303, 307, 308) and ort.startswith(W3C_ARCHIV + liste + "/"):
+            link = ort
+    seiten, funde = 0, []
+    for monat in _monate(anlass.zeit, jetzt):
+        basis = f"{W3C_ARCHIV}{liste}/{monat}/"
+        st, text, _ = holen(_archiv_url(basis + "thread.html"))
+        seiten += 1
+        if st == 404:
+            continue            # no message in that month yet
+        if st != 200:
+            raise FadenFehler(f"W3C-Archiv {monat}: HTTP {st}")
+        link = link or basis + "thread.html"
+        for datei, titel in _W3C_EINTRAG.findall(text):
+            if betreff_kern(html.unescape(re.sub(r"<[^>]+>", "", titel))) != kern:
+                continue
+            seiten += 1
+            if seiten > ARCHIV_SEITEN_MAX:
+                raise FadenFehler(f"W3C-Archiv: mehr als {ARCHIV_SEITEN_MAX} Seiten")
+            url = basis + datei
+            st2, seite, _ = holen(_archiv_url(url))
+            if st2 != 200:
+                raise FadenFehler(f"W3C-Archiv {url}: HTTP {st2}")
+            h = _w3c_seite(seite)
+            try:
+                t = dt.datetime.strptime(h["isosent"], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
+            except ValueError as ex:
+                raise FadenFehler(f"W3C-Archiv {url}: Sendezeit unlesbar") from ex
+            f = Fund("Archiv", t, h["name"] or h["email"], url, f"<{h['id']}>" if h["id"] else "")
+            if _juenger(f, anlass, kern, ids, _ids(f.message_id, f"<{h['inreplyto']}>"), kern):
+                funde.append(f)
+    return funde, link or f"{W3C_ARCHIV}{liste}/"
+
+
+def ietf_hash(message_id: str, liste: str) -> str:
+    """URL hash of the IETF mail archive: base64url(sha1(Message-ID without <> + list)).
+    Checked 18.12.2026 against a live agentproto message."""
+    import base64
+    # SHA-1 is the archive's own URL scheme, not a security property.
+    roh = hashlib.sha1((message_id.strip().strip("<>") + liste).encode(),  # nosec B324
+                       usedforsecurity=False).digest()
+    return base64.urlsafe_b64encode(roh).decode().rstrip("=")
+
+
+_IETF_NAV = {r: re.compile(rf'class="nav-link {r}" href="(/arch/msg/[^"]+)"') for r in
+             ("next-in-thread", "previous-in-thread")}
+_IETF_VON = re.compile(r'<span id="msg-from"[^>]*>(.*?)</span>', re.S)
+_IETF_KOPF = {k: re.compile(rf"(?m)^\s*{k}: (.*?)<br") for k in ("Date", "Message-Id", "In-Reply-To")}
+
+
+def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund], str]:
+    """Younger messages in the IETF mail archive: the mail's own archive page,
+    then every page of its thread in both directions (previous/next in thread)."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,80}", liste):
+        raise FadenFehler(f"Listenname unlesbar: {liste!r}")
+    kern, ids = betreff_kern(mail.betreff), thread_ids(mail)
+    start = f"{IETF_ARCHIV}msg/{liste}/{ietf_hash(mail.message_id, liste)}/"
+    st, text, _ = holen(_archiv_url(start))
+    if st == 404:
+        # Not (yet) in the archive: the thread there cannot be walked from it.
+        return [], f"{IETF_ARCHIV}browse/{liste}/ (Nachricht dort nicht gefunden)"
+    if st != 200:
+        raise FadenFehler(f"IETF-Archiv: HTTP {st}")
+    funde, seiten = [], 1
+    for richtung in ("next-in-thread", "previous-in-thread"):
+        seite = text
+        while (m := _IETF_NAV[richtung].search(seite)):
+            seiten += 1
+            if seiten > ARCHIV_SEITEN_MAX:
+                raise FadenFehler(f"IETF-Archiv: mehr als {ARCHIV_SEITEN_MAX} Seiten")
+            url = "https://mailarchive.ietf.org" + m.group(1)
+            st, seite, _ = holen(_archiv_url(url))
+            if st != 200:
+                raise FadenFehler(f"IETF-Archiv {url}: HTTP {st}")
+            k = {n: html.unescape(p.search(seite).group(1)) if p.search(seite) else ""
+                 for n, p in _IETF_KOPF.items()}
+            t = _zeit(k["Date"])
+            if t is None:
+                raise FadenFehler(f"IETF-Archiv {url}: Datum unlesbar")
+            von = _IETF_VON.search(seite)
+            f = Fund("Archiv", t, html.unescape(von.group(1)).strip() if von else "", url, k["Message-Id"])
+            # Same thread by the archive's own threading; ids passed as matching.
+            if _juenger(f, anlass, kern, ids, ids, kern):
+                funde.append(f)
+    return funde, start
+
+
+def fadenabgleich(mail: Mail, *, c=None, ordner_liste: list[str] | None = None,
+                  holen=None, jetzt: dt.datetime | None = None, speicher: dict | None = None) -> Fadenstand:
+    """The thread check before a draft. Never raises; what failed is in `fehler`."""
+    jetzt = jetzt or _jetzt()
+    t = _zeit(mail.datum)
+    anlass = Fund("Anlass", t or jetzt, mail.absender, f"{mail.konto}/{mail.ordner} UID {mail.uid}",
+                  mail.message_id)
+    s = Fadenstand(zeit=jetzt, anlass=anlass)
+    if t is None:
+        s.fehler.append("Datum der Mail unlesbar")
+        return s
+    if c is None:
+        s.fehler.append("Postfach nicht offen")
+    else:
+        try:
+            s.juengere += faden_postfach(c, mail, ordner_liste or [mail.ordner], anlass)
+            s.gelesen.append("Postfach")
+        except (FadenFehler, imaplib.IMAP4.error, OSError) as ex:
+            s.fehler.append(f"Postfach: {type(ex).__name__}: {str(ex)[:80]}")
+        finally:
+            with contextlib.suppress(Exception):
+                _sel(c, mail.ordner)
+    d = _lesen_json(VORSCHLAEGE) if speicher is None else speicher
+    s.juengere += faden_speicher(mail, anlass, d)
+    s.gelesen.append("Speicher")
+    liste = liste_bestimmen(mail)
+    if liste is None:
+        s.archiv = "keine öffentliche Liste betroffen"
+    else:
+        art, name = liste
+        try:
+            if art == "w3c":
+                funde, s.archiv = faden_w3c(name, mail, anlass, holen or _http_holen, jetzt)
+            else:
+                funde, s.archiv = faden_ietf(name, mail, anlass, holen or _http_holen)
+            s.juengere += funde
+            s.gelesen.append(f"Archiv {name}")
+        except Exception as ex:  # any archive failure means: not checked, no draft
+            s.fehler.append(f"Archiv {name}: {type(ex).__name__}: {str(ex)[:80]}")
+    # One message found in two places counts once (the mailbox copy first).
+    eindeutig, gesehen = [], set()
+    for f in s.juengere:
+        k = f.message_id.lower() or f"{f.quelle}|{f.ort}"
+        if k not in gesehen:
+            gesehen.add(k)
+            eindeutig.append(f)
+    s.juengere = eindeutig
+    return s
+
+
+def faden_melden(v: dict, faden: dict, post=None, gh: GitHub | None = None) -> bool:
+    """A Mail-Agent comment to the chat: no draft, the thread has moved on.
+
+    Sender and subject as plain text, where the younger message was found, no
+    mail content.
+    """
+    text = (f"{KOMMENTAR_PREFIX} Kein Entwurf, Faden überholt (ops MAIL-ABGLEICH-1218). "
+            f"Mail an {v.get('empfaenger')} vom {klartext(v.get('datum') or '', 40)}, "
+            f"Absender: {klartext(v.get('absender') or '')}, Betreff: {klartext(v.get('betreff') or '')}. "
+            f"Jüngste Nachricht im Faden: {faden.get('juengste_datum', '')[:16]}Z von "
+            f"{klartext(faden.get('juengste_absender') or '')}, Fundstelle: "
+            f"{faden.get('juengste_ort')}. Archiv: {faden.get('archiv')}. "
+            f"Vorschlag {str(v.get('id', ''))[:12]} auf dem Server.")
+    try:
+        ok = bool(post(text)) if post else bool(kommentar(text, gh or GitHub()))
+    except Exception as e:
+        log.warning(f"thread report failed: {type(e).__name__}")
+        ok = False
+    if not ok:
+        _anhaengen("faden-offen.jsonl", {"ts": _iso(), "vorschlag": v.get("id")})
+    return ok
+
+
 def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                 jetzt: dt.datetime | None = None, beantwortet: bool = False,
-                rueckblick: bool = False, abgleich=None, hausregeln: str = "") -> dict:
+                rueckblick: bool = False, abgleich=None, hausregeln: str = "",
+                faden=None, faden_melden_fn=None) -> dict:
     """Classify one mail, draft if needed, store the proposal. Returns it.
 
     `beantwortet`: Lars' own reply is in the sent folder; classified, no draft.
     `rueckblick`: part of the one-off look-back; reported in one digest per
     mailbox, offered on its own only at priority "sofort".
+    `faden(mail) -> Fadenstand`: the thread check, run before a draft is
+    written. Without it there is no draft (ops MAIL-ABGLEICH-1218).
     """
     e = einordnen(mail, modell, abgleich)
+    gemeldet = None
     an_chat = ist_melder(mail)
     nr = noreply_adresse(mail)
     _anhaengen(EINORDNUNG, {"ts": _iso(jetzt), "konto": mail.konto, "uid": mail.uid,
@@ -1387,6 +1791,7 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                             "an_chat": an_chat, "noreply": bool(nr)})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          "message_id": mail.message_id, "references": mail.references,
+         "in_reply_to": mail.in_reply_to,
          "absender": mail.absender, "absender_name": mail.absender_name,
          "betreff": mail.betreff, "empfaenger": mail.empfaenger,
          "empfaenger_alle": [mail.empfaenger], "datum": mail.datum,
@@ -1408,25 +1813,43 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         if e.kategorie not in OHNE_VORSCHLAG and e.prioritaet == "sofort":
             v["status"] = "wartet"  # Lars sees it at once, without a draft
     elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
-        entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
-        if entwurf:
-            ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan)
-            v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
+        # Thread check first: nothing is drafted before it ran (18.12.2026).
+        stand = (faden(mail) if faden else fadenabgleich(mail, c=None, jetzt=jetzt)).als_dict()
+        v["faden"] = stand
+        if stand["juenger"]:
+            v.update({"status": "ueberholt",
+                      "hinweis": f"Kein Entwurf: jüngere Nachricht im Faden, "
+                                 f"{stand['juengste_datum'][:16]}Z von {stand['juengste_absender']} "
+                                 f"({stand['juengste_ort']})."})
+            gemeldet = stand
+        elif not stand["geprueft"]:
+            v.update({"status": "wartet",
+                      "hinweis": "Kein Entwurf: Fadenabgleich nicht vollständig ("
+                                 + "; ".join(stand["fehler"])[:200] + ")."})
         else:
-            v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
-        v["status"] = "wartet"
+            entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
+            if entwurf:
+                ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
+                v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
+            else:
+                v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
+            v["status"] = "wartet"
     elif e.kategorie not in OHNE_VORSCHLAG and e.prioritaet == "sofort":
         v["status"] = "wartet"  # no reply needed, but Lars sees it at once
     vid = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as d:
         d[vid] = v
     v["id"] = vid
+    if gemeldet:
+        v["faden_gemeldet"] = (faden_melden_fn or faden_melden)(v, gemeldet)
+        with _vorschlaege_gesperrt() as d:
+            d[vid]["faden_gemeldet"] = v["faden_gemeldet"]
     return v
 
 
 def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
          anbieten_fn=None, sicherheit_fn=None, edit=None, rueckblick_melden_fn=None,
-         gh=None) -> dict:
+         gh=None, faden_holen=None, faden_melden_fn=None) -> dict:
     """One 15-minute run over every account. Returns counts for the heartbeat."""
     env = os.environ if env is None else env
     imap = imap or _imap
@@ -1487,9 +1910,14 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
                 if kb is None:
                     kb = (kb_laden or _kb_laden)()
                 vor = vormails(c, ordner, mail, konto) + verlauf_gesendet(c, ordner, mail, g, konto)
+                ordner_faden = list(konto.ordner) + [o for o in g.ordner if o not in konto.ordner]
                 v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan,
                                 beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick,
-                                abgleich=abgleich, hausregeln=hausregeln)
+                                abgleich=abgleich, hausregeln=hausregeln,
+                                faden=lambda m: fadenabgleich(m, c=c, ordner_liste=ordner_faden,
+                                                              holen=faden_holen),
+                                faden_melden_fn=faden_melden_fn
+                                or (lambda vv, s: faden_melden(vv, s, gh=gh)))
                 erg["neu"] += 1
                 # A reporter's mail is announced by its filing comment; an account
                 # notice without a job goes to Telegram at once, not to the chat.
@@ -2262,7 +2690,7 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
     d = _lesen_json(VORSCHLAEGE)
     seit = _lesen_json("sammel.json").get("letzte", "")
     # Look-back mails have their own digest per mailbox (rueckblick_melden).
-    neu_ohne = [v for v in d.values() if v.get("status") in ("ohne_vorschlag", "beantwortet")
+    neu_ohne = [v for v in d.values() if v.get("status") in ("ohne_vorschlag", "beantwortet", "ueberholt")
                 and not v.get("rueckblick") and v.get("erstellt_at", "") > seit]
     anzubieten = [vid for vid, v in d.items()
                   if (v.get("status") == "wartet" and v.get("prioritaet") != "sofort"
@@ -2275,6 +2703,7 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
     liste = [f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
              + (" · von Lars beantwortet" if v.get("status") == "beantwortet" else "")
              + (f" · noreply, Plattform {v['noreply']}" if v.get("noreply") else "")
+             + (" · Faden überholt, kein Entwurf" if v.get("status") == "ueberholt" else "")
              for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
@@ -2296,7 +2725,8 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
 
 
 def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
-                 imap=None, anbieten_fn=None) -> str | None:
+                 imap=None, anbieten_fn=None, faden_holen=None,
+                 faden_melden_fn=None) -> str | None:
     """A new version of a draft after Lars' change request. Returns the new id."""
     env = os.environ if env is None else env
     modell = modell if modell is not None else _modell_aus_env()
@@ -2310,28 +2740,47 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     if not pw:
         return None
     c = imap(konto, pw)
+    stand = None
     try:
         c.select("INBOX", readonly=True)
         roh = _hole(c, alt["uid"])
+        if roh:
+            mail = zerlegen(roh, konto, "INBOX", alt["uid"])
+            # A new version is a new formulation: the thread is read again first.
+            try:
+                gordner = gesendet_ordner_alle(c)
+            except Exception:
+                gordner = []
+            stand = fadenabgleich(mail, c=c, holen=faden_holen,
+                                  ordner_liste=list(konto.ordner) + [o for o in gordner
+                                                                     if o not in konto.ordner]
+                                  ).als_dict()
     finally:
         with contextlib.suppress(Exception):
             c.logout()
-    if not roh:
+    if not roh or stand is None:
         return None
-    mail = zerlegen(roh, konto, "INBOX", alt["uid"])
+    if stand["juenger"] or not stand["geprueft"]:
+        with _vorschlaege_gesperrt() as dd:
+            if dd.get(vid, {}).get("status") in ("offen", "wartet", "spaeter"):
+                dd[vid].update({"faden": stand, "status": "ueberholt" if stand["juenger"]
+                                else dd[vid]["status"]})
+        if stand["juenger"]:
+            (faden_melden_fn or faden_melden)(dict(alt, id=vid), stand)
+        return None
     e = Einordnung(alt["prioritaet"], alt["kategorie"], alt["begruendung"], alt["kurzfassung"],
                    alt["sprache"], True, alt["quelle"])
     kb = _kb_laden()
     entwurf = entwerfen(mail, e, modell, kb=kb, aenderung=aenderung, vorige=alt.get("entwurf") or "")
     if not entwurf:
         return None
-    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan)
+    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):
             return None
         dd[vid].update({"status": "ersetzt", "ersetzt_durch": neu_id})
-        n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet",
+        n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet", faden=stand,
                  fassung=int(dd[vid].get("fassung", 1)) + 1, erstellt_at=_iso(),
                  vorgaenger=vid)
         for k in ("ersetzt_durch", "aenderung_prompt", "telegram_message_id"):
@@ -2421,6 +2870,35 @@ def pruefe_noreply() -> list[str]:
     return befunde
 
 
+# Drafts from this date on must carry a thread record (ops MAIL-ABGLEICH-1218).
+# Merged and deployed 18.12.2026; the day after leaves no draft of the old code
+# in the window.
+FADEN_AB = "2026-12-19T00:00:00+00:00"
+
+
+def pruefe_faden() -> list[str]:
+    """Invariant c-mail-entwurf-nach-fadenabgleich. Empty list = holds.
+
+    Every stored draft from FADEN_AB on carries a complete thread record with
+    nothing younger in the thread, and every proposal stopped as "ueberholt"
+    was reported to the chat or is queued in faden-offen.jsonl.
+    """
+    from agents import voice_gate
+    d = _lesen_json(VORSCHLAEGE)
+    offen = {z.get("vorschlag") for z in _zeilen("faden-offen.jsonl")}
+    befunde = []
+    for vid, v in d.items():
+        if (v.get("erstellt_at") or "") < FADEN_AB:
+            continue
+        if v.get("entwurf"):
+            ergebnis, grund = voice_gate.faden_pruefen(v.get("faden"))
+            if ergebnis != "pass":
+                befunde.append(f"Entwurf {vid[:12]} ohne gültigen Fadenabgleich: {grund}")
+        if v.get("status") == "ueberholt" and not v.get("faden_gemeldet") and vid not in offen:
+            befunde.append(f"Vorschlag {vid[:12]} überholt, aber nicht an den Chat gemeldet")
+    return befunde
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2430,9 +2908,11 @@ def main(argv=None) -> int:
     g.add_argument("--bericht", nargs="?", const="", metavar="SEIT")
     g.add_argument("--pruefe-versand", action="store_true")
     g.add_argument("--pruefe-noreply", action="store_true")
+    g.add_argument("--pruefe-faden", action="store_true")
     a = ap.parse_args(argv)
-    if a.pruefe_versand or a.pruefe_noreply:
-        befunde = pruefe_versand() if a.pruefe_versand else pruefe_noreply()
+    if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden:
+        befunde = (pruefe_versand() if a.pruefe_versand else
+                   pruefe_noreply() if a.pruefe_noreply else pruefe_faden())
         for b in befunde:
             print(b)
         print(f"befunde={len(befunde)}")
