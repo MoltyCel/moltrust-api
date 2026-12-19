@@ -16,5 +16,8 @@ One module, so main.py and the enforcement modules cannot drift apart; until
 
 import re
 
-DID_ISSUE_PATTERN = re.compile(r"^did:moltrust:[a-f0-9]{16}$")
-DID_RESOLVE_PATTERN = re.compile(r"^did:moltrust:(?:ext_)?[a-f0-9]{16}$")
+# Anchored with \Z, not $: callers use .match, and `$` also matches in front
+# of a final "\n", so "did:moltrust:<16hex>\n" passed as a second spelling of
+# the same identifier (ops KLASSEN-SWEEP-1219, K5; scripts/check_identifier_canonical.py).
+DID_ISSUE_PATTERN = re.compile(r"^did:moltrust:[a-f0-9]{16}\Z")
+DID_RESOLVE_PATTERN = re.compile(r"^did:moltrust:(?:ext_)?[a-f0-9]{16}\Z")
