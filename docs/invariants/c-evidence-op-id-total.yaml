@@ -1,0 +1,32 @@
+id: c-evidence-op-id-total
+titel: Die Vorgangskennung des Belegzaehlers wirft nie - ein einzelnes Surrogat oder eine zu grosse Zahl ergibt DENY, kein 500
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt tests/test_evidence_op_id.py gegen den deployten Checkout. Kein Netz,
+  # keine Datenbank: der Zaehler laeuft gegen tests/ads_fakes.py.
+  # Ausloeser: ein einzelnes Surrogat ("\ud800") und eine Zahl ueber 2**53 in der
+  # Transaktion; die Kennung wirft nicht, /enforce/check antwortet DENY mit
+  # transaction_digest null und zaehlt den Vorgang einmal.
+  # Normalfall, der schweigt: Eingaben, die der alte Rueckfall kodieren konnte,
+  # behalten ihre Kennung; kanonische Werte nehmen den JCS-Weg.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_evidence_op_id.py >/tmp/inv-evidence-op-id.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-evidence-op-id.out; echo "evidence-op-id-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "evidence-op-id-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, gefunden am 18.12.2026 in einem internen Testlauf gegen main: POST
+  /enforce/check mit einem einzelnen Surrogat in der Transaktion endete in einem
+  UnicodeEncodeError aus app/evidence_quota.py operation_id (HTTP 500 statt DENY mit
+  transaction_digest null). Der Rueckfall nach einer JCS-Ablehnung kodierte streng
+  UTF-8 und warf an genau dem Wert, den JCS abgelehnt hatte. Eingefuehrt mit
+  BELEG-ZAEHLUNG-1216 (16.12.2026), weil der Zaehler seitdem vor dem Kern laeuft. Faellt die
+  Pruefung, antwortet /enforce/check auf eine Eingabe, die DENY sein muss, mit einem 500.
