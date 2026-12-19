@@ -146,14 +146,20 @@ def operation_id(mandate: Any, transaction: Any) -> str:
 
     The same pair through /enforce/check and /enforce/check-with-evidence is one
     operation. A value JCS cannot encode falls back to sorted-key JSON, so the id
-    stays stable for the same input either way."""
+    stays stable for the same input either way.
+
+    The fallback is total: a lone surrogate (json.loads accepts "\\ud800") is
+    encoded with surrogatepass, so the meter never raises on a body the kernel
+    answers with DENY (invariant c-evidence-op-id-total). For every value
+    strict UTF-8 can encode, surrogatepass gives the same bytes, so ids
+    counted before this change stay the same."""
     payload = {"mandate": mandate, "transaction": transaction}
     try:
         from app.signature import canonicalize
         raw = canonicalize(payload)
     except Exception:  # noqa: BLE001 - any encoder refusal; the fallback is still deterministic
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                         ensure_ascii=False, default=repr).encode("utf-8")
+                         ensure_ascii=False, default=repr).encode("utf-8", "surrogatepass")
     return hashlib.sha256(_OP_TAG + raw).hexdigest()
 
 
