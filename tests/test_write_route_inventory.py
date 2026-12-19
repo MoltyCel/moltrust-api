@@ -51,9 +51,14 @@ def _check(app, inventory):
 # --- the real app ------------------------------------------------------------
 
 def test_the_app_matches_the_inventory():
-    from app.main import app
-    problems = _check(app, inv.load_inventory())
-    assert problems == [], "\n".join(problems)
+    # A fresh process: other tests in the whole suite patch app.main and its
+    # route table, and the inventory is about the app as it starts.
+    import subprocess
+    import sys
+    run = subprocess.run(
+        [sys.executable, str(_ROOT / "scripts" / "check_write_routes_inventoried.py")],
+        cwd=str(_ROOT), capture_output=True, text=True, timeout=240)
+    assert run.returncode == 0, run.stdout[-4000:] + run.stderr[-2000:]
 
 
 def test_the_inventory_is_well_formed():
