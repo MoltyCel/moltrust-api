@@ -11,6 +11,8 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --bericht       # trial report: counts per category, misclassifications
     python3 agents/mail_agent.py --pruefe-versand  # invariant: every send has an approval id
     python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
+    python3 agents/mail_agent.py --pruefe-chatweg  # invariant: only SENDEN_KATEGORIEN are ever sent
+    python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
 
 Rules this module is built around:
@@ -133,9 +135,30 @@ KATEGORIEN = ("Sicherheitsmeldung", "Partner", "Kunde/Anfrage", "Standards",
 OHNE_VORSCHLAG = ("Werbung", "Phishing-Verdacht", "intern", "Liste")
 MODELL_KATEGORIEN = KATEGORIEN[:-2]   # "intern" and "Liste" are set by rule only
 
+# ── Which drafts may be sent from Telegram (Lars, 19.12.2026 10:12 MEZ) ──
+#
+# ops MAIL-AGENT-INHALT-1219: drafts about security findings, money, partners
+# and standards go over the chat before anything is sent. Routine mail keeps
+# the Senden button. A positive list, not an exclusion: a category added to
+# KATEGORIEN later goes over the chat until someone lists it here.
+# Trial for one week from deployment; the evaluation (--auswertung) decides
+# which categories join the list afterwards.
+SENDEN_KATEGORIEN = ("Kunde/Anfrage", "privat")
+WEG_SENDEN = "senden"
+WEG_CHAT = "chat"
+# Proposals offered from this point carry the key "weg"; the invariant
+# c-mail-inhalt-ueber-chat judges only those and every send.
+CHAT_ENTWURF_MAX = 20_000    # characters of a draft in the chat comment
+
+
+def weg(kategorie: str) -> str:
+    """The way a draft of this category goes: Senden button or the chat."""
+    return WEG_SENDEN if kategorie in SENDEN_KATEGORIEN else WEG_CHAT
+
+
 PREFIX = "ma|"
 # Callback data is at most 64 bytes: "ma|send|" plus a 32-hex id is 40.
-VERBEN = ("send", "edit", "drop", "later", "wrong")
+VERBEN = ("send", "edit", "drop", "later", "wrong", "chat")
 
 MAX_JE_LAUF = 30            # mails per mailbox and run; the rest waits for the next run
 
@@ -909,8 +932,16 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
 
 # ── Telegram ──
 
-def _kb(vid: str, mit_senden: bool, mit_aendern: bool = True) -> dict:
-    zeile1 = ([{"text": "✅ Senden", "callback_data": f"{PREFIX}send|{vid}"}] if mit_senden else []) + (
+def _kb(vid: str, mit_senden: bool, mit_aendern: bool = True, mit_chat: bool = False) -> dict:
+    """Buttons of one proposal. `mit_chat` puts "an Chat" where Senden would be.
+
+    The two never stand together: a draft goes one way (see weg()).
+    """
+    if mit_chat:
+        erst = [{"text": "\U0001f4ac an Chat", "callback_data": f"{PREFIX}chat|{vid}"}]
+    else:
+        erst = [{"text": "✅ Senden", "callback_data": f"{PREFIX}send|{vid}"}] if mit_senden else []
+    zeile1 = erst + (
         [{"text": "✍️ Ändern", "callback_data": f"{PREFIX}edit|{vid}"}] if mit_aendern else [])
     zeile2 = [{"text": "\U0001f5d1 Verwerfen", "callback_data": f"{PREFIX}drop|{vid}"},
               {"text": "⏰ Später", "callback_data": f"{PREFIX}later|{vid}"},
@@ -938,7 +969,8 @@ def nachricht(v: dict) -> str:
         kopf = (v.get("faden") or {}).get("kopfzeile") or "Fadenabgleich: fehlt"
         zeilen.append(f"{h(kopf)}<pre>{h(v['entwurf'])}</pre>")
         zeilen.append(h(v.get("scan") or "")
-                      + ("" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt"))
+                      + (" · Versand über den Chat" if weg(v.get("kategorie", "")) == WEG_CHAT
+                         else "" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt"))
     elif v.get("hinweis"):
         zeilen.append(h(v["hinweis"]))
     return "\n".join(zeilen)
@@ -952,8 +984,10 @@ def anbieten(vid: str, send=None) -> bool:
         if not v or v.get("status") not in ("offen", "wartet", "spaeter"):
             return False
         text = nachricht(v)
+        v["weg"] = weg(v.get("kategorie", ""))
         markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")),
-                     mit_aendern=not v.get("noreply"))
+                     mit_aendern=not v.get("noreply"),
+                     mit_chat=v["weg"] == WEG_CHAT and bool(v.get("entwurf")))
         mid = send(text, channel=notify.STATS, parse_mode="HTML", reply_markup=markup,
                    art="mail-entwurf")
         if mid:
@@ -1059,6 +1093,10 @@ def senden(vid: str, freigabe_id: str, *, smtp=None, ablegen=None, env=None,
                 raise VersandVerweigert(f"zu dieser Mail schon {o['status']} ({other_id[:8]})")
         if v.get("status") != "offen":
             raise VersandVerweigert(f"Status {v.get('status')}")
+        # A Senden button from an older message, or a crafted callback, still
+        # sends nothing in a category that goes over the chat (INHALT-1219).
+        if weg(v.get("kategorie", "")) != WEG_SENDEN:
+            raise VersandVerweigert(f"Kategorie {v.get('kategorie')} geht über den Chat")
         if v.get("noreply") or ist_noreply(v.get("absender", "")):
             raise VersandVerweigert("Absender nimmt keine Antwort an (noreply)")
         if not (v.get("entwurf") and v.get("scan_ok")):
@@ -1129,6 +1167,10 @@ def handle(cq: dict, data: str, *, send=None, senden_fn=None) -> str:
         _antwort(cq, f"Gesendet an {z['empfaenger']} aus {z['postfach']}, "
                      f"Message-ID {z['message_id']}.", send)
         return "gesendet"
+    if verb == "chat":
+        ergebnis, text = an_chat(vid)
+        _antwort(cq, text, send)
+        return ergebnis
     with _vorschlaege_gesperrt() as d:
         v = d.get(vid)
         if not v:
@@ -2364,6 +2406,97 @@ def sicherheit_melden(v: dict, post=None, gh: GitHub | None = None) -> bool:
     return ok
 
 
+# ── "an Chat": a draft goes to the chat instead of out (ops MAIL-AGENT-INHALT-1219) ──
+
+CHAT = "chat.jsonl"          # one line per "an Chat" press: proposal, category, outcome
+
+
+def _zaun(text: str) -> str:
+    """A code fence longer than any backtick run in `text`, so the draft cannot close it."""
+    lauf = max((len(m) for m in re.findall(r"`+", text or "")), default=0)
+    return "`" * max(3, lauf + 1)
+
+
+def chat_text(v: dict) -> str:
+    """The comment for the chat: target, mail reference, draft, scan line, thread check.
+
+    The draft is our own text and goes in full, inside a fence; the mail
+    itself stays on the server. Sender and subject as klartext, the scan line
+    and the thread line as inline code, so nothing in them renders or mentions.
+    """
+    entwurf = v.get("entwurf") or ""
+    gekuerzt = len(entwurf) > CHAT_ENTWURF_MAX
+    if gekuerzt:
+        entwurf = entwurf[:CHAT_ENTWURF_MAX]
+    zaun = _zaun(entwurf)
+    kopf = (v.get("faden") or {}).get("kopfzeile") or "Fadenabgleich: fehlt"
+
+    def code(s: str) -> str:
+        return "`" + " ".join(str(s or "").replace("`", "'").split()) + "`"
+
+    return "\n".join([
+        f"{KOMMENTAR_PREFIX} Entwurf zur Prüfung, {klartext(v.get('kategorie') or '')}/"
+        f"{klartext(v.get('prioritaet') or '')}, Fassung {v.get('fassung', 1)} (ops MAIL-AGENT-INHALT-1219).",
+        "",
+        f"Ziel: Antwort an {klartext(v.get('absender') or '')} aus {klartext(v.get('empfaenger') or '')}, "
+        f"Betreff: Re: {klartext(v.get('betreff') or '')}.",
+        f"Mail: {v.get('konto')}/INBOX UID {v.get('uid')}, Message-ID "
+        f"{code(klartext(v.get('message_id') or '', 200))}, Vorschlag {str(v.get('id', ''))[:12]} "
+        f"(data/mail_agent/vorschlaege.json auf dem Server).",
+        "",
+        "Entwurf" + (f" (gekürzt auf {CHAT_ENTWURF_MAX} Zeichen)" if gekuerzt else "") + ":",
+        zaun,
+        entwurf,
+        zaun,
+        f"Scan: {code(v.get('scan') or 'fehlt')}",
+        f"Faden: {code(kopf)}",
+        "",
+        "Senden gibt es für diese Kategorie nicht. Eine Änderung geht über „Ändern“ am "
+        "Telegram-Vorschlag und kommt als neue Fassung zurück.",
+    ])
+
+
+def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]:
+    """Hand one draft to the chat. Returns (outcome for the log, answer for Lars).
+
+    The proposal is claimed under the lock before the comment is posted, so a
+    second press posts nothing; a failed post releases the claim and is filed
+    in chat-offen.jsonl. The proposal stays open: Ändern still works on it.
+    """
+    with _vorschlaege_gesperrt() as d:
+        v = d.get(vid)
+        if not v:
+            return "unbekannt", "Vorschlag nicht mehr im Speicher, nichts übergeben."
+        if v.get("chat_kommentar"):
+            return "schon beim Chat", f"Schon an den Chat übergeben: {v['chat_kommentar']}"
+        if v.get("chat_claim"):
+            return "wird übergeben", "Übergabe läuft schon."
+        if v.get("status") not in ("offen", "wartet", "spaeter"):
+            return "nicht offen", f"Vorschlag hat Status {v.get('status')}, nichts übergeben."
+        if not v.get("entwurf"):
+            return "ohne Entwurf", "Kein Entwurf, nichts übergeben."
+        if weg(v.get("kategorie", "")) != WEG_CHAT:
+            return "falscher Weg", f"Kategorie {v.get('kategorie')} hat den Senden-Knopf."
+        v["chat_claim"] = _iso()
+        kopie = dict(v, id=vid)
+    try:
+        url = post(chat_text(kopie)) if post else kommentar(chat_text(kopie), gh or GitHub())
+    except Exception as e:
+        log.warning(f"mail agent an Chat failed: {type(e).__name__}")
+        url = None
+    with _vorschlaege_gesperrt() as d:
+        v = d.get(vid) or {}
+        v.pop("chat_claim", None)
+        if url:
+            v.update({"chat_kommentar": str(url), "chat_at": _iso()})
+    _anhaengen(CHAT, {"ts": _iso(), "vorschlag": vid, "kategorie": kopie.get("kategorie"),
+                      "fassung": kopie.get("fassung", 1), "ok": bool(url)})
+    if not url:
+        _anhaengen("chat-offen.jsonl", {"ts": _iso(), "vorschlag": vid})
+        return "fehlgeschlagen", "Nicht an den Chat übergeben (GitHub nicht erreichbar). Vorschlag bleibt offen."
+    return "an Chat", f"An den Chat übergeben: {url}"
+
+
 def sicherheit_nachtragen(gh: GitHub) -> int:
     """Post the job drafts that could not be posted, as one comment. Returns their count.
 
@@ -2895,8 +3028,13 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
         dd[vid].update({"status": "ersetzt", "ersetzt_durch": neu_id})
         n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet", faden=stand,
                  fassung=int(dd[vid].get("fassung", 1)) + 1, erstellt_at=_iso(),
-                 vorgaenger=vid)
-        for k in ("ersetzt_durch", "aenderung_prompt", "telegram_message_id"):
+                 vorgaenger=vid,
+                 # A version made after the chat saw the draft is a change by the
+                 # chat; the evaluation counts it (INHALT-1219, criterion 6).
+                 nach_chat=bool(dd[vid].get("chat_kommentar") or dd[vid].get("nach_chat")))
+        # The new version can go to the chat again: its handover is its own.
+        for k in ("ersetzt_durch", "aenderung_prompt", "telegram_message_id",
+                  "chat_kommentar", "chat_at", "chat_claim"):
             n.pop(k, None)
         dd[neu_id] = n
     (anbieten_fn or anbieten)(neu_id)
@@ -3004,6 +3142,65 @@ def pruefe_liste() -> list[str]:
     return befunde
 
 
+def pruefe_chatweg() -> list[str]:
+    """Invariant c-mail-inhalt-ueber-chat. Empty list = holds.
+
+    Reads the stored records, independently of the button code: no send and
+    no send claim for a proposal outside SENDEN_KATEGORIEN, whenever it was
+    made; every proposal offered since INHALT-1219 (it carries "weg") has the
+    way its category asks for; no handover hangs in its claim.
+    """
+    d = _lesen_json(VORSCHLAEGE)
+    befunde = []
+    for z in _zeilen(VERSAND):
+        v = d.get(z.get("vorschlag")) or {}
+        if weg(v.get("kategorie", "")) != WEG_SENDEN:
+            befunde.append(f"Versand {z.get('message_id')}: Kategorie {v.get('kategorie')} "
+                           f"geht über den Chat")
+    for vid, v in d.items():
+        kat = v.get("kategorie", "")
+        if v.get("status") in ("sendet", "gesendet") and weg(kat) != WEG_SENDEN:
+            befunde.append(f"Vorschlag {vid[:12]}: {kat} im Zustand {v['status']}")
+        if "weg" in v and v["weg"] != weg(kat):
+            befunde.append(f"Vorschlag {vid[:12]}: {kat} auf Weg {v['weg']}")
+        if v.get("chat_claim") and v["chat_claim"] < _iso(_jetzt() - dt.timedelta(hours=1)):
+            befunde.append(f"Vorschlag {vid[:12]}: Übergabe an den Chat hängt seit {v['chat_claim'][:16]}")
+    return befunde
+
+
+def auswertung(seit: str = "") -> str:
+    """Trial evaluation of INHALT-1219 (criterion 6), from the stored records only.
+
+    Drafts per way, changes by the chat per category (a version made after its
+    predecessor went to the chat), handovers and their failures, send errors.
+    """
+    d = _lesen_json(VORSCHLAEGE)
+    ent = [v for v in d.values() if v.get("entwurf") and "weg" in v
+           and (v.get("erstellt_at") or "") >= seit]
+    je_weg: dict[str, int] = {}
+    je_kat: dict[str, dict[str, int]] = {}
+    for v in ent:
+        je_weg[v["weg"]] = je_weg.get(v["weg"], 0) + 1
+        k = je_kat.setdefault(v.get("kategorie", "?"), {"entwuerfe": 0, "an_chat": 0, "chat_aenderung": 0,
+                                                       "gesendet": 0})
+        k["entwuerfe"] += 1
+        k["an_chat"] += bool(v.get("chat_kommentar"))
+        k["chat_aenderung"] += bool(v.get("nach_chat"))
+        k["gesendet"] += v.get("status") == "gesendet"
+    chat = [z for z in _zeilen(CHAT) if (z.get("ts") or "") >= seit]
+    fehler = [v for v in d.values() if v.get("status") == "fehler" and (v.get("erstellt_at") or "") >= seit]
+    out = [f"Mail-Agent Inhaltsweg (INHALT-1219) seit {seit or 'Beginn'}: {len(ent)} Entwürfe, "
+           f"Weg senden {je_weg.get(WEG_SENDEN, 0)}, Weg chat {je_weg.get(WEG_CHAT, 0)}.",
+           f"An Chat gedrückt: {len(chat)}, davon nicht übergeben {sum(1 for z in chat if not z.get('ok'))}.",
+           f"Versandfehler: {len(fehler)}."]
+    for kat in KATEGORIEN:
+        if kat in je_kat:
+            k = je_kat[kat]
+            out.append(f"  {kat} ({weg(kat)}): {k['entwuerfe']} Entwürfe, {k['an_chat']} an Chat, "
+                       f"{k['chat_aenderung']} Fassungen nach Chat, {k['gesendet']} gesendet")
+    return "\n".join(out)
+
+
 # Drafts from this date on must carry a thread record (ops MAIL-ABGLEICH-1218).
 # Merged and deployed 18.12.2026; the day after leaves no draft of the old code
 # in the window.
@@ -3044,6 +3241,8 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-noreply", action="store_true")
     g.add_argument("--pruefe-faden", action="store_true")
     g.add_argument("--pruefe-liste", action="store_true")
+    g.add_argument("--pruefe-chatweg", action="store_true")
+    g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
     if a.fadenstand:
@@ -3051,10 +3250,14 @@ def main(argv=None) -> int:
         for z in zeilen:
             print(z)
         return rc
-    if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste:
+    if a.auswertung is not None:
+        print(auswertung(a.auswertung))
+        return 0
+    if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg:
         befunde = (pruefe_versand() if a.pruefe_versand else
                    pruefe_noreply() if a.pruefe_noreply else
-                   pruefe_liste() if a.pruefe_liste else pruefe_faden())
+                   pruefe_liste() if a.pruefe_liste else
+                   pruefe_chatweg() if a.pruefe_chatweg else pruefe_faden())
         for b in befunde:
             print(b)
         print(f"befunde={len(befunde)}")
