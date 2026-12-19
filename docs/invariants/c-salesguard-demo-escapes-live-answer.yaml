@@ -1,0 +1,59 @@
+id: c-salesguard-demo-escapes-live-answer
+titel: moltrust.ch/salesguard-demo.html escapes the live API answer before it writes it as HTML
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # runLiveCall() shows GET /guard/salesguard/verify/<id> in a terminal box.
+  # The brand and product names in that answer come from registrations that
+  # need no account, so the page must escape them before the colouring
+  # regexes add markup. This reads the served page, not the repo: every
+  # innerHTML assignment inside runLiveCall() takes a string literal, the
+  # escaped `pretty`, or a literal joined with escHTML(...), and escHTML
+  # replaces & < >. moltrust-web tests/test_salesguard_demo_escaping.py drives
+  # the same function with payloads in CI.
+  wert: |
+    UA='moltrust-selftest/1.0 (c-salesguard-demo-escapes-live-answer)'
+    d=$(mktemp -d)
+    c=$(curl -s -m 20 -A "$UA" -o "$d/p" -w '%{http_code}' https://moltrust.ch/salesguard-demo.html)
+    if [ "$c" = 000 ]; then echo "UNREADABLE: moltrust.ch nicht erreichbar"; rm -rf "$d"; exit 0; fi
+    /usr/bin/python3 -I - "$d/p" "$c" <<'EOF'
+    import re, sys
+    page = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+    code = sys.argv[2]
+    m = re.search(r"async function runLiveCall\(\)\{(.*?)\n", page, re.S)
+    esc = re.search(r"function escHTML\(s\)\{return String\(s\)(.*?)\}", page)
+    if not m:
+        print("http=%s runLiveCall=missing" % code); sys.exit(0)
+    body = m.group(1)
+    rhs = re.findall(r"innerHTML=(.*?);(?=[a-zA-Z}]|$)", body)
+    literal = r"'(?:[^'\\]|\\.)*'"
+    ok_part = r"(?:%s|escHTML\([^()]*\))" % literal
+    bad = [r for r in rhs if r != "pretty" and not re.fullmatch(r"%s(?:\+%s)*" % (ok_part, ok_part), r)]
+    pretty = "pretty=escHTML(JSON.stringify(data" in body
+    esc_ok = bool(esc) and all(x in esc.group(1) for x in ("&amp;", "&lt;", "&gt;"))
+    print("http=%s sinks=%d unescaped=%d pretty_escaped=%s escHTML=%s" % (code, len(rhs), len(bad), pretty, esc_ok))
+    if bad:
+        print("UNESCAPED: " + " | ".join(b[:80] for b in bad))
+    if code == "200" and rhs and not bad and pretty and esc_ok:
+        print("SALESGUARD DEMO ESCAPED OK")
+    EOF
+    rm -rf "$d"
+erwartung:
+  operator: contains
+  wert: "SALESGUARD DEMO ESCAPED OK"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, external report (ops DEFEKT-SALESGUARD-1219, moltrust-web#463).
+  runLiveCall() on salesguard-demo.html wrote JSON.stringify(data) of the
+  SalesGuard verify answer into innerHTML after regex colouring.
+  JSON.stringify does not escape < or >, and the brand name in the answer is
+  set by POST /guard/salesguard/brand/register without an account, so a brand
+  named <img src=x onerror=...> ran as script in the moltrust.ch origin, where
+  /admin/* answers credentialed CORS requests. Fixed in moltrust-web
+  (escHTML before colouring, escaped error message, encoded product id). This
+  check fails when an innerHTML assignment in runLiveCall() takes anything but
+  a literal or escaped value again.
