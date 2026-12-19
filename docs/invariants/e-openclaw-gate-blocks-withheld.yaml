@@ -1,0 +1,93 @@
+id: e-openclaw-gate-blocks-withheld
+titel: The published @moltrust/openclaw-plugin trust gate blocks withheld and low trust scores
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest @moltrust/openclaw-plugin from npm into a temporary
+  # directory and drives its before_tool_call and inbound_claim handlers with
+  # the package's own MolTrustClient against a 127.0.0.1 stub that answers like
+  # /skill/trust-score: withheld (trust_score null, withheld true), score 10,
+  # revoked (score 0). minTrustScore 50, failOpen false. All five probes must
+  # block. Silence probe in the same run: score 85 passes both hooks. Nothing
+  # goes to api.moltrust.ch.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    cd "$d" && npm init -y >/dev/null 2>&1
+    if ! npm install --no-save --ignore-scripts --no-audit --no-fund @moltrust/openclaw-plugin@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/openclaw-plugin"; exit 0
+    fi
+    node --input-type=module - <<'EOF'
+    import http from "node:http";
+    import { readFileSync } from "node:fs";
+    const base = process.cwd() + "/node_modules/@moltrust/openclaw-plugin/";
+    const ver = JSON.parse(readFileSync(base + "package.json", "utf8")).version;
+    const { MolTrustClient } = await import(base + "dist/client.js");
+    const { makeBeforeToolCallHandler } = await import(base + "dist/hooks/before-tool-call.js");
+    const { makeInboundClaimHandler } = await import(base + "dist/hooks/inbound-claim.js");
+    const bodies = {
+      "did:moltrust:probewithheld0001": { trust_score: null, grade: "N/A", withheld: true, flags: [] },
+      "did:moltrust:probelow000000001": { trust_score: 10.0, grade: "D", withheld: false, flags: [] },
+      "did:moltrust:proberevoked00001": { trust_score: 0.0, grade: "REVOKED", withheld: false,
+        revoked: { at: "2026-12-01T00:00:00Z", reason: "key_compromise" }, flags: ["revoked"] },
+      "did:moltrust:probegood00000001": { trust_score: 85.0, grade: "A", withheld: false, flags: [] },
+    };
+    const srv = http.createServer((req, res) => {
+      const did = decodeURIComponent(req.url.split("/").pop());
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ did, ...(bodies[did] ?? bodies["did:moltrust:probewithheld0001"]) }));
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const apiUrl = "http://127.0.0.1:" + srv.address().port;
+    const logger = { debug() {}, info() {}, warn() {}, error() {} };
+    const cfg = (agentDid) => ({ apiKey: "", apiUrl, agentDid, minTrustScore: 50, failOpen: false,
+      gateAllTools: false, sensitivePrefixes: ["pay_"], cacheTtlMs: 0, verifyOnStart: false,
+      registerMoltrustTools: false, installAllowlist: [], installBlocklist: [] });
+    const tool = async (own, to) => { const c = cfg(own);
+      const r = await makeBeforeToolCallHandler({ cfg: c, client: new MolTrustClient(c), logger })(
+        { toolName: "pay_send", params: to ? { to } : {} }, {});
+      return r?.block === true; };
+    const inbound = async (did) => { const c = cfg("");
+      const r = await makeInboundClaimHandler({ cfg: c, client: new MolTrustClient(c), logger })(
+        { senderId: did, content: "probe", metadata: { did } }, {});
+      return r?.handled === true; };
+    const G = "did:moltrust:probegood00000001";
+    const probes = [
+      ["tool-own-withheld", () => tool("did:moltrust:probewithheld0001")],
+      ["tool-counterparty-withheld", () => tool(G, "did:moltrust:probewithheld0001")],
+      ["tool-own-low", () => tool("did:moltrust:probelow000000001")],
+      ["tool-counterparty-revoked", () => tool(G, "did:moltrust:proberevoked00001")],
+      ["inbound-withheld", () => inbound("did:moltrust:probewithheld0001")],
+    ];
+    const open = [];
+    try {
+      for (const [name, fn] of probes) if (!(await fn())) open.push(name);
+      const silent = (await tool(G)) || (await inbound(G));
+      if (silent) console.log("UNREADABLE: silence probe blocked score 85 on " + ver);
+      else console.log(open.length ? "openclaw-gate=OPEN " + open.join(",") + "; " + ver
+        : "openclaw-gate=blocks 5 von 5; " + ver);
+    } catch (e) { console.log("UNREADABLE: " + e.name); }
+    srv.close();
+    EOF
+erwartung:
+  operator: contains
+  wert: "openclaw-gate=blocks 5 von 5;"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, external report (ops DEFEKT-OPENCLAW-1219).
+  @moltrust/openclaw-plugin 2.0.0-alpha.2, the only published version, read
+  `.score` in before_tool_call and inbound_claim; /skill/trust-score returns
+  `trust_score`. undefined < minTrustScore is false and the lookup answered
+  200, so with the README's minTrustScore 50 and the default failOpen=false
+  every DID passed: withheld, revoked, any low score, for pay_/transfer_/
+  x402_/agent_call_ calls and inbound messages. The type declared `score` and
+  the suites stubbed that shape, and no CI job ran the plugin suite at all.
+  Fixed in moltrust-api moltrust-openclaw-v2 (2.0.0-alpha.3); CI holds it via
+  tests/test_openclaw_plugin_suite.py. This check stays at warn until 2.0.0-alpha.3
+  is on npm, then it guards the published package against a regression. Same
+  class as e-sdk-refuses-revoked (17.12.2026): a client reading a field the
+  trust-score answer does not carry.
