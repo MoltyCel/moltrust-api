@@ -74,7 +74,7 @@ erwartung:
   operator: contains
   wert: "openclaw-gate=blocks 5 von 5;"
 detail_aus_wert: true
-schweregrad: warn
+schweregrad: fail
 autofix: none
 deckel: 0
 herkunft: >
@@ -87,7 +87,9 @@ herkunft: >
   x402_/agent_call_ calls and inbound messages. The type declared `score` and
   the suites stubbed that shape, and no CI job ran the plugin suite at all.
   Fixed in moltrust-api moltrust-openclaw-v2 (2.0.0-alpha.3); CI holds it via
-  tests/test_openclaw_plugin_suite.py. This check stays at warn until 2.0.0-alpha.3
-  is on npm, then it guards the published package against a regression. Same
+  tests/test_openclaw_plugin_suite.py. The check ran at warn until 2.0.0-alpha.3
+  was on npm (published 19.12.2026 21:52Z, latest and alpha, gitHead 2a28ad8;
+  probe that day: "openclaw-gate=blocks 5 von 5; 2.0.0-alpha.3"). Since then it
+  is fail and guards the published package against a regression. Same
   class as e-sdk-refuses-revoked (17.12.2026): a client reading a field the
   trust-score answer does not carry.

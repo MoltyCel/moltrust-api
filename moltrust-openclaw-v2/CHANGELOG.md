@@ -1,6 +1,6 @@
 # Changelog — @moltrust/openclaw-plugin
 
-## 2.0.0-alpha.3 — unreleased
+## 2.0.0-alpha.3 — 2026-12-19
 
 ### Fixed
 
