@@ -79,7 +79,7 @@ def chain(monkeypatch):
 async def _agent_with_wallet(credit_test_agent):
     import app.main as m
     did, key = await credit_test_agent(balance=0)
-    wallet = "0x" + uuid.uuid4().hex[:40]
+    wallet = "0x" + (uuid.uuid4().hex + uuid.uuid4().hex)[:40]
     async with m.db_pool.acquire() as conn:
         await conn.execute(
             "UPDATE agents SET wallet_address = $1, wallet_chain = 'base' WHERE did = $2", wallet, did)
@@ -173,6 +173,73 @@ async def test_record_deposit_does_not_report_other_errors_as_claimed():
 
     with pytest.raises(asyncpg.exceptions.ConnectionDoesNotExistError):
         await record_deposit(_Broken(), "0x" + "ab" * 32, "0x" + "11" * 20, "did:moltrust:x", 1.0, 100, 1)
+
+
+_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+_INVARIANT = _ROOT / "docs/invariants/b-usdc-deposit-tx-hash-canonical.yaml"
+_MIGRATION = _ROOT / "migrations/2026-12-19_usdc_deposits_tx_hash_canonical.sql"
+
+
+class _Rollback(Exception):
+    pass
+
+
+async def _in_rollback(fn):
+    """Run fn(conn) in a transaction that is always rolled back."""
+    import app.main as m
+    async with m.db_pool.acquire() as conn:
+        try:
+            async with conn.transaction():
+                await fn(conn)
+                raise _Rollback
+        except _Rollback:
+            pass
+
+
+async def _insert(conn, tx_hash):
+    await conn.execute(
+        "INSERT INTO usdc_deposits (tx_hash, from_address, to_did, usdc_amount, credits_granted, block_number)"
+        " VALUES ($1, '0x' || repeat('11', 20), 'did:moltrust:invprobe', 1, 100, 1)", tx_hash)
+
+
+async def test_invariant_counts_spellings_and_stays_silent_on_canonical(app_with_lifespan):
+    import yaml
+    sql = yaml.safe_load(_INVARIANT.read_text())["abfrage"]["wert"]
+    h = _hash_with_letters()
+    out = {}
+
+    async def probe(conn):
+        await conn.execute("DELETE FROM usdc_deposits")
+        out["empty"] = await conn.fetchval(sql)
+        await _insert(conn, h)
+        out["canonical"] = await conn.fetchval(sql)
+        await _insert(conn, h[2:].upper())
+        out["replayed"] = await conn.fetchval(sql)
+    await _in_rollback(probe)
+    assert out == {"empty": 0, "canonical": 0, "replayed": 2}, out
+
+
+async def test_migration_refuses_non_canonical_rows_and_then_any_new_one(app_with_lifespan):
+    import asyncpg
+    sql = _MIGRATION.read_text()
+    h = _hash_with_letters()
+
+    async def dirty(conn):
+        await _insert(conn, h.upper().replace("0X", "0x"))
+        with pytest.raises(asyncpg.exceptions.RaiseError):
+            async with conn.transaction():
+                await conn.execute(sql)
+    await _in_rollback(dirty)
+
+    async def clean(conn):
+        await conn.execute("DELETE FROM usdc_deposits WHERE tx_hash !~ '^0x[0-9a-f]{64}$'")
+        await conn.execute(sql)
+        await conn.execute(sql)  # idempotent
+        await _insert(conn, h)
+        with pytest.raises(asyncpg.exceptions.CheckViolationError):
+            async with conn.transaction():
+                await _insert(conn, h[2:])
+    await _in_rollback(clean)
 
 
 async def test_record_deposit_stores_the_canonical_form():
