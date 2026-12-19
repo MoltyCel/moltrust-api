@@ -134,6 +134,30 @@ INCIDENT_CATEGORIES = {
 INCIDENT_SEVERITIES = ("low", "medium", "high", "critical")
 
 
+# Clock skew allowed between the caller and us before an awareness date counts
+# as lying in the future.
+AWARENESS_FUTURE_SKEW = datetime.timedelta(minutes=5)
+
+
+def parse_awareness_date(value: str, now: datetime.datetime) -> datetime.datetime:
+    """An incident awareness date as a naive UTC datetime, the form this module computes in.
+
+    `now` is naive UTC. An explicit offset is converted to UTC instead of being
+    dropped; a value without one is read as UTC, as the field documents. A date in
+    the future is refused: it would push the Art 73 deadline out and report a
+    late incident as on track. Raises ValueError with a message fit for a 400.
+    """
+    try:
+        dt = datetime.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("awareness_date must be ISO8601") from None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    if dt > now + AWARENESS_FUTURE_SKEW:
+        raise ValueError("awareness_date must not lie in the future")
+    return dt
+
+
 def incident_deadline(category: str, awareness_date: datetime.datetime) -> dict:
     """Compute the Art 73 reporting deadline for a serious incident."""
     days, art3_pin, art73_pin = INCIDENT_CATEGORIES[category]

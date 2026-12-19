@@ -16,8 +16,9 @@ from typing import Any, Optional
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app.foreign_proof import FORMATS, check
 from app.foreign_proof.common import MAX_INPUT_BYTES, canonical_json, sha256_hex
 

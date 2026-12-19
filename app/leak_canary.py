@@ -43,8 +43,9 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app.signature import canonicalize
 from app.registry_keys import REGISTRY_KID, get_private_key, get_public_key_bytes
 
