@@ -11,7 +11,7 @@ from moltrust_enforce.adapters.amazon_ads import minor_units
 
 
 @pytest.mark.parametrize("value", [
-    float("inf"), float("-inf"), float("nan"), "inf", "Infinity", "1e309", "-1e309", "nan",
+    float("inf"), float("-inf"), float("nan"), "inf", "Infinity", "1e309", "-1e309", "nan", 1e307, "1e307",
 ])
 def test_a_non_finite_amount_is_none(value):
     assert minor_units(value) is None
