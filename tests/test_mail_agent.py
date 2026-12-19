@@ -675,15 +675,17 @@ def test_list_mail_resigned_by_the_list_is_not_phishing():
                                          " failed\" header.d=gmail.com")
     assert MA.ueber_liste(m)
     e = MA.einordnen(m, Modell(kategorie="Standards", prioritaet="Woche", noetig=False))
-    assert e.kategorie == "Standards"
+    assert e.kategorie == "Liste"   # ops MAILFILTER-1219: list mail has its own category
 
 
-def test_auth_failure_without_the_lists_signature_stays_phishing():
-    """Negative case: List-Id alone, no DKIM pass for the list's domain."""
+def test_list_headers_decide_before_the_authentication_rule():
+    """List-Id without the list's DKIM pass: still "Liste" (Lars, 17.12.2026, comment
+    7821211317: list relays break DMARC, list mail is never phishing). ueber_liste
+    keeps telling the two apart for the record."""
     m = _ietf()
     m.kopf["Authentication-Results"] += " | mx.infomaniak.com; dkim=pass header.d=evil.example"
     assert not MA.ueber_liste(m)
-    assert MA.einordnen(m, Modell(kategorie="Standards")).kategorie == "Phishing-Verdacht"
+    assert MA.einordnen(m, Modell(kategorie="Standards")).kategorie == "Liste"
 
 
 def test_all_authentication_results_headers_are_read():

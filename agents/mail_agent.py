@@ -125,11 +125,13 @@ LISTEN_SIGNATUR = "Lars, MolTrust"
 PRIORITAETEN = ("sofort", "heute", "Woche", "ohne Antwort")
 KATEGORIEN = ("Sicherheitsmeldung", "Partner", "Kunde/Anfrage", "Standards",
               "Behörde/Recht/Steuer", "Rechnung", "Werbung", "Phishing-Verdacht", "privat",
-              "intern")
+              "intern", "Liste")
 # "intern" (Lars, 17.12.2026): mail our own systems send, and account notices
 # that match an open gate or job. Never a single message, never a draft.
-OHNE_VORSCHLAG = ("Werbung", "Phishing-Verdacht", "intern")
-MODELL_KATEGORIEN = KATEGORIEN[:-1]   # "intern" is set by rule only
+# "Liste" (Lars, 17.12.2026 22:15 MEZ, issue comment 7821211317; ops
+# MAILFILTER-1219): mail that came through a mailing list. See listenpost().
+OHNE_VORSCHLAG = ("Werbung", "Phishing-Verdacht", "intern", "Liste")
+MODELL_KATEGORIEN = KATEGORIEN[:-2]   # "intern" and "Liste" are set by rule only
 
 PREFIX = "ma|"
 # Callback data is at most 64 bytes: "ma|send|" plus a 32-hex id is 40.
@@ -477,7 +479,11 @@ def _domain(adr: str) -> str:
     return adr.rsplit("@", 1)[-1].lower() if "@" in adr else ""
 
 
-_DKIM_PASS = re.compile(r"(?i)\bdkim=pass\b[^;|]*?\bheader\.d=([\w.-]+)")
+# A comment in parentheses may hold a ";": Infomaniak writes
+# "dkim=pass (2048-bit key; secure) header.d=ietf.org". The first form of this
+# pattern stopped at that ";" and found no list signature in 150 of 150 IETF
+# list mails (measured 19.12.2026, ops MAILFILTER-1219).
+_DKIM_PASS = re.compile(r"(?i)\bdkim=pass\b(?:\([^()]*\)|[^;|()])*?\bheader\.d=([\w.-]+)")
 
 
 def ueber_liste(mail: Mail) -> bool:
@@ -622,6 +628,32 @@ def standard_liste(mail: Mail) -> bool:
                            for d in STANDARD_LISTEN)
 
 
+def listenpost(mail: Mail) -> str | None:
+    """The list a mail came through, or None. Criterion for the category "Liste".
+
+    Lars, 17.12.2026 22:15 MEZ (issue comment 7821211317): every mail with a
+    List-Id or a List-Post header is list mail, from ietf.org, w3.org and any
+    other list server, and that is checked before any other rule. The sender
+    address does not decide: a list relays gmail.com, outlook.com and company
+    addresses alike, rewrites them (dmarc.ietf.org) and breaks their DKIM.
+    Measured 19.12.2026 (ops MAILFILTER-1219) on the 350 stored mails: 151
+    list mails stood as "Phishing-Verdacht" and 68 as "Werbung"; none of the 37
+    phishing and advert mails outside lists carried either header.
+
+    Returns the List-Id (<agentproto.ietf.org>) or, without one, the List-Post
+    address, lowercased.
+    """
+    lid = " ".join((mail.kopf.get("List-Id") or "").split(" | ")[0].split())
+    if lid:
+        m = re.search(r"<([^<>\s]+)>", lid)
+        return (m.group(1) if m else lid.split()[-1]).lower()[:120]
+    lp = " ".join((mail.kopf.get("List-Post") or "").split(" | ")[0].split())
+    if lp:
+        m = re.search(r"<?mailto:([^<>\s?]+)", lp, re.I)
+        return (m.group(1) if m else lp.strip("<>")).lower()[:120]
+    return None
+
+
 # A sender that takes no reply (ops MAIL-NOREPLY-1, 18.12.2026): a Fiverr
 # notice from <noreply@e.fiverr.com> got a reply draft addressed to that very
 # address. The local part decides, in any case and under any subdomain; a
@@ -694,14 +726,22 @@ def konto_namen(mail: Mail) -> list[str]:
 def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     """Priority, category, one reason. `modell(system, user) -> dict | None`.
 
-    Order: failed sender authentication, reporter list, our own system mail,
-    account notice, the other phishing rules, then the model. `abgleich` looks
-    names up in the coordination issue; without it an account notice is
-    reported at once, the louder side.
+    Order: list mail, failed sender authentication, reporter list, our own
+    system mail, account notice, the other phishing rules, then the model.
+    `abgleich` looks names up in the coordination issue; without it an account
+    notice is reported at once, the louder side.
     """
-    r = regeln(mail)
     lang = sprache(f"{mail.betreff}\n{mail.text}")
     kurz = f"Mail von {mail.absender} mit Betreff „{mail.betreff[:80]}“."
+    liste = listenpost(mail)
+    if liste:
+        # Before every other rule (Lars, 17.12.2026, comment 7821211317): a list
+        # breaks the sender's DMARC, so no authentication rule applies, and no
+        # model call is made. No draft, no single message.
+        return Einordnung("ohne Antwort", "Liste",
+                          f"Beitrag über die Liste {liste} (List-Id/List-Post); "
+                          "dort schreibt Lars selbst.", kurz, lang, False, "regel (Liste)")
+    r = regeln(mail)
     auth = [p for p in r["phishing"] if p.startswith("Absenderprüfung")]
     if auth:
         return Einordnung("ohne Antwort", "Phishing-Verdacht", auth[0] + ".", kurz, lang, False, "regel")
@@ -1849,6 +1889,7 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     written. Without it there is no draft (ops MAIL-ABGLEICH-1218).
     """
     e = einordnen(mail, modell, abgleich)
+    liste = listenpost(mail)
     gemeldet = None
     an_chat = ist_melder(mail)
     nr = noreply_adresse(mail)
@@ -1857,8 +1898,10 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                             "prioritaet": e.prioritaet, "kategorie": e.kategorie,
                             "quelle": e.quelle, "antwort_noetig": e.antwort_noetig,
                             "rueckblick": rueckblick, "beantwortet": beantwortet,
-                            "an_chat": an_chat, "noreply": bool(nr)})
+                            "an_chat": an_chat, "noreply": bool(nr), "liste": liste})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
+         # Set on every proposal since MAILFILTER-1219; pruefe_liste reads it.
+         "liste": liste,
          "message_id": mail.message_id, "references": mail.references,
          "in_reply_to": mail.in_reply_to,
          "absender": mail.absender, "absender_name": mail.absender_name,
@@ -1874,8 +1917,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         v["hinweis"] = AN_CHAT
     elif beantwortet:
         v.update({"status": "beantwortet", "hinweis": "von Lars beantwortet"})
-    elif standard_liste(mail):
-        v["hinweis"] = "W3C-/IETF-Liste, dort schreibt Lars selbst"
+    elif liste:
+        v["hinweis"] = (f"Liste {liste}, dort schreibt Lars selbst" if not standard_liste(mail)
+                        else "W3C-/IETF-Liste, dort schreibt Lars selbst")
     elif nr:
         v["hinweis"] = (f"Kein Entwurf: {nr} nimmt keine Antwort an, "
                         f"Antwort nur über die Plattform {v['noreply']}.")
@@ -2939,6 +2983,27 @@ def pruefe_noreply() -> list[str]:
     return befunde
 
 
+def pruefe_liste() -> list[str]:
+    """Invariant c-mail-listenpost-ist-liste. Empty list = holds.
+
+    Reads the stored records: every proposal made since MAILFILTER-1219 (it
+    carries the key "liste") that names a list stands as "Liste", holds no
+    draft and waits for nothing; and no proposal of that kind without a list
+    stands as "Liste".
+    """
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "liste" not in v:
+            continue
+        if v["liste"] and v.get("kategorie") != "Liste":
+            befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} als {v.get('kategorie')}")
+        if v["liste"] and (v.get("entwurf") or v.get("status") == "wartet"):
+            befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} mit Entwurf oder Einzelmeldung")
+        if not v["liste"] and v.get("kategorie") == "Liste":
+            befunde.append(f"Vorschlag {vid[:12]}: Liste ohne List-Id/List-Post")
+    return befunde
+
+
 # Drafts from this date on must carry a thread record (ops MAIL-ABGLEICH-1218).
 # Merged and deployed 18.12.2026; the day after leaves no draft of the old code
 # in the window.
@@ -2978,6 +3043,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-versand", action="store_true")
     g.add_argument("--pruefe-noreply", action="store_true")
     g.add_argument("--pruefe-faden", action="store_true")
+    g.add_argument("--pruefe-liste", action="store_true")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
     if a.fadenstand:
@@ -2985,9 +3051,10 @@ def main(argv=None) -> int:
         for z in zeilen:
             print(z)
         return rc
-    if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden:
+    if a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste:
         befunde = (pruefe_versand() if a.pruefe_versand else
-                   pruefe_noreply() if a.pruefe_noreply else pruefe_faden())
+                   pruefe_noreply() if a.pruefe_noreply else
+                   pruefe_liste() if a.pruefe_liste else pruefe_faden())
         for b in befunde:
             print(b)
         print(f"befunde={len(befunde)}")

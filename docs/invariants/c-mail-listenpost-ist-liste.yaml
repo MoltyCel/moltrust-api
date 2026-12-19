@@ -1,0 +1,29 @@
+id: c-mail-listenpost-ist-liste
+titel: The mail agent files every mail with a List-Id or List-Post header as "Liste", with no draft and no single message
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-liste
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026 (ops MAILFILTER-1219). The digest of 19.12.2026 08:00 UTC listed
+  two agentproto (IETF) posts from gmail.com senders as "Phishing-Verdacht",
+  although Lars had ruled on 17.12.2026 (issue comment 7821211317) that list
+  mail is its own category and never phishing. Cause: the rule that should
+  recognise the list's re-signing stopped at the ";" inside Infomaniak's
+  "dkim=pass (2048-bit key; secure)" and found it in none of 150 IETF list
+  mails; the category "Liste" did not exist. The agent now checks List-Id and
+  List-Post before every other rule, whatever the sender address. This check
+  reads the stored proposals, independently of that code path: every proposal
+  made since the fix (it carries the key "liste") that names a list stands as
+  "Liste", holds no draft and is not waiting as a single message, and none
+  without a list stands as "Liste". Exit 1 lists the finding. No autofix: a
+  wrong category is a finding about the classifier, not a state to repair.
