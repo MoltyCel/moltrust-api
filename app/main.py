@@ -25,6 +25,7 @@ from app.sports import (
 from app.prediction_count import event_id_date_error
 from app import egress as _egress
 from app.did_web_identity import require_document_for as require_did_web_document_for
+from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import usage_register as _usage_register
 from app import renewal as _renewal
@@ -861,19 +862,10 @@ def _spawn_warm(raw_ip: str, prefix: str):
 
 
 def _anonymize_ip(ip: str) -> str:
-    """DSGVO: zero last octet (IPv4) or last 64 bits (IPv6)."""
-    if not ip or ip in ("unknown", "localhost", "127.0.0.1", "::1"):
-        return ip
-    try:
-        if ":" in ip:
-            parts = ip.split(":")
-            return ":".join(parts[:4]) + "::0"
-        parts = ip.split(".")
-        if len(parts) == 4:
-            return f"{parts[0]}.{parts[1]}.{parts[2]}.0"
-    except Exception:
-        pass
-    return ip
+    """DSGVO: the /24 (IPv4) or /64 (IPv6) network address, parsed with
+    ipaddress (app/ip_anon.py, ops TRUST-RING-LONG-1216). The per-network
+    registration limit below compares these values."""
+    return _ip_anon.anonymize_ip(ip)
 
 
 async def update_last_seen(did: str):
@@ -1653,7 +1645,7 @@ def check_registration_rate(api_key: str, max_per_hour: int = 2):
 # so it carries its own cost: a per-/24-IP DID cap, a per-email-domain DID cap
 # (non-public providers only), normalized-email dedup, and the per-key backoff
 # above. Tunable ceilings:
-EMAIL_PATH_MAX_DIDS_PER_IP_24H = 2       # per anonymized /24 (Option B)
+EMAIL_PATH_MAX_DIDS_PER_IP_24H = 2       # per anonymized IPv4 /24 or IPv6 /64 (Option B)
 EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H = 2   # per non-public email domain (Option A)
 
 # Major public mailbox providers: one shared domain = millions of unrelated
@@ -2049,7 +2041,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
             # free DID/credit faucet. Two independent DID-count gates over the
             # indexed columns stored at registration; the keyless PoP funnel
             # (0 credits) is deliberately left untouched.
-            #  (B) per anonymized /24 IP
+            #  (B) per anonymized network: IPv4 /24, IPv6 /64 (app/ip_anon.py)
             if reg_ip and reg_ip not in ("unknown", "localhost", "127.0.0.1", "::1"):
                 ip_count = await conn.fetchval(
                     "SELECT COUNT(*) FROM agents WHERE registration_ip = $1 AND created_at > now() - interval '24 hours'",
@@ -2058,7 +2050,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 if ip_count >= EMAIL_PATH_MAX_DIDS_PER_IP_24H:
                     raise HTTPException(429, (
                         f"Registration limit for this network reached (max "
-                        f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per /24 per 24h). "
+                        f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per IPv4 /24 or IPv6 /64 per 24h). "
                         f"For higher volume use keyless registration, which is gated by "
                         f"proof-of-work rather than by your network: "
                         f"GET /identity/register-challenge, then POST /identity/register-pop, "
