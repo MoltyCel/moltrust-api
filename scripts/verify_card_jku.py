@@ -17,7 +17,10 @@ protected header:
 A header without ``jku`` fails: falling back to a known key set would prove
 something other than what this tool is for.
 
-Usage:  python3 scripts/verify_card_jku.py https://api.moltrust.ch/.well-known/agent-card.json
+The jku must name the host the card came from: the URL's host, or for a file
+the host given with --expect-host.
+
+Usage:  python3 scripts/verify_card_jku.py <card-url> | <card-file> --expect-host <host>
 Exit 0 = every signature verified, 1 = a check failed, 2 = usage/fetch error.
 """
 
@@ -72,8 +75,17 @@ def select_key(jwks: dict, kid: str) -> Ed25519PublicKey:
     return Ed25519PublicKey.from_public_bytes(raw)
 
 
-def verify_card(card: dict, fetch=fetch_json) -> list:
-    """Return one report dict per verified signature; raise VerifyError otherwise."""
+def verify_card(card: dict, *, expected_host: str, fetch=fetch_json) -> list:
+    """Return one report dict per verified signature; raise VerifyError otherwise.
+
+    `expected_host` is the host the card came from. The jku in the card's own
+    header must name that host: a card is free to point its jku anywhere, and a
+    forged card pointing at the forger's key set verified until 19.12.2026
+    (ops KLASSEN-SWEEP-1219, K6-22). There is no default on purpose.
+    """
+    if not expected_host:
+        raise VerifyError("expected_host is required: the host the card came from")
+    want = expected_host.lower()
     sigs = card.get("signatures")
     if not isinstance(sigs, list) or not sigs:
         raise VerifyError("card has no signatures[]")
@@ -90,6 +102,9 @@ def verify_card(card: dict, fetch=fetch_json) -> list:
             raise VerifyError(f"signatures[{i}]: protected header has no jku")
         if urlparse(jku).scheme != "https":
             raise VerifyError(f"signatures[{i}]: jku {jku!r} is not https")
+        jku_host = (urlparse(jku).hostname or "").lower()
+        if jku_host != want:
+            raise VerifyError(f"signatures[{i}]: jku host {jku_host!r} is not the card's host {want!r}")
         key = select_key(fetch(jku), kid)
         signing_input = f"{entry['protected']}.{payload_b64}".encode("ascii")
         try:
@@ -101,16 +116,28 @@ def verify_card(card: dict, fetch=fetch_json) -> list:
 
 
 def main(argv) -> int:
-    if len(argv) != 2:
+    args = list(argv[1:])
+    expected_host = None
+    if len(args) == 3 and args[1] == "--expect-host":
+        expected_host = args[2]
+        args = args[:1]
+    if len(args) != 1:
         print(__doc__.strip().splitlines()[-2], file=sys.stderr)
         return 2
+    source = args[0]
+    if expected_host is None:
+        if not source.startswith("https://"):
+            print(f"FAIL {source}: a file has no origin; pass --expect-host HOST", file=sys.stderr)
+            return 2
+        expected_host = urlparse(source).hostname
     try:
-        card = load_card(argv[1])
+        card = load_card(source)
     except Exception as exc:  # report and exit; this is a CLI boundary
-        print(f"FAIL fetch card {argv[1]}: {exc}", file=sys.stderr)
+        print(f"FAIL fetch card {source}: {exc}", file=sys.stderr)
         return 2
+    argv = [argv[0], source]
     try:
-        reports = verify_card(card)
+        reports = verify_card(card, expected_host=expected_host)
     except VerifyError as exc:
         print(f"FAIL {argv[1]}: {exc}")
         return 1
