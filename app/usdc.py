@@ -1,5 +1,6 @@
 """MolTrust — USDC Deposit Verification on Base (L2)."""
 
+import asyncpg
 from web3 import Web3
 import logging
 
@@ -19,6 +20,31 @@ TRANSFER_TOPIC = Web3.keccak(text="Transfer(address,address,uint256)").hex()
 
 _w3_cache = None
 
+_HEX = frozenset("0123456789abcdef")
+
+
+def canonical_tx_hash(value) -> str:
+    """The one spelling of a transaction hash: 0x and 64 lower-case hex digits.
+
+    A Base node resolves a hash as 32 bytes, so 0xabc.., 0xABC.., abc.. and
+    ABC.. are one transaction. usdc_deposits.tx_hash is UNIQUE, and that
+    constraint is the only thing that stops a second claim of the same
+    transfer; it compares strings. Until 19.12.2026 /credits/deposit stored the
+    caller's spelling, so one transfer could be claimed once per spelling
+    (ops DEFEKT-DEPOSIT-1219). The poller writes the same form
+    (monitor/hexutil.hex0x).
+
+    Accepts an optional lower-case 0x prefix and either case of hex digits.
+    Anything else raises ValueError; there is no repair of a malformed hash.
+    """
+    if not isinstance(value, str):
+        raise ValueError("tx_hash must be a string")
+    body = value[2:] if value.startswith("0x") else value
+    body = body.lower()
+    if len(body) != 64 or not set(body) <= _HEX:
+        raise ValueError("tx_hash must be 32 bytes as 64 hex digits, optionally prefixed with 0x")
+    return "0x" + body
+
 
 def w3_client():
     """Der Client, beim ersten Gebrauch gebaut.
@@ -35,17 +61,22 @@ def w3_client():
 async def verify_usdc_transfer(tx_hash: str) -> dict:
     """Verify a USDC transfer to MolTrust wallet on Base.
     
-    Returns dict with: valid, from_address, usdc_amount, credits, block_number, error
+    Returns dict with: valid, tx_hash (canonical), from_address, usdc_amount,
+    credits, block_number, error
     """
     result = {
-        "valid": False, "from_address": None, "usdc_amount": 0.0,
+        "valid": False, "tx_hash": None, "from_address": None, "usdc_amount": 0.0,
         "credits": 0, "block_number": None, "error": None,
     }
 
     try:
-        # Normalize tx hash
-        if not tx_hash.startswith("0x"):
-            tx_hash = "0x" + tx_hash
+        tx_hash = canonical_tx_hash(tx_hash)
+    except ValueError as e:
+        result["error"] = str(e)
+        return result
+    result["tx_hash"] = tx_hash
+
+    try:
 
         # Get transaction receipt
         import asyncio
@@ -116,7 +147,14 @@ async def verify_usdc_transfer(tx_hash: str) -> dict:
 
 async def record_deposit(conn, tx_hash: str, from_address: str, to_did: str,
                          usdc_amount: float, credits: int, block_number: int) -> bool:
-    """Record a deposit in the database. Returns False if tx_hash already claimed."""
+    """Record a deposit in the database. Returns False if tx_hash already claimed.
+
+    The hash is stored in canonical form (canonical_tx_hash), whatever the
+    caller passes, so UNIQUE(tx_hash) sees every spelling of one transaction.
+    Only a unique violation means "already claimed"; any other database error
+    propagates. Until 19.12.2026 every exception read as "already claimed".
+    """
+    tx_hash = canonical_tx_hash(tx_hash)
     try:
         await conn.execute(
             """INSERT INTO usdc_deposits
@@ -125,8 +163,7 @@ async def record_deposit(conn, tx_hash: str, from_address: str, to_did: str,
             tx_hash, from_address, to_did, usdc_amount, credits, block_number,
         )
         return True
-    except Exception:
-        # UNIQUE constraint on tx_hash = already claimed
+    except asyncpg.exceptions.UniqueViolationError:
         return False
 
 
