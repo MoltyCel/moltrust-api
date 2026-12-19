@@ -1,0 +1,28 @@
+id: c-mail-melder-job
+titel: Every reporter mail has a defect job in the coordination issue within 60 minutes
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-melder-job
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026 (ops MELDER-AUTOJOB-1219, decision Lars 19.12.2026). Until then
+  every job for a mail from the reporter list was written by hand in the chat:
+  over the 15 reporter mails since 14.12.2026 the job came a median of 7 h 16
+  min after the mail, the slowest after 60 h. The mail agent now posts the job
+  itself after filing the mail ("Neuer Job: DEFEKT-..."), once per mail. This
+  check reads the stored records, independently of that code path: every
+  proposal the reporter rule made since DEFEKT_AB that is older than 60
+  minutes has an entry in data/mail_agent/defekt-jobs.json, either a posted
+  job or a job found in the issue or the master order; and no claim to post
+  hangs for longer. A mail still waiting for its filing counts as a mail
+  without a job. Exit 1 lists the mails. No autofix: posting a job is an
+  action in the coordination issue, and the agent's next run retries it.
