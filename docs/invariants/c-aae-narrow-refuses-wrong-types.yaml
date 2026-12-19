@@ -1,0 +1,64 @@
+id: c-aae-narrow-refuses-wrong-types
+titel: The running MoltGuard build refuses an authorization envelope value of the wrong type instead of signing it
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Loads narrowAAE() from the deployed MoltGuard build
+  # (/home/moltstack/moltguard/dist/lib/aae.js), the function every MoltGuard
+  # issuer calls before it signs. Feeds it {}, "x" and null in each of the
+  # nine numeric guards, plus another currency and an unknown key: 29 probes,
+  # each must raise WideningError. Silence probe in the same run: a lower
+  # numeric approvalThreshold is still accepted. Pure function, no database,
+  # no network, nothing is signed.
+  wert: |
+    cd /home/moltstack/moltguard 2>/dev/null || { echo "UNREADABLE: /home/moltstack/moltguard fehlt"; exit 0; }
+    [ -f dist/lib/aae.js ] || { echo "UNREADABLE: dist/lib/aae.js fehlt"; exit 0; }
+    node --input-type=module - <<'EOF'
+    const { buildDefaultAAE, narrowAAE, WideningError } = await import(process.cwd() + "/dist/lib/aae.js");
+    const base = () => {
+      const b = buildDefaultAAE("did:web:moltrust.ch", "did:web:selftest.probe", 86400, ["*"]);
+      b.constraints.scope = { counterpartyMinScore: 50 };
+      b.constraints.obligations = { requireHumanApprovalAbove: 100 };
+      return b;
+    };
+    const at = (path, v) => path.split(".").reduceRight((acc, k) => ({ [k]: acc }), v);
+    const fields = ["constraints.limits.autonomousThreshold", "constraints.limits.stepUpThreshold",
+      "constraints.limits.approvalThreshold", "constraints.limits.maxTransactionsPerHour",
+      "constraints.duration.ttl", "constraints.scope.counterpartyMinScore",
+      "constraints.obligations.requireHumanApprovalAbove", "mandate.delegation.maxSubAgents",
+      "mandate.delegation.maxDepth"];
+    const probes = [];
+    for (const f of fields) for (const v of [{}, "x", null]) probes.push([f + "=" + JSON.stringify(v), at(f, v)]);
+    probes.push(["currency=EUR", at("constraints.limits.currency", "EUR")]);
+    probes.push(["limits.unknown", at("constraints.limits.unknown", 1)]);
+    const signed = [];
+    for (const [name, over] of probes) {
+      try { narrowAAE(base(), over); signed.push(name); }
+      catch (e) { if (!(e instanceof WideningError)) signed.push(name + ":" + e.name); }
+    }
+    let control = "kontrolle fehlt";
+    try {
+      const out = narrowAAE(base(), at("constraints.limits.approvalThreshold", 5000));
+      if (out.constraints.limits.approvalThreshold === 5000) control = "kontrolle ok";
+    } catch (e) { control = "kontrolle abgelehnt"; }
+    console.log(signed.length ? "SIGNIERT " + signed.join(",")
+      : "abgelehnt " + probes.length + " von " + probes.length + ", " + control);
+    EOF
+erwartung:
+  operator: contains
+  wert: "abgelehnt 29 von 29, kontrolle ok"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, external report (ops DEFEKT-MOLTGUARD-1219, advisory
+  GHSA-fjf3-hhmw-gwp4). narrowAAE() in moltguard src/lib/aae.ts compared the
+  caller's thresholds with > and < and checked no type. {} > 10000 is false in
+  JavaScript, so {} counted as "not wider" and was signed into the envelope;
+  evaluate() in @moltrust/aae then never required approval or step-up, and
+  counterpartyMinScore {} lifted the minimum score. Any caller reached it via
+  a free SalesGuard brand key. The numeric fix of 08.12.2026 (G020,
+  moltguard#81) tested numbers only. moltguard src/lib/aae.test.ts holds the
+  code in CI; this check holds the running build.
