@@ -1,0 +1,43 @@
+id: c-verifier-binds-input
+titel: Every function that checks a signature or proof is in docs/verifiers/registry.yaml, and every input field it trusts is signed, compared, or left with a stated reason
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_verifier_registry.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Set up on 19.12.2026 in ops KLASSEN-SWEEP-1219, class K6: a verifier that
+  checks a signature or proof and then hands on input fields the signature
+  does not cover and nothing compares. Earlier cases of the class:
+  DEFEKT-VERIFY-1219 (@moltrust/verify verifyOutput accepted a Merkle proof
+  without recomputing the leaf from the output it was given),
+  X402-RESOURCE-HOOK-1216 (the x402 hook verified a payment without comparing
+  resource.url to the resource served), EXT-1216-K4 (@moltrust/mpp trusted a
+  payer address from the payload; the PyPI resolver returned a document whose
+  id was not the DID asked for), and AUTHZ-5 (11.12.2026: a score
+  import accepted on a bridge that carried no proof at all, see
+  c-score-import-needs-proven-bridge). In the sweep, POST /identity/bridge
+  verified the wallet signature over the bind message, which has no external
+  DID, and then recorded the external DID from the request body; since the fix
+  the bridge message names the external DID. POST /identity/import-score took
+  external_score with no upper bound. docs/verifiers/registry.yaml lists each
+  verifier with the fields its signature covers and a binding for every
+  trusted field (signed, compared:<where>, leave:<reason>). This check reads
+  app/, packages/x402-py and sdk/python with the AST and turns red on a
+  function that calls a signature or proof primitive, or a registered
+  wrapper, and is not registered; on a trusted field without a binding or
+  marked signed while the signature does not cover it; and on an entry whose
+  file or function no longer exists. It does not prove the binding holds; the
+  tests per verifier do. c-verifier-one-source (two copies of the public
+  registry-proof verifier are byte-identical) is a different question and
+  stays. Positive and negative cases: tests/test_check_verifier_registry.py.
+  Behaviour: tests/test_bridge_signs_external_did.py,
+  tests/test_import_score_bounds.py.
