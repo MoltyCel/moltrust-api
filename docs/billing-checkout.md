@@ -15,6 +15,12 @@ With a trial the session carries `mode=subscription`, `payment_method_collection
 
 `ads_pro` and `slot` keep their own path in `app/billing.py`.
 
+## Key, account and Stripe customer (every tier)
+
+Every tier needs `X-API-Key` (401 without, 403 for an unknown key), before Stripe is called. The subscription belongs to the key's account; a `payer_ref` in the body that is not that account is refused with 403, so leave it out. The Stripe customer is the one bound to the account, or a new one created and bound at checkout. It is never looked up by mail address.
+
+`accounts.bind_stripe_customer` writes a binding only into an account that has none. It never overwrites one, and refuses a customer that is bound to another account. A subscription whose customer the webhook cannot bind to the account in its metadata is booked without an account and grants no plan. Origin: ops BILLING-SLOT-1216 (16.12.2026). Guard: invariant `c-billing-refuses-anonymous` (positive list of checkout tiers, probed daily without a key), tests `tests/test_billing_checkout_tiers.py`, `tests/test_billing_customer_binding.py`, `tests/test_billing_trial_concurrency.py`.
+
 ## Buying, for a person or an agent
 
 ```
@@ -32,6 +38,8 @@ HTTP 409 if the account already holds this plan (active, in trial or paused); 50
 ## One trial per address and per domain
 
 The trial is reserved under the normalized address (as at signup: lowercase, no `+tag`, gmail dots removed) and under the mail domain. Domains in `config/public_mail_domains.txt` only count the address. A reservation moves to a newer link of the same account (the older session is expired at Stripe), is released on `checkout.session.expired`, and is kept for good on `checkout.session.completed`. An account that had its trial gets none again, under any address.
+
+Two requests at the same moment get one trial: `reserve_trial` reports success only for rows it wrote itself (or its own pending reservation) and rolls back partial ones, and `bind_trial_session` locks the account's rows before it reads the previous session (ops BILLING-SLOT-1216).
 
 ## Webhook
 

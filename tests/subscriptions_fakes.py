@@ -90,6 +90,17 @@ class _Conn:
             return a[0]
         if "SELECT count(*) FROM agent_payer" in sql:
             return d.agents.get(a[0], 0)
+        if "INSERT INTO billing_trial_claims" in sql and "RETURNING id" in sql:
+            if d.held(a[0], a[1]):
+                return None
+            d.claims.append({"kind": a[0], "value": a[1], "payer_ref": a[2],
+                             "session_id": None, "released_at": None})
+            return len(d.claims)
+        if "SELECT payer_ref FROM accounts WHERE stripe_customer_id = $1 AND payer_ref <> $2" in sql:
+            for ref, acc in d.accounts.items():
+                if acc.get("stripe_customer_id") == a[0] and ref != a[1]:
+                    return ref
+            return None
         return None
 
     async def fetchrow(self, sql, *a):
@@ -119,10 +130,17 @@ class _Conn:
                 return None
             d.payments.add(a[0])
             return {"stripe_invoice_id": a[0]}
+        if "SELECT stripe_customer_id FROM accounts WHERE payer_ref = $1 FOR UPDATE" in sql:
+            acc = d.accounts.get(a[0])
+            return None if acc is None else {"stripe_customer_id": acc.get("stripe_customer_id")}
         return None
 
     async def fetch(self, sql, *a):
         d = self.db
+        if "SELECT id, session_id FROM billing_trial_claims WHERE payer_ref" in sql:
+            return [{"id": i, "session_id": c["session_id"]} for i, c in enumerate(d.claims)
+                    if c["payer_ref"] == a[0] and c["released_at"] is None
+                    and not (c["session_id"] or "").startswith("used:")]
         if "FROM evidence_overage_events e LEFT JOIN accounts a" in sql:
             groups: dict = {}
             for e in d.overage:
@@ -183,7 +201,10 @@ class _Conn:
             if a[0] in d.subs:
                 d.subs[a[0]]["status"] = a[1]
         elif "UPDATE accounts SET stripe_customer_id" in sql:
-            d.accounts.setdefault(a[1], {})["stripe_customer_id"] = a[0]
+            acc = d.accounts.get(a[1])
+            if acc is not None and (acc.get("stripe_customer_id") is None
+                                    or "stripe_customer_id IS NULL" not in sql):
+                acc["stripe_customer_id"] = a[0]
         elif "UPDATE accounts SET email" in sql:
             acc = d.accounts.setdefault(a[0], {"stripe_customer_id": None, "email": None})
             if acc.get("email") is None:

@@ -280,43 +280,77 @@ async def confirm_token(conn, token: str, now=None) -> bool:
 
 # ── trial reservation ────────────────────────────────────────────────────────
 
+class _TrialTaken(Exception):
+    """Rolls back the reservation's transaction: a key belongs to someone else."""
+
+
+def _held_by_other(holder, payer_ref: str) -> bool:
+    return (holder is None or holder["payer_ref"] != payer_ref
+            or (holder["session_id"] or "").startswith("used:"))
+
+
 async def reserve_trial(conn, payer_ref: str, email: str, public_domains: frozenset) -> bool:
     """Reserve the trial under every key of the address. True if this account holds
     all of them afterwards (new, or its own pending reservation); False if any key
-    is held by another account or by a trial this account already started."""
+    is held by another account or by a trial this account already started.
+
+    True only when this account's row for every key is in the table: each insert
+    reports whether it wrote, and a key it did not write is read again and must
+    be this account's own pending reservation. Until 16.12.2026 the insert was
+    ON CONFLICT DO NOTHING without that check, and two accounts asking at the
+    same moment both got True (ops BILLING-SLOT-1216). Partial reservations are
+    rolled back."""
     keys = trial_keys(email, public_domains)
-    async with conn.transaction():
-        if await conn.fetchval(
-                "SELECT 1 FROM billing_trial_claims WHERE payer_ref = $1 AND released_at IS NULL "
-                "AND session_id LIKE 'used:%' LIMIT 1", payer_ref):
-            return False  # this account had its trial, whatever address it uses now
-        for kind, value in keys:
-            holder = await conn.fetchrow(
-                "SELECT payer_ref, session_id FROM billing_trial_claims "
-                "WHERE kind = $1 AND value = $2 AND released_at IS NULL", kind, value)
-            if holder is None:
-                continue
-            if holder["payer_ref"] != payer_ref or (holder["session_id"] or "").startswith("used:"):
-                return False
-        for kind, value in keys:
-            await conn.execute(
-                "INSERT INTO billing_trial_claims (kind, value, payer_ref) VALUES ($1, $2, $3) "
-                "ON CONFLICT (kind, value) WHERE released_at IS NULL DO NOTHING",
-                kind, value, payer_ref)
+    try:
+        async with conn.transaction():
+            if await conn.fetchval(
+                    "SELECT 1 FROM billing_trial_claims WHERE payer_ref = $1 AND released_at IS NULL "
+                    "AND session_id LIKE 'used:%' LIMIT 1", payer_ref):
+                return False  # this account had its trial, whatever address it uses now
+            for kind, value in keys:
+                holder = await conn.fetchrow(
+                    "SELECT payer_ref, session_id FROM billing_trial_claims "
+                    "WHERE kind = $1 AND value = $2 AND released_at IS NULL", kind, value)
+                if holder is not None and _held_by_other(holder, payer_ref):
+                    raise _TrialTaken
+            for kind, value in keys:
+                wrote = await conn.fetchval(
+                    "INSERT INTO billing_trial_claims (kind, value, payer_ref) VALUES ($1, $2, $3) "
+                    "ON CONFLICT (kind, value) WHERE released_at IS NULL DO NOTHING RETURNING id",
+                    kind, value, payer_ref)
+                if wrote is not None:
+                    continue
+                # Not written: a held row exists. Under READ COMMITTED the insert
+                # waited for its writer to commit, so this read sees it.
+                holder = await conn.fetchrow(
+                    "SELECT payer_ref, session_id FROM billing_trial_claims "
+                    "WHERE kind = $1 AND value = $2 AND released_at IS NULL", kind, value)
+                if _held_by_other(holder, payer_ref):
+                    raise _TrialTaken
+    except _TrialTaken:
+        return False
     return True
 
 
 async def bind_trial_session(conn, payer_ref: str, session_id: str) -> Optional[str]:
     """Point this account's pending reservations at the new session. Returns the
-    previous session id so the caller can expire it."""
-    prev = await conn.fetchval(
-        "SELECT session_id FROM billing_trial_claims WHERE payer_ref = $1 "
-        "AND released_at IS NULL AND (session_id IS NULL OR session_id NOT LIKE 'used:%') "
-        "AND session_id IS NOT NULL LIMIT 1", payer_ref)
-    await conn.execute(
-        "UPDATE billing_trial_claims SET session_id = $2 WHERE payer_ref = $1 "
-        "AND released_at IS NULL AND (session_id IS NULL OR session_id NOT LIKE 'used:%')",
-        payer_ref, session_id)
+    previous session id so the caller can expire it.
+
+    The rows are locked before they are read (SELECT ... FOR UPDATE in one
+    transaction with the update). Two links made at the same moment are then
+    serialised: the second reads the first one's session and gets it back to
+    expire. Without the lock both read the same old session and both links
+    stayed valid (ops BILLING-SLOT-1216)."""
+    async with conn.transaction():
+        rows = await conn.fetch(
+            "SELECT id, session_id FROM billing_trial_claims WHERE payer_ref = $1 "
+            "AND released_at IS NULL AND (session_id IS NULL OR session_id NOT LIKE 'used:%') "
+            "ORDER BY id FOR UPDATE", payer_ref)
+        prev = next((r["session_id"] for r in rows if r["session_id"]), None)
+        await conn.execute(
+            "UPDATE billing_trial_claims SET session_id = $2 WHERE payer_ref = $1 "
+            "AND released_at IS NULL AND (session_id IS NULL OR session_id NOT LIKE 'used:%')",
+            payer_ref, session_id)
     return prev
 
 
@@ -444,7 +478,11 @@ async def checkout(req, x_api_key: Optional[str], pool, require_key, account_for
                 metadata={"payer_ref": payer_ref, "source": "checkout-api-1216"},
             )
             customer_id = cust.id
-            await _accounts.bind_stripe_customer(conn, payer_ref, customer_id)
+            outcome = await _accounts.bind_stripe_customer(conn, payer_ref, customer_id)
+            if outcome not in _accounts.BIND_OK:
+                logger.warning("subscription checkout: customer %s not bound to %s (%s)",
+                               customer_id, payer_ref, outcome)
+                raise HTTPException(409, "The billing account changed during this request. Try again.")
 
         params = session_params(tier, customer_id, payer_ref, trial, cfg)
         session = stripe.checkout.Session.create(**params)
