@@ -106,15 +106,31 @@ def load_inventory(path: str = INVENTORY) -> dict:
 def write_routes(app) -> dict:
     """``"METHOD path" -> route`` for every write method the app serves."""
     out = {}
-    for route in app.routes:
-        methods = getattr(route, "methods", None) or ()
-        path = getattr(route, "path", None)
-        if not path:
-            continue
-        for m in methods:
-            if m.upper() in WRITE_METHODS:
-                out[f"{m.upper()} {path}"] = route
+    _collect(getattr(app, "routes", ()), "", out, 0)
     return out
+
+
+def _collect(routes, prefix: str, out: dict, depth: int) -> None:
+    # Included routers may sit in the table as one nested entry (a mount or an
+    # included-router object) instead of being flattened into it; read through.
+    if depth > 8:
+        raise ValueError("route table nested deeper than 8 levels")
+    for route in routes:
+        methods = getattr(route, "methods", None)
+        path = getattr(route, "path", None) or ""
+        if methods and path:
+            full = path if (not prefix or path.startswith(prefix)) else prefix + path
+            for m in methods:
+                if m.upper() in WRITE_METHODS:
+                    out[f"{m.upper()} {full}"] = route
+            continue
+        inner = getattr(route, "routes", None)
+        if inner is None and getattr(route, "router", None) is not None:
+            inner = getattr(route.router, "routes", None)
+        if inner:
+            sub = getattr(route, "prefix", None) or path or ""
+            nested = sub if sub.startswith(prefix) else prefix + sub
+            _collect(inner, nested, out, depth + 1)
 
 
 def _call_name(call: ast.Call):
@@ -244,6 +260,9 @@ def main() -> int:
         return 2
     for p in problems:
         print(f"  {p}")
+    if problems:
+        kinds = sorted({type(r).__name__ for r in app.routes if not getattr(r, "methods", None)})
+        print(f"  (route table entries without methods: {', '.join(kinds) or 'none'})")
     print(len(problems))
     return 1 if problems else 0
 
