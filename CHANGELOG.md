@@ -4,6 +4,19 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+
+- `POST /identity/erc8004/register` now answers `429` in the same three cases
+  as `POST /identity/register`, with the same messages: more than two
+  registrations per API key in an hour (with the escalating backoff), the
+  network limit of new agents per anonymized network (IPv4 /24, IPv6 /64)
+  in 24 hours, and the limit per
+  non-public email domain in 24 hours. Both routes count against one shared
+  limit per network and per domain.
+- A refused request creates no agent, grants no credits and sends nothing
+  on-chain. Accepted requests answer as before.
+- Reported externally on 19.12.2026.
+
 ## Live with the deploy of ops DEFEKT-API-1219 — on-chain rating feedback counts against the daily anchor budget
 
 - `POST /reputation/rate` for an agent with an ERC-8004 ID: the rating is
