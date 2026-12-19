@@ -1,0 +1,32 @@
+id: c-mail-inhalt-ueber-chat
+titel: The mail agent sends only drafts of the categories in SENDEN_KATEGORIEN; every other draft goes over the chat
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-chatweg
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026 (ops MAIL-AGENT-INHALT-1219, decision Lars in the chat 19.12.2026
+  10:12 MEZ). Until then every draft with a passed scan carried the Senden
+  button, whatever it was about; on 19.12.2026 the store held 21 drafts since
+  17.12.2026, 20 of them about partners, standards or security reports. Lars
+  ruled that drafts about security findings, money, partners and standards go
+  over the chat before anything is sent, and only routine mail keeps the
+  button. The agent now keeps Senden for a positive list (SENDEN_KATEGORIEN)
+  and shows "an Chat" for every other draft; senden() refuses those
+  categories as well, so an older Telegram message or a crafted callback
+  sends nothing. This check reads the stored records, independently of the
+  button code: no line in versand.jsonl and no proposal in "sendet" or
+  "gesendet" outside the positive list, every proposal offered since the
+  change (it carries "weg") on the way its category asks for, and no handover
+  to the chat hanging in its claim for more than an hour. Exit 1 lists the
+  finding. No autofix: a mail that went out cannot be called back, and a
+  wrong way is a finding about the code.
