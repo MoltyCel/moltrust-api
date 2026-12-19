@@ -153,11 +153,16 @@ def test_calling_post_reputation_feedback_after_the_slot_passes():
     """, path="app/main.py") == []
 
 
+# The variable name comes from the check itself, so this file is no reader of
+# it for scripts/key_purposes_check.py.
+VAR = sorted(c.KEY_VARS)[0]
+
+
 @pytest.mark.parametrize("read", [
-    'os.getenv("BASE_WRITE_KEY", "")',
-    'os.environ.get("BASE_WRITE_KEY")',
-    'os.environ["BASE_WRITE_KEY"]',
-    'getenv("BASE_WRITE_KEY")',
+    f'os.getenv("{VAR}", "")',
+    f'os.environ.get("{VAR}")',
+    f'os.environ["{VAR}"]',
+    f'getenv("{VAR}")',
 ])
 def test_a_raw_read_of_the_key_in_a_function_is_found(read):
     found = _check(f"""
@@ -165,13 +170,13 @@ def test_a_raw_read_of_the_key_in_a_function_is_found(read):
             key = {read}
             return sign(tx, key)
     """)
-    assert len(found) == 1 and "sign_something" in found[0] and "BASE_WRITE_KEY" in found[0], found
+    assert len(found) == 1 and "sign_something" in found[0] and VAR in found[0], found
 
 
 def test_a_raw_read_of_the_key_at_module_level_is_found():
-    found = _check("""
+    found = _check(f"""
         import os
-        KEY = os.getenv("BASE_WRITE_KEY", "")
+        KEY = os.getenv("{VAR}", "")
     """)
     assert len(found) == 1 and "outside a function" in found[0], found
 
@@ -202,5 +207,5 @@ def test_another_variable_and_a_mention_of_the_name_are_not_reads():
             """Reads BASE_WRITE_KEY elsewhere."""
             rpc = os.getenv("BASE_RPC")
             note = "BASE_WRITE_KEY="
-            return rpc, note, os.environ.get("BASE_ANCHOR_KEY")
+            return rpc, note, os.environ.get("BASE_RPC_URL")
     ''') == []

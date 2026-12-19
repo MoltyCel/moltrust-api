@@ -120,6 +120,10 @@ class Pool:
         yield Conn(self)
 
 
+async def _slot_granted():
+    return True, 1
+
+
 @pytest.fixture
 def env(monkeypatch):
     pool = Pool()
@@ -159,6 +163,10 @@ def env(monkeypatch):
     monkeypatch.setattr(m, "_anchor_music_vc", music)
     monkeypatch.setattr(erc8004, "post_reputation_feedback", feedback)
     monkeypatch.setattr(m, "insert_prediction", row)
+    # giveFeedback takes an anchor slot first (DEFEKT-API-1219); the stand-in
+    # pool has no anchor_budget counter, so the slot is granted here and the
+    # budget itself is tested in tests/test_reputation_feedback_anchor_slot.py.
+    monkeypatch.setattr(m, "_claim_anchor_slot", _slot_granted)
     monkeypatch.setattr(m, "get_provider_by_did", none)
     monkeypatch.setattr(m, "insert_provider", row)
     monkeypatch.setattr(m, "insert_lineup", row)
