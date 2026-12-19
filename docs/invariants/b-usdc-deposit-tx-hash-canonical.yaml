@@ -1,0 +1,33 @@
+id: b-usdc-deposit-tx-hash-canonical
+titel: Jede USDC-Einzahlung steht genau einmal und in kanonischer Schreibweise in usdc_deposits
+kategorie: "B"
+tempo: hourly
+abfrage:
+  art: sql
+  # Zwei Zaehler, beide muessen 0 sein:
+  #  1. Zeilen, deren tx_hash nicht 0x plus 64 kleine Hex-Ziffern ist.
+  #  2. Transaktionen (32 Bytes, Schreibweise egal), die in mehr als einer Zeile stehen.
+  wert: |
+    SELECT (SELECT count(*) FROM usdc_deposits WHERE tx_hash !~ '^0x[0-9a-f]{64}$')
+         + (SELECT count(*) FROM (
+              SELECT lower(CASE WHEN tx_hash ~* '^0x' THEN substr(tx_hash, 3) ELSE tx_hash END)
+                FROM usdc_deposits GROUP BY 1 HAVING count(*) > 1) d)
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, externe Meldung vom 18.12.2026, Job DEFEKT-DEPOSIT-1219. POST
+  /credits/deposit schrieb den tx_hash in der Schreibweise des Aufrufers.
+  Ein Base-Knoten loest den Hash als 32 Bytes auf, 0xabc.., 0xABC.., abc.. und
+  ABC.. sind dieselbe Transaktion; UNIQUE(tx_hash) vergleicht Zeichenketten.
+  Eine Ueberweisung liess sich so einmal je Schreibweise einloesen, je 100
+  Credits pro USDC, und /credits/solvency zaehlte jede Zeile mit. Der
+  Poller (monitor/poll_payments.py) prueft auf die kanonische Form und sah
+  die anderen Zeilen nicht. Seit dem Fix schreiben API und Poller nur 0x plus
+  64 kleine Hex-Ziffern (app/usdc.py canonical_tx_hash, monitor/hexutil.hex0x).
+  Diese Pruefung faengt jeden Schreiber, der davon abweicht, und jede
+  doppelt eingeloeste Transaktion. Bestand bei Einfuehrung: 0 Zeilen.
+  Test: tests/test_deposit_tx_hash_canonical.py.
