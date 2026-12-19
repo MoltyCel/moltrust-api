@@ -124,13 +124,42 @@ def _collect(routes, prefix: str, out: dict, depth: int) -> None:
                 if m.upper() in WRITE_METHODS:
                     out[f"{m.upper()} {full}"] = route
             continue
-        inner = getattr(route, "routes", None)
-        if inner is None and getattr(route, "router", None) is not None:
-            inner = getattr(route.router, "routes", None)
+        inner, sub = _nested(route)
         if inner:
-            sub = getattr(route, "prefix", None) or path or ""
+            sub = sub or path
             nested = sub if sub.startswith(prefix) else prefix + sub
             _collect(inner, nested, out, depth + 1)
+
+
+def _nested(entry):
+    """The routes and the path prefix of a nested table entry, whatever the
+    attribute names (FastAPI's _IncludedRouter, Starlette's Mount)."""
+    attrs = {}
+    for name in dir(entry):
+        if name.startswith("__"):
+            continue
+        try:
+            attrs[name] = getattr(entry, name)
+        except Exception:  # noqa: BLE001 - a property that cannot be read is not a table
+            continue
+    prefix = ""
+    for name, val in attrs.items():
+        if "prefix" in name.lower() and isinstance(val, str):
+            prefix = val
+            break
+    for name, val in attrs.items():
+        if isinstance(val, (list, tuple)) and val and any(
+                getattr(r, "path", None) is not None or hasattr(r, "routes") for r in val):
+            return list(val), prefix
+    for name, val in attrs.items():
+        if val is entry or callable(val) and not hasattr(val, "routes"):
+            continue
+        inner = getattr(val, "routes", None)
+        if isinstance(inner, (list, tuple)) and inner:
+            if not prefix:
+                prefix = getattr(val, "prefix", "") or ""
+            return list(inner), prefix
+    return [], prefix
 
 
 def _call_name(call: ast.Call):
@@ -261,8 +290,12 @@ def main() -> int:
     for p in problems:
         print(f"  {p}")
     if problems:
-        kinds = sorted({type(r).__name__ for r in app.routes if not getattr(r, "methods", None)})
+        odd = [r for r in app.routes if not getattr(r, "methods", None)]
+        kinds = sorted({type(r).__name__ for r in odd})
         print(f"  (route table entries without methods: {', '.join(kinds) or 'none'})")
+        if odd:
+            names = [n for n in dir(odd[0]) if not n.startswith("__")]
+            print(f"  (attributes of the first one: {', '.join(names)})")
     print(len(problems))
     return 1 if problems else 0
 
