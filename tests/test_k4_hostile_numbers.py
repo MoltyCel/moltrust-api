@@ -142,12 +142,39 @@ def _dependants(dep):
         yield from _dependants(sub)
 
 
+def _api_routes(routes, depth):
+    """Every APIRoute, also those of included routers that FastAPI keeps as one
+    nested entry in the route table (seen with fastapi 0.141: _IncludedRouter)."""
+    assert depth <= 8, "route table nested deeper than 8 levels"
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+            continue
+        for name in dir(route):
+            if name.startswith("__"):
+                continue
+            try:
+                val = getattr(route, name)
+            except Exception:  # noqa: BLE001 - an unreadable property is not a table
+                continue
+            inner = val if isinstance(val, (list, tuple)) else getattr(val, "routes", None)
+            if isinstance(inner, (list, tuple)) and inner and val is not route and any(
+                    isinstance(r, APIRoute) or hasattr(r, "routes") for r in inner):
+                yield from _api_routes(inner, depth + 1)
+                break
+
+
+def test_included_routers_are_walked():
+    from app.main import app
+    paths = {r.path for r in _api_routes(app.routes, 0)}
+    # Routes that live in included routers, not on app itself.
+    assert "/reseller/agents" in paths and "/billing/checkout" in paths
+
+
 def body_params(app):
     """(route, body ModelField) for every body parameter of every API route."""
     out = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in _api_routes(app.routes, 0):
         for dep in _dependants(route.dependant):
             for param in dep.body_params:
                 out.append((route, param))
