@@ -6515,7 +6515,10 @@ from app import anchor_guard as _anchor_guard
 # function that signs with ipr_anchor_signer, before the key is read:
 # anchor_to_base (register and sports routes), anchor_single_calldata in
 # app/provenance/anchor.py (POST /anchors/batch with submit_onchain, and the
-# admin IPR batch /vc/ipr/admin/anchor) and _anchor_music_vc. It is not at an
+# admin IPR batch /vc/ipr/admin/anchor), _anchor_music_vc and
+# reputation_feedback_for_agents (ERC-8004 giveFeedback from POST
+# /reputation/rate and /identity/erc8004/validate, since 19.12.2026, reported
+# by kta1kri the same day). It is not at an
 # endpoint because it guards the wallet. Until 12.12.2026 it sat only in
 # anchor_to_base, and /anchors/batch reached the wallet without it (reported
 # by kta1kri, 01.12.2026). scripts/check_anchor_slot_before_signer.py turns red
@@ -6676,9 +6679,21 @@ async def anchor_calldata_for_agents(conn, dids, calldata: str) -> tuple:
 
 async def reputation_feedback_for_agents(conn, dids, erc8004_agent_id: int,
                                          subject_did: str, score) -> dict:
-    """The ERC-8004 `giveFeedback` write, signed by the registry owner key."""
+    """The ERC-8004 `giveFeedback` write, signed with BASE_WRITE_KEY (0xD63f).
+
+    Same wallet as every IPR anchor, so it takes a slot from today's anchor
+    budget before the signer is reached. Until 19.12.2026 it did not, and POST
+    /reputation/rate signed one transaction per rating of a dual-registered
+    agent with no daily limit (reported by kta1kri, 19.12.2026). With no slot
+    the status is the refusal reason (app/anchor_guard.py SLOT_REFUSAL_REASONS)
+    and nothing is signed; the rating itself is stored either way.
+    """
     if await _skip_for_test_agents(conn, dids):
         return {"tx_hash": None, "status": _anchor_guard.ANCHOR_SKIPPED_TEST}
+    allowed, used = await _claim_anchor_slot()
+    if not allowed:
+        _log_refused_slot(used, f"ERC-8004 feedback for agent {erc8004_agent_id}")
+        return {"tx_hash": None, "status": _anchor_guard.slot_refusal_reason(used)}
     from app.erc8004 import post_reputation_feedback
     return post_reputation_feedback(erc8004_agent_id, subject_did, score)
 

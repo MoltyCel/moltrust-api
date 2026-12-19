@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1219 — on-chain rating feedback counts against the daily anchor budget
+
+- `POST /reputation/rate` for an agent with an ERC-8004 ID: the rating is
+  stored as before (`"status": "rated"`). The on-chain `giveFeedback` now
+  takes a slot from the same daily budget as every other anchor. With the
+  budget used up the answer is `200` with `"erc8004_tx": null` and
+  `"erc8004_status": "daily_anchor_budget"`; with the budget counter
+  unavailable, `"erc8004_status": "anchor_budget_unavailable"`. Nothing is
+  sent on-chain in either case.
+- `POST /identity/erc8004/validate`: the same two values can appear in
+  `on_chain_status`, with `on_chain_tx` null.
+- Answers with budget left are unchanged.
+- Reported externally on 19.12.2026.
+
 ## Live with the deploy of ops EVIDENCE-DID-QUOTA-1217 — the DID header alone reaches no account
 
 - `POST /enforce/check` and `POST /enforce/check-with-evidence` with only

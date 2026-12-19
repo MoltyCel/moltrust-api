@@ -1,5 +1,5 @@
 id: c-anchor-slot-before-signer
-titel: Every function that signs with the IPR anchor key takes a slot from the daily anchor budget first
+titel: Every function that signs with BASE_WRITE_KEY (IPR anchors, ERC-8004 giveFeedback) takes a slot from the daily anchor budget first
 kategorie: "C"
 tempo: hourly
 abfrage:
@@ -31,3 +31,15 @@ herkunft: >
   script scripts/anchor_existing_keys.py, stands in EXCEPTIONS with its reason.
   Negative cases: tests/test_check_anchor_slot_before_signer.py; behaviour
   (full budget, free budget, counter down): tests/test_anchor_budget_batch.py.
+  Second report by kta1kri on 19.12.2026, against 774c6a9, reproduced on the
+  running 9ad5215 (ops DEFEKT-API-1219): POST /reputation/rate went
+  reputation_feedback_for_agents -> erc8004.post_reputation_feedback and
+  signed giveFeedback from the same wallet with BASE_WRITE_KEY read straight
+  from the environment (_WRITE_KEY), without a slot, and this check stayed at
+  0 because it knew only the two accessor names. Since then the check also
+  knows reputation_feedback_signer, post_reputation_feedback, _WRITE_KEY and
+  any os.getenv / os.environ read of BASE_WRITE_KEY; the accessors, the
+  import-time read in app/erc8004.py, post_reputation_feedback itself and the
+  flag-gated publish_verdict (own cap claim_budget) stand in EXCEPTIONS.
+  reputation_feedback_for_agents takes the slot after the platform=test door.
+  Behaviour: tests/test_reputation_feedback_anchor_slot.py.

@@ -10,11 +10,20 @@ without it, as often as the rate limit allowed (reported by kta1kri,
 01.12.2026).
 
 This check reads app/ and scripts/ with the AST. A function that refers to
-`ipr_anchor_signer` or `anchor_signer` (call, or the bare name handed on)
-must call `_claim_anchor_slot` on a line above the first such reference. A
-reference outside any function is a finding too. The exceptions are listed in
-EXCEPTIONS, each with its reason; a new signing path without the slot turns
-this red.
+one of SIGNERS (call, or the bare name handed on) or reads BASE_WRITE_KEY
+from the environment must call `_claim_anchor_slot` on a line above the first
+such reference. A reference outside any function is a finding too. The
+exceptions are listed in EXCEPTIONS, each with its reason; a new signing path
+without the slot turns this red.
+
+The key has more names than the accessor. POST /reputation/rate went
+reputation_feedback_for_agents -> erc8004.post_reputation_feedback, which
+signs giveFeedback with `_WRITE_KEY`, read raw from the environment, and this
+check knew only ipr_anchor_signer / anchor_signer, so it stayed at 0 while
+that road signed without a slot (reported by kta1kri, 19.12.2026). Since then
+SIGNERS also holds reputation_feedback_signer, post_reputation_feedback and
+_WRITE_KEY, and a raw os.getenv / os.environ read of KEY_VARS counts as a
+reference.
 
 Last line is the number of findings. Exit 0 with none, 1 with some, 2 when a
 file cannot be read.
@@ -25,26 +34,80 @@ import ast
 import os
 import sys
 
-SIGNERS = {"ipr_anchor_signer", "anchor_signer"}
+SIGNERS = {
+    "ipr_anchor_signer", "anchor_signer",       # app/chain_keys.py accessor and alias
+    "reputation_feedback_signer",               # app/chain_keys.py, same key
+    "post_reputation_feedback",                 # app/erc8004.py, signs giveFeedback
+    "_WRITE_KEY",                               # app/erc8004.py, the raw read
+}
+# Environment variables that hold the key. os.getenv / os.environ.get /
+# os.environ[...] with one of these as first argument is a reference.
+KEY_VARS = {"BASE_WRITE_KEY"}
 SLOT = "_claim_anchor_slot"
 DIRS = ("app", "scripts")
+# Stands for "module level" in EXCEPTIONS.
+MODULE = "<module>"
 
-# (path, function) -> reason. Kept short on purpose.
+# (path, function) -> reason. Kept short on purpose. Each signing function
+# listed here is itself in SIGNERS or reached only through one, so its callers
+# are still checked.
 EXCEPTIONS = {
     # One-off operator script, run by hand outside the API process, not
     # reachable by any caller; it has no db_pool to count against.
     ("scripts/anchor_existing_keys.py", "anchor_did_public_key"):
         "manual operator one-off outside the API",
+    # The accessors read the key; every caller of them is checked by name.
+    ("app/chain_keys.py", "ipr_anchor_signer"): "the accessor; callers are checked",
+    ("app/chain_keys.py", "reputation_feedback_signer"): "the accessor; callers are checked",
+    # Synchronous signer; its one caller, app/main.py reputation_feedback_for_agents,
+    # takes the slot and is checked by the name post_reputation_feedback.
+    ("app/erc8004.py", "post_reputation_feedback"): "callers are checked by name",
+    # The import-time read of BASE_WRITE_KEY into _WRITE_KEY / _WRITE_ADDR. It
+    # moves to reputation_feedback_signer once open PR #610 is decided; the users
+    # of _WRITE_KEY are checked by name.
+    ("app/erc8004.py", MODULE): "import-time read; users of _WRITE_KEY are checked",
+    # Behind ERC8004_REPUTATION_ENABLED and execute=True, no route calls it, and it
+    # takes its own daily cap first (claim_budget, erc8004_write_budget).
+    ("app/erc8004_reputation.py", "publish_verdict"):
+        "flag- and execute-gated, own daily cap claim_budget",
 }
 
 
+def _key_var(n: ast.AST):
+    """The KEY_VARS name if `n` reads it from the environment, else None.
+
+    os.getenv("X"), getenv("X"), os.environ.get("X"), environ.get("X"),
+    os.environ["X"]. A string that only mentions the name is not a read.
+    """
+    def const(a):
+        return a.value if isinstance(a, ast.Constant) and a.value in KEY_VARS else None
+
+    def is_environ(e):
+        return (isinstance(e, ast.Name) and e.id == "environ") or (
+            isinstance(e, ast.Attribute) and e.attr == "environ")
+
+    if isinstance(n, ast.Call) and n.args:
+        f = n.func
+        name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+        if name == "getenv" or (name == "get" and isinstance(f, ast.Attribute)
+                                and is_environ(f.value)):
+            return const(n.args[0])
+    if isinstance(n, ast.Subscript) and is_environ(n.value):
+        return const(n.slice)
+    return None
+
+
 def _refs(node: ast.AST):
-    """(lineno, name) for each load of a signer name under `node`."""
+    """(lineno, name) for each reference to the key under `node`."""
     for n in ast.walk(node):
         if isinstance(n, ast.Name) and n.id in SIGNERS:
             yield n.lineno, n.id
         elif isinstance(n, ast.Attribute) and n.attr in SIGNERS:
             yield n.lineno, n.attr
+        else:
+            var = _key_var(n)
+            if var:
+                yield n.lineno, var
 
 
 def _slot_lines(fn: ast.AST) -> list[int]:
@@ -83,6 +146,8 @@ def check_source(path: str, source: str) -> list[str]:
         if not any(line < first for line in _slot_lines(fn)):
             findings.append(f"{path}:{first} {fn.name} signs with {refs[0][1]} "
                             f"without {SLOT} before it")
+    if (path, MODULE) in EXCEPTIONS:
+        return findings
     for line, name in sorted(_refs(tree)):
         if line not in covered:
             findings.append(f"{path}:{line} {name} referenced outside a function")
