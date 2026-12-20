@@ -882,8 +882,9 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     begruendung = str(d.get("begruendung") or "").strip()[:300] or "ohne Begründung"
     if kat == "Phishing-Verdacht":
         # "Phishing-Verdacht" is a rule verdict (7821211317). Measured 20.12.2026:
-        # six of eight mails still filed so came from the model alone, all with
-        # dmarc, spf and dkim passed (platform notices, outreach). The model's
+        # four of the six trial mails that the rules of 51fc201 still filed so
+        # came from the model alone, all with dmarc, spf and dkim passed
+        # (platform notices, outreach). The model's
         # suspicion keeps the mail without a draft, under "Werbung".
         kat, quelle = "Werbung", "modell (Phishing ohne Regel)"
         begruendung = ("Modell vermutet Phishing, Regel nicht erfüllt (Absenderprüfung "
