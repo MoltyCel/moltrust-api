@@ -232,11 +232,20 @@ def test_send_without_approval_id_fails():
     assert MA.pruefe_versand() == []
 
 
-def test_send_is_locked_during_the_trial():
+def test_send_is_locked_while_the_lock_is_set():
+    """The lock still works when set back (trial 17.12. to 20.12.2026)."""
     vid, smtp = _vorschlag(), Smtp()
-    assert MA.VERSAND_FREIGESCHALTET is False
     with pytest.raises(MA.VersandVerweigert, match="gesperrt"):
-        MA.senden(vid, "tg-cq:1", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV)
+        MA.senden(vid, "tg-cq:1", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV, freigeschaltet=False)
+    assert smtp.gesendet == []
+
+
+def test_unlocked_send_still_needs_an_approval_id():
+    """Opened after Lars' go: without the button's approval id nothing goes out."""
+    vid, smtp = _vorschlag(), Smtp()
+    assert MA.VERSAND_FREIGESCHALTET is True
+    with pytest.raises(MA.VersandVerweigert):
+        MA.senden(vid, "", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV)
     assert smtp.gesendet == []
 
 
@@ -619,7 +628,9 @@ def test_look_back_digest_is_one_message_per_mailbox(root):
     texte = []
     assert MA.rueckblick_melden(KONTO, send=lambda t, **k: texte.append(t) or 1)
     assert len(texte) == 1 and "Rücklauf info@moltrust.ch" in texte[0]
-    assert "2 eingeordnet" in texte[0] and "Senden gesperrt" in texte[0]
+    assert "2 eingeordnet" in texte[0]
+    # The trial note goes with the lock (opened after Lars' go on the trial report).
+    assert ("Senden gesperrt" in texte[0]) is (not MA.VERSAND_FREIGESCHALTET)
     assert v["rueckblick"]
 
 

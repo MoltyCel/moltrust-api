@@ -34,8 +34,9 @@ Rules this module is built around:
   gets no draft, and an open draft is withdrawn once his answer shows up
   (Lars, 17.12.2026). A one-off look-back reads the mail from 10.12.2026 on,
   exactly once per account (rueckblick_erledigt in zustand.json).
-- Sending is locked during the trial (VERSAND_FREIGESCHALTET). It is opened by
-  a PR after Lars' go, not by a variable that a crontab line could set.
+- Sending was locked during the trial (VERSAND_FREIGESCHALTET, 17.12. to
+  20.12.2026). It was opened by a PR after Lars' go, not by a variable that a
+  crontab line could set. Every single send still needs his Senden button.
 - No password reaches a log, a report or Telegram: errors are logged by type.
 """
 from __future__ import annotations
@@ -69,9 +70,12 @@ log = logging.getLogger("mail_agent")
 
 # ── Sending lock ──
 #
-# Trial run (criterion 9): three days with classification and drafts only.
-# Senden answers "gesperrt" and sends nothing. Opened by a PR after Lars' go.
-VERSAND_FREIGESCHALTET = False
+# Trial run (criterion 9): three days with classification and drafts only,
+# 17.12.2026 07:45 to 20.12.2026 07:45 UTC; Senden answered "gesperrt". Opened
+# by this PR after Lars' go on the trial report (ops MAIL-AGENT-1216). Setting
+# it back to False locks every send again; senden() still refuses without an
+# approval id and outside SENDEN_KATEGORIEN.
+VERSAND_FREIGESCHALTET = True
 
 # ── Accounts and identities ──
 #
