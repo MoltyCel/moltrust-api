@@ -616,7 +616,7 @@
   "signatures": [
     {
       "protected": "eyJhbGciOiJFZERTQSIsImprdSI6Imh0dHBzOi8vYXBpLm1vbHRydXN0LmNoLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "1jc2QAYdOH1sD8iIJT6XvKczsoz5h52AW2uN8iaopR4fmZHyJHUfxIToniCF5x1-ERMsRD0YkkqgVl6VkYmbAg"
+      "signature": "mZKapuRIwv4yI5mBtpGhVyZ7XKZN6iVxReyEw_PDtBGGds0q2tgzNWd8h91_NgZ80FU2fGjE6-Lp6K2fwpaeAw"
     }
   ]
 }
