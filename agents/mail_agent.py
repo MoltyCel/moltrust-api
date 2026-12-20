@@ -1945,11 +1945,34 @@ _IETF_NAV = {r: re.compile(rf'class="nav-link {r}" href="(/arch/msg/[^"]+)"') fo
              ("next-in-thread", "previous-in-thread")}
 _IETF_VON = re.compile(r'<span id="msg-from"[^>]*>(.*?)</span>', re.S)
 _IETF_KOPF = {k: re.compile(rf"(?m)^\s*{k}: (.*?)<br") for k in ("Date", "Message-Id", "In-Reply-To")}
+_IETF_FADENLISTE = re.compile(r'<ul class="thread-snippet">(.*?)</ul>', re.S)
+_IETF_FADENGLIED = re.compile(r'<a href="(/arch/msg/[^"]+)"')
+
+
+def _ietf_fadenliste(text: str, url: str) -> set[str]:
+    """The members of the thread as the archive page lists them (paths).
+
+    Every message page carries the list, a message without replies a list of
+    one (measured 20.12.2026 on agentproto). A page without it cannot bound
+    the walk, so it is an error, never an empty thread.
+    """
+    m = _IETF_FADENLISTE.search(text)
+    glieder = set(_IETF_FADENGLIED.findall(m.group(1))) if m else set()
+    if not glieder:
+        raise FadenFehler(f"IETF-Archiv: Fadenliste fehlt: {url}")
+    return glieder
 
 
 def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund], str]:
     """Younger messages in the IETF mail archive: the mail's own archive page,
-    then every page of its thread in both directions (previous/next in thread)."""
+    then every page of its thread in both directions (previous/next in thread).
+
+    previous/next in thread do not stop at the end of the thread: they run on
+    into the next thread of the list (measured 20.12.2026: from a reply of
+    20.12. into a thread of 20.10. and beyond, 80 pages and more). The walk
+    therefore stays inside the thread list the archive prints on each page and
+    stops where the next link leaves it, without fetching that page.
+    """
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,80}", liste):
         raise FadenFehler(f"Listenname unlesbar: {liste!r}")
     kern, ids = betreff_kern(mail.betreff), thread_ids(mail)
@@ -1960,10 +1983,13 @@ def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund],
         return [], f"{ietf_uebersicht(liste)} (Nachricht dort nicht gefunden)"
     if st != 200:
         raise _archiv_fehler("IETF-Archiv", start, st)
+    glieder = _ietf_fadenliste(text, start)
     funde, seiten = [], 1
     for richtung in ("next-in-thread", "previous-in-thread"):
         seite = text
         while (m := _IETF_NAV[richtung].search(seite)):
+            if m.group(1) not in glieder:
+                break               # the next link leaves the thread
             seiten += 1
             if seiten > ARCHIV_SEITEN_MAX:
                 raise FadenFehler(f"IETF-Archiv: mehr als {ARCHIV_SEITEN_MAX} Seiten")
@@ -1971,6 +1997,7 @@ def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund],
             st, seite, _ = holen(_archiv_url(url))
             if st != 200:
                 raise _archiv_fehler("IETF-Archiv", url, st)
+            glieder |= _ietf_fadenliste(seite, url)
             k = {n: html.unescape(p.search(seite).group(1)) if p.search(seite) else ""
                  for n, p in _IETF_KOPF.items()}
             t = _zeit(k["Date"])

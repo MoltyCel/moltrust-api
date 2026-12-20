@@ -236,12 +236,21 @@ def test_w3c_archive_without_younger_answer_draft_names_the_archive_link(root):
     assert v["entwurf"] and "Archiv: " + W3C + "0010.html" in v["faden"]["kopfzeile"]
 
 
+def _fadenliste(*pfade):
+    """The thread list a message page of mailarchive.ietf.org carries (shape of 20.12.2026)."""
+    return ('<div id="message-thread">\n<ul class="thread-snippet">\n'
+            + "".join(f'    <li class="depth-1"><a href="{p}">[Example] Re: …</a>&nbsp;&nbsp;x</li>\n' for p in pfade)
+            + "</ul>\n</div>\n")
+
+
 def test_younger_answer_only_in_the_ietf_archive_no_draft(root):
-    start = f"https://mailarchive.ietf.org/arch/msg/example/{MA.ietf_hash('<frage-1@example.org>', 'example')}/"
+    pfad = f"/arch/msg/example/{MA.ietf_hash('<frage-1@example.org>', 'example')}/"
+    start = "https://mailarchive.ietf.org" + pfad
     weiter = "https://mailarchive.ietf.org/arch/msg/example/NEXT/"
+    liste = _fadenliste(pfad, "/arch/msg/example/NEXT/")
     archiv = Archiv({
-        start: (200, '<a class="nav-link next-in-thread" href="/arch/msg/example/NEXT/">', ""),
-        weiter: (200, '<span id="msg-from" class="pipe">answerer@example.net</span>\n'
+        start: (200, '<a class="nav-link next-in-thread" href="/arch/msg/example/NEXT/">' + liste, ""),
+        weiter: (200, liste + '<span id="msg-from" class="pipe">answerer@example.net</span>\n'
                       '        Date: Thu, 17 Dec 2026 15:54:00 +0100<br />\n'
                       '        Message-Id: &lt;antwort-1@example.net&gt;<br />\n', ""),
     })
@@ -272,12 +281,16 @@ H27 = "AbCdEfGhIjKlMnOpQrStUvWxYz0"          # 27 characters, like a real archiv
 IETF = "https://mailarchive.ietf.org"
 
 
+START_PFAD = f"/arch/msg/example/{MA.ietf_hash('<frage-1@example.org>', 'example')}/"
+FADEN = _fadenliste(START_PFAD, f"/arch/msg/example/{H27}/")
+
+
 def _ietf_archiv(seite2_status=200, uebersicht_status=200):
-    start = f"{IETF}/arch/msg/example/{MA.ietf_hash('<frage-1@example.org>', 'example')}/"
+    start = IETF + START_PFAD
     weiter = f"{IETF}/arch/msg/example/{H27}/"
     return start, weiter, Archiv({
-        start: (200, f'<a class="nav-link next-in-thread" href="/arch/msg/example/{H27}/">', ""),
-        weiter: (seite2_status, "", ""),
+        start: (200, f'<a class="nav-link next-in-thread" href="/arch/msg/example/{H27}/">' + FADEN, ""),
+        weiter: (seite2_status, FADEN if seite2_status == 200 else "", ""),
         f"{IETF}/arch/browse/example/": (uebersicht_status, "<html>thread overview</html>", ""),
     })
 
@@ -306,7 +319,7 @@ def test_failed_archive_page_is_named_in_full_with_its_status_and_falls_back_to_
 
 def test_complete_walk_shows_the_mails_own_page_with_status_200(root):
     start, weiter, archiv = _ietf_archiv()
-    archiv.seiten[weiter] = (200, '<span id="msg-from" class="pipe">old@example.net</span>\n'
+    archiv.seiten[weiter] = (200, FADEN + '<span id="msg-from" class="pipe">old@example.net</span>\n'
                                   '        Date: Wed, 16 Dec 2026 09:00:00 +0000<br />\n'
                                   '        Message-Id: &lt;old@example.net&gt;<br />\n', "")
     c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
@@ -318,6 +331,34 @@ def test_complete_walk_shows_the_mails_own_page_with_status_200(root):
     assert f["geprueft"] is True and v["entwurf"]
     # The page was fetched once, by the walk, not a second time for the status.
     assert archiv.urls.count(start) == 1
+
+
+def test_walk_stops_where_next_in_thread_leaves_the_thread(root):
+    """next-in-thread on mailarchive.ietf.org runs on into the next thread of
+    the list. On 20.12.2026 the walk from the mail's page went 80 pages deep and
+    failed on a page of a thread from 01.11.2026. The walk stops at the thread
+    list and never fetches the foreign page."""
+    start, weiter, archiv = _ietf_archiv()
+    fremd = f"/arch/msg/example/{'F' * 27}/"
+    archiv.seiten[weiter] = (200, f'<a class="nav-link next-in-thread" href="{fremd}">' + FADEN
+                             + '<span id="msg-from" class="pipe">old@example.net</span>\n'
+                               '        Date: Wed, 16 Dec 2026 09:00:00 +0000<br />\n', "")
+    archiv.seiten[IETF + fremd] = (429, "", "")
+    c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
+    _lauf(c, archiv=archiv)
+    f = _vorschlag(root, 10)["faden"]
+    assert IETF + fremd not in archiv.urls
+    assert f["fehler"] == [] and f["geprueft"] is True and f["archiv_url"] == start
+
+
+def test_page_without_thread_list_is_an_error_not_an_empty_thread(root):
+    start, weiter, archiv = _ietf_archiv()
+    archiv.seiten[start] = (200, f'<a class="nav-link next-in-thread" href="/arch/msg/example/{H27}/">', "")
+    c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
+    _lauf(c, archiv=archiv)
+    v = _vorschlag(root, 10)
+    assert v["entwurf"] is None
+    assert v["faden"]["fehler"] == [f"Archiv example: FadenFehler: IETF-Archiv: Fadenliste fehlt: {start}"]
 
 
 def test_overview_unreachable_too_is_an_error_with_url_and_status(root):
