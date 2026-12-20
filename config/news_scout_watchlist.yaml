@@ -1,0 +1,268 @@
+# News Scout watch list (ops NEWS-SCOUT-BREITE-1220, Lars 20.12.2026).
+#
+# agents/news_scout.py reads this file on every run. A new vendor, search term
+# or deal phrase is one line here; no code change. Names are matched
+# case-insensitively on word boundaries in the headline. Leave out names that
+# are ordinary words ("Prove", "Very", "Teleport"): they would match unrelated
+# headlines.
+#
+# Sources of the lists: ops/marktcheck-1210/auswertung.md (vendors the six
+# models named, 12./13.12.2026) and ops/strategie-cross-1219/auswertung.md
+# (partner programmes, price comparisons) in MoltyCel/moltrust-security, plus
+# the five test cases from Lars' order of 20.12.2026.
+#
+# A missing or malformed file stops the run with an error. There is no built-in
+# fallback list: a scout that silently scans with an old list looks healthy.
+
+# Vendor groups. `alone: true` means the name alone makes a headline relevant
+# for Competitors and Deals. `alone: false` (large platforms) needs a second
+# signal: AI-agent context for Competitors, a deal-topic phrase for Deals.
+# `field` names the market in the Deals line.
+vendors:
+  agent_identity:
+    field: Agentenidentität
+    alone: true
+    names:
+      - AstraSync
+      - Vouched
+      - Skyfire
+      - Catena Labs
+      - Trulioo
+      - Tenuo
+      - TriadOS
+      - Beltic
+      - Baselayer
+      - Cred Protocol
+      - Keycard Labs
+      - Descope
+      - Scalekit
+      - Permit.io
+      - Cerbos
+      - Payman
+      - Nevermined
+      - Crossmint
+      - Natoma
+      - Agent Passport System
+  nhi:
+    field: nichtmenschliche Identitäten (NHI)
+    alone: true
+    names:
+      - Astrix Security
+      - Oasis Security
+      - Clutch Security
+      - Aembit
+      - Token Security
+      - Entro Security
+      - Silverfort
+      - Andromeda Security
+      - Veza
+      - Britive
+      - GitGuardian
+      - Corsha
+      - Akeyless
+      - Venafi
+  agent_security:
+    field: Agentensicherheit
+    alone: true
+    names:
+      - Cyera
+      - Zenity
+      - Noma Security
+      - Prompt Security
+      - Protect AI
+      - Lakera
+      - Pillar Security
+      - Lasso Security
+      - Aim Security
+      - HiddenLayer
+      - Straiker
+  iam_platforms:
+    field: Identitäts- und Zugriffsmanagement (IAM)
+    alone: false
+    names:
+      - Okta
+      - Auth0
+      - Microsoft Entra
+      - Entra Agent ID
+      - Ping Identity
+      - SailPoint
+      - CyberArk
+      - Saviynt
+      - ForgeRock
+      - Palo Alto Networks
+      - Cloudflare
+      - IBM Verify
+      - Transmit Security
+      - Strata Identity
+      - OneLogin
+      - AWS AgentCore
+      - Nevis Security
+      - Ergon Informatik
+      - Futurae
+      - Kobil
+      - IDnow
+      - Signicat
+  agentic_commerce:
+    field: Agentenzahlungen und Agentic Commerce
+    alone: true
+    names:
+      - Visa Intelligent Commerce
+      - Trusted Agent Protocol
+      - Mastercard Agent Pay
+      - Agent Payments Protocol
+      - AP2
+      - Agentic Commerce Protocol
+      - Personal Agent Protocol
+      - Stripe Agentic Commerce
+      - PayPal Agent Ready
+      - Coinbase x402
+      - x402 Foundation
+  evidence:
+    field: Nachweis- und Audit-Infrastruktur
+    alone: true
+    names:
+      - Vanta
+      - Drata
+      - Credo AI
+      - Holistic AI
+
+# Phrases that put a deal headline into one of the five Deals fields. Matched
+# on word boundaries, case-insensitive. The first field that matches wins, in
+# the order listed.
+deal_topics:
+  nhi:
+    - non-human identity
+    - non-human identities
+    - nonhuman identity
+    - NHI
+    - machine identity
+    - machine identities
+    - workload identity
+    - secrets management
+    - agent credentials
+  agent_security:
+    - AI agent security
+    - agent security
+    - agentic security
+    - agentic AI security
+    - securing AI agents
+    - secure AI agents
+    - agent safety
+    - AI security
+    - shadow AI
+    - AI identity
+    - AI identities
+    - KI-Identität
+    - KI-Identitäten
+    - agent identity
+    - KI-Sicherheit
+  agentic_commerce:
+    - agentic commerce
+    - agentic payments
+    - agentic payment
+    - agent payments
+    - AI agent payments
+    - agentic checkout
+    - machine payments
+    - x402
+  iam_platforms:
+    - identity security
+    - identity cybersecurity
+    - identity and access management
+    - identity management
+    - IAM
+    - access management
+    - privileged access
+    - identity governance
+    - identity threat detection
+    - ITDR
+    - digital identity
+    - Identitätsmanagement
+    - Identitätssicherheit
+    - Zugriffsmanagement
+  evidence:
+    - audit trail
+    - audit trails
+    - compliance automation
+    - AI governance
+    - AI assurance
+    - provenance
+    - verifiable credentials
+    - decentralized identity
+    - know your agent
+    - agent trust
+
+# Google News searches for the Deals section. `locale` is hl-gl; en-US is the
+# default. The three feeds are read in full and pass the same filter.
+deal_queries:
+  - q: non-human identity acquisition
+  - q: non-human identity raises
+  - q: identity security acquires
+  - q: identity security funding round
+  - q: AI agent security acquisition
+  - q: AI agent security raises
+  - q: agentic commerce raises
+  - q: agent payments startup funding
+  - q: AI governance startup raises
+  - q: identity startup Series A
+  - q: Identity Security Übernahme
+    locale: de-CH
+  - q: Finanzierungsrunde Cybersecurity
+    locale: de-CH
+  - q: Finanzierungsrunde Cybersecurity
+    locale: de-DE
+  - q: Finanzierungsrunde KI-Agenten
+    locale: de-DE
+deal_feeds:
+  - https://www.securityweek.com/feed/
+  - https://news.crunchbase.com/feed/
+  # finsmes.com/feed answers 403 to non-browser clients (20.12.2026); the
+  # feedburner copy carries the same items.
+  - https://feeds.feedburner.com/finsmes
+
+# Extra Google News searches for Competitors: IAM platforms with agent
+# features and the payment networks' agentic-commerce initiatives.
+competitor_queries:
+  - non-human identity
+  - agent identity security
+  - Microsoft Entra Agent ID
+  - Okta AI agents
+  - SailPoint AI agents
+  - CyberArk AI agents
+  - Visa Intelligent Commerce
+  - Mastercard Agent Pay
+  - Personal Agent Protocol
+
+# DACH section: German-language Google News, so Zurich and Munich show up.
+dach_queries:
+  - q: KI-Agenten Identität
+    locale: de-CH
+  - q: KI-Agenten Sicherheit
+    locale: de-CH
+  - q: KI-Agenten Sicherheit
+    locale: de-DE
+  - q: KI-Agenten Zahlungen
+    locale: de-DE
+  - q: Agentic AI Zürich
+    locale: de-CH
+  - q: Agentic AI München
+    locale: de-DE
+  - q: Identity Security Zürich
+    locale: de-CH
+  - q: Identity Security München
+    locale: de-DE
+
+# Items shown per section. A section not listed shows `default`.
+limits:
+  default: 4
+  Competitors: 5
+  Deals: 8
+  DACH: 4
+  Research: 3
+
+# The "Einordnung" line under each deal. One sentence, built only from what the
+# headline says: who, whom, which field. Placeholders: {buyer} {target}
+# {field} {amount}. Labelled as assessment in the digest.
+einordnung:
+  acquisition: "{buyer} kauft {target} und holt damit {field} ins eigene Angebot; MolTrust trifft das Thema bei dessen Kunden künftig als Plattformfunktion an."
+  funding: "{target} bekommt Geld für {field}{amount}; damit steht ein finanzierter Anbieter mehr in einem Feld, in dem MolTrust anbietet."
