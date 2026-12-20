@@ -2647,7 +2647,7 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
 # Partner, so senden() refuses them like any chat draft.
 
 PROBE_ANFRAGE_ENV = "MAIL_AGENT_PROBE_ANFRAGE"
-PROBE_ANFRAGE = os.path.expanduser("~/selftest/mail-agent-probe.json")
+PROBE_ANFRAGE = "mail-agent-probe.json"     # in ~/selftest, the state directory of app/notify.py
 PROBE_ARTEN = ("ok", "fehler")
 
 
@@ -2680,7 +2680,9 @@ def probe_anlegen(art: str, *, anbieten_fn=None) -> str | None:
 
 def probe_abarbeiten(pfad: str | None = None, *, anbieten_fn=None) -> list[str]:
     """Handle a probe request file, if one is there. Returns the offered probe ids."""
-    pfad = pfad or os.environ.get(PROBE_ANFRAGE_ENV) or PROBE_ANFRAGE
+    pfad = pfad or os.environ.get(PROBE_ANFRAGE_ENV) or os.path.join(
+        os.environ.get("MOLTRUST_NOTIFY_STATE_DIR", "").strip() or os.path.expanduser("~/selftest"),
+        PROBE_ANFRAGE)
     if not os.path.exists(pfad):
         return []
     try:

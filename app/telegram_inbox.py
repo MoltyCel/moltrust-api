@@ -99,7 +99,18 @@ ACK_TIMEOUT = 5          # the webhook must answer Telegram fast; this is a side
 # Every press leaves one line here, answered or not, so the check below can
 # tell a press that got its answer from one that kept spinning.
 CALLBACK_LOG_ENV = "TELEGRAM_CALLBACK_LOG"
-CALLBACK_LOG = os.path.expanduser("~/selftest/telegram-callbacks.jsonl")
+
+
+def callback_log_path() -> str:
+    """~/selftest/telegram-callbacks.jsonl, next to notify's send log, read at call time.
+
+    Same state directory as app/notify.py (MOLTRUST_NOTIFY_STATE_DIR), so a
+    test run never writes into the live one.
+    """
+    if os.environ.get(CALLBACK_LOG_ENV):
+        return os.environ[CALLBACK_LOG_ENV]
+    state = os.environ.get("MOLTRUST_NOTIFY_STATE_DIR", "").strip() or os.path.expanduser("~/selftest")
+    return os.path.join(state, "telegram-callbacks.jsonl")
 # A press must be answered within this many seconds (ops BOT-ANCHAT-1220).
 ANSWER_LIMIT_S = 60
 
@@ -141,7 +152,7 @@ def _log_callback(update: dict, answered: bool, status) -> None:
             "prefix": parts[0] if len(parts) > 1 else "",
             "verb": parts[1] if len(parts) > 1 else "",
             "answered": bool(answered), "status": status}
-    path = os.environ.get(CALLBACK_LOG_ENV) or CALLBACK_LOG
+    path = callback_log_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a") as fh:
@@ -369,7 +380,7 @@ def unanswered(presses: list[tuple[int, "object", str]], log_lines: list[dict], 
     """Findings: presses older than `limit_s` without an answer within `limit_s`.
 
     `presses` are (update_id, ts, data) rows from telegram_inbox, `log_lines`
-    the parsed lines of CALLBACK_LOG. A press younger than the limit is not
+    the parsed lines of callback_log_path(). A press younger than the limit is not
     a finding yet; an answer that came later than the limit is one.
     """
     import datetime as dt
@@ -423,7 +434,7 @@ def check_unanswered() -> int:
     except Exception as e:
         print(f"telegram_inbox not readable: {type(e).__name__}")
         return 2
-    path = os.environ.get(CALLBACK_LOG_ENV) or CALLBACK_LOG
+    path = callback_log_path()
     try:
         log_lines = _read_log(path) if presses else []
     except OSError as e:

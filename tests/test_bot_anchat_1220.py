@@ -63,7 +63,8 @@ def test_an_chat_press_is_answered_in_the_webhook(posted, root):
     assert posted[0][1]["text"] == telegram_inbox.MAIL_CHAT_LABEL
     # The keyboard says the handover is running, so a second press is not offered.
     assert methods[1] == "editMessageReplyMarkup"
-    assert telegram_inbox.MAIL_CHAT_LABEL in posted[1][1]["reply_markup"]
+    knopf = json.loads(posted[1][1]["reply_markup"])["inline_keyboard"][0][0]["text"]
+    assert knopf == telegram_inbox.MAIL_CHAT_LABEL
     zeile = json.loads((root / "callbacks.jsonl").read_text().splitlines()[-1])
     assert zeile["update_id"] == 956476813 and zeile["answered"] is True and zeile["verb"] == "chat"
 
