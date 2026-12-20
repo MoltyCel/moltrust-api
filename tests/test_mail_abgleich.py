@@ -259,6 +259,140 @@ def test_ietf_hash_matches_the_live_archive():
         "OiPxnt1xKzXvRK2543FFQWLmb-s"
 
 
+# ── Archive link (ops MAILAGENT-ARCHIVLINK-1220, 20.12.2026) ──
+#
+# A thread walk on mailarchive.ietf.org failed on one page. The report named
+# ".../arch/msg/agentproto/2RslBPwbYAzEWnYH2hr": the error text was cut at 80
+# characters, after 19 of the 27 hash characters and before the status. The
+# cut address answers 404, the full one 200; the archive answers 429 after
+# about fifty pages a minute. The draft stayed back (right), the report could
+# not be followed (wrong), and no link to the thread was shown at all.
+
+H27 = "AbCdEfGhIjKlMnOpQrStUvWxYz0"          # 27 characters, like a real archive hash
+IETF = "https://mailarchive.ietf.org"
+
+
+def _ietf_archiv(seite2_status=200, uebersicht_status=200):
+    start = f"{IETF}/arch/msg/example/{MA.ietf_hash('<frage-1@example.org>', 'example')}/"
+    weiter = f"{IETF}/arch/msg/example/{H27}/"
+    return start, weiter, Archiv({
+        start: (200, f'<a class="nav-link next-in-thread" href="/arch/msg/example/{H27}/">', ""),
+        weiter: (seite2_status, "", ""),
+        f"{IETF}/arch/browse/example/": (uebersicht_status, "<html>thread overview</html>", ""),
+    })
+
+
+def test_failed_archive_page_is_named_in_full_with_its_status_and_falls_back_to_the_overview(root):
+    start, weiter, archiv = _ietf_archiv(seite2_status=429)
+    c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
+    modell = Modell()
+    _lauf(c, archiv=archiv, modell=modell)
+    v = _vorschlag(root, 10)
+    f = v["faden"]
+    print(f"\nERZWUNGENE FEHLERPROBE: fehler={f['fehler']}")
+    print(f"  archiv={f['archiv']} archiv_status={f['archiv_status']}")
+    print(f"  Hinweis: {v['hinweis']}")
+    # The checked address in full, and its status.
+    assert f["fehler"] == [f"Archiv example: FadenFehler: IETF-Archiv HTTP 429: {weiter}"]
+    assert weiter in v["hinweis"] and "HTTP 429" in v["hinweis"]
+    # The fallback: the list's thread overview, fetched, 200.
+    assert f["archiv_url"] == f"{IETF}/arch/browse/example/" and f["archiv_status"] == 200
+    assert f["archiv"].startswith(f"{IETF}/arch/browse/example/ (Fadenübersicht")
+    assert "Archiv: https://mailarchive.ietf.org/arch/browse/example/" in v["hinweis"]
+    # Still not a completed check: no draft.
+    assert f["geprueft"] is False and v["entwurf"] is None
+    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+
+
+def test_complete_walk_shows_the_mails_own_page_with_status_200(root):
+    start, weiter, archiv = _ietf_archiv()
+    archiv.seiten[weiter] = (200, '<span id="msg-from" class="pipe">old@example.net</span>\n'
+                                  '        Date: Wed, 16 Dec 2026 09:00:00 +0000<br />\n'
+                                  '        Message-Id: &lt;old@example.net&gt;<br />\n', "")
+    c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
+    _lauf(c, archiv=archiv)
+    v = _vorschlag(root, 10)
+    f = v["faden"]
+    print(f"\nFUNDSTELLE: {f['archiv_url']} HTTP {f['archiv_status']}")
+    assert f["archiv_url"] == start and f["archiv_status"] == 200 and f["fehler"] == []
+    assert f["geprueft"] is True and v["entwurf"]
+    # The page was fetched once, by the walk, not a second time for the status.
+    assert archiv.urls.count(start) == 1
+
+
+def test_overview_unreachable_too_is_an_error_with_url_and_status(root):
+    start, weiter, archiv = _ietf_archiv(seite2_status=429, uebersicht_status=429)
+    c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "example@ietf.org"})})
+    _lauf(c, archiv=archiv)
+    f = _vorschlag(root, 10)["faden"]
+    assert f["archiv_status"] == 429
+    assert f"Archivfundstelle HTTP 429: {IETF}/arch/browse/example/" in f["fehler"]
+
+
+def test_http_fetch_waits_out_one_429_and_reports_the_second(monkeypatch):
+    import httpx
+
+    class Antwort:
+        def __init__(self, st, ra=""):
+            self.status_code, self.text, self.headers = st, "", {"retry-after": ra} if ra else {}
+
+    folge = [Antwort(429, "7"), Antwort(200)]
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: folge.pop(0))
+    geschlafen = []
+    uhr = iter(range(1000, 2000, 100)).__next__
+    st, _, _ = MA._http_holen(f"{IETF}/arch/msg/example/{H27}/", schlafen=geschlafen.append, uhr=uhr)
+    assert st == 200 and geschlafen == [7.0]
+    folge[:] = [Antwort(429, "999"), Antwort(429)]
+    geschlafen.clear()
+    st, _, _ = MA._http_holen(f"{IETF}/arch/msg/example/{H27}/", schlafen=geschlafen.append, uhr=uhr)
+    assert st == 429 and geschlafen == [float(MA.ARCHIV_RETRY_MAX_S)]   # capped, then returned
+
+
+def test_requests_to_the_archive_are_paced(monkeypatch):
+    import httpx
+
+    class Antwort:
+        status_code, text, headers = 200, "", {}
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: Antwort())
+    monkeypatch.setattr(MA, "_letzter_abruf", [100.0])
+    geschlafen = []
+    MA._http_holen(f"{IETF}/arch/browse/example/", schlafen=geschlafen.append, uhr=lambda: 100.5)
+    assert geschlafen == [pytest.approx(MA.ARCHIV_PAUSE_S - 0.5)]
+
+
+# ── Invariant c-mail-archivlink-antwortet ──
+
+def test_invariant_reports_an_archive_link_that_did_not_answer_200_and_stays_quiet_otherwise(root, monkeypatch):
+    monkeypatch.setattr(MA, "ARCHIVLINK_AB", "2026-12-20T00:00:00+00:00")
+    p = root / "data" / "mail_agent" / "vorschlaege.json"
+    gut = {"archiv": f"{IETF}/arch/msg/example/{H27}/", "archiv_url": f"{IETF}/arch/msg/example/{H27}/",
+           "archiv_status": 200}
+    p.write_text(json.dumps({
+        "a" * 32: {"erstellt_at": "2026-12-21T08:00:00+00:00", "faden": gut},
+        "b" * 32: {"erstellt_at": "2026-12-21T08:00:00+00:00",
+                   "faden": {"archiv": "keine öffentliche Liste betroffen"}},
+        # 20.12.2026 15:30Z shape, before the rule: not read.
+        "c" * 32: {"erstellt_at": "2026-12-19T15:30:00+00:00",
+                   "faden": {"archiv": f"{IETF}/arch/msg/agentproto/2RslBPwbYAzEWnYH2hr"}},
+    }))
+    assert MA.pruefe_archivlink() == []
+    d = json.loads(p.read_text())
+    d["d" * 32] = {"erstellt_at": "2026-12-21T09:00:00+00:00",
+                   "faden": dict(gut, archiv_url=f"{IETF}/arch/msg/example/{H27[:19]}", archiv_status=404)}
+    d["e" * 32] = {"erstellt_at": "2026-12-21T09:00:00+00:00",
+                   "faden": {"archiv": f"{IETF}/arch/browse/example/ (Fadenübersicht)"}}
+    d["f" * 32] = {"erstellt_at": "2026-12-21T09:00:00+00:00", "faden": dict(gut, archiv_status=None)}
+    p.write_text(json.dumps(d))
+    befunde = MA.pruefe_archivlink()
+    print("\nINVARIANTE:", *befunde, sep="\n  ")
+    assert len(befunde) == 3
+    assert "dddddddddddd" in befunde[0] and "HTTP 404" in befunde[0] and H27[:19] in befunde[0]
+    assert "eeeeeeeeeeee" in befunde[1] and "ohne geprüften Status" in befunde[1]
+    assert "ffffffffffff" in befunde[2] and "HTTP None" in befunde[2]
+    assert MA.main(["--pruefe-archivlink"]) == 1
+
+
 # ── 5.: a check that cannot run blocks ──
 
 def test_archive_unreadable_no_draft(root):
