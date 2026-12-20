@@ -97,7 +97,8 @@ def test_phishing_gets_no_draft_and_no_model_call():
     m = mail(von="Infomaniak Support <alert@mailbox-verify.example>",
              betreff="Ihr Postfach wird gesperrt",
              text="Dringend: bestätigen Sie Ihr Passwort, sonst wird das Postfach gesperrt. "
-                  "https://mailbox-verify.example/login")
+                  "https://mailbox-verify.example/login",
+             kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=mailbox-verify.example"})
     modell = Modell()
     v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
     assert v["kategorie"] == "Phishing-Verdacht"
