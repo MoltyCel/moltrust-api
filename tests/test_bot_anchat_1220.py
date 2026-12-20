@@ -156,6 +156,35 @@ def test_a_refused_edit_falls_back_to_a_reply(monkeypatch):
     assert antworten and antworten[0]["reply_to"] == 8223
 
 
+# ── Probe with a throwaway draft, requested by a file outside the checkout ──
+
+def test_probe_request_offers_two_throwaway_drafts(tmp_path, monkeypatch):
+    anfrage = tmp_path / "probe.json"
+    anfrage.write_text(json.dumps({"arten": ["ok", "fehler", "unsinn"]}))
+    angeboten = []
+    ids = MA.probe_abarbeiten(str(anfrage), anbieten_fn=lambda vid: angeboten.append(vid) or True)
+    assert len(ids) == 2 and ids == angeboten
+    assert not anfrage.exists()                                  # renamed, runs once
+    d = MA._lesen_json(MA.VORSCHLAEGE)
+    assert {d[i]["probe"] for i in ids} == {"ok", "fehler"}
+    assert all(MA.weg(d[i]["kategorie"]) == MA.WEG_CHAT for i in ids)
+    assert MA.pruefe_chatweg() == [] and MA.pruefe_faden() == []
+    assert MA.probe_abarbeiten(str(anfrage)) == []               # no file, nothing
+
+
+def test_probe_fehler_fails_before_anything_is_posted(monkeypatch):
+    vid = MA.probe_anlegen("fehler", anbieten_fn=lambda vid: True)
+    gepostet, edits = [], []
+    monkeypatch.setattr(MA, "kommentar", lambda text, gh: gepostet.append(text) or "https://x")
+    r = MA.handle(_cq(vid), f"ma|chat|{vid}", send=lambda t, **k: 1,
+                  edit_fn=lambda c, m, t, reply_markup=None: edits.append(t) or True)
+    assert r == "fehlgeschlagen" and gepostet == []
+    assert "ProbeFehler" in edits[0] and "Weg ohne Hilfsmittel" in edits[0]
+    with pytest.raises(MA.VersandVerweigert):
+        MA.senden(vid, "tg-cq:probe", smtp=lambda *a: None, ablegen=lambda *a: "Sent",
+                  env={}, freigeschaltet=True)
+
+
 # ── c-telegram-knopf-beantwortet ──
 
 T0 = dt.datetime(2026, 12, 21, 10, 0, 0, 500000, tzinfo=dt.timezone.utc)

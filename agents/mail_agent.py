@@ -2618,6 +2618,8 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
         kopie = dict(v, id=vid)
     grund = "GitHub hat den Kommentar nicht angenommen"
     try:
+        if kopie.get("probe") == "fehler":
+            raise ProbeFehler("forced failure of a throwaway probe draft")
         url = post(chat_text(kopie)) if post else kommentar(chat_text(kopie), gh or GitHub())
     except Exception as e:
         log.warning(f"mail agent an Chat failed: {type(e).__name__}")
@@ -2633,6 +2635,64 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
         _anhaengen("chat-offen.jsonl", {"ts": _iso(), "vorschlag": vid})
         return "fehlgeschlagen", f"Nicht an den Chat übergeben: {grund}. Vorschlag bleibt offen."
     return "an Chat", f"An den Chat übergeben: {url}"
+
+
+# ── Probe of the chat way with a throwaway draft (ops BOT-ANCHAT-1220) ──
+#
+# A probe is requested by a file outside the checkout, so no session has to
+# write into the server checkout: the next --lauf reads it, files one
+# throwaway proposal per requested kind, offers it with its buttons and
+# renames the request. "ok" goes the normal way into the coordination issue;
+# "fehler" fails on purpose before anything is posted. Both are category
+# Partner, so senden() refuses them like any chat draft.
+
+PROBE_ANFRAGE_ENV = "MAIL_AGENT_PROBE_ANFRAGE"
+PROBE_ANFRAGE = os.path.expanduser("~/selftest/mail-agent-probe.json")
+PROBE_ARTEN = ("ok", "fehler")
+
+
+class ProbeFehler(Exception):
+    """Raised by an_chat for a probe draft of kind "fehler"."""
+
+
+def probe_anlegen(art: str, *, anbieten_fn=None) -> str | None:
+    """File and offer one throwaway proposal for the chat way. Returns its id when offered."""
+    if art not in PROBE_ARTEN:
+        raise ValueError(f"probe kind {art!r}")
+    vid = "probe" + uuid.uuid4().hex[:27]
+    jetzt = _iso()
+    entwurf = ("Wegwerf-Entwurf der Probe BOT-ANCHAT-1220"
+               + (" (erzwungener Fehler)" if art == "fehler" else "")
+               + ". Geht an keine Adresse; Senden gibt es für diese Kategorie nicht.")
+    with _vorschlaege_gesperrt() as d:
+        d[vid] = {"id": vid, "probe": art, "status": "wartet", "erstellt_at": jetzt,
+                  "kategorie": "Partner", "prioritaet": "Probe", "fassung": 1,
+                  "empfaenger": "info@moltrust.ch", "empfaenger_alle": ["info@moltrust.ch"],
+                  "absender": "probe@invalid", "absender_name": "Probe BOT-ANCHAT-1220",
+                  "betreff": f"Probe an Chat ({art})", "konto": "probe", "uid": 0,
+                  "message_id": f"<{vid}@probe.invalid>", "noreply": False,
+                  "kurzfassung": "Wegwerf-Entwurf, prüft den Knopf „an Chat“.",
+                  "begruendung": "Probe ops BOT-ANCHAT-1220.",
+                  "faden": {"kopfzeile": "Fadenabgleich: Probe, kein Faden"},
+                  "entwurf": entwurf, "scan": "Probe, kein Scan", "scan_ok": False}
+    return vid if (anbieten_fn or anbieten)(vid) else None
+
+
+def probe_abarbeiten(pfad: str | None = None, *, anbieten_fn=None) -> list[str]:
+    """Handle a probe request file, if one is there. Returns the offered probe ids."""
+    pfad = pfad or os.environ.get(PROBE_ANFRAGE_ENV) or PROBE_ANFRAGE
+    if not os.path.exists(pfad):
+        return []
+    try:
+        with open(pfad) as fh:
+            arten = json.load(fh).get("arten") or []
+    except (OSError, ValueError, AttributeError) as e:
+        log.warning(f"mail agent probe request unreadable: {type(e).__name__}")
+        arten = []
+    os.replace(pfad, pfad + f".erledigt-{_jetzt():%Y%m%dT%H%M%S}")
+    ids = [probe_anlegen(a, anbieten_fn=anbieten_fn) for a in arten if a in PROBE_ARTEN]
+    log.info(f"mail agent probe: {len(ids)} throwaway drafts offered: {', '.join(i or '-' for i in ids)}")
+    return [i for i in ids if i]
 
 
 def sicherheit_nachtragen(gh: GitHub) -> int:
@@ -3673,7 +3733,7 @@ def pruefe_faden() -> list[str]:
     for vid, v in d.items():
         if (v.get("erstellt_at") or "") < FADEN_AB:
             continue
-        if v.get("entwurf"):
+        if v.get("entwurf") and not v.get("probe"):   # a probe draft answers no thread
             ergebnis, grund = voice_gate.faden_pruefen(v.get("faden"))
             if ergebnis != "pass":
                 befunde.append(f"Entwurf {vid[:12]} ohne gültigen Fadenabgleich: {grund}")
@@ -3735,6 +3795,10 @@ def main(argv=None) -> int:
     except BlockingIOError:
         heartbeat("ok", "voriger Lauf läuft noch, dieser ausgelassen")
         return 0
+    try:
+        probe_abarbeiten()
+    except Exception as e:      # a probe must never cost the run
+        log.warning(f"mail agent probe failed: {type(e).__name__}")
     erg = lauf()
     if erg["fehler"]:
         heartbeat("fehler", f"{erg['neu']} neue Mails, Fehler: {'; '.join(erg['fehler'])[:300]}")
