@@ -208,3 +208,9 @@ def test_check_is_quiet_in_normal_operation():
     presses = [(1, T0, "ma|chat|x"), (2, T0 + dt.timedelta(seconds=100), "ma|drop|y")]
     lines = [_line(1, 0)]                    # same second, log stamp cut below the inbox stamp
     assert telegram_inbox.unanswered(presses, lines, T0 + dt.timedelta(seconds=130)) == []
+
+
+def test_check_start_is_not_in_the_future():
+    """#1247 shipped CHECK_FROM at 01:00Z the next day: the check saw no press until then."""
+    start = dt.datetime.fromisoformat(telegram_inbox.CHECK_FROM)
+    assert start <= dt.datetime.now(dt.timezone.utc)
