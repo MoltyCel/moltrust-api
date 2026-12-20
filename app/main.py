@@ -13648,6 +13648,9 @@ app.include_router(caep_router)
 # Change subscriptions on the key's own DID (ops ADOPT-1-WATCH), under /caep/.
 from app.agent_watch_routes import router as agent_watch_router
 app.include_router(agent_watch_router)
+# Public count of API calls, sums only (ops STATS-USAGE-1220). /stats unchanged.
+from app.public_usage import router as public_usage_router  # noqa: E402
+app.include_router(public_usage_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
