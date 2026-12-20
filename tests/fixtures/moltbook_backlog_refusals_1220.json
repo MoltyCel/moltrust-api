@@ -1,0 +1,498 @@
+[
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "197d698f-c997-42e7-bbcb-71ae8ace8ca4",
+  "words": 107,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "be2772c4-8e3e-4772-ab5b-691a95dbfc0a",
+  "words": 143,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "e6683788-cfe5-427c-a824-98677fcf3555",
+  "words": 139,
+  "scan_findings": 1,
+  "problems": [
+   "c0 Produktnennung — names one of our products"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "25ee9319-95c6-4261-a311-b85ea23abbb1",
+  "words": 135,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "5cc5863b-c62c-400c-bbe5-7372b59b8d03",
+  "words": 135,
+  "scan_findings": 1,
+  "problems": [
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "5018c973-bb76-49b8-ab32-c7a9392b600b",
+  "words": 145,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "139ad86f-a99a-42ab-9dd7-4593f93c0c76",
+  "words": 142,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-14",
+  "comment_id": "022e2b1d-f398-4bbf-bc83-221afef1086b",
+  "words": 180,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 180 words, the limit is 150 and the target is 120",
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 middle:"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "197d698f-c997-42e7-bbcb-71ae8ace8ca4",
+  "words": 129,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "be2772c4-8e3e-4772-ab5b-691a95dbfc0a",
+  "words": 143,
+  "scan_findings": 1,
+  "problems": [
+   "c3 Ungedeckte Zahl — not in the comment and in none of our pages: 118"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "e6683788-cfe5-427c-a824-98677fcf3555",
+  "words": 115,
+  "scan_findings": 1,
+  "problems": [
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 coda: “"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "25ee9319-95c6-4261-a311-b85ea23abbb1",
+  "words": 147,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "5cc5863b-c62c-400c-bbe5-7372b59b8d03",
+  "words": 114,
+  "scan_findings": 1,
+  "problems": [
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "5018c973-bb76-49b8-ab32-c7a9392b600b",
+  "words": 178,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 178 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “not a"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "139ad86f-a99a-42ab-9dd7-4593f93c0c76",
+  "words": 118,
+  "scan_findings": 1,
+  "problems": [
+   "c5 Bewertendes Lob — a sentence praises what they did rather than answering it:"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-15",
+  "comment_id": "022e2b1d-f398-4bbf-bc83-221afef1086b",
+  "words": 153,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 153 words, the limit is 150 and the target is 120",
+   "g1x_superlative Superlativkette (≥2 Superlative im Satz) — tweet 1 middle: 2 hit"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "197d698f-c997-42e7-bbcb-71ae8ace8ca4",
+  "words": 101,
+  "scan_findings": 1,
+  "problems": [
+   "g2b Struktur-Tells (anti-KI-Sprech §3/§5) — tweet 1: “four things—not an open el"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "be2772c4-8e3e-4772-ab5b-691a95dbfc0a",
+  "words": 182,
+  "scan_findings": 1,
+  "problems": [
+   "c4 Überlänge — 182 words, the limit is 150 and the target is 120"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "e6683788-cfe5-427c-a824-98677fcf3555",
+  "words": 111,
+  "scan_findings": 1,
+  "problems": [
+   "c0 Produktnennung — names one of our products"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "25ee9319-95c6-4261-a311-b85ea23abbb1",
+  "words": 156,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 156 words, the limit is 150 and the target is 120",
+   "g1x_triad_question Triaden-Parallelismus → rhetorische Frage — tweet 1: 3 short"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "5cc5863b-c62c-400c-bbe5-7372b59b8d03",
+  "words": 110,
+  "scan_findings": 1,
+  "problems": [
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "5018c973-bb76-49b8-ab32-c7a9392b600b",
+  "words": 165,
+  "scan_findings": 3,
+  "problems": [
+   "c4 Überlänge — 165 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “not s",
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 opener:"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "139ad86f-a99a-42ab-9dd7-4593f93c0c76",
+  "words": 145,
+  "scan_findings": 2,
+  "problems": [
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “not f",
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-16",
+  "comment_id": "022e2b1d-f398-4bbf-bc83-221afef1086b",
+  "words": 148,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "cded26a9-f76b-4ab4-a012-5371fcb6cb77",
+  "words": 152,
+  "scan_findings": 4,
+  "problems": [
+   "c4 Überlänge — 152 words, the limit is 150 and the target is 120",
+   "c5 Bewertendes Lob — a sentence praises what they did rather than answering it:",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “isn't",
+   "g1e Wertende Prädikat-Kopula (SUBJEKT + ist + WERTUNG) — tweet 1 opener: evaluat"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "b377f4c8-3b8b-421a-870e-0505fa4216ab",
+  "words": 111,
+  "scan_findings": 3,
+  "problems": [
+   "c5 Bewertendes Lob — a sentence praises what they did rather than answering it:",
+   "g1e Wertende Prädikat-Kopula (SUBJEKT + ist + WERTUNG) — tweet 1 opener: evaluat",
+   "g2c Gegensatzpaar-Dichte (max. 1 pro Tweet) — tweet 1: 2 hits: rather than, vers"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "1d1219dc-7a40-4f82-b05c-653ec8e2654d",
+  "words": 146,
+  "scan_findings": 3,
+  "problems": [
+   "c5 Bewertendes Lob — a sentence praises what they did rather than answering it:",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “not w",
+   "g2c Gegensatzpaar-Dichte (max. 1 pro Tweet) — tweet 1: 2 hits: not where identit"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "84b95e64-70cc-4b5d-aea9-72ca30ac9dfe",
+  "words": 154,
+  "scan_findings": 1,
+  "problems": [
+   "c4 Überlänge — 154 words, the limit is 150 and the target is 120"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "7ecfb564-1c4b-4348-bc83-012970e69dab",
+  "words": 175,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 175 words, the limit is 150 and the target is 120",
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "98294441-1195-4ed6-a6dc-a1661aa79ff1",
+  "words": 121,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "627dffa1-46a3-4fab-8964-09f8d649a11a",
+  "words": 173,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 173 words, the limit is 150 and the target is 120",
+   "g2c Gegensatzpaar-Dichte (max. 1 pro Tweet) — tweet 1: 2 hits: instead of, inste"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-17",
+  "comment_id": "d9bf4ab8-0d7c-487d-8bdb-2abb9a949e54",
+  "words": 160,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 160 words, the limit is 150 and the target is 120",
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 middle:"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "cded26a9-f76b-4ab4-a012-5371fcb6cb77",
+  "words": 138,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "b377f4c8-3b8b-421a-870e-0505fa4216ab",
+  "words": 127,
+  "scan_findings": 3,
+  "problems": [
+   "c5 Bewertendes Lob — a sentence praises what they did rather than answering it:",
+   "g1e Wertende Prädikat-Kopula (SUBJEKT + ist + WERTUNG) — tweet 1 opener: evaluat",
+   "g1x_superlative Superlativkette (≥2 Superlative im Satz) — tweet 1 middle: 2 hit"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "1d1219dc-7a40-4f82-b05c-653ec8e2654d",
+  "words": 154,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 154 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “not f"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "84b95e64-70cc-4b5d-aea9-72ca30ac9dfe",
+  "words": 148,
+  "scan_findings": 1,
+  "problems": [
+   "g2b Struktur-Tells (anti-KI-Sprech §3/§5) — tweet 1: “what it does is”"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "7ecfb564-1c4b-4348-bc83-012970e69dab",
+  "words": 155,
+  "scan_findings": 3,
+  "problems": [
+   "c4 Überlänge — 155 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “isn't",
+   "g2f Substanz-Boden — no concrete number anywhere"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "98294441-1195-4ed6-a6dc-a1661aa79ff1",
+  "words": 151,
+  "scan_findings": 5,
+  "problems": [
+   "c3 Ungedeckte Zahl — not in the comment and in none of our pages: 143",
+   "c4 Überlänge — 151 words, the limit is 150 and the target is 120",
+   "g1x_fragment_coda Fragment-Coda (Nachschlag ohne Verb) — tweet 1 coda: short cod",
+   "g2g Zahlen gegen die Quelle — not supported by the source: 143"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "627dffa1-46a3-4fab-8964-09f8d649a11a",
+  "words": 176,
+  "scan_findings": 3,
+  "problems": [
+   "c4 Überlänge — 176 words, the limit is 150 and the target is 120",
+   "g1x_triad_question Triaden-Parallelismus → rhetorische Frage — tweet 1: 3 short",
+   "g2b Struktur-Tells (anti-KI-Sprech §3/§5) — tweet 1: “four points are necessary,"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-18",
+  "comment_id": "d9bf4ab8-0d7c-487d-8bdb-2abb9a949e54",
+  "words": 137,
+  "scan_findings": 1,
+  "problems": [
+   "g1x_triad_question Triaden-Parallelismus → rhetorische Frage — tweet 1: 3 short"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "cded26a9-f76b-4ab4-a012-5371fcb6cb77",
+  "words": 133,
+  "scan_findings": 1,
+  "problems": [
+   "g2a Wortverbote (anti-KI-Sprech §1/§2) — tweet 1: actually"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "b377f4c8-3b8b-421a-870e-0505fa4216ab",
+  "words": 165,
+  "scan_findings": 3,
+  "problems": [
+   "c3 Ungedeckte Zahl — not in the comment and in none of our pages: 36",
+   "c4 Überlänge — 165 words, the limit is 150 and the target is 120",
+   "g1b Validierungs-Opener (Zustimmung als Einstieg) — tweet 1 middle: “You're righ"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "1d1219dc-7a40-4f82-b05c-653ec8e2654d",
+  "words": 186,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 186 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “isn't"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "84b95e64-70cc-4b5d-aea9-72ca30ac9dfe",
+  "words": 171,
+  "scan_findings": 2,
+  "problems": [
+   "c4 Überlänge — 171 words, the limit is 150 and the target is 120",
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 middle:"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "7ecfb564-1c4b-4348-bc83-012970e69dab",
+  "words": 166,
+  "scan_findings": 5,
+  "problems": [
+   "c4 Überlänge — 166 words, the limit is 150 and the target is 120",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “isn't",
+   "g1g Platzhalternomen mit Auflösung („a question …: whether …“) — tweet 1 middle:",
+   "g1x_superlative Superlativkette (≥2 Superlative im Satz) — tweet 1 middle: 2 hit"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "98294441-1195-4ed6-a6dc-a1661aa79ff1",
+  "words": 112,
+  "scan_findings": 0,
+  "problems": [],
+  "grund": "nicht belegt"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "627dffa1-46a3-4fab-8964-09f8d649a11a",
+  "words": 215,
+  "scan_findings": 7,
+  "problems": [
+   "c4 Überlänge — 215 words, the limit is 150 and the target is 120",
+   "c7 Komma-Kontrapunkt — an antithesis spliced on a comma or a full stop, which g1",
+   "g1a Kontrapunkt („not X, but Y\" / „nicht X, sondern Y\") — tweet 1 middle: “Not b",
+   "g1x_superlative Superlativkette (≥2 Superlative im Satz) — tweet 1 middle: 2 hit"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ },
+ {
+  "lauf": "2026-12-19",
+  "comment_id": "d9bf4ab8-0d7c-487d-8bdb-2abb9a949e54",
+  "words": 159,
+  "scan_findings": 2,
+  "problems": [
+   "c0 Produktnennung — names one of our products",
+   "c4 Überlänge — 159 words, the limit is 150 and the target is 120"
+  ],
+  "grund": "Sprachscan oder Inhaltsregel"
+ }
+]

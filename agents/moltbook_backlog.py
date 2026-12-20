@@ -40,8 +40,22 @@ BACKLOG_HOUR_UTC = 20
 # two never draft for the same comment.
 MIN_AGE_DAYS = 14
 
-# A comment the backlog could not answer after this many runs is left alone.
+# A comment is left alone after this many attempts. An attempt is a draft that
+# passed every check (scan, content rule, sources) and was then held, withheld
+# by post_reply or refused by Moltbook. A draft our own checks refused is not
+# an attempt: from 14. to 19.12.2026 all 48 drafts failed our checks, none
+# reached Moltbook, and three failed runs dropped 16 comments for good
+# (ops MOLTBOOK-ANTWORT-1210, 20.12.2026).
 MAX_TRIES = 3
+
+# How long a backlog reply is asked to be. The gate allows 150 words
+# (comment_gate.MAX_COMMENT_WORDS); at least 21 of the 48 drafts of 14.-19.12.
+# ran to 151-215, so the request asks for less than the gate allows.
+TARGET_WORDS = 110
+
+# After the first draft and an optional cut for length, at most this many new
+# drafts per comment and run.
+MAX_REDRAFTS = 2
 
 # Per run, so one day cannot spend a hundred model calls or hand Lars a wall of
 # drafts. Measured on 14.12.2026: 295 of the 915 open comments touch a
@@ -207,10 +221,21 @@ def hold_reason(comment_text: str, draft: str) -> str | None:
 # ── state between runs ──
 
 def bstate(state: dict) -> dict:
+    """The backlog part of the Ambassador state.
+
+    `attempts` counts attempts in the sense of MAX_TRIES. `drafted` counts the
+    runs a comment was drafted in, whatever came of it, and only orders the
+    queue. Until 20.12.2026 a single `tries` counter did both and counted every
+    draft; its values move to `drafted` once, so the comments it gave up on
+    come back into the queue.
+    """
     b = state.setdefault("backlog", {})
     b.setdefault("held", {})
-    b.setdefault("tries", {})
     b.setdefault("excluded", {})
+    b.setdefault("attempts", {})
+    drafted = b.setdefault("drafted", {})
+    for cid, n in (b.pop("tries", None) or {}).items():
+        drafted[cid] = max(int(drafted.get(cid, 0)), int(n))
     return b
 
 
@@ -222,15 +247,48 @@ def due(state: dict, now: datetime | None = None, force: bool = False) -> bool:
 
 
 def settled(state: dict, cid: str) -> bool:
-    """Held for Lars, excluded by the relevance filter, or tried too often."""
+    """Held for Lars, excluded by the relevance filter, or attempted too often."""
     b = bstate(state)
     return (cid in b["held"] or cid in b["excluded"]
-            or int(b["tries"].get(cid, 0)) >= MAX_TRIES)
+            or int(b["attempts"].get(cid, 0)) >= MAX_TRIES)
 
 
 def note_try(state: dict, cid: str) -> None:
-    t = bstate(state)["tries"]
+    """One attempt: a draft passed every check and was held or not taken."""
+    t = bstate(state)["attempts"]
     t[cid] = int(t.get(cid, 0)) + 1
+
+
+def note_drafted(state: dict, cid: str) -> None:
+    t = bstate(state)["drafted"]
+    t[cid] = int(t.get(cid, 0)) + 1
+
+
+def queue(state: dict, items: list[dict]) -> list[dict]:
+    """The open items in drafting order: least drafted first, then oldest.
+
+    Drafts that fail our checks no longer use up a comment, so without this the
+    same eight oldest comments would take every run's drafts for ever.
+    """
+    drafted = bstate(state)["drafted"]
+    return sorted(items, key=lambda i: int(drafted.get(i["comment"]["id"], 0)))
+
+
+def length_only(problems: list[str]) -> bool:
+    """Whether the gate refused a draft for its length and nothing else.
+
+    Such a draft is cut first. A cut cannot repair any other finding, and it
+    keeps the opening sentence, so a repeated opening (c8) is not cut either.
+    """
+    return bool(problems) and all(p.startswith("c4 ") for p in problems)
+
+
+def unsupported_note(sentences: list[str]) -> str:
+    """The redraft note after the source check found sentences no page states."""
+    quoted = " | ".join(s.strip()[:160] for s in sentences[:4])
+    return ("these sentences are not stated on any of the published pages: "
+            f"{quoted}. Leave them out. Keep only what a page states, or ask the "
+            "commenter one question instead. Do not judge their argument.")
 
 
 def mark_ran(state: dict, now: datetime | None = None) -> None:
@@ -265,8 +323,9 @@ def write_record(record: dict, now: datetime | None = None, out_dir: Path | None
 
 CITE_INSTRUCTION = """You check a short reply against the published pages
 quoted below. For every sentence of the reply, find the page that states what
-the sentence asserts. A sentence that asks a question or only restates the
-comment it answers needs no page.
+the sentence asserts. Only a sentence that asks a question needs no page.
+Every other sentence needs one, also a sentence that agrees with, judges or
+sums up the comment's argument.
 
 Answer with JSON only, no prose, in this form:
 {"sources": ["<url>", ...], "unsupported": ["<sentence>", ...]}
@@ -295,6 +354,70 @@ def parse_citation(answer: str | None, kb: dict[str, str]) -> tuple[list[str], l
     return list(dict.fromkeys(srcs)), unsup
 
 
+# ── the guard: a backlog that drafts and never gets anything through ──
+
+# Runs in a row with drafts and room, and not one reply sent or held. Three, so
+# one bad evening stays quiet and the six evenings of 14.-19.12.2026 would have
+# been reported on the 16th.
+STALL_RUNS = 3
+
+
+def stalled(records: list[dict]) -> int:
+    """How many of the newest runs, in a row, drafted with room and got nothing through.
+
+    `records` are lauf.json contents, oldest first. A run counts when it
+    drafted (something in nicht_gesendet) and sent nothing and held nothing.
+    A run without room or without a draft breaks the streak: it was quiet for
+    a reason it states, not stuck.
+    """
+    streak = 0
+    for rec in reversed(records):
+        tried = bool(rec.get("nicht_gesendet"))
+        through = bool(rec.get("beantwortet")) or bool(rec.get("zurueckgehalten"))
+        if tried and not through:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def read_records(out_dir: Path | None = None, days: int = 7) -> list[dict] | None:
+    """The run files of the last `days` dates, oldest first, or None if one is unreadable."""
+    base = out_dir or OUT_DIR
+    recs = []
+    for day in sorted(p for p in base.glob("20??-??-??") if p.is_dir())[-days:]:
+        f = day / "lauf.json"
+        if not f.exists():
+            continue
+        try:
+            recs.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            return None
+    return recs
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`--check-stall`: prints moltbook-backlog-stalled=<n> runs=<m>.
+
+    Exit 1 at STALL_RUNS or more, exit 2 with UNREADABLE when a run file
+    cannot be read or there is none, so a backlog that stopped writing never
+    reads as a pass.
+    """
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check-stall", action="store_true", required=True)
+    ap.add_argument("--dir", type=Path, default=None)
+    args = ap.parse_args(argv)
+    recs = read_records(args.dir)
+    if not recs:
+        print("UNREADABLE: no readable backlog run file")
+        return 2
+    n = stalled(recs)
+    stuck = int(n >= STALL_RUNS)
+    print(f"moltbook-backlog-stalled={n} runs={len(recs)} stuck={stuck}")
+    return stuck
+
+
 def scan_line(passed: bool, problems: list[str]) -> str:
     """The line criterion 5 asks for, from the gate that ran over the text."""
     head = ("Sprachscan (agents/voice_gate.py nach docs/pre-send-scan.md, "
@@ -302,3 +425,7 @@ def scan_line(passed: bool, problems: list[str]) -> str:
     if passed:
         return f"{head}: ohne Fund"
     return f"{head}: {len(problems)} Fund(e): " + "; ".join(p[:80] for p in problems[:4])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
