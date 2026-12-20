@@ -11,6 +11,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --bericht       # trial report: counts per category, misclassifications
     python3 agents/mail_agent.py --pruefe-versand  # invariant: every send has an approval id
     python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
+    python3 agents/mail_agent.py --pruefe-archivlink  # invariant: every shown archive link answered 200
     python3 agents/mail_agent.py --pruefe-chatweg  # invariant: only SENDEN_KATEGORIEN are ever sent
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
@@ -1614,10 +1615,25 @@ IETF_ARCHIV = "https://mailarchive.ietf.org/arch/"
 ARCHIV_SEITEN_MAX = 80      # pages per check; reaching it raises, never a partial answer
 BETREFF_KERN_MIN = 12       # a subject match alone counts only for a subject this long
 _PRAEFIX = re.compile(r"^\s*((re|aw|fw|fwd|wg|antw)\s*(\[\d+\])?\s*:|\[[^\]]{1,40}\])\s*", re.I)
+# mailarchive.ietf.org answers 429 after about fifty pages a minute (measured
+# 20.12.2026, 23:05Z: the 53rd page of a walk at ~1.2 pages/s). A thread walk
+# reads up to ARCHIV_SEITEN_MAX pages, so archive requests are paced, and a
+# 429 is retried once after Retry-After (capped) before it becomes an error.
+ARCHIV_PAUSE_S = 1.5
+ARCHIV_RETRY_MAX_S = 30
+# An error text names the full URL and the status; 300 characters hold both.
+# 80 cut the URL of 20.12.2026 after 19 of its 27 hash characters
+# (ops MAILAGENT-ARCHIVLINK-1220).
+FEHLER_TEXT_MAX = 300
 
 
 class FadenFehler(Exception):
     """A source of the thread check could not be read completely."""
+
+
+def _archiv_fehler(art: str, url: str, st: int) -> FadenFehler:
+    """The error of one archive page: status first, then the full URL."""
+    return FadenFehler(f"{art} HTTP {st}: {url}")
 
 
 def betreff_kern(s: str) -> str:
@@ -1671,6 +1687,8 @@ class Fadenstand:
     anlass: Fund                                    # the mail being answered
     juengere: list[Fund] = field(default_factory=list)
     archiv: str = ""                                # archive link, or why there is none
+    archiv_url: str = ""                            # the link alone, as it was fetched
+    archiv_status: int | None = None                # its HTTP status in this run
     gelesen: list[str] = field(default_factory=list)  # sources read completely
     fehler: list[str] = field(default_factory=list)
 
@@ -1696,7 +1714,9 @@ class Fadenstand:
                 "kopfzeile": self.kopfzeile(),
                 "juengste_datum": _iso(j.zeit.astimezone(dt.timezone.utc)),
                 "juengste_absender": j.absender, "juengste_ort": j.ort,
-                "archiv": self.archiv, "fehler": list(self.fehler), "gelesen": list(self.gelesen)}
+                "archiv": self.archiv, "archiv_url": self.archiv_url,
+                "archiv_status": self.archiv_status,
+                "fehler": list(self.fehler), "gelesen": list(self.gelesen)}
 
 
 def _juenger(f: Fund, anlass: Fund, kern: str, ids: set[str], f_ids: set[str], f_kern: str) -> bool:
@@ -1776,11 +1796,37 @@ def faden_speicher(mail: Mail, anlass: Fund, d: dict) -> list[Fund]:
     return funde
 
 
-def _http_holen(url: str) -> tuple[int, str, str]:
-    """(status, text, location) for one archive URL. Redirects are not followed."""
+_letzter_abruf = [0.0]
+
+
+def _warte_s(retry_after: str) -> float:
+    """Seconds to wait after a 429: Retry-After in seconds, capped; 10 when absent or a date."""
+    try:
+        return float(min(max(int(retry_after.strip()), 0), ARCHIV_RETRY_MAX_S))
+    except (ValueError, AttributeError):
+        return 10.0
+
+
+def _http_holen(url: str, *, schlafen=None, uhr=None) -> tuple[int, str, str]:
+    """(status, text, location) for one archive URL. Redirects are not followed.
+
+    Paced by ARCHIV_PAUSE_S; a 429 is fetched once more after Retry-After. A
+    second 429 is returned as it is and becomes an error of the caller.
+    """
+    import time
+
     import httpx
-    r = httpx.get(url, timeout=30, follow_redirects=False,
-                  headers={"User-Agent": "moltrust-mail-agent/1 (thread check)"})
+    schlafen, uhr = schlafen or time.sleep, uhr or time.monotonic
+    for versuch in (1, 2):
+        warten = _letzter_abruf[0] + ARCHIV_PAUSE_S - uhr()
+        if warten > 0:
+            schlafen(warten)
+        r = httpx.get(url, timeout=30, follow_redirects=False,
+                      headers={"User-Agent": "moltrust-mail-agent/1 (thread check)"})
+        _letzter_abruf[0] = uhr()
+        if r.status_code != 429 or versuch == 2:
+            break
+        schlafen(_warte_s(r.headers.get("retry-after", "")))
     return r.status_code, r.text, r.headers.get("location", "")
 
 
@@ -1831,7 +1877,7 @@ def faden_w3c(liste: str, mail: Mail, anlass: Fund, holen, jetzt: dt.datetime) -
         if st == 404:
             continue            # no message in that month yet
         if st != 200:
-            raise FadenFehler(f"W3C-Archiv {monat}: HTTP {st}")
+            raise _archiv_fehler("W3C-Archiv", basis + "thread.html", st)
         link = link or basis + "thread.html"
         for datei, titel in _W3C_EINTRAG.findall(text):
             if betreff_kern(html.unescape(re.sub(r"<[^>]+>", "", titel))) != kern:
@@ -1842,7 +1888,7 @@ def faden_w3c(liste: str, mail: Mail, anlass: Fund, holen, jetzt: dt.datetime) -
             url = basis + datei
             st2, seite, _ = holen(_archiv_url(url))
             if st2 != 200:
-                raise FadenFehler(f"W3C-Archiv {url}: HTTP {st2}")
+                raise _archiv_fehler("W3C-Archiv", url, st2)
             h = _w3c_seite(seite)
             try:
                 t = dt.datetime.strptime(h["isosent"], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
@@ -1864,15 +1910,69 @@ def ietf_hash(message_id: str, liste: str) -> str:
     return base64.urlsafe_b64encode(roh).decode().rstrip("=")
 
 
+def ietf_uebersicht(liste: str) -> str:
+    """The thread overview of an IETF list (answered 200 for agentproto, 20.12.2026)."""
+    return f"{IETF_ARCHIV}browse/{liste}/"
+
+
+def archiv_uebersicht(art: str, liste: str) -> str:
+    """Where the check falls back to when the thread could not be read: the list's overview."""
+    return ietf_uebersicht(liste) if art == "ietf" else f"{W3C_ARCHIV}{liste}/"
+
+
+_URL = re.compile(r"https://\S+")
+
+
+class _Abrufe:
+    """Wraps the archive fetcher and remembers the status of every URL it fetched."""
+
+    def __init__(self, holen):
+        self.holen, self.status = holen, {}
+
+    def __call__(self, url):
+        st, text, ort = self.holen(url)
+        self.status[url] = st
+        return st, text, ort
+
+    def status_von(self, url: str) -> int:
+        """Status of `url` in this run; fetched now if the walk never asked for it."""
+        if url not in self.status:
+            self(_archiv_url(url))
+        return self.status[url]
+
+
 _IETF_NAV = {r: re.compile(rf'class="nav-link {r}" href="(/arch/msg/[^"]+)"') for r in
              ("next-in-thread", "previous-in-thread")}
 _IETF_VON = re.compile(r'<span id="msg-from"[^>]*>(.*?)</span>', re.S)
 _IETF_KOPF = {k: re.compile(rf"(?m)^\s*{k}: (.*?)<br") for k in ("Date", "Message-Id", "In-Reply-To")}
+_IETF_FADENLISTE = re.compile(r'<ul class="thread-snippet">(.*?)</ul>', re.S)
+_IETF_FADENGLIED = re.compile(r'<a href="(/arch/msg/[^"]+)"')
+
+
+def _ietf_fadenliste(text: str, url: str) -> set[str]:
+    """The members of the thread as the archive page lists them (paths).
+
+    Every message page carries the list, a message without replies a list of
+    one (measured 20.12.2026 on agentproto). A page without it cannot bound
+    the walk, so it is an error, never an empty thread.
+    """
+    m = _IETF_FADENLISTE.search(text)
+    glieder = set(_IETF_FADENGLIED.findall(m.group(1))) if m else set()
+    if not glieder:
+        raise FadenFehler(f"IETF-Archiv: Fadenliste fehlt: {url}")
+    return glieder
 
 
 def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund], str]:
     """Younger messages in the IETF mail archive: the mail's own archive page,
-    then every page of its thread in both directions (previous/next in thread)."""
+    then every page of its thread in both directions (previous/next in thread).
+
+    previous/next in thread do not stop at the end of the thread: they run on
+    into the next thread of the list (measured 20.12.2026: from a reply of
+    20.12. into a thread of 20.10. and beyond, 80 pages and more). The walk
+    therefore stays inside the thread list the archive prints on each page and
+    stops where the next link leaves it, without fetching that page.
+    """
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,80}", liste):
         raise FadenFehler(f"Listenname unlesbar: {liste!r}")
     kern, ids = betreff_kern(mail.betreff), thread_ids(mail)
@@ -1880,20 +1980,24 @@ def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund],
     st, text, _ = holen(_archiv_url(start))
     if st == 404:
         # Not (yet) in the archive: the thread there cannot be walked from it.
-        return [], f"{IETF_ARCHIV}browse/{liste}/ (Nachricht dort nicht gefunden)"
+        return [], f"{ietf_uebersicht(liste)} (Nachricht dort nicht gefunden)"
     if st != 200:
-        raise FadenFehler(f"IETF-Archiv: HTTP {st}")
+        raise _archiv_fehler("IETF-Archiv", start, st)
+    glieder = _ietf_fadenliste(text, start)
     funde, seiten = [], 1
     for richtung in ("next-in-thread", "previous-in-thread"):
         seite = text
         while (m := _IETF_NAV[richtung].search(seite)):
+            if m.group(1) not in glieder:
+                break               # the next link leaves the thread
             seiten += 1
             if seiten > ARCHIV_SEITEN_MAX:
                 raise FadenFehler(f"IETF-Archiv: mehr als {ARCHIV_SEITEN_MAX} Seiten")
             url = "https://mailarchive.ietf.org" + m.group(1)
             st, seite, _ = holen(_archiv_url(url))
             if st != 200:
-                raise FadenFehler(f"IETF-Archiv {url}: HTTP {st}")
+                raise _archiv_fehler("IETF-Archiv", url, st)
+            glieder |= _ietf_fadenliste(seite, url)
             k = {n: html.unescape(p.search(seite).group(1)) if p.search(seite) else ""
                  for n, p in _IETF_KOPF.items()}
             t = _zeit(k["Date"])
@@ -1937,15 +2041,30 @@ def fadenabgleich(mail: Mail, *, c=None, ordner_liste: list[str] | None = None,
         s.archiv = "keine öffentliche Liste betroffen"
     else:
         art, name = liste
+        abrufe = _Abrufe(holen or _http_holen)
         try:
             if art == "w3c":
-                funde, s.archiv = faden_w3c(name, mail, anlass, holen or _http_holen, jetzt)
+                funde, s.archiv = faden_w3c(name, mail, anlass, abrufe, jetzt)
             else:
-                funde, s.archiv = faden_ietf(name, mail, anlass, holen or _http_holen)
+                funde, s.archiv = faden_ietf(name, mail, anlass, abrufe)
             s.juengere += funde
             s.gelesen.append(f"Archiv {name}")
         except Exception as ex:  # any archive failure means: not checked, no draft
-            s.fehler.append(f"Archiv {name}: {type(ex).__name__}: {str(ex)[:80]}")
+            s.fehler.append(f"Archiv {name}: {type(ex).__name__}: {str(ex)[:FEHLER_TEXT_MAX]}")
+            # Fall back to the list's thread overview: a link Lars can open,
+            # never a completed check (the error above keeps the draft back).
+            s.archiv = f"{archiv_uebersicht(art, name)} (Fadenübersicht, Faden nicht vollständig gelesen)"
+        # The link that is shown is checked: its status in this run is recorded,
+        # and pruefe_archivlink() reports every one that did not answer 200.
+        if (m := _URL.search(s.archiv)):
+            s.archiv_url = m.group(0)
+            try:
+                s.archiv_status = abrufe.status_von(s.archiv_url)
+            except Exception as ex:  # status stays None: not 200, reported below and by the invariant
+                s.fehler.append(f"Archivfundstelle {s.archiv_url}: {type(ex).__name__}")
+            else:
+                if s.archiv_status != 200:
+                    s.fehler.append(f"Archivfundstelle HTTP {s.archiv_status}: {s.archiv_url}")
     # One message found in two places counts once (the mailbox copy first).
     eindeutig, gesehen = [], set()
     for f in s.juengere:
@@ -2010,6 +2129,8 @@ def fadenstand_zeigen(message_id: str, *, env=None, imap=None, holen=None) -> tu
                     for f in sorted(s.juengere, key=lambda x: x.zeit):
                         out.append(f"  jünger {_iso(f.zeit.astimezone(dt.timezone.utc))} "
                                    f"{f.quelle} von {f.absender} ({f.ort})")
+                    out.append(f"  Archiv {s.archiv or '-'}; Fundstelle {s.archiv_url or '-'} "
+                               f"HTTP {s.archiv_status if s.archiv_status is not None else '-'}")
                     out.append(f"  juenger={len(s.juengere)} geprueft={s.geprueft}")
                     if not s.geprueft:
                         return 2, out
@@ -2113,7 +2234,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         elif not stand["geprueft"]:
             v.update({"status": "wartet",
                       "hinweis": "Kein Entwurf: Fadenabgleich nicht vollständig ("
-                                 + "; ".join(stand["fehler"])[:200] + ")."})
+                                 + "; ".join(stand["fehler"])[:2 * FEHLER_TEXT_MAX] + ")."
+                                 + (f" Archiv: {stand['archiv']}, HTTP {stand['archiv_status']}."
+                                    if stand.get("archiv_url") else "")})
         else:
             entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
             if entwurf:
@@ -3744,6 +3867,36 @@ def pruefe_faden() -> list[str]:
     return befunde
 
 
+# Thread records written by this code carry archiv_url and archiv_status
+# (ops MAILAGENT-ARCHIVLINK-1220); older ones have neither. From this time on a
+# record that shows a link without them is itself a finding.
+ARCHIVLINK_AB = "2026-12-22T00:00:00+00:00"
+
+
+def pruefe_archivlink() -> list[str]:
+    """Invariant c-mail-archivlink-antwortet. Empty list = holds.
+
+    Every archive link a thread check showed answered HTTP 200 in that run.
+    A link without a recorded status (from ARCHIVLINK_AB on) counts as a
+    finding: a link nobody fetched is the shape of the 20.12.2026 report.
+    """
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        f = v.get("faden")
+        if not isinstance(f, dict):
+            continue
+        archiv = f.get("archiv") or ""
+        url = f.get("archiv_url") or ""
+        if not url and "archiv_url" not in f and (v.get("erstellt_at") or "") < ARCHIVLINK_AB:
+            continue
+        if not url and _URL.search(archiv):
+            befunde.append(f"Vorschlag {vid[:12]}: Archivfundstelle ohne geprüften Status: {archiv[:FEHLER_TEXT_MAX]}")
+        elif url and f.get("archiv_status") != 200:
+            befunde.append(f"Vorschlag {vid[:12]}: Archivfundstelle {url} antwortete "
+                           f"HTTP {f.get('archiv_status')}")
+    return befunde
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -3754,6 +3907,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-versand", action="store_true")
     g.add_argument("--pruefe-noreply", action="store_true")
     g.add_argument("--pruefe-faden", action="store_true")
+    g.add_argument("--pruefe-archivlink", action="store_true")
     g.add_argument("--pruefe-liste", action="store_true")
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
@@ -3770,8 +3924,9 @@ def main(argv=None) -> int:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
-            or a.pruefe_melder_job or a.pruefe_phishing):
-        befunde = (pruefe_melder_job() if a.pruefe_melder_job else
+            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink):
+        befunde = (pruefe_archivlink() if a.pruefe_archivlink else
+                   pruefe_melder_job() if a.pruefe_melder_job else
                    pruefe_phishing() if a.pruefe_phishing else
                    pruefe_versand() if a.pruefe_versand else
                    pruefe_noreply() if a.pruefe_noreply else
