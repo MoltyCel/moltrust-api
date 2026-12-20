@@ -226,19 +226,15 @@ def test_check_is_quiet_in_normal_operation():
     assert telegram_inbox.unanswered(presses, lines, T0 + dt.timedelta(seconds=130)) == []
 
 
-def test_log_start_is_the_first_line_and_none_without_lines():
-    lines = [{"ts": "kaputt"}, _line(1, 5), _line(2, 50)]
-    assert telegram_inbox.log_start(lines) == (T0 + dt.timedelta(seconds=5)).replace(microsecond=0) \
-        - dt.timedelta(seconds=2)
-    assert telegram_inbox.log_start([]) is None        # empty log: nothing is skipped
-
-
-def test_check_skips_presses_before_the_log_could_be_written(monkeypatch, tmp_path):
-    """The four presses of 20.12.2026 22:29–22:31Z have no line; a later press does."""
+def _check_run(monkeypatch, tmp_path, rows, log_text, capsys):
+    """check_unanswered() against a stand-in inbox and log, judged like scripts/selftest.py does."""
+    import pathlib
     import sys
     import types
-    vor = T0 - dt.timedelta(hours=1)
-    rows = [(956476814, vor, "ma|chat|probea"), (7, T0, "ma|chat|x")]
+
+    import yaml
+
+    from scripts import selftest
 
     class Cur:
         def __enter__(self): return self
@@ -251,17 +247,60 @@ def test_check_skips_presses_before_the_log_could_be_written(monkeypatch, tmp_pa
         def close(self): pass
     monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=lambda dsn: Conn()))
     log = tmp_path / "cb.jsonl"
-    log.write_text(json.dumps(_line(7, 1)) + "\n")
+    if log_text is not None:
+        log.write_text(log_text)
     monkeypatch.setenv(telegram_inbox.CALLBACK_LOG_ENV, str(log))
-    monkeypatch.setattr(telegram_inbox, "CHECK_FROM", (vor - dt.timedelta(minutes=1)).isoformat())
+    monkeypatch.setattr(telegram_inbox, "CHECK_FROM", (T0 - dt.timedelta(hours=2)).isoformat())
 
     class Uhr(dt.datetime):
         @classmethod
         def now(cls, tz=None): return T0 + dt.timedelta(seconds=120)
     monkeypatch.setattr(dt, "datetime", Uhr)
-    assert telegram_inbox.check_unanswered() == 0
-    log.write_text("")                                  # no line at all: the old press is a finding
-    assert telegram_inbox.check_unanswered() == 1
+    rc = telegram_inbox.check_unanswered()
+    out = capsys.readouterr().out
+    monkeypatch.setattr(dt, "datetime", Uhr.__mro__[1])
+    inv = yaml.safe_load((pathlib.Path(telegram_inbox.__file__).resolve().parents[1]
+                          / "docs" / "invariants" / "c-telegram-knopf-beantwortet.yaml").read_text())
+    return rc, out, selftest.unreadable(out), selftest.judge(inv, out)
+
+
+def test_runner_reads_a_finding(monkeypatch, tmp_path, capsys):
+    """20.12.2026 22:40Z: the runner said "kein Zahlenwert" because the output ended on a sentence."""
+    rows = [(1, T0, "ma|chat|x"), (2, T0, "ma|drop|y")]
+    rc, out, unlesbar, (ok, detail) = _check_run(monkeypatch, tmp_path, rows,
+                                                json.dumps(_line(1, 1)) + "\n", capsys)
+    assert rc == 1 and unlesbar is None
+    assert ok is False and detail.startswith("1 (erwartet eq 0)")
+    assert "update 2" in out and "ma|drop" in out
+
+
+def test_runner_reads_the_quiet_case(monkeypatch, tmp_path, capsys):
+    """Schweigeprobe: every press answered, and no press at all."""
+    rows = [(1, T0, "ma|chat|x")]
+    rc, _, unlesbar, (ok, _) = _check_run(monkeypatch, tmp_path, rows,
+                                          json.dumps(_line(1, 0)) + "\n", capsys)
+    assert rc == 0 and unlesbar is None and ok is True
+    rc, _, unlesbar, (ok, _) = _check_run(monkeypatch, tmp_path, [], None, capsys)
+    assert rc == 0 and unlesbar is None and ok is True
+
+
+def test_a_missing_log_makes_every_old_press_a_finding(monkeypatch, tmp_path, capsys):
+    rows = [(1, T0, "ma|chat|x")]
+    rc, out, unlesbar, (ok, detail) = _check_run(monkeypatch, tmp_path, rows, None, capsys)
+    assert rc == 1 and unlesbar is None and ok is False and "missing" in out
+
+
+def test_an_unreadable_inbox_is_unreadable(monkeypatch, capsys):
+    import sys
+    import types
+
+    from scripts import selftest
+
+    def kaputt(dsn):
+        raise OSError("db")
+    monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=kaputt))
+    assert telegram_inbox.check_unanswered() == 2
+    assert selftest.unreadable(capsys.readouterr().out) == "telegram_inbox: OSError"
 
 
 def test_check_start_is_not_in_the_future():
