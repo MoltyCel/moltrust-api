@@ -371,7 +371,7 @@ def pending(kinds: list[str] | None = None) -> int:
 # ── Check: no button press stays unanswered (ops BOT-ANCHAT-1220) ──
 
 # Presses before the answer log existed have no line in it and are not checked.
-CHECK_FROM = "2026-12-21T01:00:00+00:00"
+CHECK_FROM = "2026-12-20T22:06:00+00:00"   # first minute after the deploy of #1247 (22:05:09Z)
 CHECK_WINDOW_H = 26
 
 
