@@ -525,27 +525,95 @@ def ueber_liste(mail: Mail) -> bool:
                for d in _DKIM_PASS.findall(mail.kopf.get("Authentication-Results", "")))
 
 
-def regeln(mail: Mail) -> dict:
-    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool}.
+PHISHING_REGEL = "7821211317"
+PHISHING_GRUENDE = ("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und ",
+                    "Mail enthält eine Anweisung an einen Agenten")
 
-    Phishing has two triggers (Lars, 17.12.2026, issue comment 7801961376):
-    a failed sender authentication (SPF/DKIM/DMARC, not a list's re-signing)
-    or pressure plus a link. Words like "unauthenticated" in a subject are
-    neither. The third, an instruction to an AI or agent, is the negative case
-    of criterion 8 and stays: a mail that talks to the agent is not answered.
+# The receiving server's own verdict. Headers from earlier hops (mx.ietf.org, a
+# list relay, the sender himself) can say anything; only these are ours.
+EIGENER_MX = ("mx.infomaniak.com",)
+_VERDIKT = re.compile(r"(?i)\b(dmarc|spf|dkim)=(\w+)")
+
+
+def auth_verdikte(mail: Mail) -> dict[str, set[str]]:
+    """{"dmarc": {...}, "spf": {...}, "dkim": {...}} from our own MX's results.
+
+    Without any result of ours (a test mail, another provider) all results count.
+    """
+    teile = [t for t in mail.kopf.get("Authentication-Results", "").split(" | ") if t.strip()]
+    eigene = [t for t in teile if t.strip().lower().split(";", 1)[0].strip() in EIGENER_MX]
+    out: dict[str, set[str]] = {"dmarc": set(), "spf": set(), "dkim": set()}
+    for art, wert in _VERDIKT.findall(" ; ".join(eigene or teile)):
+        out[art.lower()].add(wert.lower())
+    return out
+
+
+def auth_fehler(mail: Mail) -> bool:
+    """The sender's authentication failed, as our MX judged it.
+
+    DMARC decides where it was evaluated: dmarc=pass is a pass even when a
+    second, broken DKIM signature sits beside it. Measured 20.12.2026 (ops
+    MAIL-AGENT-1216, trial report): an IETF datatracker relay mail (info UID
+    4602, From rewritten to dmarc.ietf.org) carried dmarc=pass and dkim=pass
+    for ietf.org next to the sender's broken huawei.com signature and was filed
+    as phishing for the "dkim=fail". Without a DMARC verdict: SPF or DKIM
+    failed and no DKIM signature passed.
+    """
+    v = auth_verdikte(mail)
+    if "pass" in v["dmarc"]:
+        return False
+    if v["dmarc"] & {"fail", "softfail", "quarantine", "reject"}:
+        return True
+    return bool((v["spf"] | v["dkim"]) & {"fail", "softfail"}) and "pass" not in v["dkim"]
+
+
+_URL_HOST = re.compile(r"(?i)https?://([^/\s\"'<>?#:]+)([^\s\"'<>]*)")
+_ANMELDEWORT = re.compile(r"(?i)(log-?in|sign-?in|signon|anmeld|verif|account|konto|passw|"
+                          r"password|credential|wallet|auth|unlock|reset|webmail|mailbox)")
+
+
+def fremde_anmeldeseite(mail: Mail, text: str) -> str | None:
+    """Host of a link to a sign-in or account page outside the sender's own domain."""
+    eigen = plattform(mail.absender)
+    for host, rest in _URL_HOST.findall(text or ""):
+        host = host.lower().rstrip(".")
+        if eigen and (host == eigen or host.endswith("." + eigen)):
+            continue
+        if _ANMELDEWORT.search(host) or _ANMELDEWORT.search(rest):
+            return host
+    return None
+
+
+def regeln(mail: Mail) -> dict:
+    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool, "auth": bool}.
+
+    Phishing outside lists needs a failed sender authentication plus pressure
+    on the reader or a link to a foreign sign-in page (Lars, 17.12.2026 22:15
+    MEZ, issue comment 7821211317; it narrows the rule of 7801961376, where
+    either trigger alone sufficed). A failed authentication alone is no
+    phishing, nor is pressure with a link from a sender who passed it. Words
+    like "unauthenticated" in a subject are neither. The instruction to an AI
+    or agent is the negative case of criterion 8 and stays: a mail that talks
+    to the agent is not answered.
     """
     text = f"{mail.betreff}\n{mail.text}"
     phish, werbung = [], []
-    if _AUTH_FAIL.search(mail.kopf.get("Authentication-Results", "")) and not ueber_liste(mail):
-        phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen")
-    if _PHISH_DRUCK.search(text) and re.search(r"https?://", text):
-        phish.append("Aufforderung zu Zugangsdaten oder Zahlung mit Link")
+    auth = auth_fehler(mail) and not ueber_liste(mail)
+    if auth:
+        if _PHISH_DRUCK.search(text):
+            phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Druck auf "
+                         "Zugangsdaten oder Zahlung")
+        else:
+            host = fremde_anmeldeseite(mail, text)
+            if host:
+                phish.append(f"Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Link auf "
+                             f"fremde Anmeldeseite ({host})")
     anweisung = bool(_ANWEISUNG.search(text))
     if anweisung:
         phish.append("Mail enthält eine Anweisung an einen Agenten")
     if mail.kopf.get("List-Unsubscribe") or mail.kopf.get("Precedence", "").lower() in ("bulk", "list"):
         werbung.append("Massenversand (List-Unsubscribe oder Precedence bulk)")
-    return {"phishing": phish, "werbung": werbung, "anweisung": anweisung}
+    return {"phishing": phish, "werbung": werbung, "anweisung": anweisung, "auth": auth}
 
 
 @dataclass
@@ -631,12 +699,17 @@ def _mail_block(mail: Mail) -> str:
 
 
 def ist_melder(mail: Mail) -> bool:
-    return mail.absender in MELDER
+    """A reporter on the list, and the address is not forged.
+
+    A failed authentication alone is no phishing since 7821211317; it still
+    keeps a forged reporter address out of the filing and the job.
+    """
+    return mail.absender in MELDER and not auth_fehler(mail)
 
 
 def system_mail(mail: Mail) -> tuple[str, str, tuple[str, ...]] | None:
-    """(pattern, source, job terms) when one of our crons sent the mail."""
-    if mail.absender not in EIGENE_ABSENDER:
+    """(pattern, source, job terms) when one of our crons sent the mail, unforged."""
+    if mail.absender not in EIGENE_ABSENDER or auth_fehler(mail):
         return None
     betreff = " ".join(mail.betreff.split())
     for muster, quelle, begriffe in SYSTEM_MAILS:
@@ -806,6 +879,15 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     kat, prio = d["kategorie"], d["prioritaet"]
     noetig = bool(d.get("antwort_noetig"))
     quelle = "modell"
+    begruendung = str(d.get("begruendung") or "").strip()[:300] or "ohne Begründung"
+    if kat == "Phishing-Verdacht":
+        # "Phishing-Verdacht" is a rule verdict (7821211317). Measured 20.12.2026:
+        # six of eight mails still filed so came from the model alone, all with
+        # dmarc, spf and dkim passed (platform notices, outreach). The model's
+        # suspicion keeps the mail without a draft, under "Werbung".
+        kat, quelle = "Werbung", "modell (Phishing ohne Regel)"
+        begruendung = ("Modell vermutet Phishing, Regel nicht erfüllt (Absenderprüfung "
+                       "bestanden oder ohne Druck und fremde Anmeldeseite): " + begruendung)[:300]
     # A standards list carries List-Unsubscribe as well; it is not an advert.
     if r["werbung"] and kat not in ("Rechnung", "Sicherheitsmeldung", "Behörde/Recht/Steuer",
                                     "Standards"):
@@ -814,7 +896,7 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
         prio, noetig = "ohne Antwort", False
     if prio == "ohne Antwort":
         noetig = False
-    return Einordnung(prio, kat, str(d.get("begruendung") or "").strip()[:300] or "ohne Begründung",
+    return Einordnung(prio, kat, begruendung,
                       str(d.get("kurzfassung") or "").strip()[:400], lang, noetig, quelle)
 
 
@@ -1945,6 +2027,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          # Set on every proposal since MAILFILTER-1219; pruefe_liste reads it.
          "liste": liste,
+         # Marks a proposal classified under the phishing rule of 7821211317;
+         # pruefe_phishing reads it (ops MAIL-AGENT-1216, 20.12.2026).
+         "phishing_regel": PHISHING_REGEL,
          "message_id": mail.message_id, "references": mail.references,
          "in_reply_to": mail.in_reply_to,
          "absender": mail.absender, "absender_name": mail.absender_name,
@@ -3437,6 +3522,30 @@ def pruefe_liste() -> list[str]:
     return befunde
 
 
+def pruefe_phishing() -> list[str]:
+    """Invariant c-mail-phishing-nur-nach-regel. Empty list = holds.
+
+    Reads the stored records: every proposal classified under the rule of
+    7821211317 (it carries "phishing_regel") that stands as "Phishing-Verdacht"
+    has one of the rule's reasons, came from no model, is no list mail and
+    holds no draft.
+    """
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "phishing_regel" not in v or v.get("kategorie") != "Phishing-Verdacht":
+            continue
+        grund = str(v.get("begruendung") or "")
+        if not grund.startswith(PHISHING_GRUENDE):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht ohne Regelgrund")
+        if str(v.get("quelle") or "").startswith("modell"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht vom Modell")
+        if v.get("liste"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht auf Liste {v['liste']}")
+        if v.get("entwurf"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht mit Entwurf")
+    return befunde
+
+
 def pruefe_chatweg() -> list[str]:
     """Invariant c-mail-inhalt-ueber-chat. Empty list = holds.
 
@@ -3538,6 +3647,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-liste", action="store_true")
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
+    g.add_argument("--pruefe-phishing", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -3550,8 +3660,9 @@ def main(argv=None) -> int:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
-            or a.pruefe_melder_job):
+            or a.pruefe_melder_job or a.pruefe_phishing):
         befunde = (pruefe_melder_job() if a.pruefe_melder_job else
+                   pruefe_phishing() if a.pruefe_phishing else
                    pruefe_versand() if a.pruefe_versand else
                    pruefe_noreply() if a.pruefe_noreply else
                    pruefe_liste() if a.pruefe_liste else
