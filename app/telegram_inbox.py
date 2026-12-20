@@ -102,15 +102,20 @@ CALLBACK_LOG_ENV = "TELEGRAM_CALLBACK_LOG"
 
 
 def callback_log_path() -> str:
-    """~/selftest/telegram-callbacks.jsonl, next to notify's send log, read at call time.
+    """<checkout>/logs/telegram-callbacks.jsonl, read at call time.
 
-    Same state directory as app/notify.py (MOLTRUST_NOTIFY_STATE_DIR), so a
-    test run never writes into the live one.
+    Under logs/ because that is the one directory the moltstack.service
+    sandbox lets the API write (ProtectSystem=strict, ProtectHome=read-only,
+    ReadWritePaths=<checkout>/logs), the same reason as app/agent_watch.py.
+    Until 21.12.2026 the log sat in ~/selftest next to notify's send log; the
+    webhook got OSError on every press and the check below had nothing to
+    compare (ops BOT-ANCHAT-1220). Not *.log, so logrotate leaves it alone.
+    TELEGRAM_CALLBACK_LOG overrides it, so a test run never writes the live one.
     """
     if os.environ.get(CALLBACK_LOG_ENV):
         return os.environ[CALLBACK_LOG_ENV]
-    state = os.environ.get("MOLTRUST_NOTIFY_STATE_DIR", "").strip() or os.path.expanduser("~/selftest")
-    return os.path.join(state, "telegram-callbacks.jsonl")
+    import pathlib
+    return str(pathlib.Path(__file__).resolve().parents[1] / "logs" / "telegram-callbacks.jsonl")
 # A press must be answered within this many seconds (ops BOT-ANCHAT-1220).
 ANSWER_LIMIT_S = 60
 
@@ -404,6 +409,21 @@ def unanswered(presses: list[tuple[int, "object", str]], log_lines: list[dict], 
     return findings
 
 
+def log_start(log_lines: list[dict]):
+    """Stamp of the first line in the answer log, 2 s back for the cut seconds; None when empty.
+
+    An empty or missing log is not a start: the check then compares against
+    nothing and every press older than the limit is a finding.
+    """
+    import datetime as dt
+    for z in log_lines:
+        try:
+            return dt.datetime.fromisoformat(z["ts"]) - dt.timedelta(seconds=2)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
 def _read_log(path: str) -> list[dict]:
     lines = []
     with open(path) as fh:
@@ -441,6 +461,12 @@ def check_unanswered() -> int:
         print(f"{len(presses)} presses since {start.isoformat(timespec='minutes')}, "
               f"answer log not readable: {type(e).__name__}")
         return 1
+    erste = log_start(log_lines)
+    if erste and erste > start:
+        # Presses before the log's first line could not be logged at all: the
+        # webhook had no writable path until 21.12.2026 (ops BOT-ANCHAT-1220).
+        start = erste
+        presses = [p for p in presses if p[1] >= start]
     findings = unanswered(presses, log_lines, now)
     print(f"{len(presses)} presses since {start.isoformat(timespec='minutes')}, "
           f"{len(findings)} without an answer within {ANSWER_LIMIT_S}s")

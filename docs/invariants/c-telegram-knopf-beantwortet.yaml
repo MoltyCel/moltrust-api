@@ -23,8 +23,12 @@ herkunft: >
   answerCallbackQuery, the button pulsed, the keyboard stayed. The handover
   itself ran at 20:20:04Z from the five-minute consumer and came as a
   separate reply, which read as nothing happening. Since then every press is
-  answered in the webhook and logged to ~/selftest/telegram-callbacks.jsonl.
-  This check compares each press of the last 26 hours with that log: a press
+  answered in the webhook and logged to logs/telegram-callbacks.jsonl in the
+  checkout. 21.12.2026: the first fassung logged to ~/selftest, which the
+  sandbox of moltstack.service (ProtectHome=read-only, ReadWritePaths=logs/)
+  does not let the API write; every press from 22:29:20Z on got "callback log
+  not written: OSError" and this check could only say "answer log not
+  readable". tests/test_bot_anchat_1220.py pins the path. This check compares each press of the last 26 hours with that log: a press
   older than 60 seconds without an answered line within 60 seconds is a
   finding, exit 1 lists it, exit 2 when telegram_inbox cannot be read. No
   autofix: a callback id expires, an answer cannot be sent afterwards.

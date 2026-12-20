@@ -81,6 +81,22 @@ def test_every_mail_verb_has_a_label():
         assert telegram_inbox.callback_label(f"{MA.PREFIX}{verb}|x"), verb
 
 
+def test_callback_log_is_where_the_service_may_write(monkeypatch):
+    """moltstack.service: ProtectHome=read-only, ReadWritePaths=<checkout>/logs.
+
+    Until 21.12.2026 the log sat in ~/selftest. The webhook could not write it
+    ("callback log not written: OSError" on every press of 20.12.2026 from
+    22:29:20Z on), and c-telegram-knopf-beantwortet had no answers to compare.
+    """
+    import pathlib
+    monkeypatch.delenv(telegram_inbox.CALLBACK_LOG_ENV, raising=False)
+    monkeypatch.delenv("MOLTRUST_NOTIFY_STATE_DIR", raising=False)
+    checkout = pathlib.Path(telegram_inbox.__file__).resolve().parents[1]
+    pfad = pathlib.Path(telegram_inbox.callback_log_path())
+    assert pfad.parent == checkout / "logs"
+    assert not pfad.name.endswith(".log")          # logrotate takes logs/*.log only
+
+
 def test_a_missing_token_is_logged_as_unanswered(monkeypatch, root):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     assert telegram_inbox.acknowledge_callback(_press("ma|chat|x")) is False
@@ -208,6 +224,44 @@ def test_check_is_quiet_in_normal_operation():
     presses = [(1, T0, "ma|chat|x"), (2, T0 + dt.timedelta(seconds=100), "ma|drop|y")]
     lines = [_line(1, 0)]                    # same second, log stamp cut below the inbox stamp
     assert telegram_inbox.unanswered(presses, lines, T0 + dt.timedelta(seconds=130)) == []
+
+
+def test_log_start_is_the_first_line_and_none_without_lines():
+    lines = [{"ts": "kaputt"}, _line(1, 5), _line(2, 50)]
+    assert telegram_inbox.log_start(lines) == (T0 + dt.timedelta(seconds=5)).replace(microsecond=0) \
+        - dt.timedelta(seconds=2)
+    assert telegram_inbox.log_start([]) is None        # empty log: nothing is skipped
+
+
+def test_check_skips_presses_before_the_log_could_be_written(monkeypatch, tmp_path):
+    """The four presses of 20.12.2026 22:29–22:31Z have no line; a later press does."""
+    import sys
+    import types
+    vor = T0 - dt.timedelta(hours=1)
+    rows = [(956476814, vor, "ma|chat|probea"), (7, T0, "ma|chat|x")]
+
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, *a): pass
+        def fetchall(self): return rows
+
+    class Conn(Cur):
+        def cursor(self): return Cur()
+        def close(self): pass
+    monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=lambda dsn: Conn()))
+    log = tmp_path / "cb.jsonl"
+    log.write_text(json.dumps(_line(7, 1)) + "\n")
+    monkeypatch.setenv(telegram_inbox.CALLBACK_LOG_ENV, str(log))
+    monkeypatch.setattr(telegram_inbox, "CHECK_FROM", (vor - dt.timedelta(minutes=1)).isoformat())
+
+    class Uhr(dt.datetime):
+        @classmethod
+        def now(cls, tz=None): return T0 + dt.timedelta(seconds=120)
+    monkeypatch.setattr(dt, "datetime", Uhr)
+    assert telegram_inbox.check_unanswered() == 0
+    log.write_text("")                                  # no line at all: the old press is a finding
+    assert telegram_inbox.check_unanswered() == 1
 
 
 def test_check_start_is_not_in_the_future():
