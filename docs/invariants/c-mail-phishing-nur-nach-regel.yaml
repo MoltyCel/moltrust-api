@@ -18,9 +18,10 @@ herkunft: >
   22:15 MEZ (issue comment 7821211317): phishing only outside lists and only
   with a failed sender authentication plus pressure or a link to a foreign
   sign-in page. A read-only replay of all 421 trial mails with the rules of
-  51fc201 left eight mails as "Phishing-Verdacht", none of which met that
-  rule: six came from the model alone with dmarc, spf and dkim passed
-  (platform notices, outreach), one IETF datatracker relay mail carried
+  51fc201 and the reporter list loaded left six mails as
+  "Phishing-Verdacht", none of which met that rule: four came from the model
+  alone with dmarc, spf and dkim passed (platform notices, outreach), one IETF
+  datatracker relay mail carried
   dmarc=pass and was flagged for a second, broken DKIM signature, one had a
   failed DMARC but neither pressure nor a sign-in link. The agent now takes
   the receiving MX's verdict (DMARC decides), needs the second condition, and
