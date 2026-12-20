@@ -375,8 +375,11 @@ def pending(kinds: list[str] | None = None) -> int:
 
 # ── Check: no button press stays unanswered (ops BOT-ANCHAT-1220) ──
 
-# Presses before the answer log existed have no line in it and are not checked.
-CHECK_FROM = "2026-12-20T22:06:00+00:00"   # first minute after the deploy of #1247 (22:05:09Z)
+# Presses before the answer log could be written have no line in it and are
+# not checked. #1247 (deployed 22:05:09Z) logged to ~/selftest, which the API
+# sandbox may not write; #1249 moved the log under logs/, deployed 20.12.2026
+# 23:16:48Z (ops BOT-ANCHAT-1220).
+CHECK_FROM = "2026-12-20T23:17:00+00:00"
 CHECK_WINDOW_H = 26
 
 
@@ -409,21 +412,6 @@ def unanswered(presses: list[tuple[int, "object", str]], log_lines: list[dict], 
     return findings
 
 
-def log_start(log_lines: list[dict]):
-    """Stamp of the first line in the answer log, 2 s back for the cut seconds; None when empty.
-
-    An empty or missing log is not a start: the check then compares against
-    nothing and every press older than the limit is a finding.
-    """
-    import datetime as dt
-    for z in log_lines:
-        try:
-            return dt.datetime.fromisoformat(z["ts"]) - dt.timedelta(seconds=2)
-        except (KeyError, TypeError, ValueError):
-            continue
-    return None
-
-
 def _read_log(path: str) -> list[dict]:
     lines = []
     with open(path) as fh:
@@ -436,7 +424,15 @@ def _read_log(path: str) -> list[dict]:
 
 
 def check_unanswered() -> int:
-    """Exit 0 clean, 1 with findings printed, 2 when the inbox cannot be read."""
+    """Findings first, then their number as the last line; exit 0 clean, 1 findings, 2 unreadable.
+
+    scripts/selftest.py judges the last line of the output as a number, not
+    the exit code. The first fassung ended on a sentence, and the runner
+    reported "kein Zahlenwert" whatever the presses were (20.12.2026 22:40Z).
+    A source that cannot be read says UNREADABLE, which the runner takes as
+    FAIL. A log that does not exist yet holds no answer: every press older
+    than the limit is then a finding, not a reason to stay quiet.
+    """
     import datetime as dt
     import psycopg2
     now = dt.datetime.now(dt.timezone.utc)
@@ -452,26 +448,24 @@ def check_unanswered() -> int:
         finally:
             conn.close()
     except Exception as e:
-        print(f"telegram_inbox not readable: {type(e).__name__}")
+        print(f"UNREADABLE telegram_inbox: {type(e).__name__}")
         return 2
     path = callback_log_path()
-    try:
-        log_lines = _read_log(path) if presses else []
-    except OSError as e:
-        print(f"{len(presses)} presses since {start.isoformat(timespec='minutes')}, "
-              f"answer log not readable: {type(e).__name__}")
-        return 1
-    erste = log_start(log_lines)
-    if erste and erste > start:
-        # Presses before the log's first line could not be logged at all: the
-        # webhook had no writable path until 21.12.2026 (ops BOT-ANCHAT-1220).
-        start = erste
-        presses = [p for p in presses if p[1] >= start]
+    log_lines: list[dict] = []
+    if presses:
+        try:
+            log_lines = _read_log(path)
+        except FileNotFoundError:
+            print(f"answer log {path} missing")
+        except OSError as e:
+            print(f"UNREADABLE answer log: {type(e).__name__}")
+            return 2
     findings = unanswered(presses, log_lines, now)
     print(f"{len(presses)} presses since {start.isoformat(timespec='minutes')}, "
           f"{len(findings)} without an answer within {ANSWER_LIMIT_S}s")
     for f in findings:
         print("  " + f)
+    print(len(findings))
     return 1 if findings else 0
 
 

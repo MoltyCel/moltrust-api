@@ -28,7 +28,13 @@ herkunft: >
   sandbox of moltstack.service (ProtectHome=read-only, ReadWritePaths=logs/)
   does not let the API write; every press from 22:29:20Z on got "callback log
   not written: OSError" and this check could only say "answer log not
-  readable". tests/test_bot_anchat_1220.py pins the path. This check compares each press of the last 26 hours with that log: a press
+  readable". tests/test_bot_anchat_1220.py pins the path. Second fault the
+  same night: scripts/selftest.py judges the last output line as a number,
+  and the check ended on a sentence, so the runner said "kein Zahlenwert"
+  whatever the presses were (22:40Z). The check now ends on the number of
+  findings and says UNREADABLE when a source cannot be read; the tests run
+  its output through selftest.judge. Checked from 23:17Z, the deploy of the
+  log path. This check compares each press of the last 26 hours with that log: a press
   older than 60 seconds without an answered line within 60 seconds is a
   finding, exit 1 lists it, exit 2 when telegram_inbox cannot be read. No
   autofix: a callback id expires, an answer cannot be sent afterwards.
