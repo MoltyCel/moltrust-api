@@ -1,0 +1,30 @@
+id: c-telegram-knopf-beantwortet
+titel: No Telegram button press stays without an answer for more than 60 seconds
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m app.telegram_inbox --unbeantwortet
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  20.12.2026 (ops BOT-ANCHAT-1220, observation Lars 21:18 MEZ). Lars pressed
+  "an Chat" under a mail draft whose scan line read "Pflichtscan (voice_gate,
+  reply): BLOCKED g2g, g2h · Versand über den Chat". The press is in
+  telegram_inbox at 20:19:33Z (update 956476813). The webhook answers presses
+  in app/telegram_inbox.acknowledge_callback, but only those with a label
+  there, and the verb "chat" added on 19.12.2026 had none: no
+  answerCallbackQuery, the button pulsed, the keyboard stayed. The handover
+  itself ran at 20:20:04Z from the five-minute consumer and came as a
+  separate reply, which read as nothing happening. Since then every press is
+  answered in the webhook and logged to ~/selftest/telegram-callbacks.jsonl.
+  This check compares each press of the last 26 hours with that log: a press
+  older than 60 seconds without an answered line within 60 seconds is a
+  finding, exit 1 lists it, exit 2 when telegram_inbox cannot be read. No
+  autofix: a callback id expires, an answer cannot be sent afterwards.

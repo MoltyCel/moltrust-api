@@ -1230,7 +1230,45 @@ def _antwort(cq: dict, text: str, send=None) -> None:
     send(text, channel=notify.STATS, reply_to=mid, art="befehl-antwort")
 
 
-def handle(cq: dict, data: str, *, send=None, senden_fn=None) -> str:
+# The way Lars can go without any tool when the handover fails (ops BOT-ANCHAT-1220).
+CHAT_WEG_OHNE_HILFSMITTEL = ("Weg ohne Hilfsmittel: den Entwurf oben in dieser Nachricht markieren, "
+                             "kopieren und im Chat einfügen, oder „an Chat“ in ein paar Minuten noch "
+                             "einmal drücken.")
+CHAT_ERFOLG = ("an Chat", "schon beim Chat")
+
+
+def _chat_ergebnis(cq: dict, vid: str, ergebnis: str, text: str, send, edit_fn=None) -> None:
+    """Write the outcome of "an Chat" into the message that carries the button.
+
+    Until 20.12.2026 the outcome came as a separate reply and the pressed
+    message kept spinning (ops BOT-ANCHAT-1220). Now the message itself gets
+    one more line: the URL on success, and on failure the reason with a way
+    that needs no tool; the keyboard comes back so the press can be repeated.
+    Only when Telegram refuses the edit does the outcome go out as a reply.
+    """
+    from app import telegram_inbox
+    edit_fn = edit_fn or telegram_inbox.edit_message
+    ok = ergebnis in CHAT_ERFOLG
+    zeile = ("✅ " if ok else "⚠️ ") + text
+    if not ok and ergebnis != "wird übergeben":
+        zeile += " " + CHAT_WEG_OHNE_HILFSMITTEL
+    v = _lesen_json(VORSCHLAEGE).get(vid)
+    msg = cq.get("message") or {}
+    kopf = nachricht(v) if v else html.escape(msg.get("text") or "")
+    if ok:
+        markup = {"inline_keyboard": [[{"text": "\U0001f4ac beim Chat", "callback_data": "rr|noop|0"}]]}
+    elif v and v.get("status") in ("offen", "wartet", "spaeter") and v.get("entwurf"):
+        markup = _kb(vid, False, mit_aendern=not v.get("noreply"), mit_chat=weg(v.get("kategorie", "")) == WEG_CHAT)
+    else:
+        markup = {"inline_keyboard": []}
+    chat_id = (msg.get("chat") or {}).get("id")
+    if edit_fn(chat_id, msg.get("message_id"), kopf + "\n" + html.escape(zeile), reply_markup=markup):
+        return
+    log.warning("mail agent: outcome not written into the message, sent as reply")
+    _antwort(cq, zeile, send)
+
+
+def handle(cq: dict, data: str, *, send=None, senden_fn=None, edit_fn=None) -> str:
     """One press on a mail proposal. Returns what happened, for the log."""
     send = send or notify.send_telegram_message
     senden_fn = senden_fn or senden
@@ -1256,8 +1294,12 @@ def handle(cq: dict, data: str, *, send=None, senden_fn=None) -> str:
                      f"Message-ID {z['message_id']}.", send)
         return "gesendet"
     if verb == "chat":
-        ergebnis, text = an_chat(vid)
-        _antwort(cq, text, send)
+        try:
+            ergebnis, text = an_chat(vid)
+        except Exception as e:
+            log.warning(f"mail agent an Chat crashed: {type(e).__name__}")
+            ergebnis, text = "fehlgeschlagen", f"Nicht an den Chat übergeben: interner Fehler ({type(e).__name__})."
+        _chat_ergebnis(cq, vid, ergebnis, text, send, edit_fn)
         return ergebnis
     with _vorschlaege_gesperrt() as d:
         v = d.get(vid)
@@ -2574,11 +2616,12 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
             return "falscher Weg", f"Kategorie {v.get('kategorie')} hat den Senden-Knopf."
         v["chat_claim"] = _iso()
         kopie = dict(v, id=vid)
+    grund = "GitHub hat den Kommentar nicht angenommen"
     try:
         url = post(chat_text(kopie)) if post else kommentar(chat_text(kopie), gh or GitHub())
     except Exception as e:
         log.warning(f"mail agent an Chat failed: {type(e).__name__}")
-        url = None
+        url, grund = None, f"GitHub nicht erreichbar ({type(e).__name__})"
     with _vorschlaege_gesperrt() as d:
         v = d.get(vid) or {}
         v.pop("chat_claim", None)
@@ -2588,7 +2631,7 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
                       "fassung": kopie.get("fassung", 1), "ok": bool(url)})
     if not url:
         _anhaengen("chat-offen.jsonl", {"ts": _iso(), "vorschlag": vid})
-        return "fehlgeschlagen", "Nicht an den Chat übergeben (GitHub nicht erreichbar). Vorschlag bleibt offen."
+        return "fehlgeschlagen", f"Nicht an den Chat übergeben: {grund}. Vorschlag bleibt offen."
     return "an Chat", f"An den Chat übergeben: {url}"
 
 
