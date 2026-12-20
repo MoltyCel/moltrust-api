@@ -81,6 +81,22 @@ def test_every_mail_verb_has_a_label():
         assert telegram_inbox.callback_label(f"{MA.PREFIX}{verb}|x"), verb
 
 
+def test_callback_log_is_where_the_service_may_write(monkeypatch):
+    """moltstack.service: ProtectHome=read-only, ReadWritePaths=<checkout>/logs.
+
+    Until 21.12.2026 the log sat in ~/selftest. The webhook could not write it
+    ("callback log not written: OSError" on every press of 20.12.2026 from
+    22:29:20Z on), and c-telegram-knopf-beantwortet had no answers to compare.
+    """
+    import pathlib
+    monkeypatch.delenv(telegram_inbox.CALLBACK_LOG_ENV, raising=False)
+    monkeypatch.delenv("MOLTRUST_NOTIFY_STATE_DIR", raising=False)
+    checkout = pathlib.Path(telegram_inbox.__file__).resolve().parents[1]
+    pfad = pathlib.Path(telegram_inbox.callback_log_path())
+    assert pfad.parent == checkout / "logs"
+    assert not pfad.name.endswith(".log")          # logrotate takes logs/*.log only
+
+
 def test_a_missing_token_is_logged_as_unanswered(monkeypatch, root):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     assert telegram_inbox.acknowledge_callback(_press("ma|chat|x")) is False
