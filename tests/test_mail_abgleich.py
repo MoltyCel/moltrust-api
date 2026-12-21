@@ -477,7 +477,9 @@ def test_pflichtscan_blocks_a_draft_without_thread_record():
     assert not ok and "g_faden" in zeile
     gut = {"geprueft": True, "juenger": 0, "kopfzeile": "k", "juengste_datum": "d",
            "juengste_absender": "a", "archiv": "x"}
-    ok, zeile = MA.pflichtscan("Text", scan=scan_pass, faden=gut)
+    ok, zeile = MA.pflichtscan("Text", scan=scan_pass, faden=gut,
+                               entwurf="Hi Anna,\n\nText\n\nBest regards,\nLars Kroehl\nMolTrust",
+                               ziel=["anna@example.org"], empfaenger="lars@moltrust.ch")
     assert ok and "g_faden" not in zeile
 
 

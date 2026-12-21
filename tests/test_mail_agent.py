@@ -71,7 +71,7 @@ class Modell:
     """Fake model: classification answer and draft answer, counts calls."""
 
     def __init__(self, kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True,
-                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nLars Kroehl\nMolTrust"):
+                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nBest regards,\nLars Kroehl\nMolTrust"):
         self.kat, self.prio, self.noetig, self.antwort = kategorie, prioritaet, noetig, antwort
         self.aufrufe = []
 

@@ -13,6 +13,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
     python3 agents/mail_agent.py --pruefe-archivlink  # invariant: every shown archive link answered 200
     python3 agents/mail_agent.py --pruefe-chatweg  # invariant: only SENDEN_KATEGORIEN are ever sent
+    python3 agents/mail_agent.py --pruefe-signatur  # invariant: signature form fits the target addresses
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
@@ -50,6 +51,7 @@ import email.message
 import email.policy
 import email.utils
 import fcntl
+import fnmatch
 import hashlib
 import html
 import imaplib
@@ -229,6 +231,17 @@ _KONTO_EREIGNIS = re.compile(
 
 # W3C and IETF lists: Lars writes there himself (Lars, 17.12.2026).
 STANDARD_LISTEN = ("w3.org", "ietf.org")
+
+# ── Group addresses for the signature (ops MAILAGENT-SIGNATUR-1221) ──
+#
+# 21.12.2026: a draft to bill.wu@huawei.com with icon@ietf.org in Cc ended with
+# "Best regards, Lars Kroehl, MolTrust". The form was chosen from the List-Id
+# of the mail answered, and a copy sent to Lars directly carries none. The
+# form now follows the draft's target addresses, and the list of group
+# addresses is configuration: config/mail_gruppen.json, read on every use.
+GRUPPEN_KONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "config", "mail_gruppen.json")
+SIGNATUR_REGEL = "g_signatur_ziel"
 
 # One mail to several of our addresses is reported once (Lars, 17.12.2026).
 DUBLETTE_FENSTER = dt.timedelta(minutes=5)
@@ -929,9 +942,100 @@ End the reply with exactly these lines:
 Answer with exactly one JSON object: {{"antwort": "<the full reply text>"}}"""
 
 
+class GruppenFehler(Exception):
+    """config/mail_gruppen.json missing or unreadable: no signature form is chosen."""
+
+
+def gruppen_laden(pfad: str | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
+    """(addresses, fnmatch patterns) of IETF and W3C groups, lower case.
+
+    Read on every call, so a list added to the file counts from the next
+    draft on. Missing, unreadable or empty raises GruppenFehler: without the
+    list neither form is right, and the draft is blocked rather than guessed.
+    """
+    try:
+        with open(pfad or GRUPPEN_KONFIG, encoding="utf-8") as f:
+            d = json.load(f)
+        adressen = frozenset(str(a).strip().lower() for a in d["adressen"] if str(a).strip())
+        muster = tuple(str(m).strip().lower() for m in d["muster"] if str(m).strip())
+    except (OSError, ValueError, KeyError, TypeError) as ex:
+        raise GruppenFehler(f"{os.path.basename(pfad or GRUPPEN_KONFIG)} nicht lesbar "
+                            f"({type(ex).__name__})") from ex
+    if not adressen and not muster:
+        raise GruppenFehler("Gruppenliste leer")
+    return adressen, muster
+
+
+def ist_gruppenadresse(adr: str, gruppen: tuple[frozenset[str], tuple[str, ...]] | None = None) -> bool:
+    """An IETF or W3C group address (config/mail_gruppen.json)."""
+    adressen, muster = gruppen or gruppen_laden()
+    a = (adr or "").strip().lower()
+    return bool(a) and (a in adressen or any(fnmatch.fnmatchcase(a, m) for m in muster))
+
+
+def ziel_adressen(mail: Mail) -> list[str]:
+    """The addresses a reply to this mail is meant for: sender, To and Cc of the
+    mail, our own addresses left out, in that order, each once.
+
+    The thread's audience decides the form, not only the From: the ICON mail of
+    21.12.2026 came from a person and had the group in Cc.
+    """
+    eigene = {a for k in KONTEN for a in k.adressen} | {k.login for k in KONTEN}
+    werte = [w for h in ("To", "Cc") for w in (mail.kopf.get(h) or "").split(" | ") if w.strip()]
+    out: list[str] = []
+    for a in [mail.absender] + [x.strip().lower() for _, x in email.utils.getaddresses(werte)]:
+        if a and a not in eigene and a not in out:
+            out.append(a)
+    return out
+
+
+def an_gruppe(ziel: list[str], gruppen=None) -> bool:
+    gruppen = gruppen or gruppen_laden()
+    return any(ist_gruppenadresse(a, gruppen) for a in ziel)
+
+
+def signatur_erwartet(ziel: list[str], ident: Identitaet, gruppen=None) -> str:
+    """Closing lines (ops/sprachregeln.md, 2026-12-17) for these target addresses:
+    "Lars, MolTrust" in IETF and W3C groups, "Best regards," and the identity's
+    name block everywhere else. Raises GruppenFehler without the group list."""
+    return LISTEN_SIGNATUR if an_gruppe(ziel, gruppen) else f"{GRUSS}\n{ident.signatur}"
+
+
 def _schluss(mail: Mail, ident: Identitaet) -> str:
-    """Closing lines (ops/sprachregeln.md, 2026-12-17): lists get "Lars, MolTrust"."""
-    return LISTEN_SIGNATUR if standard_liste(mail) else f"{GRUSS}\n{ident.signatur}"
+    """Closing lines of a draft to this mail; a list mail (List-Id) counts as a group."""
+    return LISTEN_SIGNATUR if standard_liste(mail) else signatur_erwartet(ziel_adressen(mail), ident)
+
+
+def signatur_pruefen(entwurf: str | None, ziel: list[str] | None, empfaenger: str,
+                     gruppen=None) -> tuple[str, str]:
+    """("pass"|"fail", reason): does the draft end in the form its targets ask for?
+
+    Group: the last line is "Lars, MolTrust" and no closing such as "Best
+    regards," stands right above it. Outside: the last lines are "Best
+    regards," and the identity's name block. No draft, no targets or no group
+    list fail; the rule never passes on a missing input.
+    """
+    if not entwurf or not entwurf.strip():
+        return "fail", "kein Entwurf für die Signaturprüfung"
+    if not ziel:
+        return "fail", "keine Zieladresse für die Signaturprüfung"
+    ident = IDENTITAETEN.get(empfaenger, IDENTITAETEN["info@moltrust.ch"])
+    try:
+        gruppe = an_gruppe(ziel, gruppen)
+    except GruppenFehler as ex:
+        return "fail", str(ex)
+    erwartet = (LISTEN_SIGNATUR if gruppe else f"{GRUSS}\n{ident.signatur}").splitlines()
+    zeilen = [z.strip() for z in entwurf.strip().splitlines() if z.strip()]
+    form = "Gruppe" if gruppe else "außerhalb der Gremien"
+    if zeilen[-len(erwartet):] != erwartet:
+        return "fail", (f"Signatur passt nicht zur Zieladresse ({form}, {', '.join(ziel[:3])}): "
+                        f"erwartet „{' / '.join(erwartet)}“")
+    davor = zeilen[-len(erwartet) - 1] if len(zeilen) > len(erwartet) else ""
+    # A closing line, not a sentence: "Best regards," or "Cheers", never
+    # "Thank you for updating Deliverable 2."
+    if gruppe and _GRUSS.match(davor) and (davor.endswith(",") or len(davor.rstrip(",.!").split()) <= 3):
+        return "fail", f"Grußformel „{davor}“ vor „{LISTEN_SIGNATUR}“ (Gruppe, {', '.join(ziel[:3])})"
+    return "pass", ""
 
 
 def _kontext(kb: dict[str, str], vormails: list[str]) -> str:
@@ -952,8 +1056,14 @@ def entwerfen(mail: Mail, e: Einordnung, modell, *, kb: dict | None = None,
     regeln_block = (f"\nLars' house rules for texts under his name (ops/sprachregeln.md, read "
                     f"this run); they apply to the reply:\n<hausregeln>\n{hausregeln}\n</hausregeln>\n"
                     if hausregeln else "")
+    try:
+        schluss = _schluss(mail, ident)
+    except GruppenFehler as ex:
+        # No group list, no form: the draft is not written (MAILAGENT-SIGNATUR-1221).
+        log.warning(f"no draft, signature form unknown: {ex}")
+        return None
     system = SYSTEM_ENTWURF.format(sprache="German" if e.sprache == "de" else "English",
-                                   schluss=_schluss(mail, ident), hausregeln=regeln_block)
+                                   schluss=schluss, hausregeln=regeln_block)
     user = _kontext(kb or {}, vormails or []) + "\n\n" + _mail_block(mail)
     if aenderung:
         user += (f"\n\n<voriger_entwurf>\n{vorige}\n</voriger_entwurf>\n"
@@ -990,14 +1100,18 @@ def scan_text(entwurf: str, empfaenger: str) -> str:
 
 
 def pflichtscan(text: str, kb: dict | None = None, scan=None,
-                faden: dict | None = None) -> tuple[bool, str]:
+                faden: dict | None = None, *, entwurf: str | None = None,
+                ziel: list[str] | None = None, empfaenger: str = "") -> tuple[bool, str]:
     """The pre-send scan (agents/voice_gate.py, reply mode) over a draft.
 
     Returns (ok, scan line). Rules in SCAN_NICHT_FUER_MAIL are run and shown
     but do not block. A scan that cannot run blocks: no scan line, no Senden.
     `faden` is the thread record (Fadenstand.als_dict) the draft was written
     after; voice_gate.faden_pruefen fails a draft without one (ops
-    MAIL-ABGLEICH-1218).
+    MAIL-ABGLEICH-1218). `entwurf` is the full draft with its signature,
+    `ziel` its target addresses (ziel_adressen), `empfaenger` our address it
+    goes out from; signatur_pruefen fails a signature that does not fit the
+    targets, and fails without them (ops MAILAGENT-SIGNATUR-1221).
     """
     from agents import voice_gate
     if scan is None:
@@ -1010,12 +1124,17 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
     fails = [k for g in ("gate1", "gate2") for k, v in (r.get(g) or {}).items() if v == "fail"]
     if voice_gate.faden_pruefen(faden)[0] != "pass":
         fails.append(voice_gate.FADEN_REGEL)
+    sig, sig_grund = signatur_pruefen(entwurf, ziel, empfaenger)
+    if sig != "pass":
+        fails.append(SIGNATUR_REGEL)
     blockierend = [k for k in fails if k not in SCAN_NICHT_FUER_MAIL]
     ausgenommen = [k for k in fails if k in SCAN_NICHT_FUER_MAIL]
     zeile = "Pflichtscan (voice_gate, reply): " + ("PASS" if not blockierend else
                                                     "BLOCKED " + ", ".join(blockierend))
     if ausgenommen:
         zeile += " · für Mail ausgenommen: " + ", ".join(ausgenommen)
+    if sig != "pass":
+        zeile += f" · {SIGNATUR_REGEL}: {sig_grund}"
     return not blockierend, zeile
 
 
@@ -2203,6 +2322,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
          "absender": mail.absender, "absender_name": mail.absender_name,
          "betreff": mail.betreff, "empfaenger": mail.empfaenger,
          "empfaenger_alle": [mail.empfaenger], "datum": mail.datum,
+         # Target addresses of a reply; the signature form follows them and
+         # pruefe_signatur reads them (ops MAILAGENT-SIGNATUR-1221).
+         "ziel": ziel_adressen(mail),
          "prioritaet": e.prioritaet, "kategorie": e.kategorie, "begruendung": e.begruendung,
          "kurzfassung": e.kurzfassung, "sprache": e.sprache, "quelle": e.quelle,
          "fassung": 1, "erstellt_at": _iso(jetzt), "entwurf": None, "scan": None,
@@ -2240,7 +2362,8 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         else:
             entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
             if entwurf:
-                ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
+                ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
+                                        entwurf=entwurf, ziel=v["ziel"], empfaenger=mail.empfaenger)
                 v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
             else:
                 v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
@@ -3633,13 +3756,16 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     entwurf = entwerfen(mail, e, modell, kb=kb, aenderung=aenderung, vorige=alt.get("entwurf") or "")
     if not entwurf:
         return None
-    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
+    ziel = ziel_adressen(mail)
+    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
+                            entwurf=entwurf, ziel=ziel, empfaenger=mail.empfaenger)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):
             return None
         dd[vid].update({"status": "ersetzt", "ersetzt_durch": neu_id})
         n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet", faden=stand,
+                 ziel=ziel,
                  fassung=int(dd[vid].get("fassung", 1)) + 1, erstellt_at=_iso(),
                  vorgaenger=vid,
                  # A version made after the chat saw the draft is a change by the
@@ -3731,6 +3857,28 @@ def pruefe_noreply() -> list[str]:
             continue
         if v.get("noreply") or ist_noreply(v.get("absender", "")) or ist_noreply(v.get("reply_to", "")):
             befunde.append(f"Vorschlag {vid[:12]}: Entwurf an noreply ({_domain(v.get('absender', ''))})")
+    return befunde
+
+
+def pruefe_signatur() -> list[str]:
+    """Invariant c-mail-signatur-nach-ziel. Empty list = holds.
+
+    Reads the stored records: every proposal made since MAILAGENT-SIGNATUR-1221
+    (it carries the key "ziel") that holds a draft ends in the form its target
+    addresses ask for, judged against config/mail_gruppen.json as it stands
+    now. An unreadable group list is itself a finding.
+    """
+    try:
+        gruppen = gruppen_laden()
+    except GruppenFehler as ex:
+        return [f"Gruppenliste: {ex}"]
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "ziel" not in v or not v.get("entwurf") or v.get("status") == "ersetzt":
+            continue
+        ergebnis, grund = signatur_pruefen(v["entwurf"], v["ziel"], v.get("empfaenger", ""), gruppen)
+        if ergebnis != "pass":
+            befunde.append(f"Vorschlag {vid[:12]}: {grund}")
     return befunde
 
 
@@ -3909,6 +4057,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-faden", action="store_true")
     g.add_argument("--pruefe-archivlink", action="store_true")
     g.add_argument("--pruefe-liste", action="store_true")
+    g.add_argument("--pruefe-signatur", action="store_true")
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
     g.add_argument("--pruefe-phishing", action="store_true")
@@ -3924,8 +4073,9 @@ def main(argv=None) -> int:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
-            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink):
-        befunde = (pruefe_archivlink() if a.pruefe_archivlink else
+            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur):
+        befunde = (pruefe_signatur() if a.pruefe_signatur else
+                   pruefe_archivlink() if a.pruefe_archivlink else
                    pruefe_melder_job() if a.pruefe_melder_job else
                    pruefe_phishing() if a.pruefe_phishing else
                    pruefe_versand() if a.pruefe_versand else
