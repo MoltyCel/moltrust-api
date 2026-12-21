@@ -1,0 +1,64 @@
+id: c-ledger-log-never-blocks
+titel: Eingangsbuch blockiert im Modus log nie - jede Anfrage erreicht die App mit deren Antwort, auch wenn die Senke nicht schreiben kann
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # packages/ledger/test/log-never-blocks.test.js gegen den deployten Checkout,
+  # in einer Kopie unter mktemp, damit im Checkout kein node_modules entsteht
+  # (c-checkout-clean). packages/x402 wird mitkopiert, weil das Eingangsbuch es
+  # ueber file:../x402 bezieht. Ausloeser, je zehn Anfragen mit feindlichen
+  # Kopfzeilen (kaputte Attestierung, Zahlungskopf ohne Base64, 7000 Zeichen
+  # User-Agent, App-Antwort 404 und 500): schreibgeschuetzte NDJSON-Datei,
+  # schreibgeschuetzte SQLite-Datei, Senkenpfad ist ein Verzeichnis, Pfad unter
+  # fehlendem Verzeichnis, Senke wirft, Uhr wirft. Jede Anfrage muss die App
+  # erreichen und deren Status tragen; verlorene Zeilen muessen gezaehlt sein.
+  # Schweigeprobe: beschreibbare Senke, eine Zeile je Anfrage, null Fehler.
+  # Kein Netz ausser npm ci gegen die Registry; nichts an api.moltrust.ch.
+  # node:sqlite braucht Node 22.13 oder neuer; aelteres Node ist UNREADABLE,
+  # nicht gruen.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)" \
+      || { echo "UNREADABLE: node $(node --version 2>/dev/null) ist aelter als 22.13"; exit 0; }
+    mkdir -p "$d/packages" && \
+    cp -R /home/moltstack/moltstack/packages/x402 "$d/packages/x402" && \
+    cp -R /home/moltstack/moltstack/packages/ledger "$d/packages/ledger" && \
+    rm -rf "$d/packages/ledger/node_modules" "$d/packages/x402/node_modules" \
+      || { echo "UNREADABLE: packages/ledger oder packages/x402 fehlt im Checkout"; exit 0; }
+    cd "$d/packages/ledger" && \
+    npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 \
+      || { echo "UNREADABLE: npm ci in packages/ledger"; exit 0; }
+    MOLTRUST_NO_AUTO_REGISTER=1 node --test test/log-never-blocks.test.js >"$d/out" 2>&1; rc=$?
+    pass=$(grep -E '^# pass|^ℹ pass' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    fail=$(grep -E '^# fail|^ℹ fail' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    skip=$(grep -E '^# skipped|^ℹ skipped' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    echo "tests-rc=$rc pass=$pass fail=$fail skipped=$skip"
+    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 6 ] \
+      && echo "ledger-log-never-blocks=ok"
+erwartung:
+  operator: contains
+  wert: "ledger-log-never-blocks=ok"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026, Job LEDGER-CORE-1221 (Entscheidung Lars im Chat, 21.12.2026 14:43 MEZ:
+  Umsetzung des Agenten-Eingangsbuchs beginnen). Das Eingangsbuch
+  (packages/ledger, @moltrust/ledger 0.1.0) laeuft beim Kunden als erste
+  Middleware vor dessen App. Sein Versprechen im Modus log, der Grundeinstellung:
+  es protokolliert und entscheidet nichts. Der Laboraufbau vom 19.12.2026 schrieb
+  mit fs.appendFileSync im finish-Handler; eine schreibgeschuetzte oder volle
+  Platte haette dort eine ungefangene Ausnahme geworfen und den Prozess des
+  Kunden beendet, also jede folgende Anfrage gesperrt. Das Paket schreibt
+  deshalb ueber eine gedeckelte Warteschlange, zaehlt verlorene Zeilen
+  (stats().sinkErrors) und faengt jeden Fehler im eigenen Code auf dem
+  Anfragepfad. Diese Pruefung haelt fest, dass das so bleibt. Gegenprobe am
+  21.12.2026: ohne den Fang um sink.write wurde der Test rot (Senke wirft), mit
+  einer Sperre bei allowed=false im Modus log wurden alle sechs Tests rot.
+  Skipped zaehlt als nicht gruen, weil der Test die Faelle mit Dateirechten
+  unter root ueberspringt; laeuft der Selbsttest als root, fehlt genau der
+  Hauptfall.
