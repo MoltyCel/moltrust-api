@@ -141,7 +141,8 @@ def test_pressure_plus_link_is_phishing_only_with_failed_authentication():
         "Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Druck auf Zugangsdaten oder Zahlung"]
     # The same mail from a sender who passed authentication is no phishing by rule.
     m2 = mail(von="Support <help@wallet-help.example>", betreff="Action required", text=text,
-              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=pass header.from=wallet-help.example"})
+              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=pass header.from=wallet-help.example;"
+                                              " spf=pass smtp.mailfrom=wallet-help.example"})
     assert MA.regeln(m2)["phishing"] == []
 
 
