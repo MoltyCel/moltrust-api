@@ -153,7 +153,8 @@ def test_forged_system_mail_is_not_internal(monkeypatch):
 def test_forged_reporter_is_no_reporter(monkeypatch):
     monkeypatch.setattr(MA, "MELDER", {"reporter@example.org": "reporter"})
     echt = mail(von="R <reporter@example.org>",
-                kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=pass header.from=example.org"})
+                kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=pass header.from=example.org;"
+                                                " spf=pass smtp.mailfrom=example.org"})
     falsch = mail(von="R <reporter@example.org>",
                   kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=example.org"})
     assert MA.ist_melder(echt) and not MA.ist_melder(falsch)

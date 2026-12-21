@@ -388,6 +388,10 @@ class Mail:
     text: str
     anhaenge: list[str] = field(default_factory=list)
     kopf: dict = field(default_factory=dict)  # selected headers for the rules
+    # Every Authentication-Results value on its own, in header order. kopf joins
+    # them with " | " for display; a sender can write " | " into a value, so
+    # the authentication rules read only this tuple (ops DEFEKT-API-1221).
+    auth_results: tuple[str, ...] | None = None
 
     def kennung(self) -> str:
         return hashlib.sha256(f"{self.konto}|{self.ordner}|{self.uid}|{self.message_id}"
@@ -477,7 +481,8 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
         in_reply_to=str(msg.get("In-Reply-To", "")).strip(),
         references=" ".join(str(msg.get("References", "")).split()),
         text="\n\n".join(t for t in teile if t).strip()[:TEXT_MAX * 2],
-        anhaenge=anhaenge, kopf=kopf)
+        anhaenge=anhaenge, kopf=kopf,
+        auth_results=tuple(str(x) for x in (msg.get_all("Authentication-Results", []) or [])))
 
 
 # ── Classification ──
@@ -538,9 +543,11 @@ def ueber_liste(mail: Mail) -> bool:
     m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", ""))
     if not m:
         return False
+    if auth_widerspruch(mail):
+        return False
     liste = m.group(1).lower()
     return any(liste == d.lower() or liste.endswith("." + d.lower())
-               for d in _DKIM_PASS.findall(mail.kopf.get("Authentication-Results", "")))
+               for w in _auth_quelle(mail) for d in _DKIM_PASS.findall(w))
 
 
 PHISHING_REGEL = "7821211317"
@@ -553,16 +560,71 @@ EIGENER_MX = ("mx.infomaniak.com",)
 _VERDIKT = re.compile(r"(?i)\b(dmarc|spf|dkim)=(\w+)")
 
 
+def auth_werte(mail: Mail) -> tuple[str, ...]:
+    """Every Authentication-Results value of the mail, one per header, never split.
+
+    A Mail built by hand (no auth_results) has at most the one value in kopf.
+    """
+    if mail.auth_results is not None:
+        return tuple(w for w in mail.auth_results if w.strip())
+    w = mail.kopf.get("Authentication-Results", "")
+    return (w,) if w.strip() else ()
+
+
+def _authserv(wert: str) -> str:
+    return wert.strip().split(";", 1)[0].strip().lower()
+
+
+def _auth_quelle(mail: Mail) -> tuple[str, ...]:
+    """The values that decide: our MX's, or all of them when our MX wrote none."""
+    werte = auth_werte(mail)
+    eigene = tuple(w for w in werte if _authserv(w) in EIGENER_MX)
+    return eigene or werte
+
+
+def auth_widerspruch(mail: Mail) -> str | None:
+    """Why the deciding results cannot all be our MX's, or None.
+
+    Measured 21.12.2026 (ops DEFEKT-API-1221, report of the same day): a
+    sender's own header "Authentication-Results: mx.infomaniak.com;
+    dmarc=pass" sat next to our MX's dmarc=fail and the agent took the pass;
+    the authserv-id is the sender's to choose. Infomaniak writes one header per
+    method (dmarc, dkim with all signatures, spf; the trial mails of
+    tests/test_mail_phishing_1220.py and the report mail itself), and a DMARC
+    pass needs an SPF or DKIM pass (RFC 7489 §4.2). A second header for the
+    same method, two different DMARC or SPF verdicts, or a DMARC pass without
+    either is a header the sender added. The answer is then the stricter one.
+    """
+    je_art: dict[str, int] = {}
+    v: dict[str, set[str]] = {"dmarc": set(), "spf": set(), "dkim": set()}
+    for w in _auth_quelle(mail):
+        arten = set()
+        for art, wert in _VERDIKT.findall(w):
+            arten.add(art.lower())
+            v[art.lower()].add(wert.lower())
+        for art in arten:
+            je_art[art] = je_art.get(art, 0) + 1
+    doppelt = sorted(a for a, n in je_art.items() if n > 1)
+    if doppelt:
+        return f"mehr als ein Ergebnis-Kopf für {', '.join(doppelt)}"
+    for art in ("dmarc", "spf"):
+        if len(v[art]) > 1:
+            return f"widersprüchliche {art}-Ergebnisse ({', '.join(sorted(v[art]))})"
+    if "pass" in v["dmarc"] and "pass" not in (v["spf"] | v["dkim"]):
+        return "dmarc=pass ohne spf=pass oder dkim=pass"
+    return None
+
+
 def auth_verdikte(mail: Mail) -> dict[str, set[str]]:
     """{"dmarc": {...}, "spf": {...}, "dkim": {...}} from our own MX's results.
 
     Without any result of ours (a test mail, another provider) all results count.
+    Each header value is read on its own; none is split on " | ".
     """
-    teile = [t for t in mail.kopf.get("Authentication-Results", "").split(" | ") if t.strip()]
-    eigene = [t for t in teile if t.strip().lower().split(";", 1)[0].strip() in EIGENER_MX]
     out: dict[str, set[str]] = {"dmarc": set(), "spf": set(), "dkim": set()}
-    for art, wert in _VERDIKT.findall(" ; ".join(eigene or teile)):
-        out[art.lower()].add(wert.lower())
+    for w in _auth_quelle(mail):
+        for art, wert in _VERDIKT.findall(w):
+            out[art.lower()].add(wert.lower())
     return out
 
 
@@ -575,8 +637,11 @@ def auth_fehler(mail: Mail) -> bool:
     4602, From rewritten to dmarc.ietf.org) carried dmarc=pass and dkim=pass
     for ietf.org next to the sender's broken huawei.com signature and was filed
     as phishing for the "dkim=fail". Without a DMARC verdict: SPF or DKIM
-    failed and no DKIM signature passed.
+    failed and no DKIM signature passed. A result the sender may have written
+    (auth_widerspruch) counts as failed (ops DEFEKT-API-1221).
     """
+    if auth_widerspruch(mail):
+        return True
     v = auth_verdikte(mail)
     if "pass" in v["dmarc"]:
         return False
@@ -3927,6 +3992,45 @@ def pruefe_phishing() -> list[str]:
     return befunde
 
 
+# Probe mails for c-mail-auth-kopf-vom-eigenen-mx. Our MX's three headers as
+# Infomaniak writes them; the forged ones as the 21.12.2026 report built them.
+_AR = "Authentication-Results: "
+_UNSER_FAIL = (f"{_AR}mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; dkim=fail (2048-bit key) header.d=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; spf=softfail smtp.mailfrom=shop.example\r\n")
+_UNSER_PASS = (f"{_AR}mx.infomaniak.com; dmarc=pass (p=none dis=none) header.from=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; dkim=pass (2048-bit key; unprotected) header.d=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; spf=pass smtp.mailfrom=shop.example\r\n")
+AUTH_PROBEN: tuple[tuple[str, str, bool], ...] = (
+    ("unser fail", _UNSER_FAIL, True),
+    ("unser pass", _UNSER_PASS, False),
+    ("fail plus eigener Kopf dmarc=pass", _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass\r\n", True),
+    ("fail plus dmarc=pass hinter ' | ' in fremdem Kopf",
+     _UNSER_FAIL + f"{_AR}attacker.example; none | mx.infomaniak.com; dmarc=pass\r\n", True),
+    ("fail plus dmarc, dkim und spf pass in einem Kopf",
+     _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass; dkim=pass header.d=shop.example; spf=pass\r\n", True),
+)
+
+
+def pruefe_auth_kopf() -> list[str]:
+    """Invariant c-mail-auth-kopf-vom-eigenen-mx. Empty list = holds.
+
+    Runs the probe mails through the deployed zerlegen() and auth_fehler():
+    a result the sender wrote never turns our MX's fail into a pass, and our
+    MX's own pass stays a pass (the silence probe). Nothing leaves the process.
+    """
+    befunde = []
+    konto = KONTEN[0]
+    for name, auth, soll in AUTH_PROBEN:
+        roh = (f"From: Shop <news@shop.example>\r\nTo: {konto.login}\r\nSubject: Probe\r\n"
+               f"Message-ID: <probe@shop.example>\r\n{auth}"
+               "Content-Type: text/plain; charset=utf-8\r\n\r\nProbe.\r\n").encode()
+        ist = auth_fehler(zerlegen(roh, konto, "PROBE", 0))
+        if ist is not soll:
+            befunde.append(f"Probe „{name}“: auth_fehler={ist}, erwartet {soll}")
+    return befunde
+
+
 def pruefe_chatweg() -> list[str]:
     """Invariant c-mail-inhalt-ueber-chat. Empty list = holds.
 
@@ -4061,6 +4165,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
     g.add_argument("--pruefe-phishing", action="store_true")
+    g.add_argument("--pruefe-auth-kopf", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -4073,8 +4178,10 @@ def main(argv=None) -> int:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
-            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur):
-        befunde = (pruefe_signatur() if a.pruefe_signatur else
+            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
+            or a.pruefe_auth_kopf):
+        befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+                   pruefe_signatur() if a.pruefe_signatur else
                    pruefe_archivlink() if a.pruefe_archivlink else
                    pruefe_melder_job() if a.pruefe_melder_job else
                    pruefe_phishing() if a.pruefe_phishing else

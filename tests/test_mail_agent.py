@@ -682,9 +682,10 @@ def _ietf(**kw):
 
 def test_list_mail_resigned_by_the_list_is_not_phishing():
     m = _ietf()
-    m.kopf["Authentication-Results"] += (" | mx.infomaniak.com; dkim=pass (2048-bit key) header.d=ietf.org"
-                                         " header.i=@ietf.org; dkim=fail reason=\"signature verification"
-                                         " failed\" header.d=gmail.com")
+    # A second header of our MX; the rules read the values one by one (ops DEFEKT-API-1221).
+    m.auth_results += ("mx.infomaniak.com; dkim=pass (2048-bit key) header.d=ietf.org"
+                       " header.i=@ietf.org; dkim=fail reason=\"signature verification"
+                       " failed\" header.d=gmail.com",)
     assert MA.ueber_liste(m)
     e = MA.einordnen(m, Modell(kategorie="Standards", prioritaet="Woche", noetig=False))
     assert e.kategorie == "Liste"   # ops MAILFILTER-1219: list mail has its own category
@@ -695,7 +696,7 @@ def test_list_headers_decide_before_the_authentication_rule():
     7821211317: list relays break DMARC, list mail is never phishing). ueber_liste
     keeps telling the two apart for the record."""
     m = _ietf()
-    m.kopf["Authentication-Results"] += " | mx.infomaniak.com; dkim=pass header.d=evil.example"
+    m.auth_results += ("mx.infomaniak.com; dkim=pass header.d=evil.example",)
     assert not MA.ueber_liste(m)
     assert MA.einordnen(m, Modell(kategorie="Standards")).kategorie == "Liste"
 
