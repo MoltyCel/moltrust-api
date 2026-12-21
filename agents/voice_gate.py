@@ -851,7 +851,7 @@ def ungrounded_numbers(parts: list[str], source_text: str,
 MODES = ("thread", "post", "reply", "article")
 
 
-def _today() -> "datetime.date":
+def _today() -> "datetime.date":  # noqa: F821 -- names the local import below
     import datetime
     return datetime.datetime.now(datetime.timezone.utc).date()
 
