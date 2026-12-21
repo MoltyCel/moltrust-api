@@ -320,7 +320,9 @@ def main():
             print(f"{nr:>4}  {roh[:58]:<58} {'?':<5} {'?':<6} {'-':<16}")
             ausserhalb.append((nr, roh, None))
             continue
-        im_repo = im_repo(pfad)
+        # Not `im_repo = im_repo(pfad)`: that made the name local to main()
+        # and raised UnboundLocalError here (ruff F823, 21.12.2026).
+        drin = im_repo(pfad)
         snd = sendet_selbst(pfad)
         mtime = dt.datetime.fromtimestamp(pfad.stat().st_mtime,
                                           dt.timezone.utc)
@@ -329,9 +331,9 @@ def main():
             kurz = kurz[len(str(REPO)) + 1:]
         elif kurz.startswith("/home/moltstack/"):
             kurz = "~/" + kurz[len("/home/moltstack/"):]
-        print(f"{nr:>4}  {kurz[:58]:<58} {'ja' if im_repo else 'NEIN':<5} "
+        print(f"{nr:>4}  {kurz[:58]:<58} {'ja' if drin else 'NEIN':<5} "
               f"{snd:<6} {mtime:%Y-%m-%d %H:%M}")
-        if not im_repo:
+        if not drin:
             ausserhalb.append((nr, kurz, snd))
 
     print()
@@ -366,8 +368,8 @@ def main():
     print()
     binz = bin_verzeichnis()
     print(f"=== ~/bin (ausserhalb des Repos): {len(binz)} Dateien ===")
-    for f, im_repo, snd, mtime in binz:
-        print(f"  {f.name:28} Repo={'ja' if im_repo else 'NEIN':4} "
+    for f, b_drin, snd, mtime in binz:
+        print(f"  {f.name:28} Repo={'ja' if b_drin else 'NEIN':4} "
               f"sendet={snd:5} {mtime:%Y-%m-%d %H:%M}")
     return 0
 
