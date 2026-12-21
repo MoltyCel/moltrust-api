@@ -86,7 +86,8 @@ def _scan(entwurf, m):
     gut = {"geprueft": True, "juenger": 0, "kopfzeile": "k", "juengste_datum": "d",
            "juengste_absender": "a", "archiv": "x"}
     return MA.pflichtscan(MA.scan_text(entwurf, m.empfaenger), scan=scan_pass, faden=gut,
-                          entwurf=entwurf, ziel=MA.ziel_adressen(m), empfaenger=m.empfaenger)
+                          entwurf=entwurf, ziel=MA.ziel_adressen(m), empfaenger=m.empfaenger,
+                          eingang=m.text)
 
 
 def test_scan_fails_the_icon_draft_of_21_december_and_passes_the_group_form():
