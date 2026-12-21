@@ -20,6 +20,7 @@ reply path ("Ein Antwortpfad, nicht zwei", CLAUDE.md).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -333,6 +334,109 @@ Answer with JSON only, no prose, in this form:
 "sources" lists each page URL you used, exactly as given. "unsupported" lists
 every asserting sentence that none of the pages states. Use no knowledge of
 your own."""
+
+
+# What the drafter and the source check are shown of the pages. Until
+# 21.12.2026 both saw reply_radar.kb_digest: the first 1200 characters of each
+# page. Measured live that day, the eight pages hold 135 091 characters, and
+# their first 1200 are the site banner and the navigation, on every page. The
+# check could only confirm what the menu says; all eight drafts of 20.12.2026
+# failed. So both now get the passages of the whole pages that share the most
+# rare words with the comment (drafter) or with comment and reply (check).
+PASSAGE_CHARS = 600
+MAX_PASSAGES = 8
+
+_TOKEN = re.compile(r"[a-z][a-z0-9-]{2,}")
+_STOP = frozenset(
+    "the and for are but not you your with this that what which who whom when where "
+    "why how all any can has have had was were will would could should does did from "
+    "into onto than then them they their there these those its it's our ours out over "
+    "under about after before more most less very just only also such each other some "
+    "one two being been here because while still even much many may might must shall "
+    "his her him she he we us is a an of to in on at by or as be do so if no yes".split())
+
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in _TOKEN.findall((text or "").lower()) if t not in _STOP}
+
+
+def _chunks(text: str) -> list[str]:
+    """The page text in passages of about PASSAGE_CHARS, cut at sentence ends."""
+    out, cur = [], ""
+    for s in re.split(r"(?<=[.!?])\s+", " ".join((text or "").split())):
+        if cur and len(cur) + len(s) + 1 > PASSAGE_CHARS:
+            out.append(cur)
+            cur = ""
+        cur = f"{cur} {s}".strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
+# Six words in a row that stand on three or more pages are the site frame
+# (banner, navigation, footer), not content. Measured 21.12.2026: without this,
+# 7 of 200 passages selected for a broad query still carried the menu.
+SHINGLE_WORDS = 6
+SHINGLE_PAGES = 3
+
+
+def strip_frame(kb: dict[str, str]) -> dict[str, str]:
+    """Each page without the words its six-word runs share with two other pages."""
+    words = {u: (t or "").split() for u, t in kb.items()}
+    pages_of: dict[tuple, set[str]] = {}
+    for u, ws in words.items():
+        for i in range(len(ws) - SHINGLE_WORDS + 1):
+            pages_of.setdefault(tuple(ws[i:i + SHINGLE_WORDS]), set()).add(u)
+    frame = {g for g, us in pages_of.items() if len(us) >= SHINGLE_PAGES}
+    out = {}
+    for u, ws in words.items():
+        drop = [False] * len(ws)
+        for i in range(len(ws) - SHINGLE_WORDS + 1):
+            if tuple(ws[i:i + SHINGLE_WORDS]) in frame:
+                for j in range(i, i + SHINGLE_WORDS):
+                    drop[j] = True
+        out[u] = " ".join(w for w, d in zip(ws, drop) if not d)
+    return out
+
+
+def relevant_passages(kb: dict[str, str], query: str,
+                      k: int = MAX_PASSAGES) -> list[tuple[str, str]]:
+    """(url, passage) pairs from the whole pages, most relevant to `query` first.
+
+    The site frame is taken out first (strip_frame), and a passage that still
+    stands word for word on more than one page is left out. The rest is scored
+    by the words it shares with the query, rare words weighing more. A passage
+    sharing no word is never shown, so an empty result means the pages say
+    nothing on it.
+    """
+    seen: dict[str, set[str]] = {}
+    rows: list[tuple[str, str]] = []
+    for url, text in strip_frame(kb).items():
+        for ch in _chunks(text):
+            seen.setdefault(ch, set()).add(url)
+            rows.append((url, ch))
+    rows = [(u, ch) for u, ch in dict.fromkeys(rows) if len(seen[ch]) == 1]
+    toks = [_tokens(ch) for _, ch in rows]
+    df: dict[str, int] = {}
+    for ts in toks:
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    want = _tokens(query)
+    n = len(rows) or 1
+    scored = []
+    for i, ((u, ch), ts) in enumerate(zip(rows, toks)):
+        score = sum(math.log(1 + n / df[t]) for t in ts & want)
+        if score > 0:
+            scored.append((score, i, u, ch))
+    scored.sort(key=lambda r: (-r[0], r[1]))
+    return [(u, ch) for _, _, u, ch in scored[:k]]
+
+
+def passages_digest(passages: list[tuple[str, str]]) -> str:
+    """The passages in the form the drafter and the check read: URL, then text."""
+    if not passages:
+        return "(none of the published pages has a passage on this)"
+    return "\n\n".join(f"--- {u}\n{ch}" for u, ch in passages)
 
 
 def parse_citation(answer: str | None, kb: dict[str, str]) -> tuple[list[str], list[str]] | None:
