@@ -3,7 +3,7 @@
 Read-only. Every figure comes from one psql call per query against the live
 database; nothing is written, nothing is sent. Two modes:
 
-    python3 scripts/wm3_growth.py            three lines for daily_stats.sh
+    python3 scripts/wm3_growth.py            four lines for daily_stats.sh
     python3 scripts/wm3_growth.py --weekly   the Monday block for weekly_traffic.sh
 
 The lines:
@@ -36,6 +36,21 @@ The lines:
    measure of request errors. Registrations still inside their window are shown
    as pending and are in neither numerator nor denominator.
    Until a round runs: cost 0, valid 0, cost per valid n/a, error rate n/a.
+4. The AGENTS-1000 round (ops AGENTS-1000-1221): the same figures under the
+   prefix `agents1000`, with a stricter rule and the failed registrations
+   counted by reason.
+
+   Cost: pool_spend rows with purpose prefix `agents1000`, state spent.
+   Cohort: registrations whose agent_source.source starts with `agents1000`.
+   Valid: everything the WM-3 rule asks, and in addition at least one
+   credential issued to the DID (credentials.subject_did). The task text sends
+   agents through /identity/register-pop, which issues one; the one-call
+   /identity/register-usage does not, so a DID from there never qualifies.
+   Failed: a cohort registration whose 7-day window has closed and that is not
+   valid. Each one is counted once, under the first reason it meets in this
+   order: revoked, test (platform test, system agent or the agent_counts.sql
+   name heuristic), no_credential, no_call. A revoked DID is counted as revoked
+   whatever else is missing, so the reasons add up to the failed count.
 """
 from __future__ import annotations
 
@@ -122,6 +137,45 @@ SELECT COUNT(*) FILTER (WHERE valid),
        COUNT(*) FILTER (WHERE NOT matured AND NOT valid)
   FROM cohort"""
 
+# The AGENTS-1000 round. Literal SQL as above; the prefix is ROUND_PREFIX and a
+# test checks the two agree. `reason` is NULL for a valid registration and
+# otherwise the first failed condition, in the order of the docstring.
+ROUND_PREFIX = "agents1000"
+ROUND_REASONS = ("revoked", "test", "no_credential", "no_call")
+
+Q_ROUND_COST = """
+SELECT COALESCE(SUM(usdc), 0) FROM pool_spend
+ WHERE purpose LIKE 'agents1000%' AND state = 'spent'"""
+
+Q_ROUND_COHORT = """
+WITH cohort AS (
+  SELECT a.created_at <= now() - interval '7 days' AS matured,
+         CASE
+           WHEN a.revoked_at IS NOT NULL THEN 'revoked'
+           WHEN a.platform IS NOT DISTINCT FROM 'test'
+             OR a.agent_type IS NOT DISTINCT FROM 'system'
+             OR lower(a.display_name) LIKE '%test%'
+             OR lower(a.display_name) LIKE '%probe%'
+             OR lower(a.display_name) LIKE '%ambassador%' THEN 'test'
+           WHEN NOT EXISTS (SELECT 1 FROM credentials c
+                             WHERE c.subject_did = a.did) THEN 'no_credential'
+           WHEN NOT EXISTS (SELECT 1 FROM usage_daily_keys k
+                             WHERE k.did = a.did
+                               AND k.day >= a.created_at::date
+                               AND k.day <= (a.created_at + interval '7 days')::date) THEN 'no_call'
+         END AS reason
+    FROM agents a JOIN agent_source s ON s.did = a.did
+   WHERE s.source LIKE 'agents1000%'
+)
+SELECT COUNT(*) FILTER (WHERE reason IS NULL),
+       COUNT(*) FILTER (WHERE matured),
+       COUNT(*) FILTER (WHERE NOT matured AND reason IS NOT NULL),
+       COUNT(*) FILTER (WHERE matured AND reason = 'revoked'),
+       COUNT(*) FILTER (WHERE matured AND reason = 'test'),
+       COUNT(*) FILTER (WHERE matured AND reason = 'no_credential'),
+       COUNT(*) FILTER (WHERE matured AND reason = 'no_call')
+  FROM cohort"""
+
 
 # --- pure helpers ------------------------------------------------------------
 
@@ -174,6 +228,18 @@ def bounty_line(cost: float, valid: int, matured: int, failed: int, pending: int
             f"error rate {rate}, pending {pending}")
 
 
+def round_line(cost: float, valid: int, matured: int, pending: int,
+               failed_by_reason: dict[str, int]) -> str:
+    """The AGENTS-1000 line. `matured` counts valid and failed registrations
+    whose window has closed; the error rate is failed over matured, as above."""
+    failed = sum(failed_by_reason.get(r, 0) for r in ROUND_REASONS)
+    per_valid = f"{cost / valid:.4f} USDC" if valid else "n/a"
+    rate = f"{100 * failed / matured:.0f}% ({failed}/{matured})" if matured else "n/a"
+    reasons = ", ".join(f"{r} {failed_by_reason.get(r, 0)}" for r in ROUND_REASONS)
+    return (f"AGENTS-1000 round: cost {cost:.2f} USDC, valid {valid}, cost/valid {per_valid}, "
+            f"error rate {rate}, failed by reason: {reasons}, pending {pending}")
+
+
 # --- database ----------------------------------------------------------------
 
 def psql_rows(sql: str) -> list[list[str]]:
@@ -199,11 +265,14 @@ def daily_lines(run=psql_rows, today: _dt.date | None = None) -> list[str]:
     rate_n = int(_scalar(run, Q_RATE))
     cost = float(_scalar(run, Q_BOUNTY_COST))
     valid, matured, failed, pending = (int(x) for x in run(Q_BOUNTY_COHORT)[0])
+    r_cost = float(_scalar(run, Q_ROUND_COST))
+    r_valid, r_matured, r_pending, *r_failed = (int(x) for x in run(Q_ROUND_COHORT)[0])
     return [
         f"New registrations 7d by origin: {format_groups(groups)}",
         f"Forecast registered {TARGET}: {forecast(registered, rate_n, today)} "
         f"(registered {registered}, {rate_n} in {RATE_DAYS}d without test/system)",
         bounty_line(cost, valid, matured, failed, pending),
+        round_line(r_cost, r_valid, r_matured, r_pending, dict(zip(ROUND_REASONS, r_failed))),
     ]
 
 
