@@ -1913,7 +1913,6 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
     if rows is None:
         return finish("own comment list unreadable, c8 cannot run, nothing sent")
     recent_ours = [c.get("content") or "" for c in rows[:comment_gate.DEDUP_WINDOW]]
-    pages = BACKLOG_PAGES_NOTE + "\n\n" + reply_radar.kb_digest(kb)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     with httpx.Client() as client:
@@ -1950,6 +1949,10 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
             moltbook_backlog.note_drafted(state, cid)
             drafted += 1
             words = moltbook_backlog.TARGET_WORDS
+            # The passages on this comment from the whole pages, not the head
+            # of each page, which is the navigation (moltbook_backlog.PASSAGE_CHARS).
+            pages = (BACKLOG_PAGES_NOTE + "\n\n" + moltbook_backlog.passages_digest(
+                moltbook_backlog.relevant_passages(kb, f"{title}\n{text}")))
 
             def draft(note: str = "") -> str | None:
                 return generate_reply(title, post.get("content") or "", author_name, text, 1,
@@ -1966,7 +1969,9 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
             def cite(t: str) -> tuple[list[str], list[str]] | None:
                 return moltbook_backlog.parse_citation(
                     _ask_model(moltbook_backlog.CITE_INSTRUCTION + "\n\n"
-                               + reply_radar.kb_digest(kb), f"The reply:\n\n{t}"), kb)
+                               + moltbook_backlog.passages_digest(
+                                   moltbook_backlog.relevant_passages(kb, f"{text}\n{t}")),
+                               f"The reply:\n\n{t}"), kb)
 
             # One draft, then repairs: a cut when length is the only finding,
             # and up to MAX_REDRAFTS new drafts told what failed, the scan or
