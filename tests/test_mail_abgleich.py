@@ -479,7 +479,8 @@ def test_pflichtscan_blocks_a_draft_without_thread_record():
            "juengste_absender": "a", "archiv": "x"}
     ok, zeile = MA.pflichtscan("Text", scan=scan_pass, faden=gut,
                                entwurf="Hi Anna,\n\nText\n\nBest regards,\nLars Kroehl\nMolTrust",
-                               ziel=["anna@example.org"], empfaenger="lars@moltrust.ch")
+                               ziel=["anna@example.org"], empfaenger="lars@moltrust.ch",
+                               eingang="Lars, can we talk about the draft?")
     assert ok and "g_faden" not in zeile
 
 

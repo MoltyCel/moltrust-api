@@ -14,6 +14,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-archivlink  # invariant: every shown archive link answered 200
     python3 agents/mail_agent.py --pruefe-chatweg  # invariant: only SENDEN_KATEGORIEN are ever sent
     python3 agents/mail_agent.py --pruefe-signatur  # invariant: signature form fits the target addresses
+    python3 agents/mail_agent.py --pruefe-echo     # invariant: no draft passes that echoes the mail (rule u)
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
@@ -1166,7 +1167,8 @@ def scan_text(entwurf: str, empfaenger: str) -> str:
 
 def pflichtscan(text: str, kb: dict | None = None, scan=None,
                 faden: dict | None = None, *, entwurf: str | None = None,
-                ziel: list[str] | None = None, empfaenger: str = "") -> tuple[bool, str]:
+                ziel: list[str] | None = None, empfaenger: str = "",
+                eingang: str | None = None) -> tuple[bool, str]:
     """The pre-send scan (agents/voice_gate.py, reply mode) over a draft.
 
     Returns (ok, scan line). Rules in SCAN_NICHT_FUER_MAIL are run and shown
@@ -1177,6 +1179,9 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
     `ziel` its target addresses (ziel_adressen), `empfaenger` our address it
     goes out from; signatur_pruefen fails a signature that does not fit the
     targets, and fails without them (ops MAILAGENT-SIGNATUR-1221).
+    `eingang` is the text of the mail being answered; voice_gate.echo_pruefen
+    fails a draft that hands it back, announces without a date or confirms the
+    channel, and fails without it (rule (u), ops VOICEGATE-ECHO-1221).
     """
     from agents import voice_gate
     if scan is None:
@@ -1189,6 +1194,9 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
     fails = [k for g in ("gate1", "gate2") for k, v in (r.get(g) or {}).items() if v == "fail"]
     if voice_gate.faden_pruefen(faden)[0] != "pass":
         fails.append(voice_gate.FADEN_REGEL)
+    echo, echo_grund = voice_gate.echo_pruefen(text, eingang)
+    if echo != "pass":
+        fails.append(voice_gate.ECHO_REGEL)
     sig, sig_grund = signatur_pruefen(entwurf, ziel, empfaenger)
     if sig != "pass":
         fails.append(SIGNATUR_REGEL)
@@ -1198,9 +1206,21 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
                                                     "BLOCKED " + ", ".join(blockierend))
     if ausgenommen:
         zeile += " · für Mail ausgenommen: " + ", ".join(ausgenommen)
+    if echo != "pass":
+        zeile += f" · {voice_gate.ECHO_REGEL}: {echo_grund}"
     if sig != "pass":
         zeile += f" · {SIGNATUR_REGEL}: {sig_grund}"
     return not blockierend, zeile
+
+
+def _echo_urteil(entwurf: str, mail: Mail) -> dict:
+    """Rule (u) verdict stored with a proposal: result, reason and the sha256
+    of the incoming text it was judged against. The incoming text itself is not
+    stored; pruefe_echo reads this record (ops VOICEGATE-ECHO-1221)."""
+    from agents import voice_gate
+    ergebnis, grund = voice_gate.echo_pruefen(scan_text(entwurf, mail.empfaenger), mail.text)
+    return {"ergebnis": ergebnis, "grund": grund[:500],
+            "eingang_sha256": hashlib.sha256((mail.text or "").encode()).hexdigest()}
 
 
 # ── Telegram ──
@@ -2428,8 +2448,10 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
             entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
             if entwurf:
                 ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
-                                        entwurf=entwurf, ziel=v["ziel"], empfaenger=mail.empfaenger)
-                v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
+                                        entwurf=entwurf, ziel=v["ziel"], empfaenger=mail.empfaenger,
+                                        eingang=mail.text)
+                v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok,
+                          "echo": _echo_urteil(entwurf, mail)})
             else:
                 v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
             v["status"] = "wartet"
@@ -3823,14 +3845,16 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
         return None
     ziel = ziel_adressen(mail)
     ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
-                            entwurf=entwurf, ziel=ziel, empfaenger=mail.empfaenger)
+                            entwurf=entwurf, ziel=ziel, empfaenger=mail.empfaenger,
+                            eingang=mail.text)
+    echo = _echo_urteil(entwurf, mail)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):
             return None
         dd[vid].update({"status": "ersetzt", "ersetzt_durch": neu_id})
         n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet", faden=stand,
-                 ziel=ziel,
+                 ziel=ziel, echo=echo,
                  fassung=int(dd[vid].get("fassung", 1)) + 1, erstellt_at=_iso(),
                  vorgaenger=vid,
                  # A version made after the chat saw the draft is a change by the
@@ -3944,6 +3968,33 @@ def pruefe_signatur() -> list[str]:
         ergebnis, grund = signatur_pruefen(v["entwurf"], v["ziel"], v.get("empfaenger", ""), gruppen)
         if ergebnis != "pass":
             befunde.append(f"Vorschlag {vid[:12]}: {grund}")
+    return befunde
+
+
+def pruefe_echo() -> list[str]:
+    """Invariant c-mail-kein-echo. Empty list = holds.
+
+    Reads the stored records: every proposal made since VOICEGATE-ECHO-1221
+    (it carries the key "echo") that holds a draft and stands as offerable has
+    a passing scan only together with a passing rule (u) verdict. Independently
+    of that verdict, the parts of rule (u) that need no incoming mail
+    (announcement without a date, channel coda) are run again over the stored
+    draft; a hit on a draft whose scan passed is a finding.
+    """
+    from agents import voice_gate
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "echo" not in v or not v.get("entwurf") or v.get("status") not in ("offen", "wartet", "spaeter"):
+            continue
+        if not v.get("scan_ok"):
+            continue
+        urteil = v.get("echo") or {}
+        if urteil.get("ergebnis") != "pass":
+            befunde.append(f"Vorschlag {vid[:12]}: Scan PASS, Regel (u) {urteil.get('ergebnis') or 'ohne Urteil'}")
+            continue
+        muster = voice_gate.echo_muster(scan_text(v["entwurf"], v.get("empfaenger", "")))
+        if muster:
+            befunde.append(f"Vorschlag {vid[:12]}: Scan PASS, aber " + "; ".join(muster))
     return befunde
 
 
@@ -4162,6 +4213,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-archivlink", action="store_true")
     g.add_argument("--pruefe-liste", action="store_true")
     g.add_argument("--pruefe-signatur", action="store_true")
+    g.add_argument("--pruefe-echo", action="store_true")
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
     g.add_argument("--pruefe-phishing", action="store_true")
@@ -4179,8 +4231,9 @@ def main(argv=None) -> int:
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
             or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
-            or a.pruefe_auth_kopf):
+            or a.pruefe_auth_kopf or a.pruefe_echo):
         befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+                   pruefe_echo() if a.pruefe_echo else
                    pruefe_signatur() if a.pruefe_signatur else
                    pruefe_archivlink() if a.pruefe_archivlink else
                    pruefe_melder_job() if a.pruefe_melder_job else
