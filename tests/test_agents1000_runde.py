@@ -149,6 +149,16 @@ def test_the_precheck_is_green_for_a_text_that_names_every_class():
     assert {b["id"]: b["stand"] for b in befunde}["H8"] == V.GRUEN
 
 
+def test_the_published_text_passes_the_precheck():
+    """config/rounds/agents1000-1.txt is the text that goes to the market. It
+    has to stay green against this module: a changed price or a new refusal
+    class without words in the text turns this red before the task exists."""
+    text = (ROOT / "config" / "rounds" / "agents1000-1.txt").read_text(encoding="utf-8")
+    befunde = V.pruefe(text, runde=R.SOURCE)
+    assert [b["id"] for b in befunde if b["stand"] != V.GRUEN] == []
+    assert f'"source":"{R.SOURCE}"' in text
+
+
 def test_the_precheck_is_red_when_a_class_or_a_figure_is_missing():
     """Negative case: drop the credential sentence and change the price."""
     text = SAMPLE.replace("A credential was issued to that DID.", "").replace("0.05", "0.10")
