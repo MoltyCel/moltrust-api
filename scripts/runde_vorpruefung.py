@@ -755,12 +755,17 @@ PRUEFUNGEN = (
 
 
 def eingaben_der_runde(runde: str | None) -> dict:
-    """What a round brings to the checks. Only the standing round so far.
+    """What a round brings to the checks: the standing round and the
+    AGENTS-1000 round (scripts/agents1000_runde.py).
 
     The constants, the deadline, the refusal classes and the module that
     computes the payout come from scripts/dauerrunde.py, so a public text
     that passes here names the figures the payout uses.
     """
+    if (runde or "").lower().startswith("agents1000"):
+        from scripts import agents1000_runde as A
+        return {"messen": A.messwerte, "klassen": A.KLASSEN,
+                "modul": pathlib.Path(A.__file__)}
     if (runde or "").lower() not in ("dauer", "dauerrunde"):
         return {}
     from scripts import dauerrunde as D
