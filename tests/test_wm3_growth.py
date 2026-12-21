@@ -178,6 +178,20 @@ def test_daily_lines_carry_the_round_as_fourth_line():
                         "no_credential 2, no_call 2, pending 4")
 
 
+def test_a_failed_round_read_keeps_the_other_three_lines():
+    import subprocess
+    base = runner()
+
+    def run(sql):
+        if sql == g.Q_ROUND_COHORT:
+            raise subprocess.CalledProcessError(1, "psql")
+        return base(sql)
+    lines = g.daily_lines(run=run, today=TODAY)
+    assert len(lines) == 4
+    assert lines[2].startswith("WM-3 bounty: ")
+    assert lines[3] == "AGENTS-1000 round: not available (CalledProcessError)"
+
+
 def test_the_round_sql_matches_its_constants():
     assert f"LIKE '{g.ROUND_PREFIX}%'" in g.Q_ROUND_COST
     assert f"LIKE '{g.ROUND_PREFIX}%'" in g.Q_ROUND_COHORT

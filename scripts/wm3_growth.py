@@ -265,15 +265,24 @@ def daily_lines(run=psql_rows, today: _dt.date | None = None) -> list[str]:
     rate_n = int(_scalar(run, Q_RATE))
     cost = float(_scalar(run, Q_BOUNTY_COST))
     valid, matured, failed, pending = (int(x) for x in run(Q_BOUNTY_COHORT)[0])
-    r_cost = float(_scalar(run, Q_ROUND_COST))
-    r_valid, r_matured, r_pending, *r_failed = (int(x) for x in run(Q_ROUND_COHORT)[0])
     return [
         f"New registrations 7d by origin: {format_groups(groups)}",
         f"Forecast registered {TARGET}: {forecast(registered, rate_n, today)} "
         f"(registered {registered}, {rate_n} in {RATE_DAYS}d without test/system)",
         bounty_line(cost, valid, matured, failed, pending),
-        round_line(r_cost, r_valid, r_matured, r_pending, dict(zip(ROUND_REASONS, r_failed))),
+        _round_line_or_na(run),
     ]
+
+
+def _round_line_or_na(run) -> str:
+    """The AGENTS-1000 line. It reads one table the other lines do not
+    (credentials); a failed read costs this line only, never the three above."""
+    try:
+        r_cost = float(_scalar(run, Q_ROUND_COST))
+        r_valid, r_matured, r_pending, *r_failed = (int(x) for x in run(Q_ROUND_COHORT)[0])
+    except (subprocess.CalledProcessError, IndexError, ValueError) as e:
+        return f"AGENTS-1000 round: not available ({type(e).__name__})"
+    return round_line(r_cost, r_valid, r_matured, r_pending, dict(zip(ROUND_REASONS, r_failed)))
 
 
 def weekly_lines(run=psql_rows, today: _dt.date | None = None) -> list[str]:
