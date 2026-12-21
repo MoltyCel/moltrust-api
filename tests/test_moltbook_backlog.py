@@ -473,6 +473,73 @@ def test_the_cite_instruction_exempts_only_questions():
     assert "restates" not in mb.CITE_INSTRUCTION
 
 
+# ── what the drafter and the check are shown (21.12.2026) ──
+
+# The site frame as it stands on every page: banner and menu, about 1300
+# characters, longer than the 1200 the old digest showed of each page.
+FRAME = ("EU AI Act: Article 50 transparency from 2 Aug 2026 , Article 12 logging "
+         "from 2 Dec 2027 — how MolTrust supports both. Mol Trust Home Solutions "
+         "MolTrust Finance Banking · Vaults · Markets MT Shopping Agentic Commerce "
+         "Trust MT Ads Spending limits for agents ") * 5
+DEEP = ("A Coinbase connection was revoked in the middle of a test, and the "
+        "portfolio was read again right after. The orders were gone; the "
+        "positions were not.")
+DEEP_KB = {
+    "https://moltrust.ch/blog/what-a-revoked-trading-agent-leaves-behind.html":
+        FRAME + " What a revoked trading agent leaves behind. " + DEEP,
+    "https://moltrust.ch/developers.html":
+        FRAME + " Developer Quickstart. Register a DID with one call to the API.",
+    "https://moltrust.ch/skills.html":
+        FRAME + " MT Skills. Static security audit for agent skills across 7 dimensions.",
+}
+
+
+def test_the_old_digest_showed_only_the_frame():
+    """The reason for the change, kept as a fact about reply_radar.kb_digest."""
+    assert len(FRAME) > ambassador.reply_radar.KB_EXCERPT_CHARS
+    assert "Coinbase" not in ambassador.reply_radar.kb_digest(DEEP_KB)
+
+
+def test_a_passage_deep_in_a_page_is_found():
+    got = mb.relevant_passages(DEEP_KB, "What happens to open positions when the agent is revoked?")
+    assert got and got[0][0].endswith("what-a-revoked-trading-agent-leaves-behind.html")
+    assert "positions were not" in got[0][1]
+
+
+def test_the_site_frame_is_never_a_passage():
+    got = mb.relevant_passages(DEEP_KB, "MolTrust finance banking vaults markets shopping ads", k=50)
+    assert not any("Banking · Vaults" in ch for _, ch in got)
+
+
+def test_a_query_the_pages_say_nothing_on_gets_no_passage():
+    """Negative case: no shared word, no passage, and the digest says so."""
+    assert mb.relevant_passages(DEEP_KB, "sourdough fermentation temperature") == []
+    assert "none of the published pages" in mb.passages_digest([])
+
+
+def test_passages_stay_short_and_bounded():
+    big = {"https://moltrust.ch/developers.html": "Revocation is checked. " * 2000}
+    got = mb.relevant_passages(big, "revocation", k=3)
+    assert len(got) <= 3
+    assert all(len(ch) <= mb.PASSAGE_CHARS for _, ch in got)
+
+
+def test_the_run_shows_drafter_and_check_the_deep_passage(run, monkeypatch):
+    """Red until 21.12.2026: both saw the first 1200 characters, the frame."""
+    monkeypatch.setattr(ambassador.reply_radar, "load_kb", lambda: dict(DEEP_KB))
+    run.tree = [c("t1", "alice", "What happens to open positions when the agent is revoked?")]
+    run.draft = "The orders were gone; the positions were not."
+    seen = []
+    run.cite = lambda user: json.dumps({"sources": [next(iter(DEEP_KB))], "unsupported": []})
+    monkeypatch.setattr(ambassador, "_ask_model",
+                        lambda system, user: seen.append(system) or run.cite(user))
+    ambassador.cmd_backlog(run.state)
+    assert "positions were not" in run.drafts[0]["thread_context"]
+    assert "Banking · Vaults" not in run.drafts[0]["thread_context"]
+    assert seen and "positions were not" in seen[0]
+    assert run.record()["beantwortet"][0]["quellen"] == [next(iter(DEEP_KB))]
+
+
 # ── the guard: c-moltbook-backlog-gets-through ──
 
 def _rec(sent=0, held=0, failed=0):
