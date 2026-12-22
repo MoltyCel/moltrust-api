@@ -251,4 +251,7 @@ async function exportCsv(options) {
   return report;
 }
 
-module.exports = { exportCsv, csvCell, csvHeader, csvRow, parsePeriod };
+module.exports = {
+  exportCsv, csvCell, csvHeader, csvRow, parsePeriod,
+  isSqlite, lineBlocks, openNdjson,
+};

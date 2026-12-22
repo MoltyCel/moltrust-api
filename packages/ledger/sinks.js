@@ -17,6 +17,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { withFileLock, withTransaction } = require('./lock');
+const { headKeeper, link } = require('./ndjson');
+const { openLedger, append } = require('./sqlite');
 const { rotationOptions, probe, rotate, dayOf } = require('./rotate');
 
 const DEFAULT_MAX_PENDING = 10000;
@@ -95,8 +98,16 @@ function ndjsonSink(file, options) {
 
   const append = (text) => fs.promises.appendFile(target, text, { encoding: 'utf8', mode: 0o640 });
 
-  const q = queueSink(async (rows) => {
-    const lines = rows.map((r) => `${JSON.stringify(r)}\n`);
+  const heads = headKeeper(target);
+
+  const q = queueSink((rows) => withFileLock(target, async () => {
+    const linked = link(rows, await heads.get());
+    heads.forget(); // until all of the batch is written
+    await writeLines(rows, linked.lines.map((line) => `${line}\n`));
+    await heads.set(linked.head);
+  }, { orWithout: true }), options);
+
+  async function writeLines(rows, lines) {
     if (!rotation) {
       await append(lines.join(''));
       return;
@@ -134,7 +145,7 @@ function ndjsonSink(file, options) {
       current.size += bytes;
     }
     await writeUpTo(lines.length);
-  }, options);
+  }
 
   const queueStats = q.stats;
   return Object.assign(q, {
@@ -145,70 +156,26 @@ function ndjsonSink(file, options) {
   });
 }
 
-const SQLITE_COLUMNS = [
-  ['v', 'INTEGER'], ['ts', 'TEXT'], ['id', 'TEXT PRIMARY KEY'], ['method', 'TEXT'],
-  ['path', 'TEXT'], ['query_sha256', 'TEXT'], ['status', 'INTEGER'], ['ms', 'REAL'],
-  ['ip_net', 'TEXT'], ['ua', 'TEXT'], ['id_level', 'TEXT'], ['did', 'TEXT'],
-  ['trust_score', 'REAL'], ['credential_types', 'TEXT'], ['signer', 'TEXT'],
-  ['payer', 'TEXT'], ['amount', 'TEXT'], ['asset', 'TEXT'],
-  ['claimed_did_sha256', 'TEXT'], ['decision', 'TEXT'], ['reason', 'TEXT'],
-  ['mode', 'TEXT'], ['prev', 'TEXT'], ['site', 'TEXT'],
-];
-
 /**
  * SQLite through node:sqlite (Node 22.13 or newer), table `ledger`, one column
- * per row field; `credential_types` is stored as JSON text.
+ * per row field and `chain` for control rows; see sqlite.js.
  */
 function sqliteSink(file, options) {
   if (typeof file !== 'string' || !file) throw new TypeError('sqlite sink needs a path');
-  // Loaded here, not at the top: a host on NDJSON only must not need it.
-  const { DatabaseSync } = require('node:sqlite');
   const target = path.resolve(file);
-  const names = SQLITE_COLUMNS.map(([n]) => n);
   let db = null;
-  let insert = null;
-
-  function open() {
-    if (db) return;
-    const handle = new DatabaseSync(target);
-    try {
-      handle.exec(`CREATE TABLE IF NOT EXISTS ledger (${
-        SQLITE_COLUMNS.map(([n, t]) => `${n} ${t}`).join(', ')})`);
-      handle.exec('CREATE INDEX IF NOT EXISTS ledger_ts ON ledger (ts)');
-      insert = handle.prepare(`INSERT INTO ledger (${names.join(', ')}) VALUES (${
-        names.map(() => '?').join(', ')})`);
-      db = handle;
-    } catch (err) {
-      try { handle.close(); } catch (_) { /* already failing */ }
-      throw err;
-    }
-  }
 
   function reset() {
     if (db) {
       try { db.close(); } catch (_) { /* already failing */ }
     }
     db = null;
-    insert = null;
   }
 
   const q = queueSink(async (rows) => {
     try {
-      open();
-      db.exec('BEGIN');
-      try {
-        for (const r of rows) {
-          insert.run(...names.map((n) => {
-            const v = r[n];
-            if (v === undefined || v === null) return null;
-            return n === 'credential_types' ? JSON.stringify(v) : v;
-          }));
-        }
-        db.exec('COMMIT');
-      } catch (err) {
-        try { db.exec('ROLLBACK'); } catch (_) { /* nothing to roll back */ }
-        throw err;
-      }
+      if (!db) db = await openLedger(target);
+      await withTransaction(db, () => append(db, rows));
     } catch (err) {
       reset();
       throw err;
@@ -238,4 +205,4 @@ function makeSink(spec) {
   throw new TypeError('sink must be a path, { type: "ndjson"|"sqlite", path }, or an object with write(row)');
 }
 
-module.exports = { ndjsonSink, sqliteSink, makeSink, SQLITE_COLUMNS };
+module.exports = { ndjsonSink, sqliteSink, makeSink };

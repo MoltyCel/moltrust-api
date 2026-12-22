@@ -27,12 +27,14 @@
  * reason the 403 carries no registration invite (no `operatorDid`).
  */
 
-const crypto = require('crypto');
-const net = require('net');
 const {
   gateFor, gateBlock, loadJwks, REGISTER_HINT,
 } = require('@moltrust/x402');
 const { decodePaymentHeader } = require('@moltrust/x402/x402-gate');
+const { sha256, ulid, ipNet } = require('./values');
+const {
+  purge, erase, verifyChain, retentionDays, scheduleRetention,
+} = require('./privacy');
 const { makeSink, ndjsonSink, sqliteSink } = require('./sinks');
 const { FIELDS, SCHEMA_VERSION } = require('./schema');
 
@@ -64,10 +66,6 @@ const GATE_OPTIONS = [
 // Small helpers
 // --------------------------------------------------------------------------
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
-}
-
 function header(headers, name) {
   if (!headers) return '';
   const v = headers[name];
@@ -78,66 +76,6 @@ function header(headers, name) {
 function clip(value, max) {
   const s = String(value);
   return s.length > max ? s.slice(0, max) : s;
-}
-
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/** ULID: 48 bit milliseconds, 80 bit random, Crockford base32, 26 chars. */
-function ulid(ms) {
-  let t = Math.max(0, Math.floor(ms));
-  let time = '';
-  for (let i = 0; i < 10; i += 1) {
-    time = CROCKFORD[t % 32] + time;
-    t = Math.floor(t / 32);
-  }
-  const rand = crypto.randomBytes(10);
-  let bits = 0;
-  let acc = 0;
-  let out = '';
-  for (const byte of rand) {
-    acc = (acc << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      out += CROCKFORD[(acc >> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  return time + out;
-}
-
-/**
- * IPv4 to its /24, IPv6 to its /64, the same cut as `_anonymize_ip` in the
- * API. IPv4-mapped IPv6 counts as IPv4. Anything unparseable is null rather
- * than the raw value: a raw address in the row is what the cut is for.
- */
-function ipNet(raw) {
-  let ip = String(raw || '').trim();
-  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
-  const zone = ip.indexOf('%');
-  if (zone !== -1) ip = ip.slice(0, zone);
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) ip = mapped[1];
-  if (net.isIPv4(ip)) return `${ip.split('.').slice(0, 3).join('.')}.0`;
-  if (!net.isIPv6(ip)) return null;
-  // Expand to eight groups, then keep four.
-  let groups;
-  let tail = ip;
-  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(tail);
-  if (v4) {
-    const o = v4[1].split('.').map(Number);
-    tail = tail.slice(0, -v4[1].length)
-      + `${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
-  }
-  if (tail.includes('::')) {
-    const [head, rest] = tail.split('::');
-    const h = head ? head.split(':') : [];
-    const r = rest ? rest.split(':') : [];
-    groups = h.concat(new Array(8 - h.length - r.length).fill('0'), r);
-  } else {
-    groups = tail.split(':');
-  }
-  const kept = groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16));
-  return `${kept.join(':')}::`;
 }
 
 // --------------------------------------------------------------------------
@@ -324,13 +262,19 @@ function recorder(options) {
   if (!MODES.includes(mode)) throw new TypeError(`mode must be one of ${MODES.join(', ')}`);
   if (typeof o.site !== 'string' || !o.site.trim()) throw new TypeError('site is required');
   if (o.jwks === undefined || o.jwks === null) throw new TypeError('jwks is required');
-  const site = clip(o.site.trim(), FIELD_MAX);
+  // Well-formed: half a surrogate pair does not survive a SQLite column, and
+  // the row would no longer match its hash.
+  const site = clip(o.site.trim(), FIELD_MAX).toWellFormed();
+  const days = retentionDays(o.retentionDays);
+  const now = typeof o.now === 'function' ? o.now : Date.now;
 
   const gateOptions = { jwks: loadJwks(o.jwks), autoRegister: false };
   for (const k of GATE_OPTIONS) if (o[k] !== undefined) gateOptions[k] = o[k];
   const decide = gateFor(gateOptions);
 
   const sinks = (Array.isArray(o.sink) ? o.sink : [o.sink]).map(makeSink);
+  const retention = scheduleRetention(
+    sinks.filter((s) => ['ndjson', 'sqlite'].includes(s.type)).map((s) => s.path), days, now);
   const counters = { rows: 0, sinkErrors: 0, rowErrors: 0, gateErrors: 0 };
 
   function emit(row) {
@@ -345,7 +289,8 @@ function recorder(options) {
   }
 
   function stats() {
-    const out = Object.assign({}, counters, { dropped: 0, pending: 0, rotateErrors: 0 });
+    const out = Object.assign({}, counters, retention.counts,
+      { dropped: 0, pending: 0, rotateErrors: 0 });
     for (const s of sinks) {
       const st = typeof s.stats === 'function' ? s.stats() : {};
       out.sinkErrors += st.errors || 0;
@@ -359,10 +304,13 @@ function recorder(options) {
     await Promise.all(sinks.map((s) => (typeof s.flush === 'function' ? s.flush() : null)));
   }
   async function close() {
+    await retention.stop();
     await flush();
     await Promise.all(sinks.map((s) => (typeof s.close === 'function' ? s.close() : null)));
   }
-  return { mode, site, decide, counters, emit, stats, flush, close };
+  return {
+    mode, site, now, decide, counters, emit, stats, flush, close, purge: retention.start,
+  };
 }
 
 /**
@@ -380,15 +328,19 @@ function recorder(options) {
  *   minScore, credentialType, requiredCredentials, maxAgeSeconds,
  *   allowWithheld, allowTrackRecord, seen
  *            passed to gateFor unchanged.
+ *   retentionDays
+ *            rows older than this are removed at the start and once a day,
+ *            7 to 730, default 90. Applies to file sinks.
  *   now      () => milliseconds, for tests. Defaults to Date.now.
  *
- * The returned function carries `stats()`, `flush()` and `close()`.
+ * The returned function carries `stats()`, `flush()`, `purge()` and `close()`.
  */
 function ledger(options) {
   const o = options || {};
   const book = recorder(o);
-  const { mode, site, decide, counters, emit } = book;
-  const now = typeof o.now === 'function' ? o.now : Date.now;
+  const {
+    mode, site, now, decide, counters, emit,
+  } = book;
   const onDeny = typeof o.onDeny === 'function' ? o.onDeny : null;
 
   function record(req, res, decision, started) {
@@ -444,11 +396,16 @@ function ledger(options) {
   middleware.stats = book.stats;
   middleware.flush = book.flush;
   middleware.close = book.close;
+  /** Run retention now and wait for it. It also runs by itself every day. */
+  middleware.purge = book.purge;
   return middleware;
 }
 
 module.exports = {
   ledger,
+  purge,
+  erase,
+  verifyChain,
   ndjsonSink,
   sqliteSink,
   identify,

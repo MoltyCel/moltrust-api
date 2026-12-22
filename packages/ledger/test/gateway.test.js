@@ -56,7 +56,7 @@ test('both ways in give the same row, field order included', async () => {
     assert.equal(r.status, null);
     assert.equal(r.ms, null);
   }
-  const same = ({ id, ts, ...rest }) => rest;
+  const same = ({ id, ts, prev, ...rest }) => rest;
   assert.deepEqual(same(rows[0]), same(rows[1]));
 });
 

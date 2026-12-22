@@ -7,6 +7,7 @@ const { gateway, DEFAULT_PORT, DEFAULT_TIMEOUT_MS } = require('./gateway');
 const SERVE_USAGE = `usage: moltrust-ledger serve --site <name> --jwks <file> [--ledger <path>]
                              [--host 127.0.0.1] [--port ${DEFAULT_PORT}]
                              [--mode log|enforce] [--timeout-ms ${DEFAULT_TIMEOUT_MS}]
+                             [--retention-days 90]
                              [--min-score <n>] [--credential-type <type>]
 
   --site             your name for this installation, written into every row
@@ -15,6 +16,7 @@ const SERVE_USAGE = `usage: moltrust-ledger serve --site <name> --jwks <file> [-
   --host, --port     where to listen; the port belongs to the gateway alone
   --mode             log answers every call with 200; enforce denies with 403
   --timeout-ms       limit for one check
+  --retention-days   rows older than this are removed every day, 7 to 730
   --min-score, --credential-type
                      policy for --mode enforce, as in requireMolTrust
 `;
@@ -38,6 +40,7 @@ function serveOptions(argv, env) {
       port: { type: 'string', default: String(DEFAULT_PORT) },
       mode: { type: 'string', default: 'log' },
       'timeout-ms': { type: 'string', default: String(DEFAULT_TIMEOUT_MS) },
+      'retention-days': { type: 'string' },
       'min-score': { type: 'string' },
       'credential-type': { type: 'string' },
     },
@@ -51,6 +54,9 @@ function serveOptions(argv, env) {
     sink, mode: v.mode, site: v.site, jwks: v.jwks,
     timeoutMs: wholeNumber('timeout-ms', v['timeout-ms'], 1, 60000),
   };
+  if (v['retention-days'] !== undefined) {
+    service.retentionDays = wholeNumber('retention-days', v['retention-days'], 7, 730);
+  }
   if (v['min-score'] !== undefined) service.minScore = wholeNumber('min-score', v['min-score'], 0, 100);
   if (v['credential-type'] !== undefined) service.credentialType = v['credential-type'];
   return { service, host: v.host, port: wholeNumber('port', v.port, 0, 65535) };
