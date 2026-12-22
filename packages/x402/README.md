@@ -319,6 +319,9 @@ const seen = (proof) => {
 requireMolTrust({ minScore: 60, jwks, seen });
 ```
 
+`seen` is called with the verified signature as unpadded base64url, so a proof
+has one key however the header spelled it.
+
 Without it the gate is replay-resistant, not replay-proof. That is stated here
 rather than left to be discovered.
 
