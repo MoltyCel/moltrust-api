@@ -1,0 +1,30 @@
+id: c-gate-replay-one-key
+titel: Beide Gate-Pakete lehnen einen benutzten Nachweis in jeder Schreibweise ab
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Offline gegen den Code im Checkout, Python und Node. Registriert keine DID.
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -I scripts/check_gate_replay_spelling.py . | tail -1
+erwartung:
+  operator: contains
+  wert: "geschlossen"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, Job DEFEKT-SEEN-1222, intern gefunden (Klassen-Sweep vom
+  19.12.2026, K5-04). `require_moltrust` in moltrust-enforce und `gateFor` in
+  @moltrust/x402 gaben dem Replay-Speicher `seen` den Text aus X-MolTrust-Proof.
+  Die Decoder lesen base64url nachsichtig: freie Bits im letzten Zeichen,
+  Fuellzeichen, `+/` statt `-_` und fremde Zeichen ergeben dieselben 64 Bytes.
+  Ein benutzter Nachweis ging deshalb in anderer Schreibweise ein zweites Mal
+  durch, nachgestellt an npm 3.0.0 und PyPI 0.10.0. Seit dem Fix bekommt `seen`
+  die geprueften Bytes, neu kodiert als base64url ohne Fuellzeichen. Geprueft
+  werden die replay_vectors aus packages/x402/test/parity-vectors.json, je
+  Vektor beide Antworten und die Schluessel, nach denen der Speicher gefragt
+  wurde. UNREADABLE ist nicht gruen. Gegenprobe:
+  tests/test_check_gate_replay_spelling.py. Grenze: geprueft wird der Checkout,
+  nicht das veroeffentlichte Paket; die Kopie in moltguard prueft dieselben
+  Vektoren in der CI von moltguard.
