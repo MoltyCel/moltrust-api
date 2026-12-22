@@ -610,7 +610,9 @@
     "public_stats": {
       "api_calls": "https://api.moltrust.ch/stats/usage",
       "registry": "https://api.moltrust.ch/stats",
-      "description": "Public figures, no key needed. /stats/usage: API calls in the last 30 days and since start (requests_30d, requests_total, since, generated_at), sums only, without our own health checks, monitoring and test runs; the rule is in the field excluded. Cached 5 minutes."
+      "x402_checks": "https://api.moltrust.ch/x402/stats",
+      "anchored_records": "https://api.moltrust.ch/vc/ipr/stats",
+      "description": "Public figures, no key needed. /stats/usage: API calls in the last 30 days and since start (requests_30d, requests_total, since, generated_at), sums only, without our own health checks, monitoring and test runs; the rule is in the field excluded. Cached 5 minutes. All four answers carry seven_days_ago: the same figures one week earlier, with as_of (UTC) and basis (stored or rebuilt). null there means not known, never 0."
     }
   },
   "signatures": [
