@@ -26,22 +26,22 @@ def jkt(private_key) -> str:
             + b64url_encode(bytes.fromhex(key_thumbprint(private_key.public_key()))))
 
 
-def _hash(s: str) -> str:
-    return b64url_encode(hashlib.sha256(s.encode("ascii")).digest())
+def _hash(s: str, alg: str = "sha-256") -> str:
+    return b64url_encode(hashlib.new(alg.replace("-", ""), s.encode("ascii")).digest())
 
 
-def _disclose(value) -> tuple:
+def _disclose(value, alg: str = "sha-256") -> tuple:
     d = b64url_encode(json.dumps(["c2FsdC1mb3ItdGVzdA", value], separators=(",", ":")).encode())
-    return d, {"...": _hash(d)}
+    return d, {"...": _hash(d, alg)}
 
 
 def ap2(at: int, *, open_over=None, closed_over=None, drop_open=(), extra_constraints=(),
         claims_over=None, issuer=P256_ISSUER, signer=P256_AGENT, hide=None, typ="kb+sd-jwt",
-        agent_key=P256_AGENT) -> dict:
+        agent_key=P256_AGENT, sd_alg="sha-256") -> dict:
     """{format, agent, proof, context} that is allow at `at` unless changed."""
     payee = {"id": "merchant_1", "name": "Demo Merchant", "website": "https://demo-merchant.example"}
-    payee_disclosure, payee_ref = _disclose(payee)
-    _, other_ref = _disclose({"id": "merchant_2", "name": "Not shown"})
+    payee_disclosure, payee_ref = _disclose(payee, sd_alg)
+    _, other_ref = _disclose({"id": "merchant_2", "name": "Not shown"}, sd_alg)
     open_m = {"vct": "mandate.payment.open.1",
               "constraints": [
                   {"type": "payment.amount_range", "currency": "USD", "max": 20000, "min": 0},
@@ -55,17 +55,17 @@ def ap2(at: int, *, open_over=None, closed_over=None, drop_open=(), extra_constr
     if hide == "constraint":
         _, ref = _disclose({"type": "payment.budget", "max": 1, "currency": "USD"})
         open_m["constraints"].append(ref)
-    od, oref = _disclose(open_m)
+    od, oref = _disclose(open_m, sd_alg)
     opened = (sign_jws({"alg": "ES256", "typ": "example+sd-jwt", "kid": "agent-provider-key-1"},
-                       {"delegate_payload": [oref], "_sd_alg": "sha-256"}, issuer)
+                       {"delegate_payload": [oref], "_sd_alg": sd_alg}, issuer)
               + f"~{payee_disclosure}~{od}~")
     closed = {"vct": "mandate.payment.1", "transaction_id": "tx-checkout-0001", "payee": payee,
               "payment_amount": {"amount": 19900, "currency": "USD"},
               "payment_instrument": {"id": "stub", "type": "card"}}
     closed.update(copy.deepcopy(closed_over or {}))
-    cd, cref = _disclose(closed)
+    cd, cref = _disclose(closed, sd_alg)
     claims = {"delegate_payload": [cref], "iat": at - 5, "aud": AUD, "nonce": NONCE,
-              "sd_hash": _hash(opened), "_sd_alg": "sha-256"}
+              "sd_hash": _hash(opened, sd_alg), "_sd_alg": sd_alg}
     claims.update(claims_over or {})
     claims = {k: v for k, v in claims.items() if v is not None}
     token = opened[:-1] + "~~" + sign_jws({"alg": "ES256", "typ": typ}, claims, signer) + f"~{cd}~"

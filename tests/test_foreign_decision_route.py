@@ -198,14 +198,27 @@ def test_the_internal_prepaid_token_does_not_exempt_this_route(client, db, monke
 @pytest.mark.parametrize("raw", [
     b"", b"[]", b"{", b'{"format":"ap2","format":"ack-id"}', b'{"proof": NaN}',
     b'{"proof": "\\ud800"}', b'{"proof": 9007199254740993}', b'{"at": "2026-01-01T00:00:00Z"}',
-    b'{"step_up_authority": {"did": "x"}}', b'{"proof": "' + b"x" * 70000 + b'"}'],
+    b'{"step_up_authority": {"did": "x"}}', b'{"proof": "' + b"x" * 70000 + b'"}',
+    b'{"proof": ' + b"1" * 5000 + b'}',
+    b'{"step_up_authority": {"did": "did:web:' + b"a" * 40 + b'", "public_key": "' + b"ab" * 32
+    + b'"}}'],
     ids=["empty", "array", "cut", "duplicate", "nan", "surrogate", "big-int", "at", "authority",
-         "large"])
+         "large", "5000-digits", "authority-the-filter-would-change"])
 def test_a_body_that_is_no_request_is_422_and_not_counted(client, db, raw):
     r = client.post(PATH, content=raw, headers={"X-API-Key": KEY,
                                                 "content-type": "application/json"})
     assert r.status_code == 422, r.text
     assert db.ev_used("pyr_fp", MK) == 0
+
+
+def test_hostile_values_in_the_proof_are_deny_not_500(client):
+    from app.foreign_proof.common import sign_jws
+    for value in ("\ud800", float("nan"), 10 ** 30):
+        for path, extra in ((PATH, {"agent": "did:web:a.example"}), ("/molcheck/foreign/verify", {})):
+            r = client.post(path, headers={"X-API-Key": KEY}, json={
+                "format": "ack-id", "context": {}, **extra,
+                "proof": {"credential": sign_jws({"alg": "EdDSA"}, {"jti": value}, b.ED)}})
+            assert r.status_code == 200, (path, value, r.text)
 
 
 def test_without_credentials_401(client):
