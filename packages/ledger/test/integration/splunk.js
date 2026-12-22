@@ -24,8 +24,8 @@ if (!container || !dir || !password) {
   process.exit(2);
 }
 
-/** Run a search from 1970 to 2100 and return its result rows. */
-function search(spl) {
+/** Run a search over everything up to now and return its result rows. */
+function raw(spl) {
   // The password goes in through stdin (curl -K -), not through the process list.
   const config = [
     'url = "https://127.0.0.1:8089/services/search/jobs/export"',
@@ -33,7 +33,7 @@ function search(spl) {
   ].join('\n');
   const run = () => execFileSync('docker', ['exec', '-i', container, 'curl', '-K', '-',
     '--data-urlencode', `search=search ${spl}`,
-    '-d', 'output_mode=json', '-d', 'earliest_time=0', '-d', 'latest_time=4102444800'], {
+    '-d', 'output_mode=json', '-d', 'earliest_time=0', '-d', 'latest_time=now'], {
     input: config, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
   let text;
@@ -42,7 +42,11 @@ function search(spl) {
   } catch (err) {
     throw new Error(`search failed: ${spl}\n${err.stdout}${err.stderr}`);
   }
-  return text.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  return text;
+}
+
+function search(spl) {
+  return raw(spl).split('\n').filter(Boolean).map((l) => JSON.parse(l))
     .filter((o) => o.result && !o.preview).map((o) => o.result);
 }
 
@@ -71,6 +75,10 @@ async function main() {
     if (Object.entries(want).every(([k, n]) => (counts[k] || 0) >= n)) break;
     if (Date.now() > end) break;
     await new Promise((r) => setTimeout(r, 5000));
+  }
+  if (JSON.stringify(counts) !== JSON.stringify(want)) {
+    console.error('raw answer:', raw('index=main sourcetype="moltrust:ledger*" | stats count by sourcetype'));
+    console.error('all of main:', raw('index=main | stats count min(_time) max(_time) by sourcetype'));
   }
   assert.deepEqual(counts, want, 'events per sourcetype');
 
@@ -102,11 +110,11 @@ async function main() {
   }
 
   // CEF: the lines as written, and the event time from rt.
-  const raw = search('index=main sourcetype="moltrust:ledger:cef" | eval t=round(_time*1000) | table t _raw');
-  assert.deepEqual(raw.map((r) => r._raw).sort(), cef.slice().sort());
-  for (const r of raw) assert.equal(Number(r.t), Number(/\|rt=(\d+)/.exec(r._raw)[1]), 'event time');
+  const lines = search('index=main sourcetype="moltrust:ledger:cef" | eval t=round(_time*1000) | table t _raw');
+  assert.deepEqual(lines.map((r) => r._raw).sort(), cef.slice().sort());
+  for (const r of lines) assert.equal(Number(r.t), Number(/\|rt=(\d+)/.exec(r._raw)[1]), 'event time');
 
-  console.log(`rows compared: NDJSON ${byId.size}, OCSF ${events.size}, CEF ${raw.length}`);
+  console.log(`rows compared: NDJSON ${byId.size}, OCSF ${events.size}, CEF ${lines.length}`);
   table('index=main sourcetype="moltrust:ledger*" | stats count by sourcetype',
     search('index=main sourcetype="moltrust:ledger*" | stats count by sourcetype'));
   table('index=main sourcetype="moltrust:ledger" | stats count by id_level, decision',
