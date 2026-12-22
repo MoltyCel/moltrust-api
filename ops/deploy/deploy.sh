@@ -300,7 +300,10 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # data a blog post publishes next to itself, blog/data/<slug>/ with scripts,
 # CSV, text and checksum files one level deep (since 2026-12-16, ops
 # X402-OPTION: moltrust-web#428 merged with a green deploy, and the five data
-# files the post links stayed a 404). A
+# files the post links stayed a 404), and the security policy page in both
+# languages, security/index.html and security/de/index.html (since 2026-12-22,
+# ops NACHWEIS-MELDEWEG: moltrust-web#475 merged with a green deploy, and
+# /security/, the Policy URL of security.txt, stayed a 404). A
 # new folder of pages is a change to this list, by PR.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
@@ -320,7 +323,8 @@ WEB_ALLOW='^[^/]+\.html$
 ^billing/(success|cancel)/index\.html$
 ^investors/index\.html$
 ^participation/index\.html$
-^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|txt|sha256)$'
+^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|txt|sha256)$
+^security/(de/)?index\.html$'
 
 # /.well-known/x402.json carries the receiving address, and the address lives
 # in one place: BASE_ADDR in the secrets file (ops backlog S2, 2026-10-12).
@@ -404,7 +408,10 @@ WEB_DOCS_PAGES='docs/caep.html'
 # /participation/ stayed a 404 (ops WEB-TRUST-1, 2026-12-15).
 # blog/data/ was merged (moltrust-web#428) before WEB_ALLOW named it, the same
 # case (ops X402-OPTION, 2026-12-16).
-WEB_SYNC_DIRS='use-cases extensions billing participation blog/data'
+# security/ was merged (moltrust-web#475) before WEB_ALLOW named it; deploy run
+# 51010090664 was green and shipped six other files, while /security/ stayed a
+# 404 (ops NACHWEIS-MELDEWEG, 2026-12-22).
+WEB_SYNC_DIRS='use-cases extensions billing participation blog/data security'
 
 web_files() {
   { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . \
