@@ -21,13 +21,13 @@ deprecated field goes away.
   puts into the handshake; `context.agent` adds a check that the proof belongs
   to that agent.
 - `POST /molcheck/foreign/verify` is stricter in these cases, `INVALID` where it
-  was `VALID` or `UNVERIFIED`: `ap2` with `payment.allowed_pisps` and no `pisp`;
-  a payee that shares only its name with an allowed entry; a budget in another
+  was `VALID` or `UNVERIFIED`. `ap2`: `payment.allowed_pisps` and no `pisp`; a
+  payee that shares only its name with an allowed entry; a budget in another
   currency or already exceeded by this payment; a recurrence without a frequency
-  AP2 defines. `ack-id` with a handshake older than 300 seconds or dated ahead,
-  with an expired `expirationDate`, or with a `credentialSubject.id` other than
-  `sub`; a `credentialStatus` beside `vc` is now read (`UNVERIFIED`). Execution
-  dates may be plain dates.
+  AP2 defines. `ack-id`: a handshake older than 300 seconds or dated ahead; an
+  expired `expirationDate`; a `credentialSubject.id` other than `sub`; credential
+  members beside `vc`, except `credentialStatus`, which is now read there as well.
+- `POST /molcheck/foreign/verify` accepts execution dates written as plain dates.
 
 ## Live with the deploy of ops DEFEKT-API-1222 — a signature is accepted only as issued
 
