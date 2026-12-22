@@ -14,11 +14,15 @@ comment 7691645759) that the Ambassador does it, inside its own daily limit
   price, a date, an unpublished revision, a usage figure),
 - the run file the Mac fetches: ~/moltbook-rueckstand/<date>/lauf.json.
 
-The reply itself, its checks and the send stay in ambassador.py, in the one
+- what a reply may state: a paragraph of a published page, word for word,
+  followed by one question (criterion 3).
+
+The model call, the checks and the send stay in ambassador.py, in the one
 reply path ("Ein Antwortpfad, nicht zwei", CLAUDE.md).
 """
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
@@ -49,13 +53,8 @@ MIN_AGE_DAYS = 14
 # (ops MOLTBOOK-ANTWORT-1210, 20.12.2026).
 MAX_TRIES = 3
 
-# How long a backlog reply is asked to be. The gate allows 150 words
-# (comment_gate.MAX_COMMENT_WORDS); at least 21 of the 48 drafts of 14.-19.12.
-# ran to 151-215, so the request asks for less than the gate allows.
-TARGET_WORDS = 110
-
-# After the first draft and an optional cut for length, at most this many new
-# drafts per comment and run.
+# After the first answer of the model, at most this many new ones per comment
+# and run.
 MAX_REDRAFTS = 2
 
 # Per run, so one day cannot spend a hundred model calls or hand Lars a wall of
@@ -275,23 +274,6 @@ def queue(state: dict, items: list[dict]) -> list[dict]:
     return sorted(items, key=lambda i: int(drafted.get(i["comment"]["id"], 0)))
 
 
-def length_only(problems: list[str]) -> bool:
-    """Whether the gate refused a draft for its length and nothing else.
-
-    Such a draft is cut first. A cut cannot repair any other finding, and it
-    keeps the opening sentence, so a repeated opening (c8) is not cut either.
-    """
-    return bool(problems) and all(p.startswith("c4 ") for p in problems)
-
-
-def unsupported_note(sentences: list[str]) -> str:
-    """The redraft note after the source check found sentences no page states."""
-    quoted = " | ".join(s.strip()[:160] for s in sentences[:4])
-    return ("these sentences are not stated on any of the published pages: "
-            f"{quoted}. Leave them out. Keep only what a page states, or ask the "
-            "commenter one question instead. Do not judge their argument.")
-
-
 def mark_ran(state: dict, now: datetime | None = None) -> None:
     bstate(state)["ran_on"] = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
 
@@ -320,31 +302,40 @@ def write_record(record: dict, now: datetime | None = None, out_dir: Path | None
     return target
 
 
-# ── criterion 3: every statement on a published page ──
+# ── criterion 3: a statement is a paragraph of a published page ──
+#
+# Until 22.12.2026 the model wrote the reply and a second call looked for the
+# page behind every sentence. The runs of 20. and 21.12. sent none of their
+# sixteen drafts: the drafter argued with the comment, which no page does, named
+# our products and ran long. Now the model writes no statement. It picks one
+# paragraph of a published page, or none, and writes one question. The
+# statement is the paragraph word for word, so its source is known, and a
+# question needs no page (strict reading, ops issue comment 7887185466).
 
-CITE_INSTRUCTION = """You check a short reply against the published pages
-quoted below. For every sentence of the reply, find the page that states what
-the sentence asserts. Only a sentence that asks a question needs no page.
-Every other sentence needs one, also a sentence that agrees with, judges or
-sums up the comment's argument.
+PARAGRAPH_WORDS = (14, 70)
+MAX_CANDIDATES = 6
+QUESTION_WORDS = 30
 
-Answer with JSON only, no prose, in this form:
-{"sources": ["<url>", ...], "unsupported": ["<sentence>", ...]}
+# What the run file names as source of a reply that states nothing.
+NO_STATEMENT = "keine Aussage, nur Rückfrage"
 
-"sources" lists each page URL you used, exactly as given. "unsupported" lists
-every asserting sentence that none of the pages states. Use no knowledge of
-your own."""
+_NOT_CONTENT = re.compile(r"(?is)<(script|style|nav|footer|header|pre|table)\b[^>]*>.*?</\1>")
+_PARAGRAPH = re.compile(r"(?is)<(p|li)\b[^>]*>(.*?)</\1>")
 
-
-# What the drafter and the source check are shown of the pages. Until
-# 21.12.2026 both saw reply_radar.kb_digest: the first 1200 characters of each
-# page. Measured live that day, the eight pages hold 135 091 characters, and
-# their first 1200 are the site banner and the navigation, on every page. The
-# check could only confirm what the menu says; all eight drafts of 20.12.2026
-# failed. So both now get the passages of the whole pages that share the most
-# rare words with the comment (drafter) or with comment and reply (check).
-PASSAGE_CHARS = 600
-MAX_PASSAGES = 8
+# A paragraph that opens on a reference to something before it, or points at
+# something on its own page, cannot stand alone under a comment. Nor can one a
+# post wrote in the first person about its author.
+_OPENS_ON_REFERENCE = re.compile(
+    r"^(this|that|these|those|it|its|they|their|there|such|same|both|but|and|so|or|also|"
+    r"neither|none|either|then|not|use (it|them|both)|under the|chapter|what every|"
+    r"a likely answer|call that)\b", re.I)
+_POINTS_AT_PAGE = re.compile(
+    r"\b(above|below|here|today|yesterday|click|paste|pick yours|see the|"
+    r"this (page|post|section|list|version|column|example|table))\b|[↗→]", re.I)
+_FIRST_PERSON = re.compile(r"\bI\b")
+# Route and file references of the developer pages, and the captions of their
+# pickers: nothing one says to a person in a thread.
+_REFERENCE_DOC = re.compile(r"\b(GET|POST|PUT|DELETE)\b|(?<![\w.])/[a-z_.{]|\b[Pp]ick\b")
 
 _TOKEN = re.compile(r"[a-z][a-z0-9-]{2,}")
 _STOP = frozenset(
@@ -360,102 +351,149 @@ def _tokens(text: str) -> set[str]:
     return {t for t in _TOKEN.findall((text or "").lower()) if t not in _STOP}
 
 
-def _chunks(text: str) -> list[str]:
-    """The page text in passages of about PASSAGE_CHARS, cut at sentence ends."""
-    out, cur = [], ""
-    for s in re.split(r"(?<=[.!?])\s+", " ".join((text or "").split())):
-        if cur and len(cur) + len(s) + 1 > PASSAGE_CHARS:
-            out.append(cur)
-            cur = ""
-        cur = f"{cur} {s}".strip()
-    if cur:
-        out.append(cur)
-    return out
+def page_paragraphs(pages: dict[str, str]) -> list[tuple[str, str]]:
+    """(url, text) of every <p> and <li> in the raw pages, as a reader sees it.
 
-
-# Six words in a row that stand on three or more pages are the site frame
-# (banner, navigation, footer), not content. Measured 21.12.2026: without this,
-# 7 of 200 passages selected for a broad query still carried the menu.
-SHINGLE_WORDS = 6
-SHINGLE_PAGES = 3
-
-
-def strip_frame(kb: dict[str, str]) -> dict[str, str]:
-    """Each page without the words its six-word runs share with two other pages."""
-    words = {u: (t or "").split() for u, t in kb.items()}
-    pages_of: dict[tuple, set[str]] = {}
-    for u, ws in words.items():
-        for i in range(len(ws) - SHINGLE_WORDS + 1):
-            pages_of.setdefault(tuple(ws[i:i + SHINGLE_WORDS]), set()).add(u)
-    frame = {g for g, us in pages_of.items() if len(us) >= SHINGLE_PAGES}
-    out = {}
-    for u, ws in words.items():
-        drop = [False] * len(ws)
-        for i in range(len(ws) - SHINGLE_WORDS + 1):
-            if tuple(ws[i:i + SHINGLE_WORDS]) in frame:
-                for j in range(i, i + SHINGLE_WORDS):
-                    drop[j] = True
-        out[u] = " ".join(w for w, d in zip(ws, drop) if not d)
-    return out
-
-
-def relevant_passages(kb: dict[str, str], query: str,
-                      k: int = MAX_PASSAGES) -> list[tuple[str, str]]:
-    """(url, passage) pairs from the whole pages, most relevant to `query` first.
-
-    The site frame is taken out first (strip_frame), and a passage that still
-    stands word for word on more than one page is left out. The rest is scored
-    by the words it shares with the query, rare words weighing more. A passage
-    sharing no word is never shown, so an empty result means the pages say
-    nothing on it.
+    A paragraph that stands on more than one page is the site frame and is left
+    out, as are navigation, header, footer, code blocks and tables.
     """
-    seen: dict[str, set[str]] = {}
+    on: dict[str, set[str]] = {}
     rows: list[tuple[str, str]] = []
-    for url, text in strip_frame(kb).items():
-        for ch in _chunks(text):
-            seen.setdefault(ch, set()).add(url)
-            rows.append((url, ch))
-    rows = [(u, ch) for u, ch in dict.fromkeys(rows) if len(seen[ch]) == 1]
-    toks = [_tokens(ch) for _, ch in rows]
+    for url, raw in pages.items():
+        for _, inner in _PARAGRAPH.findall(_NOT_CONTENT.sub(" ", raw or "")):
+            text = " ".join(html.unescape(re.sub(r"(?s)<[^>]+>", " ", inner)).split())
+            text = re.sub(r" ([.,;:?!)])", r"\1", text).replace("( ", "(")
+            on.setdefault(text, set()).add(url)
+            rows.append((url, text))
+    return [(u, t) for u, t in dict.fromkeys(rows) if len(on[t]) == 1]
+
+
+def quotable(paragraphs: list[tuple[str, str]],
+             passes: Callable[[str], bool]) -> list[tuple[str, str]]:
+    """The paragraphs a reply may quote.
+
+    `passes` is the gate a reply has to clear. A paragraph on a price, a date
+    or another criterion-4 topic is left out, so that quoting never turns a
+    reply into one Lars has to send.
+    """
+    low, high = PARAGRAPH_WORDS
+    return [(url, text) for url, text in paragraphs
+            if low <= len(text.split()) <= high
+            and text.endswith((".", '."', ".”"))
+            and not _OPENS_ON_REFERENCE.match(text)
+            and not _POINTS_AT_PAGE.search(text)
+            and not _FIRST_PERSON.search(text)
+            and not _REFERENCE_DOC.search(text)
+            and not hold_reason("", text)
+            and passes(text)]
+
+
+def candidates(paragraphs: list[tuple[str, str]], query: str,
+               k: int = MAX_CANDIDATES) -> list[tuple[str, str]]:
+    """The paragraphs sharing the most words with `query`, rare words weighing more.
+
+    A paragraph sharing no word is never offered.
+    """
+    toks = [_tokens(text) for _, text in paragraphs]
     df: dict[str, int] = {}
     for ts in toks:
         for t in ts:
             df[t] = df.get(t, 0) + 1
     want = _tokens(query)
-    n = len(rows) or 1
+    n = len(paragraphs) or 1
     scored = []
-    for i, ((u, ch), ts) in enumerate(zip(rows, toks)):
+    for i, ts in enumerate(toks):
         score = sum(math.log(1 + n / df[t]) for t in ts & want)
         if score > 0:
-            scored.append((score, i, u, ch))
-    scored.sort(key=lambda r: (-r[0], r[1]))
-    return [(u, ch) for _, _, u, ch in scored[:k]]
+            scored.append((-score, i))
+    return [paragraphs[i] for _, i in sorted(scored)[:k]]
 
 
-def passages_digest(passages: list[tuple[str, str]]) -> str:
-    """The passages in the form the drafter and the check read: URL, then text."""
-    if not passages:
-        return "(none of the published pages has a passage on this)"
-    return "\n\n".join(f"--- {u}\n{ch}" for u, ch in passages)
+COMPOSE_INSTRUCTION = """You prepare a reply to a comment on Moltbook. You get
+the comment and numbered paragraphs from published pages. You write no statement
+of your own. Do two things.
+
+1. "pick": the number of the one paragraph that speaks to the main point of the
+   comment. A paragraph that only shares a word with the comment does not speak
+   to it. If none does, answer null.
+2. "question": one question to the author about the main point of their comment,
+   at most 25 words, starting with How, What, Which, Where, When, Who, Does, Do,
+   Is, Are, Can or Would. One sentence. No statement before it, no premise, no
+   praise, no product or company name, no dash, no semicolon.
+
+Answer with JSON only, no prose: {"pick": 2, "question": "..."}"""
 
 
-def parse_citation(answer: str | None, kb: dict[str, str]) -> tuple[list[str], list[str]] | None:
-    """(sources, unsupported) from the model's answer, or None if unusable.
+def compose_request(title: str, comment_text: str, offered: list[tuple[str, str]]) -> str:
+    numbered = "\n\n".join(f"{i}. {text}" for i, (_, text) in enumerate(offered, 1))
+    return (f"Post title: {title}\n\nComment:\n{comment_text}\n\n"
+            f"Paragraphs:\n{numbered or '(none, answer null)'}")
 
-    A URL the pages do not contain is dropped: a source has to be one we fetched.
+
+def parse_composition(answer: str | None, offered: int) -> tuple[int | None, str] | None:
+    """(pick, question) from the model's answer, or None if unusable.
+
+    A pick that is not one of the offered numbers counts as no pick.
     """
-    if not answer:
-        return None
-    m = re.search(r"\{.*\}", answer, re.S)
+    m = re.search(r"\{.*\}", answer or "", re.S)
     if not m:
         return None
     try:
         data = json.loads(m.group(0))
     except json.JSONDecodeError:
         return None
-    srcs = [u for u in data.get("sources") or [] if isinstance(u, str) and u in kb]
-    unsup = [s for s in data.get("unsupported") or [] if isinstance(s, str) and s.strip()]
-    return list(dict.fromkeys(srcs)), unsup
+    question = data.get("question")
+    if not isinstance(question, str) or not question.strip():
+        return None
+    pick = data.get("pick")
+    if type(pick) is not int or not 1 <= pick <= offered:
+        pick = None
+    return pick, " ".join(question.split())
+
+
+_QUESTION_START = re.compile(
+    r"^(how|what|which|where|when|who|whose|does|do|did|is|are|can|could|would|will|"
+    r"has|have)\b", re.I)
+
+
+def question_problems(question: str) -> list[str]:
+    """Why this is not one plain question. A statement would have no page."""
+    q = (question or "").strip()
+    problems = []
+    if not q.endswith("?") or q.count("?") != 1:
+        problems.append("Frage: genau ein Fragezeichen am Ende")
+    if re.search(r"[.!;:]\s|[—–]| - ", q):
+        problems.append("Frage: mehr als ein Satz oder ein Einschub")
+    if not _QUESTION_START.match(q):
+        problems.append("Frage: beginnt nicht mit einem Fragewort")
+    if len(q.split()) > QUESTION_WORDS:
+        problems.append(f"Frage: über {QUESTION_WORDS} Wörter")
+    return problems
+
+
+# The scan's rule against a rhetorical question as opener reads any text that
+# starts on a question. A reply that is one question and nothing else answers
+# nothing of its own, so there is no rhetorical opener in it. Only that finding
+# is set aside, only for a reply question_problems found nothing on, and the
+# scan line says so.
+OPENER_RULE = "g1x_rhetorical_opener"
+OPENER_NOTE = (f"{OPENER_RULE} nicht angewandt: die Antwort ist eine einzelne "
+               "Rückfrage, kein Aufmacher")
+
+
+def without_opener_finding(problems: list[str]) -> list[str]:
+    return [p for p in problems if not p.startswith(OPENER_RULE)]
+
+
+def compose(paragraph: str | None, question: str) -> str:
+    return f"{paragraph}\n\n{question}" if paragraph else question
+
+
+def retry_note(problems: list[str]) -> str:
+    """What the next call is told about the refused answer."""
+    found = list(dict.fromkeys(p.strip()[:140] for p in problems if p.strip()))
+    return ("\n\nOur checks refused your last answer for: "
+            + " | ".join(found[:4] or ["?"]) + ". Answer again without these faults.")
 
 
 # ── the guard: a backlog that drafts and never gets anything through ──
@@ -503,7 +541,8 @@ def read_records(out_dir: Path | None = None, days: int = 7) -> list[dict] | Non
 def main(argv: list[str] | None = None) -> int:
     """`--check-stall`: prints moltbook-backlog-stalled=<n> runs=<m>.
 
-    Exit 1 at STALL_RUNS or more, exit 2 with UNREADABLE when a run file
+    Stuck at STALL_RUNS or more, or when the newest run that counted its
+    quotable paragraphs found none. Exit 1 when stuck, exit 2 with UNREADABLE when a run file
     cannot be read or there is none, so a backlog that stopped writing never
     reads as a pass.
     """
@@ -517,8 +556,11 @@ def main(argv: list[str] | None = None) -> int:
         print("UNREADABLE: no readable backlog run file")
         return 2
     n = stalled(recs)
-    stuck = int(n >= STALL_RUNS)
-    print(f"moltbook-backlog-stalled={n} runs={len(recs)} stuck={stuck}")
+    counted = [r["absaetze"] for r in recs if r.get("absaetze") is not None]
+    quotes = counted[-1] if counted else None
+    stuck = int(n >= STALL_RUNS or quotes == 0)
+    print(f"moltbook-backlog-stalled={n} runs={len(recs)} stuck={stuck} "
+          f"absaetze={'-' if quotes is None else quotes}")
     return stuck
 
 

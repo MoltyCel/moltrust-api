@@ -25,3 +25,10 @@ herkunft: >
   leer) und weder gesendet noch zurueckgehalten haben. Ab drei in Folge FAIL;
   ein Lauf ohne Platz oder ohne Entwurf unterbricht die Folge, er nennt seinen
   Grund. Ohne lesbare Laufdatei UNREADABLE und Exit 2.
+  22.12.2026: am 20. und 21.12. gingen erneut alle sechzehn Entwuerfe nicht
+  raus. Seitdem zitiert die Antwort einen Absatz einer veroeffentlichten Seite
+  woertlich und haengt eine Rueckfrage an, ohne passenden Absatz geht die
+  Rueckfrage allein. Damit faellt nicht mehr auf, wenn die Seiten keinen Absatz
+  mehr hergeben (umgebaut, nicht abrufbar, Pruefung verwirft alle). Deshalb
+  auch FAIL, wenn der juengste Lauf, der seine zitierbaren Absaetze gezaehlt
+  hat, keinen fand (absaetze=0).

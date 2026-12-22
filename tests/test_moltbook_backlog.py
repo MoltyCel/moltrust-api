@@ -461,6 +461,9 @@ def test_a_paragraph_on_two_pages_is_frame():
     "Today I came across a report on a panel about agent payments and the limits they carry.",
     "A credential lists the root and the transaction it was anchored under for the reader",
     "A lookup costs a few cents per call and the price sits in the answer to the request.",
+    "Poll the changes of your own record with GET /caep/changes and read what was observed since then.",
+    "Benefit first. Pick by what you are building, since each of the packages installs on its own.",
+    "The agent card lists its identity and is served under /.well-known/agent.json for other agents to read.",
     " ".join(["word"] * 80) + ".",
 ])
 def test_a_paragraph_that_cannot_stand_alone_is_not_quoted(text):
@@ -518,8 +521,27 @@ def test_reply_and_question_pass_the_real_gate(voice_gate_fixture_rules):
     ok, problems = ambassador.comment_gate.check_reply(
         mb.compose(PARA, QUESTION), KB, require_number=False)
     assert ok, problems
-    ok, problems = ambassador.comment_gate.check_reply(QUESTION, KB, require_number=False)
-    assert ok, problems
+    _, problems = ambassador.comment_gate.check_reply(QUESTION, KB, require_number=False)
+    assert mb.without_opener_finding(problems) == [], problems
+
+
+REAL_CHECK = ambassador.comment_gate.check_reply
+
+
+def test_a_question_alone_goes_out_through_the_real_gate(run, monkeypatch,
+                                                         voice_gate_fixture_rules):
+    monkeypatch.setattr(ambassador.comment_gate, "check_reply", REAL_CHECK)
+    run.tree = [c("t1", "alice", "Does the verification method survive a key rotation?")]
+    run.answer = json.dumps({"pick": None, "question": QUESTION})
+    ambassador.cmd_backlog(run.state)
+    e = run.record()["beantwortet"][0]
+    assert e["antwort"] == QUESTION
+    assert "ohne Fund" in e["scan"] and mb.OPENER_NOTE in e["scan"]
+
+
+def test_only_the_opener_finding_is_set_aside():
+    found = [f"{mb.OPENER_RULE} Rhetorische Frage", "g2a Wortverbote", "c0 Produktnennung"]
+    assert mb.without_opener_finding(found) == found[1:]
 
 
 # ── the guard: c-moltbook-backlog-gets-through ──
@@ -561,9 +583,9 @@ def test_the_guard_cli(tmp_path, capsys):
     assert "stuck=0" in capsys.readouterr().out
     _write(tmp_path, "2026-12-15", dict(_rec(sent=1), absaetze=0))
     assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 1
-    assert "absaetze=0 stuck=1" in capsys.readouterr().out
+    assert "stuck=1 absaetze=0" in capsys.readouterr().out
     _write(tmp_path, "2026-12-16", dict(_rec(sent=1), absaetze=40))
     assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 0
-    assert "absaetze=40 stuck=0" in capsys.readouterr().out
+    assert "stuck=0 absaetze=40" in capsys.readouterr().out
     _write(tmp_path, "2026-12-14", "{broken")
     assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 2

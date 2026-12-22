@@ -1822,32 +1822,6 @@ def cmd_run(state: dict):
 # MOLTBOOK-ANTWORT-1210, path A, Lars 14.12.2026)
 # ---------------------------------------------------------------------------
 
-BACKLOG_PAGES_NOTE = (
-    "Published pages you may draw on. Every statement in your reply has to be "
-    "stated on one of these pages, and that includes any view on the comment's "
-    "argument: do not agree with it, judge it or sum it up unless a page says so. "
-    "Only a question back needs no page. Leave out anything the pages do not "
-    "state. If they state nothing that answers the comment, write what they do "
-    "state on the subject and name the page, or ask the commenter one question.")
-
-
-def backlog_redraft_note(reply: str, problems: list[str], recent: list[str]) -> str:
-    """What the next backlog draft is told about the refused one.
-
-    comment_gate.redraft_note names banned words, length and a repeated
-    opening and returns "" for everything else, because the normal run then
-    gives up. The backlog drafts again (MAX_REDRAFTS), so it names the rules
-    the draft broke instead.
-    """
-    note = comment_gate.redraft_note(reply, recent)
-    if note:
-        return note
-    found = list(dict.fromkeys(p.strip()[:140] for p in problems if p.strip()))
-    return ("our checks refused the last draft for: " + " | ".join(found[:4] or ["?"])
-            + f". Write it again without these faults, at most "
-              f"{moltbook_backlog.TARGET_WORDS} words.")
-
-
 def _backlog_entry(item: dict) -> dict:
     c, post = item["comment"], item["post"]
     return {"post_id": post["id"], "comment_id": c["id"],
@@ -1870,9 +1844,9 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
     left. Same reply path, same gate, stage 1 only: the backlog answers and
     sells nothing. Three things on top of the normal run:
 
-    - every statement has to be on one of our published pages, and the pages
-      go into the run file (criterion 3); a reply the check cannot back is not
-      sent,
+    - the model writes no statement: the reply is a paragraph of one of our
+      published pages, word for word, and a question, or the question alone
+      (criterion 3); the page goes into the run file,
     - a draft that touches a price, a date, a commitment, an unpublished
       revision or a usage figure is not sent; it goes into the run file as a
       draft for Lars (criterion 4) and the comment is not drafted again,
@@ -1904,9 +1878,10 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
         return finish(f"no room today: {why}")
     try:
         kb = reply_radar.load_kb()
+        pages = {u: reply_radar.fetch_raw(u) or "" for u in kb if not u.endswith(".xml")}
     except Exception as e:
         log.warning(f"KB unavailable: {type(e).__name__}")
-        kb = {}
+        kb, pages = {}, {}
     if not kb:
         return finish("published pages unreadable, nothing sent")
     rows = comment_gate._our_comments(MOLTBOOK_KEY)
@@ -1914,6 +1889,13 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
         return finish("own comment list unreadable, c8 cannot run, nothing sent")
     recent_ours = [c.get("content") or "" for c in rows[:comment_gate.DEDUP_WINDOW]]
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def clean(t: str) -> bool:
+        return (comment_gate.check_reply(t, kb, require_number=False)[0]
+                and not content_violations("", t))
+
+    paragraphs = moltbook_backlog.quotable(moltbook_backlog.page_paragraphs(pages), clean)
+    record["absaetze"] = len(paragraphs)
 
     with httpx.Client() as client:
         found = moltbook_backlog.collect(lambda path, **q: moltbook_get(client, path, **q))
@@ -1944,81 +1926,67 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                 continue
             entry = _backlog_entry(item)
             title = post.get("title") or "(untitled)"
-            context = build_thread_context(item["thread"], cid, title)
-            session_id = f"backlog_{post['id']}_{cid}"
             moltbook_backlog.note_drafted(state, cid)
             drafted += 1
-            words = moltbook_backlog.TARGET_WORDS
-            # The passages on this comment from the whole pages, not the head
-            # of each page, which is the navigation (moltbook_backlog.PASSAGE_CHARS).
-            pages = (BACKLOG_PAGES_NOTE + "\n\n" + moltbook_backlog.passages_digest(
-                moltbook_backlog.relevant_passages(kb, f"{title}\n{text}")))
-
-            def draft(note: str = "") -> str | None:
-                return generate_reply(title, post.get("content") or "", author_name, text, 1,
-                                      thread_context=(context + "\n\n" + pages).strip(),
-                                      session_id=session_id, redraft_note=note,
-                                      target_words=words, limit_words=words)
-
+            # c8 would refuse a paragraph somebody else has already had.
+            offered = moltbook_backlog.candidates(
+                [p for p in paragraphs if not comment_gate.repeats_recent(p[1], recent_ours)],
+                f"{title}\n{text}")
             require_number = comment_gate.needs_number(text)
 
-            def check(t: str) -> tuple[bool, list[str]]:
-                return comment_gate.check_reply(t, kb, require_number=require_number,
-                                                comment_text=text, recent_comments=recent_ours)
+            def check(t: str, quoting: bool) -> tuple[bool, list[str], str]:
+                # A question alone states nothing and owes no figure.
+                ok, found = comment_gate.check_reply(
+                    t, kb, require_number=require_number and quoting,
+                    comment_text=text, recent_comments=recent_ours)
+                if quoting:
+                    return ok, found, ""
+                kept = moltbook_backlog.without_opener_finding(found)
+                aside = moltbook_backlog.OPENER_NOTE if len(kept) < len(found) else ""
+                return ok or (bool(aside) and not kept), kept, aside
 
-            def cite(t: str) -> tuple[list[str], list[str]] | None:
-                return moltbook_backlog.parse_citation(
-                    _ask_model(moltbook_backlog.CITE_INSTRUCTION + "\n\n"
-                               + moltbook_backlog.passages_digest(
-                                   moltbook_backlog.relevant_passages(kb, f"{text}\n{t}")),
-                               f"The reply:\n\n{t}"), kb)
-
-            # One draft, then repairs: a cut when length is the only finding,
-            # and up to MAX_REDRAFTS new drafts told what failed, the scan or
-            # the source check. Every version passes every check from the top.
-            reply = draft()
-            passed, problems, cited, ok = False, [], None, False
-            why, redrafts, cut = "kein Entwurf", 0, False
-            while reply:
-                passed, problems = check(reply)
-                if passed:
-                    cited = cite(reply)
-                    if cited is not None and cited[0] and not cited[1]:
-                        ok = True
-                        break
-                    missing = (cited or ([], ["no usable answer"]))[1]
-                    why = f"nicht belegt: {'; '.join(missing)[:200] or 'keine Quelle'}"
-                    note = (moltbook_backlog.unsupported_note(missing) if cited and missing
-                            else "rest the reply on what one of the published pages states.")
+            reply, passed, problems, source, aside = None, False, [], None, ""
+            why, redrafts, note = "kein Entwurf", 0, ""
+            for redrafts in range(1 + moltbook_backlog.MAX_REDRAFTS):
+                composed = moltbook_backlog.parse_composition(
+                    _ask_model(moltbook_backlog.COMPOSE_INSTRUCTION + forbidden_words_line() + note,
+                               moltbook_backlog.compose_request(title, text, offered)),
+                    len(offered))
+                if composed is None:
+                    continue
+                pick, question = composed
+                faults = moltbook_backlog.question_problems(question)
+                if faults:
+                    reply, passed, problems = question, False, faults
                 else:
-                    record_refusal(cid, author_name, "backlog", problems)
-                    why = "Sprachscan oder Inhaltsregel"
-                    note = backlog_redraft_note(reply, problems, recent_ours)
-                    if not cut and moltbook_backlog.length_only(problems):
-                        cut = True
-                        shorter = shorten_reply(reply, words, note)
-                        if shorter:
-                            reply = shorter
-                            continue
-                if redrafts >= moltbook_backlog.MAX_REDRAFTS:
+                    # Paragraph and question first, the question alone if the two
+                    # together do not pass.
+                    for chosen in ([offered[pick - 1], None] if pick else [None]):
+                        reply = moltbook_backlog.compose(chosen[1] if chosen else None, question)
+                        passed, problems, aside = check(reply, chosen is not None)
+                        if passed:
+                            source = chosen
+                            break
+                if passed:
                     break
-                redrafts += 1
-                nxt = draft(note)
-                if not nxt:
-                    break
-                reply = nxt
+                record_refusal(cid, author_name, "backlog", problems)
+                why = "Sprachscan oder Inhaltsregel"
+                note = moltbook_backlog.retry_note(problems)
             if not reply:
                 record["nicht_gesendet"].append(dict(entry, grund=why))
                 continue
             scan = moltbook_backlog.scan_line(passed, problems)
-            if not ok:
+            if aside:
+                scan = f"{scan} ({aside})"
+            if not passed:
                 record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan, grund=why,
-                                                     neue_entwuerfe=redrafts, gekuerzt=cut))
+                                                     neue_entwuerfe=redrafts))
                 continue
             # Every check passed: from here on the comment uses up an attempt,
             # whether the draft is held, withheld or refused by Moltbook.
             moltbook_backlog.note_try(state, cid)
-            entry.update(quellen=cited[0], scan=scan)
+            entry.update(quellen=[source[0]] if source else [moltbook_backlog.NO_STATEMENT],
+                         scan=scan)
             held = moltbook_backlog.hold_reason(text, reply)
             if held:
                 b["held"][cid] = today
