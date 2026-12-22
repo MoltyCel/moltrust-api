@@ -24,6 +24,7 @@ moltrust-ledger serve --site shop-eu-1 --jwks /etc/moltrust/jwks.json \
 | `--host`, `--port` | `127.0.0.1`, `8790` | where to listen |
 | `--mode` | `log` | `log` or `enforce` |
 | `--timeout-ms` | `50` | limit for one check |
+| `--retention-days` | 90 | rows older than this are removed once a day, 7 to 730 |
 | `--min-score`, `--credential-type` | none | policy for `enforce`, as in `requireMolTrust` |
 
 The key set is read at start. Refresh the file once a day and restart the
@@ -151,7 +152,8 @@ sh ../fill-status.sh ledger.ndjson ledger-status.log > filled.ndjson
 
 It prints how many rows found their line, and how many calls went through the
 gateway without an answer from the ledger. The original file stays as it is.
-Keep it: it is the record, the filled file is derived from it.
+Keep it: it is the record, the filled file is derived from it, and
+`verify-chain` holds only for the original.
 
 - `ms` is then the gateway's duration for the whole call, the check included.
 - A row without a line in the log keeps `null`. Envoy writes its log out every ten
