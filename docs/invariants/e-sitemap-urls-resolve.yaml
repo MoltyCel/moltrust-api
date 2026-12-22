@@ -1,0 +1,35 @@
+id: e-sitemap-urls-resolve
+titel: Jede URL in moltrust.ch/sitemap.xml antwortet mit HTTP 200
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 900
+  wert: |
+    xml=$(curl -sS --fail --max-time 30 -A moltrust-invariant https://moltrust.ch/sitemap.xml 2>/dev/null)
+    urls=$(printf '%s' "$xml" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g; s/[[:space:]]//g')
+    [ -n "$urls" ] || { echo "UNREADABLE keine <loc> in sitemap.xml"; exit 0; }
+    bad=""; n=0
+    for u in $urls; do
+      c=$(curl -s -o /dev/null -L --max-redirs 3 --max-time 5-A moltrust-invariant -w '%{http_code}' "$u")
+      if [ "$c" = 200 ]; then n=$((n+1)); else bad="$bad $c $u;"; fi
+    done
+    if [ -n "$bad" ]; then echo "NICHT200$bad"; else echo "alle $n URLs 200"; fi
+erwartung:
+  operator: contains
+  wert: "URLs 200"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026 (ops NACHWEIS-MELDEWEG): moltrust-web#475 brachte /security/ und
+  /security/de/, die Seite, auf die security.txt als Policy und
+  Acknowledgments zeigt, und trug beide in sitemap.xml ein. Der Deploy des
+  Merges 7b30a62 (Lauf 51010090664) war gruen und lieferte sitemap.xml aus,
+  die beiden Seiten nicht, weil WEB_ALLOW in deploy.sh den Ordner security/
+  nicht nannte. Fuenfter Fall derselben Klasse nach use-cases/ (UC-VID),
+  billing/ (CHECKOUT-404), participation/ (WEB-TRUST-1) und blog/data/
+  (X402-OPTION): jedes Mal gruener Deploy, Seite verlinkt, Besucher auf 404.
+  Die Probe im Deploy fragt nur die ausgelieferten Dateien ab und sieht eine
+  nicht ausgelieferte Seite nie. Diese Pruefung sieht die Wirkung: jede URL,
+  die wir Crawlern nennen, so wie ein Besucher sie abruft.
