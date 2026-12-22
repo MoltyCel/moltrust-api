@@ -28,6 +28,8 @@ import math
 import os
 import re
 import tempfile
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -538,8 +540,58 @@ def read_records(out_dir: Path | None = None, days: int = 7) -> list[dict] | Non
     return recs
 
 
+# Replies sent before the challenge of a comment was answered stay hidden; their
+# codes expired after five minutes. The guard starts with the first run after.
+VERIFIED_SINCE = "2026-12-23T00:00:00Z"
+
+
+def _status_in(tree: list[dict], comment_id: str) -> str | None:
+    for c in tree:
+        if c.get("id") == comment_id:
+            return c.get("verification_status") or ""
+        found = _status_in(c.get("replies") or [], comment_id)
+        if found is not None:
+            return found
+    return None
+
+
+def unpublished(records: list[dict],
+                get_json: Callable[..., dict | None]) -> tuple[int, int] | None:
+    """(replies Moltbook has not published, replies asked about), or None if unreadable.
+
+    Asks Moltbook's own listing. The run file says what we believe we sent,
+    and believed it for six months while nothing was published.
+    """
+    sent = [e for rec in records for e in rec.get("beantwortet") or []
+            if (e.get("gesendet") or "") >= VERIFIED_SINCE]
+    trees: dict[str, list[dict]] = {}
+    bad = 0
+    for e in sent:
+        post_id = e.get("post_id")
+        if post_id not in trees:
+            rows = _paged(get_json, f"/posts/{post_id}/comments", "comments",
+                          sort="new", limit=100)
+            if rows is None:
+                return None
+            trees[post_id] = rows
+        bad += _status_in(trees[post_id], e.get("antwort_id")) != "verified"
+    return bad, len(sent)
+
+
+def _public_get(path: str, **params) -> dict | None:
+    """The public listing, no key: what anyone else is served."""
+    url = f"https://www.moltbook.com/api/v1{path}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"User-Agent": "moltrust-backlog-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """`--check-stall`: prints moltbook-backlog-stalled=<n> runs=<m>.
+    `--check-published`: prints moltbook-replies-unpublished=<n> checked=<m>.
 
     Stuck at STALL_RUNS or more, or when the newest run that counted its
     quotable paragraphs found none. Exit 1 when stuck, exit 2 with UNREADABLE when a run file
@@ -548,13 +600,23 @@ def main(argv: list[str] | None = None) -> int:
     """
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--check-stall", action="store_true", required=True)
+    what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument("--check-stall", action="store_true")
+    what.add_argument("--check-published", action="store_true")
     ap.add_argument("--dir", type=Path, default=None)
     args = ap.parse_args(argv)
     recs = read_records(args.dir)
     if not recs:
         print("UNREADABLE: no readable backlog run file")
         return 2
+    if args.check_published:
+        got = unpublished(recs, _public_get)
+        if got is None:
+            print("UNREADABLE: a thread could not be read from Moltbook")
+            return 2
+        print(f"moltbook-replies-unpublished={got[0]} checked={got[1]} "
+              f"ok={int(got[0] == 0)}")
+        return int(got[0] != 0)
     n = stalled(recs)
     counted = [r["absaetze"] for r in recs if r.get("absaetze") is not None]
     quotes = counted[-1] if counted else None

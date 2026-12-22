@@ -605,8 +605,44 @@ def moltbook_post(client: httpx.Client, path: str, body: dict) -> dict | None:
     return None
 
 
+# Moltbook suspends an account after ten failed or expired challenges in a row.
+# Replies stop at five, so the daily post still has room to prove the solver.
+VERIFY_FAILURE_LIMIT = 5
+VERIFY_FAILURES_FILE = Path.home() / ".moltbook_verify_failures"
+
+
+def _verify_failures() -> int:
+    try:
+        return int(VERIFY_FAILURES_FILE.read_text().strip())
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return VERIFY_FAILURE_LIMIT  # unreadable is not "none"
+
+
+def _count_verification(ok: bool) -> None:
+    try:
+        VERIFY_FAILURES_FILE.write_text("0" if ok else str(_verify_failures() + 1))
+    except OSError as e:
+        log.error(f"Verification counter not written: {type(e).__name__}")
+
+
+def replies_paused() -> str:
+    """Why no reply is posted, or "" when replies may go out."""
+    n = _verify_failures()
+    if n < VERIFY_FAILURE_LIMIT:
+        return ""
+    return f"Antworten pausiert: {n} Moltbook-Verifikationen in Folge gescheitert"
+
+
 def solve_verification(client: httpx.Client, data: dict) -> bool:
-    verification = data.get("verification") or data.get("post", {}).get("verification")
+    # A post carries its challenge under "post", a comment under "comment".
+    # Until 22.12.2026 only the first was read, and no comment was published.
+    verification = data.get("verification")
+    for key in ("post", "comment"):
+        inner = data.get(key)
+        if not verification and isinstance(inner, dict):
+            verification = inner.get("verification")
     if not verification:
         return True
     code = verification.get("verification_code", "")
@@ -617,12 +653,15 @@ def solve_verification(client: httpx.Client, data: dict) -> bool:
     answer = solve_challenge(challenge)
     if not answer:
         log.error("Failed to solve math challenge")
+        _count_verification(False)
         return False
     result = moltbook_post(client, "/verify", {"verification_code": code, "answer": answer})
     if result and result.get("success"):
         log.info("Verification solved!")
+        _count_verification(True)
         return True
     log.error(f"Verification failed: {result}")
+    _count_verification(False)
     return False
 
 
@@ -891,9 +930,13 @@ def post_reply(client: httpx.Client, post_id: str, content: str, parent_id: str 
     body = {"content": content}
     if parent_id:
         body["parent_id"] = parent_id
+    paused = replies_paused()
+    if paused:
+        log.error(paused)
+        return None
     result = moltbook_post(client, f"/posts/{post_id}/comments", body)
-    if result:
-        solve_verification(client, result)
+    if result and solve_verification(client, result) is False:
+        result["verified"] = False  # it is on Moltbook, and hidden
     return result
 
 
@@ -2000,8 +2043,17 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                                                      grund=f"Inhaltsregel vor dem Senden: {exc}"))
                 continue
             if not result:
-                record["nicht_gesendet"].append(dict(entry, entwurf=reply,
-                                                     grund="Moltbook nahm die Antwort nicht an"))
+                record["nicht_gesendet"].append(dict(
+                    entry, entwurf=reply,
+                    grund=replies_paused() or "Moltbook nahm die Antwort nicht an"))
+                continue
+            if result.get("verified") is False:
+                # Posted and hidden: not answered, but it used one of the day's places.
+                record["nicht_gesendet"].append(dict(
+                    entry, entwurf=reply, antwort_id=_reply_id(result),
+                    grund="Moltbook-Verifikation gescheitert, Antwort nicht sichtbar"))
+                room -= 1
+                comment_gate.count_comment(state)
                 continue
             entry.update(antwort=reply, antwort_id=_reply_id(result),
                          gesendet=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
