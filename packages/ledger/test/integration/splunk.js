@@ -24,18 +24,24 @@ if (!container || !dir || !password) {
   process.exit(2);
 }
 
-/** Run a search, all time, and return its result rows. */
+/** Run a search from 1970 to 2100 and return its result rows. */
 function search(spl) {
   // The password goes in through stdin (curl -K -), not through the process list.
   const config = [
     'url = "https://127.0.0.1:8089/services/search/jobs/export"',
-    `user = "admin:${password}"`, 'insecure', 'silent', 'show-error', 'fail',
+    `user = "admin:${password}"`, 'insecure', 'silent', 'show-error', 'fail-with-body',
   ].join('\n');
-  const text = execFileSync('docker', ['exec', '-i', container, 'curl', '-K', '-',
+  const run = () => execFileSync('docker', ['exec', '-i', container, 'curl', '-K', '-',
     '--data-urlencode', `search=search ${spl}`,
-    '-d', 'output_mode=json', '-d', 'earliest_time=0', '-d', 'latest_time=now%2B10y'], {
+    '-d', 'output_mode=json', '-d', 'earliest_time=0', '-d', 'latest_time=4102444800'], {
     input: config, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
+  let text;
+  try {
+    text = run();
+  } catch (err) {
+    throw new Error(`search failed: ${spl}\n${err.stdout}${err.stderr}`);
+  }
   return text.split('\n').filter(Boolean).map((l) => JSON.parse(l))
     .filter((o) => o.result && !o.preview).map((o) => o.result);
 }

@@ -66,6 +66,9 @@ test('a row with every field set fills every mapped CEF key and OCSF attribute',
   assert.equal(ext.cs2, 'moltrust');
   assert.equal(ext.flexString2, `${r.amount} ${r.asset}`);
   assert.equal(ext.cs6, 'AgentTrustCredential,SecondCredential');
+  assert.equal(parseCef(toCef(row({ amount: null, asset: r.asset }))).ext.flexString2, `- ${r.asset}`);
+  assert.equal(parseCef(toCef(row({ amount: '1', asset: null }))).ext.flexString2, '1 -');
+  assert.equal(parseCef(toCef(row({}))).ext.flexString2, undefined);
   assert.equal(event.metadata.version, OCSF_VERSION);
   assert.equal(event.class_uid, 4002);
   assert.equal(event.type_uid, 400203);

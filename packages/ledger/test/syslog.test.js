@@ -7,6 +7,7 @@ process.env.MOLTRUST_NO_AUTO_REGISTER = '1';
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const dgram = require('node:dgram');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
@@ -202,7 +203,73 @@ test('log mode: an unreachable or stalled collector never touches the request', 
   }
 });
 
+test('UDP: a socket that cannot be bound costs its rows, not the sink', async () => {
+  const got = [];
+  const server = dgram.createSocket('udp4', (m) => got.push(m));
+  await new Promise((r) => server.bind(0, '127.0.0.1', r));
+  const s = syslogSink({ host: '127.0.0.1', port: server.address().port, transport: 'udp', timeoutMs: 1000 });
+  const { bind } = dgram.Socket.prototype;
+  dgram.Socket.prototype.bind = function failing() {
+    process.nextTick(() => this.emit('error', Object.assign(new Error('bind EMFILE'), { code: 'EMFILE' })));
+    return this;
+  };
+  try {
+    s.write(row({}));
+    await s.flush();
+  } finally {
+    dgram.Socket.prototype.bind = bind;
+  }
+  assert.deepEqual(s.stats(), { written: 0, errors: 1, dropped: 0, pending: 0, lastError: 'EMFILE' });
+  s.write(row({}));
+  await s.flush();
+  await until(() => got.length === 1, 'the row after the failure');
+  assert.deepEqual(s.stats(), { written: 1, errors: 1, dropped: 0, pending: 0, lastError: null });
+  await s.close();
+  server.close();
+});
+
+test('UDP: a name with both address families goes to IPv4 unless told otherwise', async (t) => {
+  const got = [];
+  const server = dgram.createSocket('udp4', (m) => got.push(m));
+  await new Promise((r) => server.bind(0, '127.0.0.1', r));
+  t.mock.method(dns.promises, 'lookup', async (host, opts) => [
+    { address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 },
+  ].filter((a) => !opts.family || a.family === opts.family));
+  const s = syslogSink({ host: 'collector.example', port: server.address().port, transport: 'udp' });
+  s.write(row({}));
+  await s.close();
+  await until(() => got.length === 1, 'the row on IPv4');
+  const six = syslogSink({ host: 'collector.example', port: server.address().port, transport: 'udp', family: 6 });
+  six.write(row({}));
+  await six.close();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(got.length, 1);
+  server.close();
+});
+
+test('TCP: a connection the collector closed in good order is replaced without a pause', async () => {
+  const srv = await streamServer(net.createServer);
+  const s = syslogSink({ host: '127.0.0.1', port: srv.port, transport: 'tcp' });
+  s.write(row({}));
+  await s.flush();
+  await until(() => unframe(srv.data).length === 1, 'first row');
+  srv.sockets.forEach((c) => c.end());
+  await new Promise((r) => setTimeout(r, 100));
+  const before = Date.now();
+  s.write(row({}));
+  await s.flush();
+  assert.ok(Date.now() - before < 500, `took ${Date.now() - before} ms`);
+  await until(() => unframe(srv.data).length === 2, 'second row');
+  assert.equal(srv.connections, 2);
+  assert.equal(s.stats().errors, 0);
+  await s.close();
+  await srv.close();
+});
+
 test('options are checked when the sink is built', () => {
+  assert.throws(() => syslogSink({ host: 'h', transport: 'tls', ca: 'ca.pem' }), /ca must be/);
+  assert.throws(() => syslogSink({ host: 'h', transport: 'tls', cert: 'nope', key: 'nope' }));
+  assert.throws(() => syslogSink({ host: 'h', transport: 'udp', family: 5 }), /family/);
   assert.throws(() => syslogSink({ transport: 'tcp' }), /host/);
   assert.throws(() => syslogSink({ host: 'h' }), /transport/);
   assert.throws(() => syslogSink({ host: 'h', transport: 'tcp', port: 0 }), /port/);

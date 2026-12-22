@@ -36,7 +36,7 @@ async function until(check, what) {
   const end = Date.now() + 15000;
   for (;;) {
     if (await check()) return;
-    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    if (Date.now() > end) throw new Error(`timed out: ${typeof what === 'function' ? what() : what}`);
     await sleep(100);
   }
 }
@@ -104,7 +104,7 @@ async function main() {
         await s.close();
         assert.deepEqual([s.stats().written, s.stats().errors], [rows.length, 0], `${transport} ${format}`);
       }
-      await until(() => lines(out(transport)).length >= sent.length, `${transport}: ${sent.length} lines`);
+      await until(() => lines(out(transport)).length >= sent.length, () => `${transport}: ${lines(out(transport)).length} of ${sent.length} lines`);
       const got = lines(out(transport));
       assert.equal(got.length, sent.length);
       got.forEach((l, i) => {

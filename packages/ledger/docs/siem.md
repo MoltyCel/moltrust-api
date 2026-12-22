@@ -47,8 +47,8 @@ this table with the code and with the output of a row that has every field set.
 | `credential_types` | `cs6`, label `credentialTypes`, comma-separated | `unmapped.credential_types` |
 | `signer` | `cs3`, label `signerUnverified` | `unmapped.signer` |
 | `payer` | `cs4`, label `payerUnverified` | `unmapped.payer` |
-| `amount` | `flexString2`, label `amountAsset`, first part | `unmapped.amount` |
-| `asset` | `flexString2`, label `amountAsset`, second part | `unmapped.asset` |
+| `amount` | `flexString2`, label `amountAsset`, first part, `-` if missing | `unmapped.amount` |
+| `asset` | `flexString2`, label `amountAsset`, second part, `-` if missing | `unmapped.asset` |
 | `claimed_did_sha256` | `cs5`, label `claimedDidSha256` | `unmapped.claimed_did_sha256` |
 | `decision` | `act`, and the CEF signature ID | `action_id`, and `disposition_id` |
 | `reason` | `cs1`, label `reason` | `status_detail` |
@@ -122,16 +122,20 @@ the body is UTF-8 without a byte order mark.
 | `tls` | 6514 | as `tcp`; TLS 1.2 or newer |
 
 Further options: `format` (`cef`, `ocsf`), `facility` (default 16, local0),
-`appName`, `hostname`, `ca`, `cert`, `key`, `servername`, `timeoutMs` (default
-5000), `maxPending` (default 10000).
+`appName`, `hostname`, `ca`, `cert`, `key`, `servername`, `family` (4 or 6),
+`timeoutMs` (default 5000), `maxPending` (default 10000).
 
 - **TLS always verifies the collector's certificate.** Pass a private CA in
-  `ca`. `rejectUnauthorized: false` throws.
+  `ca`, as contents and not as a path. `rejectUnauthorized: false` throws, and so
+  does TLS material that cannot be read.
 - **Syslog does not confirm anything.** `stats().written` means the operating
   system took the row. Over UDP a row can vanish on the way without a trace, and
   long rows may exceed what the network or the receiver accepts. Rows that
   arrive while the collector is unreachable are counted in `errors` and are
-  gone. Keep a file sink next to syslog.
+  gone; `stats().lastError` names the reason. Keep a file sink next to syslog.
+- **UDP takes IPv4** when the collector's name has both kinds of address, because
+  a sender cannot notice that nobody listens on the other one. Set `family: 6`
+  for a collector on IPv6.
 - After a broken connection the sink sends the current rows once more on a new
   one. A collector can see a row twice; `externalId` / `metadata.uid` is the key
   to remove duplicates.

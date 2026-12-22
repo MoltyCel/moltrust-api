@@ -13,6 +13,7 @@
  * option to switch that off.
  */
 
+const crypto = require('crypto');
 const dgram = require('dgram');
 const dns = require('dns');
 const net = require('net');
@@ -50,9 +51,14 @@ function syslogSeverity(row) {
  *              receivers that split on line breaks.
  *   facility   0 to 23, default 16 (local0).
  *   appName, hostname   RFC 5424 header fields.
- *   ca, cert, key, servername   as in node:tls.
- *   timeoutMs  for a connection and for one write, default 5000.
+ *   ca, cert, key, servername   as in node:tls: contents, not paths.
+ *   family     4 or 6 to resolve `host` to that address family only. Without
+ *              it TCP and TLS try both; UDP, which cannot notice that nobody
+ *              listens, takes IPv4 when the name has both.
+ *   timeoutMs  for a lookup, a connection and one write, default 5000.
  *   maxPending rows held in memory, default 10000.
+ *
+ * `stats().lastError` is the reason the latest rows were lost, or null.
  */
 function syslogSink(options) {
   const o = options || {};
@@ -75,9 +81,27 @@ function syslogSink(options) {
   const timeoutMs = o.timeoutMs === undefined ? 5000 : o.timeoutMs;
   if (!(timeoutMs > 0)) throw new TypeError('timeoutMs must be positive');
 
+  if (o.family !== undefined && o.family !== 4 && o.family !== 6) {
+    throw new TypeError('family must be 4 or 6');
+  }
+  if (o.transport === 'tls') {
+    // Bad material is an error of the configuration, so it surfaces here and
+    // not as lost rows later. createSecureContext ignores a `ca` that is not a
+    // certificate (a path, say), hence the explicit parse.
+    for (const ca of [].concat(o.ca === undefined ? [] : o.ca)) {
+      try {
+        new crypto.X509Certificate(ca); // eslint-disable-line no-new
+      } catch (_) {
+        throw new TypeError('ca must be the contents of a PEM or DER certificate');
+      }
+    }
+    tls.createSecureContext({ ca: o.ca, cert: o.cert, key: o.key });
+  }
+
   const host = headerField(o.hostname || os.hostname(), 255);
   const app = headerField(o.appName || 'moltrust-ledger', 48);
   let lost = 0;
+  let lastError = null;
 
   // MSG goes out as UTF-8 without a byte order mark, which RFC 5424 calls
   // MSG-ANY: several CEF parsers do not find "CEF:" behind a BOM.
@@ -91,29 +115,61 @@ function syslogSink(options) {
   // ---- UDP: one message per datagram ----
   let udp = null;
 
+  /** Settle with the promise or fail after timeoutMs. */
+  function limited(promise, what) {
+    let timer;
+    return Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} timeout`)), timeoutMs);
+    })]).finally(() => clearTimeout(timer));
+  }
+
+  function dropUdp(s) {
+    if (udp === s) udp = null;
+    try { s.close(); } catch (_) { /* already closed */ }
+  }
+
+  // Bound before the first send: when the implicit bind of send() fails, Node
+  // emits 'error' and never calls the send callback.
+  function openUdp(type) {
+    return new Promise((resolve, reject) => {
+      const s = dgram.createSocket(type);
+      s.once('error', (err) => { dropUdp(s); reject(err); });
+      s.bind(0, () => {
+        s.on('error', () => dropUdp(s));
+        s.unref();
+        udp = s;
+        resolve(s);
+      });
+    });
+  }
+
+  /** Both senders return the number of messages that did not go out. */
   async function sendDatagrams(messages) {
     let target;
     try {
-      target = await dns.promises.lookup(o.host);
-    } catch (_) {
-      lost += messages.length;
-      return;
+      const found = await limited(dns.promises.lookup(o.host, { family: o.family || 0, all: true }), 'lookup');
+      target = found.find((a) => a.family === 4) || found[0];
+      const type = target.family === 6 ? 'udp6' : 'udp4';
+      if (udp && udp.type !== type) dropUdp(udp);
+      if (!udp) await limited(openUdp(type), 'bind');
+    } catch (err) {
+      lastError = err;
+      return messages.length;
     }
-    const type = target.family === 6 ? 'udp6' : 'udp4';
-    if (udp && udp.type !== type) { udp.close(); udp = null; }
-    if (!udp) {
-      udp = dgram.createSocket(type);
-      udp.on('error', () => { /* reported through the send callback */ });
-      udp.unref();
-    }
+    let failed = 0;
     for (const m of messages) {
-      await new Promise((resolve) => {
-        udp.send(m, port, target.address, (err) => {
-          if (err) lost += 1;
-          resolve();
-        });
-      });
+      const s = udp;
+      try {
+        if (!s) throw new Error('socket closed');
+        await limited(new Promise((resolve, reject) => {
+          s.send(m, port, target.address, (err) => (err ? reject(err) : resolve()));
+        }), 'send');
+      } catch (err) {
+        lastError = err;
+        failed += 1;
+      }
     }
+    return failed;
   }
 
   // ---- TCP and TLS: one connection, kept open ----
@@ -130,7 +186,7 @@ function syslogSink(options) {
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     return new Promise((resolve, reject) => {
       const secure = o.transport === 'tls';
-      const base = { host: o.host, port };
+      const base = { host: o.host, port, family: o.family };
       const s = secure ? tls.connect(Object.assign(base, {
         ca: o.ca,
         cert: o.cert,
@@ -146,10 +202,12 @@ function syslogSink(options) {
         reject(err || new Error('connection closed'));
       };
       s.once('error', fail);
-      s.once('close', () => fail());
+      const closed = () => fail();
+      s.once('close', closed);
       s.once(secure ? 'secureConnect' : 'connect', () => {
         clearTimeout(timer);
         s.removeListener('error', fail);
+        s.removeListener('close', closed);
         s.on('error', () => forget(s));
         s.on('end', () => forget(s));
         s.on('close', () => forget(s));
@@ -197,14 +255,20 @@ function syslogSink(options) {
           if (!reused) throw err;
           await writeStream(await connect(), data);
         }
-      } catch (_) {
-        lost += messages.length - i;
-        return;
+      } catch (err) {
+        lastError = err;
+        return messages.length - i;
       }
     }
+    return 0;
   }
 
-  const q = queueSink(o.transport === 'udp' ? sendDatagrams : sendStream, o);
+  const send = o.transport === 'udp' ? sendDatagrams : sendStream;
+  const q = queueSink(async (messages) => {
+    const failed = await send(messages);
+    if (failed === 0) lastError = null;
+    lost += failed; // with the batch, so that `written` never runs backwards
+  }, o);
 
   return {
     type: `syslog-${o.transport}`,
@@ -212,11 +276,15 @@ function syslogSink(options) {
     flush: q.flush,
     stats() {
       const s = q.stats();
-      return Object.assign(s, { written: s.written - lost, errors: s.errors + lost });
+      return Object.assign(s, {
+        written: s.written - lost,
+        errors: s.errors + lost,
+        lastError: lastError && (lastError.code || lastError.message),
+      });
     },
     async close() {
       await q.flush();
-      if (udp) { udp.close(); udp = null; }
+      if (udp) dropUdp(udp);
       const s = sock;
       if (s) {
         sock = null;

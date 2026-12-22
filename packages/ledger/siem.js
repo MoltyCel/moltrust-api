@@ -139,7 +139,10 @@ function toCef(row) {
   custom('cfp1', 'durationMs', row.ms);
   custom('cfp2', 'trustScore', row.trust_score);
   custom('flexString1', 'querySha256', row.query_sha256);
-  custom('flexString2', 'amountAsset', [row.amount, row.asset].filter(isSet).join(' '));
+  // Two fields share the last free slot; "-" holds the place of a missing one.
+  if (isSet(row.amount) || isSet(row.asset)) {
+    custom('flexString2', 'amountAsset', `${row.amount || '-'} ${row.asset || '-'}`);
+  }
 
   const head = ['CEF:0', VENDOR, PRODUCT, PRODUCT_VERSION, row.decision,
     CEF_NAMES[row.decision] || 'Agent request', cefSeverity(row)];
