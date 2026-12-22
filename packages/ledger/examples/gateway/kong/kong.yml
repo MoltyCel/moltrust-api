@@ -1,0 +1,65 @@
+# Kong in front of the ledger, log mode. Kong bundles no forward-auth plugin, so
+# the bundled pre-function plugin makes the call.
+_format_version: "3.0"
+
+services:
+  - name: app
+    url: http://app:3000
+    routes:
+      - name: all
+        paths: [/]
+
+plugins:
+  - name: pre-function
+    config:
+      access:
+        - |
+          local http = require "resty.http"
+
+          -- Headers of the caller's connection and body, not of this request.
+          local not_ours = { "host", "content-length", "transfer-encoding",
+                             "connection", "upgrade", "te", "expect" }
+
+          return function()
+            local headers = kong.request.get_headers(1000)
+            for _, name in ipairs(not_ours) do headers[name] = nil end
+            local query = kong.request.get_raw_query()
+            headers["x-original-method"] = kong.request.get_method()
+            headers["x-original-uri"] = kong.request.get_raw_path()
+              .. (query ~= "" and "?" .. query or "")
+            headers["x-real-ip"] = kong.client.get_ip()
+
+            local client = http.new()
+            client:set_timeouts(50, 50, 50) -- connect, send, read, in ms
+            local res, err = client:request_uri("http://ledger:8790/auth-request",
+              { headers = headers, keepalive_timeout = 30000 })
+
+            if not res then
+              -- Log mode: the call goes through. For enforce mode:
+              --   return kong.response.exit(503)
+              kong.log.warn("the ledger did not answer: ", err)
+              return
+            end
+            kong.log.set_serialize_value("ledger_id", res.headers["X-Ledger-Id"])
+            if res.status == 403 then
+              return kong.response.exit(403, res.body,
+                { ["Content-Type"] = res.headers["Content-Type"] })
+            end
+          end
+
+  # One line per call for the ledger's `status` and `ms` (docs/gateway.md).
+  # Kong's log entry carries the caller's address and headers; the ledger keeps
+  # neither, so they are taken out here.
+  - name: file-log
+    config:
+      path: /tmp/ledger-status.log
+      custom_fields_by_lua:
+        status: return kong.response.get_status()
+        seconds: return ngx.var.request_time
+        request: return nil
+        response: return nil
+        client_ip: return nil
+        tries: return nil
+        route: return nil
+        service: return nil
+        latencies: return nil
