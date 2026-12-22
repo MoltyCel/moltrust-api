@@ -47,6 +47,17 @@ own_agents(did, why) AS (VALUES
   ('did:moltrust:9ada2a270a234ba9', 'moltrust-agent, our Moltbook account (MOLTBOOK_AGENT_DID)'),
   ('did:moltrust:72fcfe1ef51748a2', 'registered from the operator host /24 (app/funnel.py INTERNAL_IP_PREFIXES)')
 ),
+-- Paid rounds, by the start of the source an agent recorded at registration
+-- (ops AGENTS-1000-1221). The platform is the agent's own choice: on 2026-12-22
+-- a paid campaign entry had sent platform=custom and stood in `organic`, and two
+-- paid registrations of the round before stood in `usage`. Both buckets are read
+-- as reach. Whoever starts a paid round with a new source adds a line here. A
+-- row moves from organic or usage to bounty; partners and own_test stay, and a
+-- platform missing from bucket_map still produces no row.
+paid_rounds(prefix, why) AS (VALUES
+  ('agents1000', 'taskmarket campaign AGENTS-1000, paid per entry'),
+  ('wm3-bounty', 'WM-3 rounds, paid per registration')
+),
 anch AS (
   SELECT c.subject_did AS did, c.id AS cred_id, c.credential_type, c.issued_at, c.proof_value,
          k.tx_hash, k.block, k.merkle_root, k.merkle_proof, k.anchored_at
@@ -167,7 +178,13 @@ SELECT row_to_json(t) FROM (
   SELECT a.did,
          -- ours first, whatever the platform says (own_agents above)
          CASE WHEN own.did IS NOT NULL OR a.agent_type = 'system'
-              THEN 'own_test' ELSE m.bucket END            AS bucket,
+              THEN 'own_test'
+              -- a paid registration is never reach (paid_rounds above)
+              WHEN m.bucket IN ('organic','usage')
+                   AND EXISTS (SELECT 1 FROM paid_rounds p
+                                WHERE starts_with(src.source, p.prefix))
+              THEN 'bounty'
+              ELSE m.bucket END                            AS bucket,
          -- Not published (app/registry_export.py names the public fields).
          -- Carried so the export can check its own invariant and so the
          -- windowed figures in app/public_count.py need no second query.
