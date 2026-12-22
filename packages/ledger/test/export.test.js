@@ -67,7 +67,8 @@ test('a User-Agent =HYPERLINK(...) sent to the app is text in the CSV, from both
   const [ndjson, sqlite] = files.map((ledgerPath) => {
     const r = cli(['export', '--from', day, '--to', day, '--format', 'csv', '--ledger', ledgerPath]);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.err, /^2 rows exported/);
+    // Node 22 puts its ExperimentalWarning for node:sqlite on stderr first.
+    assert.match(r.err, /^2 rows exported$/m);
     return r.out;
   });
   const rows = table(ndjson);
