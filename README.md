@@ -1,5 +1,7 @@
 # MolTrust API
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18494/badge)](https://www.bestpractices.dev/projects/18494)
+
 Reference implementation of the [MolTrust Protocol](https://moltrust.ch) —
 W3C DID + Verifiable Credential trust infrastructure for AI agents.
 
