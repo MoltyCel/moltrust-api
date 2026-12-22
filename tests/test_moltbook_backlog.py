@@ -248,6 +248,16 @@ def test_a_backed_reply_is_sent_and_logged_with_everything_criterion_2_names(run
     assert rec["offen"] == 0 and rec["vollstaendig"] is True
 
 
+def test_a_reply_moltbook_did_not_verify_is_not_counted_as_answered(run, monkeypatch):
+    monkeypatch.setattr(ambassador, "solve_verification", lambda *a, **k: False)
+    ambassador.cmd_backlog(run.state)
+    rec = run.record()
+    assert rec["beantwortet"] == []
+    first = rec["nicht_gesendet"][0]
+    assert first["antwort_id"] == "r1" and "Verifikation" in first["grund"]
+    assert run.state["comments_per_day"], "the posted comment did not count against the cap"
+
+
 def test_only_the_room_the_day_left(run):
     run.room = 1
     ambassador.cmd_backlog(run.state)
