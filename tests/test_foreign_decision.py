@@ -237,13 +237,14 @@ RECUR = {"type": "payment.agent_recurrence", "frequency": "MONTHLY", "max_occurr
 
 @pytest.mark.parametrize("req,check", [
     (lambda: b.ap2(AT, extra_constraints=(BUDGET,)), "constraint:payment.budget"),
-    (lambda: b.ap2(AT, extra_constraints=(RECUR,)), "constraint:payment.agent_recurrence"),
+    (lambda: b.ap2(AT, extra_constraints=(BUDGET, RECUR)), "constraint:payment.agent_recurrence"),
     (lambda: b.without(b.ap2(AT), "open_checkout_hash"), "constraint:payment.reference"),
 ], ids=["budget", "recurrence", "reference"])
 def test_a_limit_only_the_verifier_can_evaluate_is_step_up(req, check):
     out = _decide(req())
     assert out["outcome"] == "step_up" and out["verdict"] == "PENDING", out["reasons"]
-    assert [(r["code"], r["check"]) for r in out["reasons"]] == [("step_up_required", check)]
+    assert {r["code"] for r in out["reasons"]} == {"step_up_required"}
+    assert out["reasons"][-1]["check"] == check
     _record_holds(out)
 
 

@@ -72,6 +72,28 @@ def test_was_allowed_and_is_deny(build, code, check):
     _denied(build(), code, check)
 
 
+AHEAD = {"nbf": AT - 60, "iat": AT + 86400, "exp": AT + 2 * 86400}
+
+
+@pytest.mark.parametrize("build,code,check", [
+    (lambda: b.ap2(AT, open_over=AHEAD), "validity_not_shown", "open_lifetime"),
+    (lambda: b.ap2(AT, closed_over=AHEAD), "validity_not_shown", "closed_lifetime"),
+    (lambda: _ack_payload(iat=AT + 86400), "validity_not_shown", "lifetime"),
+    (lambda: _ack_payload(expirationDate="2001-01-01T00:00:00Z"), "proof_malformed", "structure"),
+    (lambda: _ack_payload(issuer={"id": "did:web:other.example"}), "proof_malformed", "structure"),
+], ids=["open-iat-behind-nbf", "closed-iat-behind-nbf", "ack-iat-behind-nbf",
+        "ack-expiration-beside-vc", "ack-issuer-beside-vc"])
+def test_second_pass_was_allowed_and_is_deny(build, code, check):
+    _denied(build(), code, check)
+
+
+@pytest.mark.parametrize("types", [(RECUR,), (RECUR, BUDGET)], ids=["no-budget", "no-amount"])
+def test_recurrence_needs_an_amount_range_and_a_budget(types):
+    """check_payment_constraints in the AP2 SDK (constraints.py)."""
+    req = b.ap2(AT, open_over={"constraints": REFERENCE_ONLY + list(types)})
+    _denied(req, "limits_not_met", "constraint:payment.agent_recurrence")
+
+
 def test_payee_with_the_name_but_not_the_website_is_deny():
     _denied(b.ap2(AT, open_over={"constraints": REFERENCE_ONLY + [
         {"type": "payment.allowed_payees", "allowed": [{"name": "Demo"}]}]},
