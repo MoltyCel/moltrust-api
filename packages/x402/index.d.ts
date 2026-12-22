@@ -85,7 +85,11 @@ export interface GateOptions {
    * clears the published threshold.
    */
   allowTrackRecord?: boolean;
-  /** Replay store. Return false if this proof has been presented before. */
+  /**
+   * Replay store. Called with the verified proof as unpadded base64url, the
+   * same key for every spelling of the header. Return false if it has been
+   * presented before.
+   */
   seen?: (proof: string) => boolean;
   /**
    * The integrator's own `did:moltrust:` identifier. Set it and a caller
