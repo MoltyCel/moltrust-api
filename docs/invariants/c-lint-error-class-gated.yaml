@@ -1,0 +1,32 @@
+id: c-lint-error-class-gated
+titel: The ruff error-class lint runs on every push and nothing lets it pass silently
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads the deployed checkout. Counts the workflow files that run the
+  # error-class selection; a file that also carries continue-on-error or an
+  # "|| true" does not count, because it would report green without checking.
+  wert: |
+    co="$HOME/moltstack"
+    if ! git -C "$co" rev-parse HEAD >/dev/null 2>&1; then echo "UNREADABLE: kein Checkout unter $co"; exit 0; fi
+    f="$co/.github/workflows/lint-errors.yml"
+    if [ ! -f "$f" ]; then echo "gated=0; lint-errors.yml fehlt"; exit 0; fi
+    sel=$(grep -c 'ruff check --select E9,F63,F7,F82' "$f")
+    weich=$(grep -cE 'continue-on-error|\|\| *true' "$f")
+    if [ "$sel" -ge 1 ] && [ "$weich" -eq 0 ]; then echo "gated=1;"; else echo "gated=0; select=$sel soft=$weich"; fi
+erwartung:
+  operator: contains
+  wert: "gated=1;"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026, ops NACHWEIS-OPENSSF. The only ruff job ran informational with
+  "|| true", and 2751 findings stood on main, among them
+  scripts/crontab_inventar.py:323: a local variable named like the function
+  im_repo made main() raise UnboundLocalError on the first crontab line it
+  could resolve. tests/test_crontab_inventar_main.py holds the fix; this check
+  holds that the error-class lint which found it keeps running and keeps
+  failing the build.

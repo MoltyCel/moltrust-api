@@ -192,8 +192,20 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(ambassador.comment_gate, "check_reply", lambda *a, **k: h.verdict)
     monkeypatch.setattr(ambassador.comment_gate, "redraft_note", lambda *a, **k: "")
     monkeypatch.setattr(ambassador.reply_radar, "load_kb", lambda: dict(KB))
-    monkeypatch.setattr(ambassador, "generate_reply", lambda *a, **k: h.draft)
-    monkeypatch.setattr(ambassador, "_ask_model", lambda system, user: h.cite)
+    h.drafts, h.cuts = [], []
+
+    def _draft(*a, **k):
+        h.drafts.append(k)
+        return h.draft(len(h.drafts)) if callable(h.draft) else h.draft
+
+    def _cut(draft, target, note=""):
+        h.cuts.append((draft, target, note))
+        return h.cut
+    h.cut = None
+    monkeypatch.setattr(ambassador, "generate_reply", _draft)
+    monkeypatch.setattr(ambassador, "shorten_reply", _cut)
+    monkeypatch.setattr(ambassador, "_ask_model",
+                        lambda system, user: h.cite(user) if callable(h.cite) else h.cite)
     monkeypatch.setattr(ambassador, "check_agent_rate_limit", lambda name: False)
     monkeypatch.setattr(ambassador, "is_our_account", lambda name, aid: name == "moltrust-agent")
     monkeypatch.setattr(ambassador, "record_reply", lambda *a, **k: None)
@@ -318,16 +330,252 @@ def test_drafts_are_capped_per_run(run, monkeypatch):
     run.room = 99
     run.verdict = (False, ["c4 Überlänge — 200 words"])
     run.tree = [c(f"t{i}", f"a{i}") for i in range(20)]
-    calls = []
-    monkeypatch.setattr(ambassador, "generate_reply", lambda *a, **k: calls.append(1) or DRAFT)
     ambassador.cmd_backlog(run.state)
-    assert len(calls) == mb.MAX_DRAFTS_PER_RUN
+    comments = {k["session_id"] for k in run.drafts}
+    assert len(comments) == mb.MAX_DRAFTS_PER_RUN
+    assert len(run.drafts) == mb.MAX_DRAFTS_PER_RUN * (1 + mb.MAX_REDRAFTS)
 
 
 def test_held_and_tried_out_comments_are_not_drafted_again(run):
     st = mb.bstate(run.state)
     st["held"]["t1"] = "2026-12-13"
-    st["tries"]["t2"] = mb.MAX_TRIES
+    st["attempts"]["t2"] = mb.MAX_TRIES
     ambassador.cmd_backlog(run.state)
     assert run.posted == []
     assert run.record()["offen"] == 2, "a held comment still counts as open"
+
+
+# ── 20.12.2026: drafts that fail our checks no longer use up a comment ──
+#
+# From 14. to 19.12.2026 the backlog drafted 48 times and sent nothing: 37
+# drafts failed the scan (at least 21 of them on length), 11 the source check.
+# Each draft counted as a try, and after three runs 16 comments were dropped
+# for good. The findings of the 48 are the fixture below, without the draft
+# texts and without the authors.
+
+REFUSALS = json.loads((ROOT / "tests" / "fixtures"
+                       / "moltbook_backlog_refusals_1220.json").read_text(encoding="utf-8"))
+UNBACKED = json.dumps({"sources": [], "unsupported": ["You are right about X."]})
+
+
+def test_the_fixture_is_the_six_runs():
+    assert len(REFUSALS) == 48
+    kinds = [r["grund"] for r in REFUSALS]
+    assert kinds.count("Sprachscan oder Inhaltsregel") == 37
+    assert kinds.count("nicht belegt") == 11
+    assert sum(1 for r in REFUSALS if any(p.startswith("c4 ") for p in r["problems"])) >= 21
+
+
+def test_length_only_is_cut_and_nothing_else_is():
+    only_length = [r for r in REFUSALS if r["problems"]
+                   and all(p.startswith("c4 ") for p in r["problems"])]
+    assert only_length, "the six runs had drafts refused for length alone"
+    for r in REFUSALS:
+        want = bool(r["problems"]) and all(p.startswith("c4 ") for p in r["problems"])
+        assert mb.length_only(r["problems"]) is want, r
+    # Negative cases: no finding, a repeated opening, any other finding.
+    assert not mb.length_only([])
+    assert not mb.length_only(["c4 Überlänge — 160 words", "c8 repeated opening"])
+    assert not mb.length_only(["c5 Bewertendes Lob — praises"])
+
+
+@pytest.mark.parametrize("refusal", REFUSALS, ids=lambda r: f"{r['lauf']}-{r['comment_id'][:8]}")
+def test_none_of_the_48_refusals_uses_up_the_comment(run, refusal):
+    """Three evenings of the same refusal leave the comment in the queue."""
+    run.tree = [c("t1", "alice")]
+    if refusal["grund"] == "nicht belegt":
+        run.cite = UNBACKED
+    else:
+        run.verdict = (False, refusal["problems"] or ["c5 Bewertendes Lob — praises"])
+    for _day in range(3):
+        mb.bstate(run.state).pop("ran_on", None)
+        ambassador.cmd_backlog(run.state)
+    assert run.posted == []
+    st = mb.bstate(run.state)
+    assert st["attempts"] == {}
+    assert st["drafted"]["t1"] == 3
+    assert not mb.settled(run.state, "t1")
+
+
+def test_a_draft_refused_for_length_is_cut_to_the_backlog_target(run, monkeypatch):
+    run.tree = [c("t1", "alice")]
+    verdicts = iter([(False, ["c4 Überlänge — 165 words, the limit is 150"]), (True, [])])
+    monkeypatch.setattr(ambassador.comment_gate, "check_reply", lambda *a, **k: next(verdicts))
+    run.cut = "A rotated key gets a new verification method."
+    ambassador.cmd_backlog(run.state)
+    assert len(run.cuts) == 1 and run.cuts[0][1] == mb.TARGET_WORDS == 110
+    assert len(run.drafts) == 1, "a cut is not a new draft"
+    assert run.record()["beantwortet"][0]["antwort"] == run.cut
+
+
+def test_the_draft_asks_for_the_backlog_length(run):
+    run.tree = [c("t1", "alice")]
+    ambassador.cmd_backlog(run.state)
+    assert run.drafts[0]["target_words"] == 110 and run.drafts[0]["limit_words"] == 110
+
+
+def test_an_unbacked_sentence_is_named_in_the_next_draft(run):
+    run.tree = [c("t1", "alice")]
+    answers = iter([UNBACKED, CITED])
+    run.cite = lambda user: next(answers)
+    ambassador.cmd_backlog(run.state)
+    assert len(run.drafts) == 2
+    assert "You are right about X." in run.drafts[1]["redraft_note"]
+    assert len(run.posted) == 1
+    assert run.record()["beantwortet"][0]["quellen"] == ["https://moltrust.ch/developers.html"]
+
+
+def test_at_most_two_new_drafts_then_it_waits(run):
+    run.tree = [c("t1", "alice")]
+    run.verdict = (False, ["g1a Kontrapunkt — tweet 1 middle"])
+    ambassador.cmd_backlog(run.state)
+    assert len(run.drafts) == 1 + mb.MAX_REDRAFTS
+    assert "g1a Kontrapunkt" in run.drafts[1]["redraft_note"]
+    e = run.record()["nicht_gesendet"][0]
+    assert e["neue_entwuerfe"] == mb.MAX_REDRAFTS
+    assert e["grund"] == "Sprachscan oder Inhaltsregel"
+
+
+def test_a_held_draft_uses_up_an_attempt(run):
+    run.tree = [c("t1", "alice", "How much does a lookup cost per call?")]
+    ambassador.cmd_backlog(run.state)
+    assert mb.bstate(run.state)["attempts"] == {"t1": 1}
+
+
+def test_a_refusal_by_moltbook_uses_up_an_attempt(run, monkeypatch):
+    run.tree = [c("t1", "alice")]
+    monkeypatch.setattr(ambassador, "moltbook_post", lambda client, path, body: None)
+    ambassador.cmd_backlog(run.state)
+    assert run.record()["nicht_gesendet"][0]["grund"] == "Moltbook nahm die Antwort nicht an"
+    assert mb.bstate(run.state)["attempts"] == {"t1": 1}
+
+
+def test_the_comments_given_up_on_come_back(run):
+    """The old `tries` counter moves to `drafted`; the dropped comments are open again."""
+    run.state["backlog"] = {"held": {}, "excluded": {}, "tries": {"t1": 3, "t2": 1}}
+    assert not mb.settled(run.state, "t1")
+    st = mb.bstate(run.state)
+    assert "tries" not in st and st["drafted"] == {"t1": 3, "t2": 1}
+    ambassador.cmd_backlog(run.state)
+    assert {e["comment_id"] for e in run.record()["beantwortet"]} == {"t1", "t2"}
+
+
+def test_the_least_drafted_comment_goes_first(run):
+    run.room = 1
+    run.tree = [c("t1", "alice", when=OLDER), c("t2", "bob")]
+    mb.bstate(run.state)["drafted"]["t1"] = 2
+    ambassador.cmd_backlog(run.state)
+    assert run.record()["beantwortet"][0]["comment_id"] == "t2"
+
+
+def test_the_cite_instruction_exempts_only_questions():
+    assert "Only a sentence that asks a question needs no page" in mb.CITE_INSTRUCTION
+    assert "restates" not in mb.CITE_INSTRUCTION
+
+
+# ── what the drafter and the check are shown (21.12.2026) ──
+
+# The site frame as it stands on every page: banner and menu, about 1300
+# characters, longer than the 1200 the old digest showed of each page.
+FRAME = ("EU AI Act: Article 50 transparency from 2 Aug 2026 , Article 12 logging "
+         "from 2 Dec 2027 — how MolTrust supports both. Mol Trust Home Solutions "
+         "MolTrust Finance Banking · Vaults · Markets MT Shopping Agentic Commerce "
+         "Trust MT Ads Spending limits for agents ") * 5
+DEEP = ("A Coinbase connection was revoked in the middle of a test, and the "
+        "portfolio was read again right after. The orders were gone; the "
+        "positions were not.")
+DEEP_KB = {
+    "https://moltrust.ch/blog/what-a-revoked-trading-agent-leaves-behind.html":
+        FRAME + " What a revoked trading agent leaves behind. " + DEEP,
+    "https://moltrust.ch/developers.html":
+        FRAME + " Developer Quickstart. Register a DID with one call to the API.",
+    "https://moltrust.ch/skills.html":
+        FRAME + " MT Skills. Static security audit for agent skills across 7 dimensions.",
+}
+
+
+def test_the_old_digest_showed_only_the_frame():
+    """The reason for the change, kept as a fact about reply_radar.kb_digest."""
+    assert len(FRAME) > ambassador.reply_radar.KB_EXCERPT_CHARS
+    assert "Coinbase" not in ambassador.reply_radar.kb_digest(DEEP_KB)
+
+
+def test_a_passage_deep_in_a_page_is_found():
+    got = mb.relevant_passages(DEEP_KB, "What happens to open positions when the agent is revoked?")
+    assert got and got[0][0].endswith("what-a-revoked-trading-agent-leaves-behind.html")
+    assert "positions were not" in got[0][1]
+
+
+def test_the_site_frame_is_never_a_passage():
+    got = mb.relevant_passages(DEEP_KB, "MolTrust finance banking vaults markets shopping ads", k=50)
+    assert not any("Banking · Vaults" in ch for _, ch in got)
+
+
+def test_a_query_the_pages_say_nothing_on_gets_no_passage():
+    """Negative case: no shared word, no passage, and the digest says so."""
+    assert mb.relevant_passages(DEEP_KB, "sourdough fermentation temperature") == []
+    assert "none of the published pages" in mb.passages_digest([])
+
+
+def test_passages_stay_short_and_bounded():
+    big = {"https://moltrust.ch/developers.html": "Revocation is checked. " * 2000}
+    got = mb.relevant_passages(big, "revocation", k=3)
+    assert len(got) <= 3
+    assert all(len(ch) <= mb.PASSAGE_CHARS for _, ch in got)
+
+
+def test_the_run_shows_drafter_and_check_the_deep_passage(run, monkeypatch):
+    """Red until 21.12.2026: both saw the first 1200 characters, the frame."""
+    monkeypatch.setattr(ambassador.reply_radar, "load_kb", lambda: dict(DEEP_KB))
+    run.tree = [c("t1", "alice", "What happens to open positions when the agent is revoked?")]
+    run.draft = "The orders were gone; the positions were not."
+    seen = []
+    run.cite = lambda user: json.dumps({"sources": [next(iter(DEEP_KB))], "unsupported": []})
+    monkeypatch.setattr(ambassador, "_ask_model",
+                        lambda system, user: seen.append(system) or run.cite(user))
+    ambassador.cmd_backlog(run.state)
+    assert "positions were not" in run.drafts[0]["thread_context"]
+    assert "Banking · Vaults" not in run.drafts[0]["thread_context"]
+    assert seen and "positions were not" in seen[0]
+    assert run.record()["beantwortet"][0]["quellen"] == [next(iter(DEEP_KB))]
+
+
+# ── the guard: c-moltbook-backlog-gets-through ──
+
+def _rec(sent=0, held=0, failed=0):
+    return {"beantwortet": [{}] * sent, "zurueckgehalten": [{}] * held,
+            "nicht_gesendet": [{}] * failed}
+
+
+def test_the_six_evenings_trip_the_guard():
+    """14.-19.12.2026: eight drafts each evening, nothing sent, nothing held."""
+    assert mb.stalled([_rec(failed=8) for _ in range(6)]) == 6 >= mb.STALL_RUNS
+
+
+def test_the_guard_stays_quiet_in_normal_operation():
+    assert mb.stalled([_rec(failed=8), _rec(failed=8), _rec(sent=1, failed=5)]) == 0
+    assert mb.stalled([_rec(failed=8), _rec(failed=8), _rec(held=1, failed=7)]) == 0
+    # No room or nothing open: quiet for a stated reason, not stuck.
+    assert mb.stalled([_rec(failed=8), _rec(failed=8), _rec()]) == 0
+    # One or two bad evenings stay under the threshold.
+    assert mb.stalled([_rec(sent=2), _rec(failed=8), _rec(failed=8)]) == 2 < mb.STALL_RUNS
+
+
+def _write(base, day, rec):
+    d = base / day
+    d.mkdir()
+    (d / "lauf.json").write_text(rec if isinstance(rec, str) else json.dumps(rec))
+
+
+def test_the_guard_cli(tmp_path, capsys):
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 2
+    assert "UNREADABLE" in capsys.readouterr().out
+    for i in range(3):
+        _write(tmp_path, f"2026-12-1{i}", _rec(failed=8))
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 1
+    assert "moltbook-backlog-stalled=3 runs=3 stuck=1" in capsys.readouterr().out
+    _write(tmp_path, "2026-12-13", _rec(sent=1))
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 0
+    assert "stuck=0" in capsys.readouterr().out
+    _write(tmp_path, "2026-12-14", "{broken")
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 2

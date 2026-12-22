@@ -1,0 +1,27 @@
+id: c-telegram-kein-erledigtes-gate
+titel: No Telegram message to Lars about a gate that was already settled when it was sent
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_gate_telegram.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026 (ops GATE-ABBAU-1221, decision Lars 20:03 MEZ). Lars got gate
+  messages by Telegram for gates that were already settled: a PR merged in
+  the meantime, a decision already given in the coordination issue, the same
+  gate sent again by a later worker session. Since then the coordinator on the
+  Mac checks the gate state before every gate message and does not send a
+  settled one. The Mac's gate watcher (moltrust-security ops/worker.py
+  gate-waechter) re-checks every gate message it sent and writes the result to
+  ~/ops-inbox/gate-telegram.json. Each message about a settled gate counts as
+  an error here. A missing or stale inbox is UNREADABLE: if the Mac sleeps or
+  the watcher breaks, nobody on the Mac notices. Trigger and silence probe:
+  tests/test_check_gate_telegram.py.
