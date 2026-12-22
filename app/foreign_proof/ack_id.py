@@ -159,6 +159,12 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
         problems.append("credentialSubject.id differs from the JWT sub")
     if isinstance(controller, str) and controller == sub:
         problems.append("controller equals the agent DID")
+    # Libraries merge the JWT claims with `vc`; a credential member beside it would
+    # be read by them and not here. credentialStatus is read in both places below.
+    beside = [m for m in ("@context", "type", "issuer", "credentialSubject", "issuanceDate",
+                          "expirationDate") if m in p]
+    if beside:
+        problems.append("credential members beside vc: " + ", ".join(beside))
     vc_issuer = vc.get("issuer")
     vc_issuer_id = vc_issuer.get("id") if isinstance(vc_issuer, dict) else vc_issuer
     if vc_issuer_id is not None and vc_issuer_id != iss:
@@ -184,6 +190,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
         report.fail("lifetime", "nbf or exp is not parseable")
     else:
         check_window(report, "lifetime", nbf, exp, at)
+        check_not_future(report, "lifetime", p, at)
 
     if "expirationDate" in vc or "issuanceDate" in vc:
         # The VCDM dates beside the JWT ones; both bind.

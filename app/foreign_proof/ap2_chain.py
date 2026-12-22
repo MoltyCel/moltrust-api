@@ -245,6 +245,10 @@ def _check_constraints(report: Report, open_m: dict, closed: dict, context: dict
         report.fail("constraints", f"{REFERENCE} is required and absent")
         return
     report.ok("constraints", f"{len(cons)} constraints, all of known type")
+    if "payment.agent_recurrence" in types:
+        lacking = [t for t in ("payment.amount_range", "payment.budget") if t not in types]
+        if lacking:
+            report.fail("constraint:payment.agent_recurrence", "requires " + ", ".join(lacking))
     for c in cons:
         if c["type"] != REFERENCE:
             _eval_payment_constraint(c, closed, at, report)
@@ -336,13 +340,13 @@ def verify_chain(text: str, context: dict, at: _dt.datetime, report: Report) -> 
 
     # The outer JWT may state times of its own beside the mandate's; both bind.
     check_window(report, "open_lifetime", *_window(open_m), at)
+    check_not_future(report, "open_lifetime", open_m, at)
     for name, claims in (("open_envelope_lifetime", open_payload),
                          ("closed_lifetime", closed), ("closed_envelope_lifetime", closed_payload)):
+        bounds = _window(claims)  # raises on an unreadable time, never an absent bound
         if "exp" in claims:
-            check_window(report, name, *_window(claims), at)
-        else:
-            _window(claims)  # unreadable times are an error, not an absent bound
-            check_not_future(report, name, claims, at)
+            check_window(report, name, *bounds, at)
+        check_not_future(report, name, claims, at)
 
     cnf = open_m.get("cnf")
     if not (isinstance(cnf, dict) and isinstance(cnf.get("jwk"), dict)):
