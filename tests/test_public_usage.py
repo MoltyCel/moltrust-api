@@ -231,7 +231,7 @@ def client(monkeypatch):
 
 ALLOWED_KEYS = {"requests_30d", "requests_total", "since", "window_days",
                 "internal_filter_from", "counted_classes", "excluded",
-                "generated_at", "cache_seconds"}
+                "generated_at", "cache_seconds", "seven_days_ago"}
 
 
 def test_answer_carries_sums_only(client):
