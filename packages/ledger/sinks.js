@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { rotationOptions, probe, rotate, dayOf } = require('./rotate');
 
 const DEFAULT_MAX_PENDING = 10000;
 
@@ -34,8 +35,11 @@ function queueSink(writeBatch, options) {
       try {
         await writeBatch(batch);
         counts.written += batch.length;
-      } catch (_) {
-        counts.errors += batch.length;
+      } catch (err) {
+        // A batch can span a rotation; the part before it is on disk.
+        const written = (err && err.rowsWritten) || 0;
+        counts.written += written;
+        counts.errors += batch.length - written;
       }
     }
   }
@@ -77,15 +81,68 @@ function queueSink(writeBatch, options) {
   };
 }
 
-/** NDJSON: one JSON object per line, appended. */
+/**
+ * NDJSON: one JSON object per line, appended. `rotate` is `{ maxBytes, daily }`
+ * (default 100 MiB and daily, UTC) or false; see rotate.js. A rotation that
+ * fails is counted in `stats().rotateErrors` and writing goes on in the
+ * current file.
+ */
 function ndjsonSink(file, options) {
   if (typeof file !== 'string' || !file) throw new TypeError('ndjson sink needs a path');
   const target = path.resolve(file);
+  const rotation = rotationOptions(options ? options.rotate : undefined);
+  let rotateErrors = 0;
+
+  const append = (text) => fs.promises.appendFile(target, text, { encoding: 'utf8', mode: 0o640 });
+
   const q = queueSink(async (rows) => {
-    const text = rows.map((r) => `${JSON.stringify(r)}\n`).join('');
-    await fs.promises.appendFile(target, text, { encoding: 'utf8', mode: 0o640 });
+    const lines = rows.map((r) => `${JSON.stringify(r)}\n`);
+    if (!rotation) {
+      await append(lines.join(''));
+      return;
+    }
+    let current = await probe(target);
+    let mayRotate = true;
+    let from = 0; // first line not yet written
+    const writeUpTo = async (end) => {
+      if (end === from) return;
+      try {
+        await append(lines.slice(from, end).join(''));
+      } catch (err) {
+        err.rowsWritten = from;
+        throw err;
+      }
+      from = end;
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      const bytes = Buffer.byteLength(lines[i]);
+      const day = dayOf(rows[i].ts);
+      // Only forward: a clock set back does not open a file for a past day.
+      const due = current.size > 0 && (current.size + bytes > rotation.maxBytes
+        || (rotation.daily && day !== null && current.day !== null && day > current.day));
+      if (due && mayRotate) {
+        await writeUpTo(i);
+        try {
+          await rotate(target, current.day || day || new Date().toISOString().slice(0, 10));
+          current = await probe(target);
+        } catch (_) {
+          rotateErrors += 1;
+          mayRotate = false; // the next batch tries again
+        }
+      }
+      if (current.size === 0) current.day = day;
+      current.size += bytes;
+    }
+    await writeUpTo(lines.length);
   }, options);
-  return Object.assign(q, { type: 'ndjson', path: target, close: () => q.flush() });
+
+  const queueStats = q.stats;
+  return Object.assign(q, {
+    type: 'ndjson',
+    path: target,
+    stats: () => Object.assign(queueStats(), { rotateErrors }),
+    close: () => q.flush(),
+  });
 }
 
 const SQLITE_COLUMNS = [

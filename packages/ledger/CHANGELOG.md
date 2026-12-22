@@ -10,3 +10,8 @@
 - Five identity levels: `moltrust` verified offline; `signed` and `payment`
   read, not verified; `claimed`; `anonymous`.
 - `autoRegister` fixed off; no network call on the request path.
+- `moltrust-ledger export --from --to --format csv`: RFC 4180 CSV from an NDJSON
+  ledger with its rotated files or from SQLite. Cells that a spreadsheet would
+  run as a formula get a leading `'`.
+- NDJSON rotation by UTC day and by size (100 MiB), on by default;
+  `rotate: false` switches it off. `stats().rotateErrors` counts failures.
