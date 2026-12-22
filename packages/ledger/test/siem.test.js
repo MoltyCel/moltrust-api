@@ -155,6 +155,23 @@ test('a row without a valid ts is refused, not dated', () => {
   assert.throws(() => toOcsf(row({ ts: null })), /ts/);
 });
 
+test('a packed copy contains the module, what it requires and the mapping', () => {
+  const files = new Set(require('../package.json').files);
+  const seen = new Set();
+  const visit = (name) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    assert.ok(files.has(name) || name === 'package.json', `${name} is in "files"`);
+    if (!name.endsWith('.js')) return;
+    const src = fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+    for (const m of src.matchAll(/require\('\.\/([^']+)'\)/g)) {
+      visit(/\.js(on)?$/.test(m[1]) ? m[1] : `${m[1]}.js`);
+    }
+  };
+  ['siem.js', 'docs/siem.md'].forEach(visit);
+  assert.ok(seen.has('syslog.js') && seen.has('sinks.js'));
+});
+
 test('file sink: one line per row, both formats; a path that cannot be written is counted', async () => {
   const dir = tmpdir();
   const rows = await allRows();

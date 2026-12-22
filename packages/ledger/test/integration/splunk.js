@@ -61,8 +61,8 @@ function table(title, rows) {
 
 async function main() {
   const ndjson = read('ledger.ndjson').map((l) => JSON.parse(l));
-  const ocsf = read('ledger.ocsf.ndjson').map((l) => JSON.parse(l));
-  const cef = read('ledger.cef');
+  const ocsf = read('ocsf.ndjson').map((l) => JSON.parse(l));
+  const cef = read('events.cef');
   const want = {
     'moltrust:ledger': ndjson.length, 'moltrust:ledger:ocsf': ocsf.length, 'moltrust:ledger:cef': cef.length,
   };

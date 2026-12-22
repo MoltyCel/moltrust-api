@@ -16,7 +16,7 @@ app.use(ledger({
   sink: [
     '/var/lib/moltrust/ledger.ndjson',
     syslogSink({ host: 'siem.internal', transport: 'tls', ca: fs.readFileSync('ca.pem') }),
-    siemFileSink('/var/lib/moltrust/ledger.ocsf.ndjson', { format: 'ocsf' }),
+    siemFileSink('/var/lib/moltrust/ocsf.ndjson', { format: 'ocsf' }),
   ],
   mode: 'log',
   site: 'shop-eu-1',
@@ -109,6 +109,8 @@ read 2026-12-22). CI validates every test event against 1.3.0 and 1.10.0.
   0 (Unknown).
 - Security Lake wants Parquet files in its own S3 layout. The ledger writes
   JSON lines; the conversion is a step on your side.
+- `siemFileSink` does not rotate. It opens the file for each batch, so logrotate
+  can move it away without a signal to the process.
 
 ## Syslog
 
@@ -167,10 +169,19 @@ SHOULD_LINEMERGE = false
 `inputs.conf`:
 
 ```
-[monitor:///var/lib/moltrust/ledger.ndjson]
+[monitor:///var/lib/moltrust/ledger*.ndjson]
 sourcetype = moltrust:ledger
 index = main
 ```
+
+The wildcard covers rotation: the ledger renames a full `ledger.ndjson` to
+`ledger.<date>.<number>.ndjson`, and Splunk finishes reading it under the new
+name. Give an OCSF file a name the pattern does not match.
+
+Put both into an app that exports its settings (`metadata/default.meta` with
+`export = system`). Otherwise `KV_MODE = none` does not apply in the Search app
+and every field comes back twice. The app used in the test, with stanzas for the
+CEF and OCSF files as well, is `test/integration/splunk-app`.
 
 Then, for example:
 

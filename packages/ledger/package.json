@@ -25,7 +25,8 @@
   "files": [
     "index.js", "schema.js", "values.js", "sinks.js", "rotate.js", "lock.js", "chain.js", "ndjson.js",
     "sqlite.js", "export.js", "privacy.js", "purge-worker.js", "cli.js", "serve-cli.js",
-    "gateway.js", "gateway-worker.js", "docs/", "examples/", "README.md", "CHANGELOG.md"
+    "gateway.js", "gateway-worker.js", "siem.js", "syslog.js", "docs/", "examples/", "README.md",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "@moltrust/x402": "file:../x402"

@@ -115,8 +115,8 @@ if (require.main === module) {
   allRows().then(async (rows) => {
     const sinks = [
       ndjsonSink(path.join(dir, 'ledger.ndjson')),
-      siemFileSink(path.join(dir, 'ledger.cef')),
-      siemFileSink(path.join(dir, 'ledger.ocsf.ndjson'), { format: 'ocsf' }),
+      siemFileSink(path.join(dir, 'events.cef')),
+      siemFileSink(path.join(dir, 'ocsf.ndjson'), { format: 'ocsf' }),
     ];
     for (const s of sinks) {
       for (const r of rows) s.write(r);
