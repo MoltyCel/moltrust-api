@@ -234,6 +234,63 @@ def key_from_offline_did(did: str):
     return None
 
 
+def key_thumbprint(key) -> str:
+    """RFC 7638 JWK thumbprint (SHA-256) of a public key, hex."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    kind = _key_kind(key)
+    if kind == "ed25519":
+        jwk = {"crv": "Ed25519", "kty": "OKP",
+               "x": b64url_encode(key.public_bytes(Encoding.Raw, PublicFormat.Raw))}
+    elif kind in ("p256", "secp256k1"):
+        n = key.public_numbers()
+        jwk = {"crv": "P-256" if kind == "p256" else "secp256k1", "kty": "EC",
+               "x": b64url_encode(n.x.to_bytes(32, "big")),
+               "y": b64url_encode(n.y.to_bytes(32, "big"))}
+    else:
+        raise ProofError("unsupported key type")
+    return sha256_hex(canonical_json(jwk))
+
+
+JKT_URN = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"  # RFC 9278
+
+
+def check_agent(report: Report, context: dict, *, did: Optional[str] = None, key=None) -> None:
+    """Does the proof belong to the agent the verifier is dealing with?
+
+    `context.agent` names that agent: its DID, or its key as an RFC 9278
+    thumbprint URN. The format hands over what the proof established, a DID
+    (ACK-ID) or a key (AP2). No `context.agent`: no check is recorded, as for
+    every caller of /molcheck/foreign/verify until now; the decision endpoint
+    always sets it and refuses a proof without this check.
+    """
+    if "agent" not in context:
+        return
+    agent = context["agent"]
+    if not isinstance(agent, str) or not agent:
+        report.fail("agent", "the requesting agent is not named")
+        return
+    if did is not None and agent == did:
+        report.ok("agent", "the proof is about the requesting agent")
+        return
+    if key is not None:
+        try:
+            if agent.startswith(JKT_URN):
+                named = b64url_decode(agent[len(JKT_URN):]).hex()
+            else:
+                offline = key_from_offline_did(agent)
+                named = key_thumbprint(offline) if offline is not None else None
+        except ValueError:
+            named = None
+        if named is None:
+            report.fail("agent", "the agent must be named by did:key, did:jwk or a "
+                                 "jwk-thumbprint URN; this format binds a key, not a DID")
+            return
+        if named == key_thumbprint(key):
+            report.ok("agent", "the requesting agent holds the key the proof names")
+            return
+    report.fail("agent", "the proof belongs to a different agent")
+
+
 # ── JWS ─────────────────────────────────────────────────────────────────────
 
 _ALG_FOR_KEY = {

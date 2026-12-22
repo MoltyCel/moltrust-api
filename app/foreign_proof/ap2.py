@@ -3,7 +3,11 @@
 Source: google-agentic-commerce/AP2 at main e1ea56db (2026-04-29),
 docs/ap2/specification.md, payment_mandate.md, code/sdk/schemas/ap2/*.json.
 
-Input (`proof`):
+Input (`proof`), either the token as it goes over the wire,
+
+  {"mandate_chain": "<open mandate>~~<closed mandate>"}   -- app/foreign_proof/ap2_chain.py
+
+or the payloads already disclosed:
 
   {
     "mandate":       <closed mandate payload, disclosed>  -- mandate.payment.1
@@ -14,17 +18,16 @@ Input (`proof`):
     "mandate_jws":   <compact JWS over the closed mandate>  -- optional
   }
 
-What runs: exact `vct` match, the required members of each schema, the
+The disclosed form cannot show who signed the open mandate, so its verdict is
+never VALID. What runs on it: exact `vct` match, the required members of each schema, the
 closed constraint set of the open payment mandate (eight types; anything else
 fails, as payment_mandate.md requires), evaluation of the stateless
 constraints of the open mandate against the closed one, `iat`/`exp`, and the
 signature of the closed mandate under the open mandate's `cnf.jwk` (the key
 the user delegated to the agent).
 
-What does not run here: parsing of the SD-JWT / Delegate SD-JWT wire format
-(the request carries disclosed payloads), the issuer signature of the open
-mandate (its key comes from an x5c chain or a kid lookup that needs a trust
-list), and the stateful constraints `payment.budget` and
+What does not run on it: the issuer signature of the open mandate (only the
+chain carries it) and the stateful constraints `payment.budget` and
 `payment.agent_recurrence`, which need the spend history.
 """
 from __future__ import annotations
@@ -43,8 +46,9 @@ SPEC = {
               "e1ea56db72a6385bce3e5c1112b3a56ce60acb43/docs/ap2",
 }
 LIMITS = [
-    "SD-JWT and Delegate SD-JWT wire format is not parsed; send disclosed payloads",
-    "issuer signature of the open mandate is not checked (x5c / trust list)",
+    "the issuer signature of the open mandate is checked in mandate_chain only, under a key "
+    "from context (issuer_jwk, issuer_jwks); x5c chains are not validated",
+    "mandate_chain covers payment mandates with one delegation hop, not checkout mandates",
     "payment.budget and payment.agent_recurrence need spend history and stay unverified",
 ]
 
@@ -133,6 +137,12 @@ def _eval_payment_constraint(c: dict, closed: dict, at: _dt.datetime, report: Re
 
 def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     proof = _obj(proof, "proof")
+    if "mandate_chain" in proof:
+        if set(proof) != {"mandate_chain"} or not isinstance(proof["mandate_chain"], str):
+            raise ProofError("proof.mandate_chain must be a string and stand alone")
+        from app.foreign_proof.ap2_chain import verify_chain
+        verify_chain(proof["mandate_chain"], context, at, report)
+        return
     closed = _obj(proof.get("mandate"), "proof.mandate")
     vct = closed.get("vct")
     report.facts["vct"] = vct
@@ -183,7 +193,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
                 report.fail("constraints", "constraints must be an array of objects")
             else:
                 types = [c.get("type") for c in cons]
-                unknown = [t for t in types if t not in allowed]
+                unknown = [t for t in types if not isinstance(t, str) or t not in allowed]
                 if unknown:
                     report.fail("constraints", "unknown constraint types: "
                                 + ", ".join(map(str, unknown)))

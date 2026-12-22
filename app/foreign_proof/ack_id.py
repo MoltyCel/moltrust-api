@@ -16,8 +16,11 @@ Input (`proof`): the VC-JWT string, or
 `context` (the verifier's inputs, never taken from the proof):
   issuer_jwk           key for an issuer DID that is not did:key / did:jwk
   trusted_issuers      list of issuer DIDs this verifier accepts
-  agent_did_document   the agent's DID document as the verifier resolved it
+  agent_did_document   the agent's DID document as the verifier resolved it; for an
+                       agent that is not did:key / did:jwk its handshake key is
+                       read from there (listed under `authentication`)
   audience, nonce      what the handshake JWT must carry
+  agent                the agent that made the request (optional here)
 """
 from __future__ import annotations
 
@@ -25,8 +28,8 @@ import datetime as _dt
 from typing import Any
 
 from app.foreign_proof.common import (
-    ProofError, Report, check_window, key_from_jwk, key_from_offline_did, parse_jws,
-    parse_time, verify_jws_signature,
+    ProofError, Report, check_agent, check_window, key_from_did_key, key_from_jwk,
+    key_from_offline_did, parse_jws, parse_time, verify_jws_signature,
 )
 
 SPEC = {
@@ -55,6 +58,45 @@ def _key_for(did: Any, context_jwk: Any, report: Report, what: str):
         return key_from_jwk(context_jwk)
     report.skip(what, f"key for {did!r} needs DID resolution; not done offline")
     return None
+
+
+def _handshake_key(did: str, kid: Any, doc: Any, report: Report):
+    """Key the agent signs handshakes with. did:key and did:jwk carry it; for any
+    other method it comes from the DID document the verifier resolved, and only a
+    method listed under `authentication` counts."""
+    if did.startswith(("did:key:", "did:jwk:")):
+        return _key_for(did, None, report, "presenter_binding")
+    if not isinstance(doc, dict) or doc.get("id") != did:
+        report.skip("presenter_binding", f"key for {did!r} needs its DID document in "
+                                         f"context.agent_did_document")
+        return None
+
+    def full(ref: Any) -> Any:
+        return did + ref if isinstance(ref, str) and ref.startswith("#") else ref
+
+    def members(name: str) -> list:
+        return doc[name] if isinstance(doc.get(name), list) else []
+
+    methods, listed = [], set()
+    for m in members("verificationMethod"):
+        if isinstance(m, dict) and isinstance(m.get("id"), str):
+            methods.append(m)
+    for a in members("authentication"):
+        if isinstance(a, dict) and isinstance(a.get("id"), str):  # embedded method
+            methods.append(a)
+            listed.add(full(a["id"]))
+        elif isinstance(a, str):
+            listed.add(full(a))
+    hits = [m for m in methods
+            if full(m["id"]) in listed and (kid is None or full(m["id"]) == full(kid))]
+    if len(hits) != 1:
+        report.fail("presenter_binding", "the DID document names no single authentication key "
+                                         "for this handshake")
+        return None
+    report.facts["presenter_binding_key_source"] = "context.agent_did_document (verifier-resolved)"
+    if isinstance(hits[0].get("publicKeyJwk"), dict):
+        return key_from_jwk(hits[0]["publicKeyJwk"])
+    return key_from_did_key("did:key:" + str(hits[0].get("publicKeyMultibase")))
 
 
 def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
@@ -92,6 +134,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
         report.fail("structure", "; ".join(problems))
         return
     report.ok("structure", "ControllerCredential, VCDM 1.1, JWT claims consistent")
+    check_agent(report, context, did=sub)
 
     key = _key_for(iss, context.get("issuer_jwk"), report, "issuer_signature")
     if key is not None:
@@ -152,7 +195,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     if hp.get("iss") != sub:
         report.fail("presenter_binding", "handshake iss is not the credential's agent DID")
         return
-    hkey = _key_for(sub, None, report, "presenter_binding")
+    hkey = _handshake_key(sub, h.header.get("kid"), doc, report)
     if hkey is None:
         return
     try:
