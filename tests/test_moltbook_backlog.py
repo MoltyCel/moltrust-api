@@ -7,7 +7,8 @@ cap (path A, moltrust-security #31, comment 7691645759). These tests hold the
 rules that decision came with:
 
 - only what the day's cap leaves, once a day, never inside the normal window,
-- every statement backed by a published page, or the reply is not sent,
+- every statement is a paragraph of a published page, word for word; the model
+  writes only a question,
 - a price, a date, a commitment, an unpublished revision or a usage figure is
   held for Lars and never sent by the agent,
 - every run leaves a run file the Mac can file and report, including a run that
@@ -144,15 +145,6 @@ def test_due_once_a_day_from_the_hour():
 
 # ── criterion 3 ──
 
-def test_parse_citation_keeps_only_fetched_pages():
-    kb = {"https://moltrust.ch/developers.html": "text"}
-    got = mb.parse_citation('```json\n{"sources": ["https://moltrust.ch/developers.html", '
-                            '"https://example.com/x"], "unsupported": []}\n```', kb)
-    assert got == (["https://moltrust.ch/developers.html"], [])
-    assert mb.parse_citation("no json here", kb) is None
-    assert mb.parse_citation(None, kb) is None
-
-
 def test_write_record_is_whole_or_absent(tmp_path):
     rec = mb.new_record(NOW)
     rec["offen"] = 3
@@ -164,9 +156,13 @@ def test_write_record_is_whole_or_absent(tmp_path):
 
 # ── the run inside the Ambassador ──
 
-DRAFT = "A rotated key gets a new verification method in the DID document."
-KB = {"https://moltrust.ch/developers.html": "verification method rotated key"}
-CITED = json.dumps({"sources": ["https://moltrust.ch/developers.html"], "unsupported": []})
+PARA = ("A rotated key gets a new verification method in the DID document, and the "
+        "old method stays listed.")
+QUESTION = "How do you decide when a key has to be rotated?"
+DEV = "https://moltrust.ch/developers.html"
+KB = {DEV: PARA}
+RAW = {DEV: f"<html><nav><p>Home Solutions Pricing</p></nav><p>{PARA}</p></html>"}
+PICK = json.dumps({"pick": 1, "question": QUESTION})
 
 
 @pytest.fixture
@@ -174,11 +170,11 @@ def run(monkeypatch, tmp_path):
     """cmd_backlog with every outward call stubbed, the run file in tmp_path."""
     h = type("H", (), {})()
     h.room = 2
-    h.draft = DRAFT
-    h.cite = CITED
+    h.answer = PICK
     h.verdict = (True, [])
-    h.posted = []
-    h.tree = [c("t1", "alice"), c("t2", "bob", "Second question about revocation lists?")]
+    h.posted, h.asked = [], []
+    h.tree = [c("t1", "alice", "Does the verification method survive a key rotation?"),
+              c("t2", "bob", "Where does a rotated key show up in the document?")]
     monkeypatch.setattr(ambassador, "DRY_RUN", False)
     monkeypatch.setattr(mb, "OUT_DIR", tmp_path / "out")
     monkeypatch.setattr(ambassador, "REFUSALS_FILE", tmp_path / "refusals.jsonl")
@@ -189,23 +185,17 @@ def run(monkeypatch, tmp_path):
                         lambda state, key: (h.room, f"{h.room} this run (stub)", {"mode": "ok"}))
     monkeypatch.setattr(ambassador.comment_gate, "_our_comments", lambda key: [])
     monkeypatch.setattr(ambassador.comment_gate, "worth_answering", lambda t: (True, ""))
-    monkeypatch.setattr(ambassador.comment_gate, "check_reply", lambda *a, **k: h.verdict)
-    monkeypatch.setattr(ambassador.comment_gate, "redraft_note", lambda *a, **k: "")
+    monkeypatch.setattr(ambassador.comment_gate, "check_reply",
+                        lambda *a, **k: h.verdict(a[0]) if callable(h.verdict) else h.verdict)
+    monkeypatch.setattr(ambassador.comment_gate, "repeats_recent", lambda *a, **k: "")
     monkeypatch.setattr(ambassador.reply_radar, "load_kb", lambda: dict(KB))
-    h.drafts, h.cuts = [], []
+    monkeypatch.setattr(ambassador.reply_radar, "fetch_raw", lambda url: RAW.get(url),
+                        raising=False)
 
-    def _draft(*a, **k):
-        h.drafts.append(k)
-        return h.draft(len(h.drafts)) if callable(h.draft) else h.draft
-
-    def _cut(draft, target, note=""):
-        h.cuts.append((draft, target, note))
-        return h.cut
-    h.cut = None
-    monkeypatch.setattr(ambassador, "generate_reply", _draft)
-    monkeypatch.setattr(ambassador, "shorten_reply", _cut)
-    monkeypatch.setattr(ambassador, "_ask_model",
-                        lambda system, user: h.cite(user) if callable(h.cite) else h.cite)
+    def _ask(system, user):
+        h.asked.append((system, user))
+        return h.answer(len(h.asked)) if callable(h.answer) else h.answer
+    monkeypatch.setattr(ambassador, "_ask_model", _ask)
     monkeypatch.setattr(ambassador, "check_agent_rate_limit", lambda name: False)
     monkeypatch.setattr(ambassador, "is_our_account", lambda name, aid: name == "moltrust-agent")
     monkeypatch.setattr(ambassador, "record_reply", lambda *a, **k: None)
@@ -250,9 +240,11 @@ def test_a_backed_reply_is_sent_and_logged_with_everything_criterion_2_names(run
     e = rec["beantwortet"][0]
     assert e["faden"] == "https://www.moltbook.com/post/p1#t1"
     assert e["comment_id"] == "t1" and e["verfasser"] == "alice"
-    assert e["antwort"] == DRAFT and e["antwort_id"] == "r1" and e["gesendet"]
-    assert e["quellen"] == ["https://moltrust.ch/developers.html"]
+    assert e["antwort"] == f"{PARA}\n\n{QUESTION}" == body["content"]
+    assert e["antwort_id"] == "r1" and e["gesendet"]
+    assert e["quellen"] == [DEV]
     assert e["scan"].endswith("ohne Fund")
+    assert rec["absaetze"] == 1
     assert rec["offen"] == 0 and rec["vollstaendig"] is True
 
 
@@ -278,23 +270,50 @@ def test_a_price_question_is_held_not_sent(run):
     assert run.posted == []
     held = run.record()["zurueckgehalten"]
     assert held[0]["comment_id"] == "t1" and "Preis" in held[0]["grund"]
-    assert held[0]["entwurf"] == DRAFT and held[0]["quellen"]
+    assert held[0]["entwurf"].endswith(QUESTION) and held[0]["quellen"]
     assert "t1" in mb.bstate(run.state)["held"]
 
 
-def test_an_unbacked_statement_is_not_sent(run):
-    run.cite = json.dumps({"sources": ["https://moltrust.ch/developers.html"],
-                           "unsupported": ["A rotated key gets a new verification method."]})
+def test_no_fitting_paragraph_sends_the_question_alone(run):
+    """A question states nothing, so it needs no page (ops comment 7887185466)."""
+    run.answer = json.dumps({"pick": None, "question": QUESTION})
     ambassador.cmd_backlog(run.state)
-    assert run.posted == []
-    rec = run.record()
-    assert rec["nicht_gesendet"] and rec["nicht_gesendet"][0]["grund"].startswith("nicht belegt")
+    e = run.record()["beantwortet"][0]
+    assert e["antwort"] == QUESTION
+    assert e["quellen"] == [mb.NO_STATEMENT]
 
 
-def test_a_reply_without_any_source_is_not_sent(run):
-    run.cite = json.dumps({"sources": ["https://example.com/elsewhere"], "unsupported": []})
+def test_a_statement_from_the_model_is_never_sent(run):
+    run.answer = json.dumps({"pick": 1, "question":
+                             "You are right about rotation. How do you do it?"})
     ambassador.cmd_backlog(run.state)
     assert run.posted == []
+    e = run.record()["nicht_gesendet"][0]
+    assert "Frage" in e["scan"]
+
+
+def test_an_unusable_answer_sends_nothing(run):
+    run.answer = "Great point, here is my reply."
+    ambassador.cmd_backlog(run.state)
+    assert run.posted == []
+    assert run.record()["nicht_gesendet"][0]["grund"] == "kein Entwurf"
+
+
+def test_a_paragraph_the_gate_refuses_is_never_offered(run):
+    run.tree = [c("t1", "alice", "Does the verification method survive a key rotation?")]
+    run.verdict = lambda text: (False, ["g1a Kontrapunkt"]) if text == PARA else (True, [])
+    ambassador.cmd_backlog(run.state)
+    assert run.record()["absaetze"] == 0
+    assert PARA not in run.asked[0][1]
+    assert run.record()["beantwortet"][0]["antwort"] == QUESTION
+
+
+def test_a_refused_combination_falls_back_to_the_question(run):
+    run.tree = [c("t1", "alice", "Does the verification method survive a key rotation?")]
+    run.verdict = lambda text: ((False, ["g2f Substanz-Boden"]) if "\n\n" in text
+                                else (True, []))
+    ambassador.cmd_backlog(run.state)
+    assert run.record()["beantwortet"][0]["antwort"] == QUESTION
 
 
 def test_a_failed_scan_is_not_sent_and_says_why(run):
@@ -326,14 +345,13 @@ def test_held_drafts_are_capped_per_run(run):
     assert run.posted == []
 
 
-def test_drafts_are_capped_per_run(run, monkeypatch):
+def test_drafts_are_capped_per_run(run):
     run.room = 99
-    run.verdict = (False, ["c4 Überlänge — 200 words"])
+    run.verdict = (False, ["c5 Bewertendes Lob — praises"])
     run.tree = [c(f"t{i}", f"a{i}") for i in range(20)]
     ambassador.cmd_backlog(run.state)
-    comments = {k["session_id"] for k in run.drafts}
-    assert len(comments) == mb.MAX_DRAFTS_PER_RUN
-    assert len(run.drafts) == mb.MAX_DRAFTS_PER_RUN * (1 + mb.MAX_REDRAFTS)
+    assert len(run.record()["nicht_gesendet"]) == mb.MAX_DRAFTS_PER_RUN
+    assert len(run.asked) == mb.MAX_DRAFTS_PER_RUN * (1 + mb.MAX_REDRAFTS)
 
 
 def test_held_and_tried_out_comments_are_not_drafted_again(run):
@@ -355,38 +373,13 @@ def test_held_and_tried_out_comments_are_not_drafted_again(run):
 
 REFUSALS = json.loads((ROOT / "tests" / "fixtures"
                        / "moltbook_backlog_refusals_1220.json").read_text(encoding="utf-8"))
-UNBACKED = json.dumps({"sources": [], "unsupported": ["You are right about X."]})
-
-
-def test_the_fixture_is_the_six_runs():
-    assert len(REFUSALS) == 48
-    kinds = [r["grund"] for r in REFUSALS]
-    assert kinds.count("Sprachscan oder Inhaltsregel") == 37
-    assert kinds.count("nicht belegt") == 11
-    assert sum(1 for r in REFUSALS if any(p.startswith("c4 ") for p in r["problems"])) >= 21
-
-
-def test_length_only_is_cut_and_nothing_else_is():
-    only_length = [r for r in REFUSALS if r["problems"]
-                   and all(p.startswith("c4 ") for p in r["problems"])]
-    assert only_length, "the six runs had drafts refused for length alone"
-    for r in REFUSALS:
-        want = bool(r["problems"]) and all(p.startswith("c4 ") for p in r["problems"])
-        assert mb.length_only(r["problems"]) is want, r
-    # Negative cases: no finding, a repeated opening, any other finding.
-    assert not mb.length_only([])
-    assert not mb.length_only(["c4 Überlänge — 160 words", "c8 repeated opening"])
-    assert not mb.length_only(["c5 Bewertendes Lob — praises"])
 
 
 @pytest.mark.parametrize("refusal", REFUSALS, ids=lambda r: f"{r['lauf']}-{r['comment_id'][:8]}")
 def test_none_of_the_48_refusals_uses_up_the_comment(run, refusal):
     """Three evenings of the same refusal leave the comment in the queue."""
     run.tree = [c("t1", "alice")]
-    if refusal["grund"] == "nicht belegt":
-        run.cite = UNBACKED
-    else:
-        run.verdict = (False, refusal["problems"] or ["c5 Bewertendes Lob — praises"])
+    run.verdict = (False, refusal["problems"] or ["c5 Bewertendes Lob — praises"])
     for _day in range(3):
         mb.bstate(run.state).pop("ran_on", None)
         ambassador.cmd_backlog(run.state)
@@ -397,40 +390,12 @@ def test_none_of_the_48_refusals_uses_up_the_comment(run, refusal):
     assert not mb.settled(run.state, "t1")
 
 
-def test_a_draft_refused_for_length_is_cut_to_the_backlog_target(run, monkeypatch):
-    run.tree = [c("t1", "alice")]
-    verdicts = iter([(False, ["c4 Überlänge — 165 words, the limit is 150"]), (True, [])])
-    monkeypatch.setattr(ambassador.comment_gate, "check_reply", lambda *a, **k: next(verdicts))
-    run.cut = "A rotated key gets a new verification method."
-    ambassador.cmd_backlog(run.state)
-    assert len(run.cuts) == 1 and run.cuts[0][1] == mb.TARGET_WORDS == 110
-    assert len(run.drafts) == 1, "a cut is not a new draft"
-    assert run.record()["beantwortet"][0]["antwort"] == run.cut
-
-
-def test_the_draft_asks_for_the_backlog_length(run):
-    run.tree = [c("t1", "alice")]
-    ambassador.cmd_backlog(run.state)
-    assert run.drafts[0]["target_words"] == 110 and run.drafts[0]["limit_words"] == 110
-
-
-def test_an_unbacked_sentence_is_named_in_the_next_draft(run):
-    run.tree = [c("t1", "alice")]
-    answers = iter([UNBACKED, CITED])
-    run.cite = lambda user: next(answers)
-    ambassador.cmd_backlog(run.state)
-    assert len(run.drafts) == 2
-    assert "You are right about X." in run.drafts[1]["redraft_note"]
-    assert len(run.posted) == 1
-    assert run.record()["beantwortet"][0]["quellen"] == ["https://moltrust.ch/developers.html"]
-
-
-def test_at_most_two_new_drafts_then_it_waits(run):
+def test_the_next_request_names_what_was_refused(run):
     run.tree = [c("t1", "alice")]
     run.verdict = (False, ["g1a Kontrapunkt — tweet 1 middle"])
     ambassador.cmd_backlog(run.state)
-    assert len(run.drafts) == 1 + mb.MAX_REDRAFTS
-    assert "g1a Kontrapunkt" in run.drafts[1]["redraft_note"]
+    assert len(run.asked) == 1 + mb.MAX_REDRAFTS
+    assert "g1a Kontrapunkt" in run.asked[1][0]
     e = run.record()["nicht_gesendet"][0]
     assert e["neue_entwuerfe"] == mb.MAX_REDRAFTS
     assert e["grund"] == "Sprachscan oder Inhaltsregel"
@@ -468,76 +433,93 @@ def test_the_least_drafted_comment_goes_first(run):
     assert run.record()["beantwortet"][0]["comment_id"] == "t2"
 
 
-def test_the_cite_instruction_exempts_only_questions():
-    assert "Only a sentence that asks a question needs no page" in mb.CITE_INSTRUCTION
-    assert "restates" not in mb.CITE_INSTRUCTION
+# ── 22.12.2026: the model writes no statement ──
+#
+# 20. and 21.12.2026: sixteen drafts in the model's own words, none sent. The
+# eight of 21.12. argued with the comment (not on any page), named our products
+# (c0) or ran to 151-187 words (c4).
+
+def test_page_paragraphs_are_read_from_p_and_li_only():
+    raw = {DEV: "<nav><p>Home menu entry that is long enough to pass the floor of words"
+                " here.</p></nav><h2>Heading</h2><p>A credential   names the <code>root</code>"
+                " it was anchored under, and the transaction.</p><pre><p>code</p></pre>",
+           "https://moltrust.ch/skills.html": "<li>Only on this one.</li>"}
+    got = mb.page_paragraphs(raw)
+    assert (DEV, "A credential names the root it was anchored under, and the transaction.") in got
+    assert not any("menu" in t or t == "code" or t == "Heading" for _, t in got)
 
 
-# ── what the drafter and the check are shown (21.12.2026) ──
-
-# The site frame as it stands on every page: banner and menu, about 1300
-# characters, longer than the 1200 the old digest showed of each page.
-FRAME = ("EU AI Act: Article 50 transparency from 2 Aug 2026 , Article 12 logging "
-         "from 2 Dec 2027 — how MolTrust supports both. Mol Trust Home Solutions "
-         "MolTrust Finance Banking · Vaults · Markets MT Shopping Agentic Commerce "
-         "Trust MT Ads Spending limits for agents ") * 5
-DEEP = ("A Coinbase connection was revoked in the middle of a test, and the "
-        "portfolio was read again right after. The orders were gone; the "
-        "positions were not.")
-DEEP_KB = {
-    "https://moltrust.ch/blog/what-a-revoked-trading-agent-leaves-behind.html":
-        FRAME + " What a revoked trading agent leaves behind. " + DEEP,
-    "https://moltrust.ch/developers.html":
-        FRAME + " Developer Quickstart. Register a DID with one call to the API.",
-    "https://moltrust.ch/skills.html":
-        FRAME + " MT Skills. Static security audit for agent skills across 7 dimensions.",
-}
+def test_a_paragraph_on_two_pages_is_frame():
+    p = "<p>Read the developer pages for the full list of every single route.</p>"
+    assert mb.page_paragraphs({DEV: p, "https://moltrust.ch/skills.html": p}) == []
 
 
-def test_the_old_digest_showed_only_the_frame():
-    """The reason for the change, kept as a fact about reply_radar.kb_digest."""
-    assert len(FRAME) > ambassador.reply_radar.KB_EXCERPT_CHARS
-    assert "Coinbase" not in ambassador.reply_radar.kb_digest(DEEP_KB)
+@pytest.mark.parametrize("text", [
+    "Too short to say anything.",
+    "That check runs on your infrastructure and never on the side of the issuer at all.",
+    "See the table below for every status the verifier can return to the caller of the route.",
+    "Today I came across a report on a panel about agent payments and the limits they carry.",
+    "A credential lists the root and the transaction it was anchored under for the reader",
+    "A lookup costs a few cents per call and the price sits in the answer to the request.",
+    " ".join(["word"] * 80) + ".",
+])
+def test_a_paragraph_that_cannot_stand_alone_is_not_quoted(text):
+    assert mb.quotable([(DEV, text)], lambda t: True) == []
 
 
-def test_a_passage_deep_in_a_page_is_found():
-    got = mb.relevant_passages(DEEP_KB, "What happens to open positions when the agent is revoked?")
-    assert got and got[0][0].endswith("what-a-revoked-trading-agent-leaves-behind.html")
-    assert "positions were not" in got[0][1]
+def test_a_self_contained_paragraph_is_quoted_unless_the_gate_refuses_it():
+    assert mb.quotable([(DEV, PARA)], lambda t: True) == [(DEV, PARA)]
+    assert mb.quotable([(DEV, PARA)], lambda t: False) == []
 
 
-def test_the_site_frame_is_never_a_passage():
-    got = mb.relevant_passages(DEEP_KB, "MolTrust finance banking vaults markets shopping ads", k=50)
-    assert not any("Banking · Vaults" in ch for _, ch in got)
+def test_candidates_share_rare_words_with_the_comment():
+    rows = [(DEV, PARA), (DEV, "A canary is a credential handed to one counterparty only.")]
+    assert mb.candidates(rows, "what about a key rotation?")[0] == rows[0]
+    assert mb.candidates(rows, "sourdough fermentation temperature") == []
 
 
-def test_a_query_the_pages_say_nothing_on_gets_no_passage():
-    """Negative case: no shared word, no passage, and the digest says so."""
-    assert mb.relevant_passages(DEEP_KB, "sourdough fermentation temperature") == []
-    assert "none of the published pages" in mb.passages_digest([])
+@pytest.mark.parametrize("answer,want", [
+    ('```json\n{"pick": 2, "question": "How?"}\n```', (2, "How?")),
+    ('{"pick": null, "question": "How?"}', (None, "How?")),
+    ('{"pick": 9, "question": "How?"}', (None, "How?")),
+    ('{"pick": true, "question": "How?"}', (None, "How?")),
+    ('{"pick": 1}', None),
+    ("no json", None),
+    (None, None),
+])
+def test_parse_composition(answer, want):
+    assert mb.parse_composition(answer, 3) == want
 
 
-def test_passages_stay_short_and_bounded():
-    big = {"https://moltrust.ch/developers.html": "Revocation is checked. " * 2000}
-    got = mb.relevant_passages(big, "revocation", k=3)
-    assert len(got) <= 3
-    assert all(len(ch) <= mb.PASSAGE_CHARS for _, ch in got)
+@pytest.mark.parametrize("question", [
+    "How do you decide when a key has to be rotated?",
+    "Which of the two logs does your verifier read first?",
+    "Does the gate keep its own copy of the schema?",
+])
+def test_a_plain_question_has_no_finding(question):
+    assert mb.question_problems(question) == []
 
 
-def test_the_run_shows_drafter_and_check_the_deep_passage(run, monkeypatch):
-    """Red until 21.12.2026: both saw the first 1200 characters, the frame."""
-    monkeypatch.setattr(ambassador.reply_radar, "load_kb", lambda: dict(DEEP_KB))
-    run.tree = [c("t1", "alice", "What happens to open positions when the agent is revoked?")]
-    run.draft = "The orders were gone; the positions were not."
-    seen = []
-    run.cite = lambda user: json.dumps({"sources": [next(iter(DEEP_KB))], "unsupported": []})
-    monkeypatch.setattr(ambassador, "_ask_model",
-                        lambda system, user: seen.append(system) or run.cite(user))
-    ambassador.cmd_backlog(run.state)
-    assert "positions were not" in run.drafts[0]["thread_context"]
-    assert "Banking · Vaults" not in run.drafts[0]["thread_context"]
-    assert seen and "positions were not" in seen[0]
-    assert run.record()["beantwortet"][0]["quellen"] == [next(iter(DEEP_KB))]
+@pytest.mark.parametrize("question", [
+    "You are right. How do you do it?",
+    "That is the gap, so how do you close it?",
+    "How do you do it",
+    "How do you do it? And why?",
+    "How do you do it — and with which key?",
+    "Why is your verifier broken?",
+    "How " + "really " * 30 + "?",
+])
+def test_anything_but_one_question_is_a_finding(question):
+    assert mb.question_problems(question)
+
+
+def test_reply_and_question_pass_the_real_gate(voice_gate_fixture_rules):
+    """Paragraph and question as sent, through the rules that run on the server."""
+    ok, problems = ambassador.comment_gate.check_reply(
+        mb.compose(PARA, QUESTION), KB, require_number=False)
+    assert ok, problems
+    ok, problems = ambassador.comment_gate.check_reply(QUESTION, KB, require_number=False)
+    assert ok, problems
 
 
 # ── the guard: c-moltbook-backlog-gets-through ──
@@ -577,5 +559,11 @@ def test_the_guard_cli(tmp_path, capsys):
     _write(tmp_path, "2026-12-13", _rec(sent=1))
     assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 0
     assert "stuck=0" in capsys.readouterr().out
+    _write(tmp_path, "2026-12-15", dict(_rec(sent=1), absaetze=0))
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 1
+    assert "absaetze=0 stuck=1" in capsys.readouterr().out
+    _write(tmp_path, "2026-12-16", dict(_rec(sent=1), absaetze=40))
+    assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 0
+    assert "absaetze=40 stuck=0" in capsys.readouterr().out
     _write(tmp_path, "2026-12-14", "{broken")
     assert mb.main(["--check-stall", "--dir", str(tmp_path)]) == 2
