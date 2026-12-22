@@ -26,5 +26,5 @@
 - `moltrust-ledger erase --did | --ip-net | --payer` removes the rows of one
   caller. Removals are recorded in control rows, so the chain still verifies.
 - `@moltrust/ledger/siem`: a row as CEF or as OCSF 1.3.0 HTTP Activity,
-  `syslogSink` (RFC 5424 over UDP, TCP and TLS) and `siemFileSink`. The mapping
-  is in `docs/siem.md`.
+  `syslogSink` (RFC 5424 over UDP, TCP and TLS) and `siemFileSink`. The mapping,
+  field by field, is `MAPPING` in `siem.js`.

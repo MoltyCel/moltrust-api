@@ -1,5 +1,5 @@
 'use strict';
-// LEDGER-SIEM-1221: the CEF and OCSF mappings, and docs/siem.md against them.
+// LEDGER-SIEM-1221: the CEF and OCSF mappings.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -36,17 +36,6 @@ const get = (obj, dotted) => dotted.split('.').reduce((o, k) => (o === undefined
 
 test('the mapping covers every row field once, in schema order', () => {
   assert.deepEqual(MAPPING.map((m) => m.field), FIELDS);
-});
-
-test('the table in docs/siem.md is the mapping in the code', () => {
-  const md = fs.readFileSync(path.join(__dirname, '..', 'docs', 'siem.md'), 'utf8');
-  const section = md.split('## Field mapping')[1].split('\n## ')[0];
-  const cell = (s) => { const m = /`([^`]+)`/.exec(s); return m ? m[1] : null; };
-  const rows = section.split('\n').filter((l) => l.startsWith('| `')).map((l) => {
-    const c = l.split('|').map((s) => s.trim());
-    return { field: cell(c[1]), cef: cell(c[2]), ocsf: cell(c[3]) };
-  });
-  assert.deepEqual(rows, MAPPING);
 });
 
 test('a row with every field set fills every mapped CEF key and OCSF attribute', () => {
@@ -155,20 +144,20 @@ test('a row without a valid ts is refused, not dated', () => {
   assert.throws(() => toOcsf(row({ ts: null })), /ts/);
 });
 
-test('a packed copy contains the module, what it requires and the mapping', () => {
+test('a packed copy contains the module and what it requires', () => {
   const files = new Set(require('../package.json').files);
   const seen = new Set();
   const visit = (name) => {
     if (seen.has(name)) return;
     seen.add(name);
     assert.ok(files.has(name) || name === 'package.json', `${name} is in "files"`);
-    if (!name.endsWith('.js')) return;
+    if (!name.endsWith('.js')) return; // package.json
     const src = fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
     for (const m of src.matchAll(/require\('\.\/([^']+)'\)/g)) {
       visit(/\.js(on)?$/.test(m[1]) ? m[1] : `${m[1]}.js`);
     }
   };
-  ['siem.js', 'docs/siem.md'].forEach(visit);
+  visit('siem.js');
   assert.ok(seen.has('syslog.js') && seen.has('sinks.js'));
 });
 

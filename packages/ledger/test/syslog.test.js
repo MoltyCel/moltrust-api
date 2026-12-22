@@ -49,12 +49,14 @@ async function streamServer(create, port) {
   const server = create((s) => {
     state.connections += 1;
     state.sockets.add(s);
+    s.unref();
     s.on('data', (d) => { state.data = Buffer.concat([state.data, d]); });
     s.on('error', () => {});
     s.on('close', () => state.sockets.delete(s));
   });
   server.on('tlsClientError', () => { state.refused = (state.refused || 0) + 1; });
   await new Promise((r) => server.listen(port || 0, '127.0.0.1', r));
+  server.unref(); // a failed assertion must not leave the process hanging
   state.port = server.address().port;
   state.close = () => new Promise((r) => {
     state.sockets.forEach((s) => s.destroy());
@@ -76,6 +78,7 @@ test('UDP: one RFC 5424 message per datagram, body is the CEF line', async () =>
   const got = [];
   const server = dgram.createSocket('udp4', (m) => got.push(m.toString('utf8')));
   await new Promise((r) => server.bind(0, '127.0.0.1', r));
+  server.unref();
   const s = syslogSink({ host: '127.0.0.1', port: server.address().port, transport: 'udp', hostname: 'shop 1' });
   const rows = [FULL(), row({}), row({ decision: 'deny', mode: 'enforce', status: 403 })];
   rows.forEach((r) => s.write(r));
@@ -207,6 +210,7 @@ test('UDP: a socket that cannot be bound costs its rows, not the sink', async ()
   const got = [];
   const server = dgram.createSocket('udp4', (m) => got.push(m));
   await new Promise((r) => server.bind(0, '127.0.0.1', r));
+  server.unref();
   const s = syslogSink({ host: '127.0.0.1', port: server.address().port, transport: 'udp', timeoutMs: 1000 });
   const { bind } = dgram.Socket.prototype;
   dgram.Socket.prototype.bind = function failing() {
@@ -232,6 +236,7 @@ test('UDP: a name with both address families goes to IPv4 unless told otherwise'
   const got = [];
   const server = dgram.createSocket('udp4', (m) => got.push(m));
   await new Promise((r) => server.bind(0, '127.0.0.1', r));
+  server.unref();
   t.mock.method(dns.promises, 'lookup', async (host, opts) => [
     { address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 },
   ].filter((a) => !opts.family || a.family === opts.family));

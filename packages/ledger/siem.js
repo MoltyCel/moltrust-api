@@ -9,8 +9,8 @@
  *   }));
  *
  * `toCef(row)` and `toOcsf(row)` are pure functions of one row (schema v1).
- * The mapping, field by field, is `MAPPING` below and docs/siem.md; a test
- * holds the two and the actual output together.
+ * The mapping, field by field, is `MAPPING` below; a test holds it and the
+ * actual output together.
  *
  * Both formats say what was checked. The caller's DID goes into the user
  * fields (`suser`, `actor.user.uid`) only when the gate verified it. A signer,
@@ -29,8 +29,8 @@ const VENDOR = 'MolTrust';
 const PRODUCT = 'AgentLedger';
 
 // 1.3.0 and not the newest: Amazon Security Lake takes custom sources up to
-// OCSF 1.3 (docs/siem.md, "OCSF version"). CI validates the same events
-// against 1.10.0 as well.
+// OCSF 1.3 (docs.aws.amazon.com/security-lake, "Collecting data from custom
+// sources", read 2026-12-22). CI validates the same events against 1.10.0 too.
 const OCSF_VERSION = '1.3.0';
 
 /** Row field -> CEF key -> OCSF attribute. `null` means not exported there. */
