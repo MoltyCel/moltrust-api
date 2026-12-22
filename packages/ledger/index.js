@@ -34,22 +34,12 @@ const {
 } = require('@moltrust/x402');
 const { decodePaymentHeader } = require('@moltrust/x402/x402-gate');
 const { makeSink, ndjsonSink, sqliteSink } = require('./sinks');
+const { FIELDS, SCHEMA_VERSION } = require('./schema');
 
-const SCHEMA_VERSION = 1;
 const MODES = ['log', 'enforce'];
 const UA_MAX = 300;
 const PATH_MAX = 2048;
 const FIELD_MAX = 300;
-
-// The row, field by field and in this order. Every key is present in every
-// row, null where it does not apply, so a CSV export or a SQLite table has one
-// shape. Order is part of the schema: a port (L9) that writes the same keys in
-// another order does not produce the same bytes.
-const FIELDS = [
-  'v', 'ts', 'id', 'method', 'path', 'query_sha256', 'status', 'ms', 'ip_net', 'ua',
-  'id_level', 'did', 'trust_score', 'credential_types', 'signer', 'payer', 'amount',
-  'asset', 'claimed_did_sha256', 'decision', 'reason', 'mode', 'prev', 'site',
-];
 
 const ID_LEVELS = ['moltrust', 'signed', 'payment', 'claimed', 'anonymous'];
 
@@ -295,8 +285,9 @@ function buildRow(ctx) {
  *
  * options:
  *   sink     where rows go: a path (".db", ".sqlite", ".sqlite3" -> SQLite,
- *            anything else -> NDJSON), `{ type: 'ndjson'|'sqlite', path }`,
- *            an object with `write(row)`, or an array of these. Required.
+ *            anything else -> NDJSON), `{ type: 'ndjson'|'sqlite', path }`
+ *            (NDJSON also `rotate`), an object with `write(row)`, or an array
+ *            of these. Required.
  *   mode     'log' (default) or 'enforce'.
  *   site     the installation's name, written into every row. Required.
  *   jwks     the MolTrust JWKS, a path or the parsed object. Required.
@@ -397,12 +388,13 @@ function ledger(options) {
   }
 
   middleware.stats = function stats() {
-    const out = Object.assign({}, counters, { dropped: 0, pending: 0 });
+    const out = Object.assign({}, counters, { dropped: 0, pending: 0, rotateErrors: 0 });
     for (const s of sinks) {
       const st = typeof s.stats === 'function' ? s.stats() : {};
       out.sinkErrors += st.errors || 0;
       out.dropped += st.dropped || 0;
       out.pending += st.pending || 0;
+      out.rotateErrors += st.rotateErrors || 0;
     }
     return out;
   };

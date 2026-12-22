@@ -4,6 +4,9 @@
   "private": true,
   "description": "Agent inbound ledger for Express: one row per inbound call, with or without a MolTrust identity, offline against the MolTrust JWKS",
   "main": "index.js",
+  "bin": {
+    "moltrust-ledger": "cli.js"
+  },
   "license": "MIT",
   "author": "Lars Kroehl <lars@moltrust.ch>",
   "repository": {
@@ -16,9 +19,10 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "vectors": "node test/make-vectors.js > test/id-level-vectors.json"
+    "vectors": "node test/make-vectors.js > test/id-level-vectors.json",
+    "bench:export": "node bench/export-1m.js"
   },
-  "files": ["index.js", "sinks.js", "README.md", "CHANGELOG.md"],
+  "files": ["index.js", "schema.js", "sinks.js", "rotate.js", "export.js", "cli.js", "README.md", "CHANGELOG.md"],
   "dependencies": {
     "@moltrust/x402": "file:../x402"
   },
