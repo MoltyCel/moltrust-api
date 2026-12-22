@@ -153,4 +153,10 @@ jobs:
         run: node test/integration/splunk.js splunk "$RUNNER_TEMP/moltrust"
       - name: Splunk log on failure
         if: failure()
-        run: docker exec -u splunk splunk sh -c 'grep -E "ERROR|WARN" /opt/splunk/var/log/splunk/splunkd.log | tail -40' || true
+        run: |
+          docker exec -u splunk splunk sh -c '
+            id
+            ls -la /var/lib/moltrust /opt/splunk/etc/apps/moltrust_ledger /opt/splunk/etc/apps/moltrust_ledger/default
+            /opt/splunk/bin/splunk btool inputs list monitor:///var/lib/moltrust --debug
+            grep -E "moltrust|TailingProcessor|TailReader|WatchedFile|DateParser|Aggregator|LineBreaking|LicenseMgr|IndexProcessor" /opt/splunk/var/log/splunk/splunkd.log | tail -60
+            du -sh /opt/splunk/var/lib/splunk/defaultdb/db' || true
