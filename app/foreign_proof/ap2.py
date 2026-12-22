@@ -75,11 +75,62 @@ def _obj(v: Any, what: str) -> dict:
     return v
 
 
-def _same_entity(a: Any, b: Any, keys) -> bool:
-    # Every identifying member the allowed entry names must match; an entry that
-    # names none of them matches nothing (an empty object is no wildcard).
-    named = [k for k in keys if k in a] if isinstance(a, dict) else []
-    return bool(named) and isinstance(b, dict) and all(a[k] == b.get(k) for k in named)
+def _same_payee(a: Any, b: Any) -> bool:
+    """By id, or by name and website where the entry has no id (merchant_matches in
+    the AP2 SDK, constraints.py)."""
+    if not (isinstance(a, dict) and isinstance(b, dict)):
+        return False
+    if a.get("id") and b.get("id"):
+        return a["id"] == b["id"]
+    return bool(a.get("name") and a.get("website")) and all(
+        a[k] == b.get(k) for k in ("name", "website"))
+
+
+def _same_members(keys):
+    """Every one of `keys` is there and equal: the members the schema requires."""
+    def same(a: Any, b: Any) -> bool:
+        return isinstance(a, dict) and isinstance(b, dict) and all(
+            isinstance(a.get(k), str) and a[k] and a[k] == b.get(k) for k in keys)
+    return same
+
+
+FREQUENCIES = {"ON_DEMAND", "DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "QUARTERLY", "ANNUALLY"}
+
+
+def _span(value: Any):
+    """(first, last moment) of a date-time with offset, or of a plain date, which AP2
+    also allows ("ISO8601 date") and which is read as that day in UTC."""
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            day = _dt.datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=_dt.timezone.utc)
+        except ValueError:
+            return None
+        return day, day + _dt.timedelta(days=1, seconds=-1)
+    t = parse_time(value) if isinstance(value, str) else None
+    return None if t is None else (t, t)
+
+
+def _stateful_problem(c: dict, closed: dict):
+    """Why a budget or recurrence limit can already not hold, whatever was spent so
+    far; None when only the spend history is missing."""
+    if c.get("type") == "payment.budget":
+        limit, amt = c.get("max"), closed.get("payment_amount") or {}
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not limit > 0 \
+                or limit == float("inf"):
+            return "max is not a positive number"
+        if not isinstance(c.get("currency"), str) or c["currency"] != amt.get("currency"):
+            return f"currency {amt.get('currency')!r} differs from {c.get('currency')!r}"
+        # AP2 states max in major units in its text and its SDK (max * 100); the
+        # larger reading is used, so only what exceeds both is refused here.
+        if isinstance(amt.get("amount"), int) and amt["amount"] > limit * 100:
+            return "this payment alone exceeds max"
+        return None
+    if not isinstance(c.get("frequency"), str) or c["frequency"] not in FREQUENCIES:
+        return "frequency is not one AP2 defines"
+    n = c.get("max_occurrences")
+    if n is not None and (isinstance(n, bool) or not isinstance(n, int) or n < 1):
+        return "max_occurrences is not a positive integer"
+    return None
 
 
 def _eval_payment_constraint(c: dict, closed: dict, at: _dt.datetime, report: Report) -> None:
@@ -100,39 +151,46 @@ def _eval_payment_constraint(c: dict, closed: dict, at: _dt.datetime, report: Re
             report.ok(name, f"{a} {cur} within [{mn}, {mx}]")
     elif t in ("payment.allowed_payees", "payment.allowed_payment_instruments",
                "payment.allowed_pisps"):
-        field, keys = {
-            "payment.allowed_payees": ("payee", ("id", "name", "website")),
-            "payment.allowed_payment_instruments": ("payment_instrument", ("id", "type")),
-            "payment.allowed_pisps": ("pisp", ("legal_name", "brand_name", "domain_name")),
+        field, same = {
+            "payment.allowed_payees": ("payee", _same_payee),
+            "payment.allowed_payment_instruments": ("payment_instrument",
+                                                    _same_members(("id", "type"))),
+            "payment.allowed_pisps": ("pisp", _same_members(("legal_name", "brand_name",
+                                                             "domain_name"))),
         }[t]
         allowed = c.get("allowed")
         value = closed.get(field)
         if not isinstance(allowed, list) or not allowed:
             report.fail(name, "allowed must be a non-empty array")
-        elif value is None and t == "payment.allowed_pisps":
-            report.ok(name, "closed mandate names no PISP")
-        elif any(_same_entity(e, value, keys) for e in allowed):
+        elif value is None:
+            report.fail(name, f"closed mandate names no {field}")
+        elif any(same(e, value) for e in allowed):
             report.ok(name, f"{field} is on the allowed list")
         else:
             report.fail(name, f"{field} is not on the allowed list")
     elif t == "payment.execution_date":
         when = closed.get("execution_date")
-        t_exec = parse_time(when) if when is not None else at
-        nb, na = parse_time(c.get("not_before")), parse_time(c.get("not_after"))
-        if t_exec is None:
-            report.fail(name, "execution_date is not a date-time with offset")
+        span = _span(when) if when is not None else (at, at)
+        nb, na = _span(c.get("not_before")), _span(c.get("not_after"))
+        if span is None:
+            report.fail(name, "execution_date is neither a date nor a date-time with offset")
         elif (c.get("not_before") is not None and nb is None) or \
                 (c.get("not_after") is not None and na is None):
             report.fail(name, "constraint bounds are not parseable")
-        elif (nb and t_exec < nb) or (na and t_exec > na):
-            report.fail(name, f"execution {t_exec.isoformat()} outside the allowed window")
+        elif (nb and span[0] < nb[0]) or (na and span[1] > na[1]):
+            report.fail(name, f"execution {when or at.isoformat()} is not wholly inside the "
+                              f"allowed window")
         else:
             report.ok(name, "execution date within the allowed window")
     elif t == "payment.reference":
         report.skip(name, "conditional_transaction_id refers to the open checkout mandate, "
                           "which is not part of this request")
     elif t in ("payment.budget", "payment.agent_recurrence"):
-        report.skip(name, "needs the spend history of this mandate")
+        problem = _stateful_problem(c, closed)
+        if problem is not None:
+            report.fail(name, problem)
+        else:
+            report.skip(name, "needs the spend history of this mandate")
 
 
 def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:

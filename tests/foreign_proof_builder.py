@@ -58,7 +58,7 @@ def ap2(at: int, *, open_over=None, closed_over=None, drop_open=(), extra_constr
     od, oref = _disclose(open_m, sd_alg)
     opened = (sign_jws({"alg": "ES256", "typ": "example+sd-jwt", "kid": "agent-provider-key-1"},
                        {"delegate_payload": [oref], "_sd_alg": sd_alg}, issuer)
-              + f"~{payee_disclosure}~{od}~")
+              + (f"~{payee_disclosure}" if payee_ref in _allowed(open_m) else "") + f"~{od}~")
     closed = {"vct": "mandate.payment.1", "transaction_id": "tx-checkout-0001", "payee": payee,
               "payment_amount": {"amount": 19900, "currency": "USD"},
               "payment_instrument": {"id": "stub", "type": "card"}}
@@ -93,6 +93,12 @@ def ack(at: int, *, handshake=True, handshake_over=None, vc_over=None, exp=None,
             "context": {"trusted_issuers": [did_key_for(ED.public_key())],
                         "agent_did_document": {"id": agent, "controller": controller},
                         "audience": AUD, "nonce": NONCE}}
+
+
+def _allowed(open_m: dict) -> list:
+    """Entries of the allowed lists: a disclosure nothing refers to is an error (RFC 9901)."""
+    return [e for c in open_m["constraints"] if isinstance(c.get("allowed"), list)
+            for e in c["allowed"]]
 
 
 def flip_signature(jws: str) -> str:

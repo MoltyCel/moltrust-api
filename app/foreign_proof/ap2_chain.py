@@ -22,9 +22,9 @@ party presenting it holds the agent's key for this verifier and this request.
 
 Stricter than the AP2 SDK in four places, each in the refusing direction: the
 open mandate needs an expiry (AP2 recommends one), exactly one delegation hop is
-accepted, a member of the open mandate that is not disclosed is refused unless it
-is an entry of an `allowed` list, and a closed-mandate member the open mandate
-already fixes must be equal.
+accepted, a member that is not disclosed is refused unless it is an entry of an
+`allowed` list (a decoy digest cannot be told from a hidden limit), and a
+closed-mandate member the open mandate already fixes must be equal.
 """
 from __future__ import annotations
 
@@ -34,7 +34,8 @@ import json
 from typing import Any, Optional
 
 from app.foreign_proof.common import (
-    Jws, ProofError, Report, b64url_decode, b64url_encode, check_agent, check_window,
+    Jws, ProofError, Report, b64url_decode, b64url_encode, check_agent, check_not_future,
+    check_window,
     key_from_jwk, parse_jws, parse_time, verify_jws_signature,
 )
 
@@ -46,6 +47,9 @@ TYP_CLOSED = ("kb+sd-jwt", "kb-sd-jwt")
 REFERENCE = "payment.reference"
 _MEMBERS_FIXED_BY_OPEN = ("transaction_id", "payee", "payment_amount", "payment_instrument",
                           "pisp", "execution_date")
+
+
+_SD_ALGS = {"sha-256": hashlib.sha256, "sha-384": hashlib.sha384, "sha-512": hashlib.sha512}
 
 
 class Token:
@@ -62,15 +66,17 @@ class Token:
         self.jws: Jws = parse_jws(self.jwt)
         if not isinstance(self.jws.payload, dict):
             raise ProofError("mandate payload is not an object")
-        if self.jws.payload.get("_sd_alg", "sha-256") != "sha-256":
-            raise ProofError("_sd_alg is not sha-256")
+        alg = self.jws.payload.get("_sd_alg", "sha-256")
+        if not isinstance(alg, str) or alg not in _SD_ALGS:
+            raise ProofError("_sd_alg is not sha-256, sha-384 or sha-512")
+        self.sd_alg = alg
         self.text = text
 
     def resolved(self) -> tuple:
         """(payload with every disclosure put in place, paths left undisclosed)."""
         table: dict = {}
         for d in self.disclosures:
-            digest = _hash(d)
+            digest = _hash(d, self.sd_alg)
             if digest in table:
                 raise ProofError("a disclosure occurs twice")
             try:
@@ -88,12 +94,12 @@ class Token:
         return out, hidden
 
 
-def _hash(text: str) -> str:
+def _hash(text: str, alg: str) -> str:
     try:
         raw = text.encode("ascii")
     except UnicodeEncodeError:
         raise ProofError("mandate chain contains a non-ASCII character")
-    return b64url_encode(hashlib.sha256(raw).digest())
+    return b64url_encode(_SD_ALGS[alg](raw).digest())
 
 
 def _take(digest: Any, table: dict, used: set, size: int) -> Optional[list]:
@@ -192,7 +198,9 @@ def _check_signature(report: Report, name: str, jws: Jws, key) -> bool:
 def _check_binding(report: Report, claims: dict, opened: Token, context: dict,
                    at: _dt.datetime) -> None:
     has = [c for c in ("sd_hash", "issuer_jwt_hash") if c in claims]
-    want = {"sd_hash": _hash(opened.text), "issuer_jwt_hash": _hash(opened.jwt)}
+    # Hashed with the algorithm of the token that is hashed (AP2 SDK, common.py).
+    want = {"sd_hash": _hash(opened.text, opened.sd_alg),
+            "issuer_jwt_hash": _hash(opened.jwt, opened.sd_alg)}
     if len(has) != 1:
         report.fail("mandate_hash", "exactly one of sd_hash and issuer_jwt_hash is required")
     elif claims[has[0]] != want[has[0]]:
@@ -242,7 +250,10 @@ def _check_constraints(report: Report, open_m: dict, closed: dict, context: dict
             _eval_payment_constraint(c, closed, at, report)
             continue
         name, expected = f"constraint:{REFERENCE}", context.get("open_checkout_hash")
-        if not isinstance(expected, str) or not expected:
+        if not isinstance(c.get("conditional_transaction_id"), str) \
+                or not c["conditional_transaction_id"]:
+            report.fail(name, "conditional_transaction_id is missing")
+        elif not isinstance(expected, str) or not expected:
             report.skip(name, "context.open_checkout_hash not given; the link to the open "
                               "checkout mandate is the verifier's to confirm")
         elif c.get("conditional_transaction_id") != expected:
@@ -284,6 +295,16 @@ def verify_chain(text: str, context: dict, at: _dt.datetime, report: Report) -> 
     missing = [k for k in CLOSED["mandate.payment.1"] if k not in closed]
     if missing:
         problems.append("closed mandate lacks " + ", ".join(missing))
+    # The members the schema requires, as text (code/sdk/schemas/ap2/types/*.json).
+    for member, wanted in (("payee", ("id", "name")), ("payment_instrument", ("id", "type")),
+                           ("pisp", ("legal_name", "brand_name", "domain_name"))):
+        value = closed.get(member)
+        if member in closed and not (isinstance(value, dict) and all(
+                isinstance(value.get(k), str) and value[k] for k in wanted)):
+            problems.append(f"{member} must be an object with " + ", ".join(wanted))
+    for member in ("transaction_id", "execution_date"):
+        if member in closed and not (isinstance(closed[member], str) and closed[member]):
+            problems.append(f"{member} must be a string")
     amt = closed.get("payment_amount")
     if not (isinstance(amt, dict) and isinstance(amt.get("amount"), int)
             and not isinstance(amt.get("amount"), bool) and amt["amount"] >= 0
@@ -294,8 +315,7 @@ def verify_chain(text: str, context: dict, at: _dt.datetime, report: Report) -> 
         report.fail("structure", "; ".join(problems))
         return
     report.ok("structure", "open and closed payment mandate, v0.2")
-    payee = closed["payee"] if isinstance(closed["payee"], dict) else {}
-    report.facts.update({"vct": closed["vct"], "payee": payee.get("id") or payee.get("name"),
+    report.facts.update({"vct": closed["vct"], "payee": closed["payee"]["id"],
                          "amount": amt["amount"], "currency": amt["currency"],
                          "transaction_id": closed["transaction_id"]})
 
@@ -318,8 +338,11 @@ def verify_chain(text: str, context: dict, at: _dt.datetime, report: Report) -> 
     check_window(report, "open_lifetime", *_window(open_m), at)
     for name, claims in (("open_envelope_lifetime", open_payload),
                          ("closed_lifetime", closed), ("closed_envelope_lifetime", closed_payload)):
-        if "exp" in claims or "nbf" in claims:
+        if "exp" in claims:
             check_window(report, name, *_window(claims), at)
+        else:
+            _window(claims)  # unreadable times are an error, not an absent bound
+            check_not_future(report, name, claims, at)
 
     cnf = open_m.get("cnf")
     if not (isinstance(cnf, dict) and isinstance(cnf.get("jwk"), dict)):
@@ -331,9 +354,8 @@ def verify_chain(text: str, context: dict, at: _dt.datetime, report: Report) -> 
     _check_binding(report, closed_payload, opened, context, at)
     _check_constraints(report, open_m, closed, context, at)
 
-    expected_tx = context.get("transaction_id")
-    if expected_tx is not None:
-        if closed["transaction_id"] == expected_tx:
+    if "transaction_id" in context:
+        if closed["transaction_id"] == context["transaction_id"]:
             report.ok("transaction", "transaction_id is the one the verifier expects")
         else:
             report.fail("transaction", "transaction_id is not the one the verifier expects")

@@ -61,7 +61,8 @@ _FINDING = {
     },
     "ack-id": {
         "issuer_signature": "signature", "issuer_trust": "issuer", "lifetime": "validity",
-        "handshake_lifetime": "validity", "revocation": "revocation",
+        "handshake_lifetime": "validity", "handshake_freshness": "validity",
+        "vc_lifetime": "validity", "revocation": "revocation",
         "controller_binding": "binding", "presenter_binding": "binding", "agent": "binding",
         "handshake_audience": "binding", "handshake_nonce": "binding",
     },
@@ -72,7 +73,7 @@ _REQUIRED_CHECKS = {
     "ap2": ("agent", "issuer_signature", "agent_signature", "mandate_hash",
             "presentation_audience", "presentation_nonce", "presentation_freshness"),
     "ack-id": ("agent", "issuer_signature", "controller_binding", "presenter_binding",
-               "handshake_audience", "handshake_nonce"),
+               "handshake_audience", "handshake_nonce", "handshake_freshness"),
 }
 # Limits only the verifier can evaluate: unverified there is step_up, not deny.
 _STATEFUL = frozenset({"constraint:payment.budget", "constraint:payment.agent_recurrence",
@@ -84,7 +85,9 @@ CODE = {
     "revocation": "revocation_not_checked", "binding": "agent_binding_not_shown",
     "limits": "limits_not_met",
 }
-_FORMAT_LABEL = re.compile(r"[A-Za-z0-9._-]{1,32}")
+# Echoed into the record, so it must pass the response filter of app/main.py unchanged:
+# short and lower case, which none of its patterns for secrets matches.
+_FORMAT_LABEL = re.compile(r"[a-z0-9.-]{1,16}")
 _DID = re.compile(r"did:[a-z0-9]{1,32}:[A-Za-z0-9._:%#-]{1,400}")
 _KEY_HEX = re.compile(r"[0-9a-f]{64}")
 

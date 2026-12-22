@@ -6,7 +6,7 @@ abfrage:
   art: shell
   timeout: 300
   # Zwei Teile, beide muessen halten:
-  #  1. tests/test_foreign_decision.py und tests/test_foreign_decision_route.py gegen
+  #  1. tests/test_foreign_decision.py, _review.py und _route.py gegen
   #     den deployten Checkout, ohne Netz und ohne Datenbank (Speicher-Zaehler aus
   #     tests/ads_fakes.py). Ausloeser: unbekanntes Format, fremder oder fehlender
   #     Agent, fehlende oder falsche Nonce und Audience, nicht pruefbare oder falsche
@@ -18,7 +18,7 @@ abfrage:
   #     verbraucht keinen Beleg.
   wert: |
     cd /home/moltstack/moltstack && \
-    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_foreign_decision.py tests/test_foreign_decision_route.py >/tmp/inv-foreign-decision.out 2>&1; \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_foreign_decision.py tests/test_foreign_decision_review.py tests/test_foreign_decision_route.py >/tmp/inv-foreign-decision.out 2>&1; \
     rc=$?; tail -1 /tmp/inv-foreign-decision.out; \
     u=$(curl -s -o /dev/null -w '%{http_code}' -m 20 -X POST https://api.moltrust.ch/molcheck/foreign/check \
       -H 'Content-Type: application/json' -d '{"format":"ap2"}'); \

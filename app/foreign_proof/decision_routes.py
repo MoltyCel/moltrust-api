@@ -103,6 +103,12 @@ async def foreign_check(request: Request, auth: dict = Depends(_auth)):
             raise decision.RequestError(f"unknown request fields {unknown}; allowed: "
                                         f"{sorted(REQUEST_KEYS)}")
         authority = decision.parse_authority(body.get("step_up_authority"))
+        # The policy with this authority goes out in the answer. A DID the response
+        # filter of app/main.py would alter gives a record nobody can recompute.
+        from app.main import scrub_secrets
+        if scrub_secrets(authority) != authority:
+            raise decision.RequestError("step_up_authority.did looks like a secret to the "
+                                        "response filter; name the authority by another DID")
         operation = decision.digest(body)
     except json_intake.JsonIntakeError as e:
         raise HTTPException(422, f"JSON intake refused the body: {e}")

@@ -205,7 +205,8 @@ OTHER = [
     ("ap2-amount-over-the-limit", lambda: b.ap2(AT, closed_over={
         "payment_amount": {"amount": 20001, "currency": "USD"}}),
      "limits_not_met", "constraint:payment.amount_range"),
-    ("ap2-payee-not-allowed", lambda: b.ap2(AT, closed_over={"payee": {"id": "merchant_9"}}),
+    ("ap2-payee-not-allowed", lambda: b.ap2(AT, closed_over={
+        "payee": {"id": "merchant_9", "name": "Other"}}),
      "limits_not_met", "constraint:payment.allowed_payees"),
     ("ap2-unknown-limit", lambda: b.ap2(AT, extra_constraints=({"type": "payment.other"},)),
      "limits_not_met", "constraints"),

@@ -151,6 +151,25 @@ def now_utc(now: Optional[float] = None) -> _dt.datetime:
     return _dt.datetime.fromtimestamp(now, _dt.timezone.utc)
 
 
+def printable(value: Any) -> Any:
+    """A value of the proof, fit for a JSON answer. What the presenter sent may be a
+    lone surrogate, NaN, a huge number or a nested document; none of it may stop the
+    answer or blow it up."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= 2 ** 53 - 1 else "<integer out of range>"
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else "<not a number>"
+    if isinstance(value, str):
+        text = value.encode("utf-8", "backslashreplace").decode("utf-8")
+        return text if len(text) <= 500 else text[:500] + "..."
+    if isinstance(value, (list, tuple)) and len(value) <= 50 and all(
+            v is None or isinstance(v, (str, int, float)) for v in value):
+        return [printable(v) for v in value]
+    return f"<{type(value).__name__}>"
+
+
 # ── keys ────────────────────────────────────────────────────────────────────
 
 # multicodec prefixes (varint-encoded) for did:key
@@ -371,6 +390,20 @@ def sign_jws(header: dict, payload: Any, private_key) -> str:
         r, s = decode_dss_signature(private_key.sign(msg, ec.ECDSA(hashes.SHA256())))
         sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
     return f"{h}.{p}.{b64url_encode(sig)}"
+
+
+def check_not_future(report: Report, name: str, claims: dict, at: _dt.datetime,
+                     skew_seconds: int = 60) -> None:
+    """`iat` and `nbf` of claims that need not state an expiry: readable if there,
+    and not ahead of the decision time."""
+    for claim in ("iat", "nbf"):
+        if claim not in claims:
+            continue
+        t = parse_time(claims[claim])
+        if t is None:
+            report.fail(name, f"{claim} is not a readable time")
+        elif (t - at).total_seconds() > skew_seconds:
+            report.fail(name, f"{claim} {t.isoformat()} is ahead of the decision time")
 
 
 def check_window(report: Report, name: str, not_before: Optional[_dt.datetime],
