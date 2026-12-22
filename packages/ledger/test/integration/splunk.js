@@ -87,13 +87,24 @@ async function main() {
     'claimed_did_sha256', 'decision', 'reason', 'mode', 'site'];
   const byId = new Map(search(`index=main sourcetype="moltrust:ledger" | eval t=round(_time*1000) | table t ${fields.join(' ')}`)
     .map((r) => [r.id, r]));
-  assert.equal(byId.size, ndjson.length);
+  const wrong = [];
   for (const row of ndjson) {
     const got = byId.get(row.id);
-    assert.ok(got, `row ${row.id}`);
-    assert.equal(Number(got.t), Date.parse(row.ts), 'event time');
-    for (const f of fields) assert.equal(text(got[f]), text(row[f]), `${row.id} ${f}`);
+    if (!got) {
+      wrong.push(`${row.id}: not found; the row is ${JSON.stringify(row).slice(0, 400)}`);
+      continue;
+    }
+    if (Number(got.t) !== Date.parse(row.ts)) wrong.push(`${row.id}: event time ${got.t}`);
+    for (const f of fields) {
+      if (text(got[f]) !== text(row[f])) {
+        wrong.push(`${row.id} ${f}: ${JSON.stringify(got[f]).slice(0, 200)} for ${JSON.stringify(row[f]).slice(0, 200)}`);
+      }
+    }
   }
+  if (wrong.length) {
+    console.error('without an id:', raw('index=main sourcetype="moltrust:ledger" NOT id=* | eval n=len(_raw) | table n linecount _raw').slice(0, 3000));
+  }
+  assert.deepEqual(wrong, []);
 
   // OCSF: nested attributes are fields.
   const events = new Map(search('index=main sourcetype="moltrust:ledger:ocsf" | eval t=round(_time*1000)'
