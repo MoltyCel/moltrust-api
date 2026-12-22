@@ -28,8 +28,6 @@ import math
 import os
 import re
 import tempfile
-import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -580,12 +578,12 @@ def unpublished(records: list[dict],
 
 def _public_get(path: str, **params) -> dict | None:
     """The public listing, no key: what anyone else is served."""
-    url = f"https://www.moltbook.com/api/v1{path}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "moltrust-backlog-check"})
+    import httpx  # only this command needs it
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
-    except (OSError, ValueError):
+        r = httpx.get(f"https://www.moltbook.com/api/v1{path}", params=params,
+                      headers={"User-Agent": "moltrust-backlog-check"}, timeout=30)
+        return r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
         return None
 
 
