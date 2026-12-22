@@ -238,8 +238,10 @@ test('processes write while others erase and purge: no row lost, the chain holds
       run([CLI, 'erase', '--did', DID, '--ledger', file]),
       run([CLI, 'erase', '--did', DID, '--ledger', file]),
       purge({ ledger: file, now: NOW }).then(() => 0),
+      // A check in between sees one consistent state, never half an erasure.
+      ...Array.from({ length: 4 }, () => run([CLI, 'verify-chain', '--ledger', file])),
     ]);
-    assert.deepEqual(exits, [0, 0, 0, 0, 0, 0], kind);
+    assert.deepEqual(exits, Array(10).fill(0), kind);
     const r = await verifyChain({ ledger: file });
     assert.deepEqual(r.problems, [], kind);
     assert.equal(r.rows + r.erased, 451, `${kind}: 450 written, 1 kept, 1 past its time`);
@@ -256,6 +258,14 @@ test('a DID with characters that JSON or a pattern would change is found', async
       assert.equal((await verifyChain({ ledger: file })).ok, true);
     }
   }
+});
+
+test('sqlite: a check that meets a writer waits for it', async () => {
+  const file = await book('sqlite', rows());
+  const db = new DatabaseSync(file);
+  db.exec('BEGIN EXCLUSIVE');
+  setTimeout(() => { db.exec('COMMIT'); db.close(); }, 200);
+  assert.equal((await verifyChain({ ledger: file })).ok, true);
 });
 
 test('selectors are checked before anything is erased', async () => {

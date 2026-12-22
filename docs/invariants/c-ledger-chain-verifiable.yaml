@@ -37,7 +37,7 @@ abfrage:
     fail=$(grep -E '^# fail|^ℹ fail' "$d/out" | grep -oE '[0-9]+' | tail -1)
     skip=$(grep -E '^# skipped|^ℹ skipped' "$d/out" | grep -oE '[0-9]+' | tail -1)
     echo "tests-rc=$rc pass=$pass fail=$fail skipped=$skip"
-    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 34 ] \
+    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 35 ] \
       && echo "ledger-chain-verifiable=ok"
 erwartung:
   operator: contains

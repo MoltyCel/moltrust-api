@@ -16,7 +16,7 @@ const { Worker } = require('node:worker_threads');
 const ndjson = require('./ndjson');
 const sqlite = require('./sqlite');
 const { isSqlite } = require('./export');
-const { withFileLock, withTransaction } = require('./lock');
+const { execWaiting, withFileLock, withTransaction } = require('./lock');
 const { verifyEntries, HASH } = require('./chain');
 const { sha256, ulid, ipNet } = require('./values');
 
@@ -54,7 +54,7 @@ async function change(target, onNdjson, onSqlite) {
   try {
     const result = await withTransaction(db, () => onSqlite(db));
     // In WAL mode the old content is also in the -wal file. No effect otherwise.
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    await execWaiting(db, 'PRAGMA wal_checkpoint(TRUNCATE)');
     return result;
   } finally {
     db.close();
@@ -173,7 +173,7 @@ async function verifyChain(options) {
     throw new TypeError('expect: expected 64 hex digits');
   }
   let source;
-  if (await isSqlite(target)) source = sqlite.snapshot(target);
+  if (await isSqlite(target)) source = await sqlite.snapshot(target);
   // A ledger in use has a lock file: open the files while nobody writes. A copy
   // has none, and checking it should not leave one there.
   else if (fs.existsSync(`${target}.lock`)) {

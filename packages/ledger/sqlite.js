@@ -172,10 +172,17 @@ function purge(db, before, retentionDays, meta) {
 }
 
 /** The source for verifyEntries, on one unchanging state of the database. */
-function snapshot(target) {
+async function snapshot(target) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(target, { readOnly: true });
-  db.exec('BEGIN');
+  try {
+    db.exec('BEGIN');
+    // The first read takes the lock; a writer may be in the way just then.
+    await execWaiting(db, 'SELECT 1 FROM ledger LIMIT 1');
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   async function* read(where) {
     let block = [];
     for (const record of db.prepare(`${SELECT} ${where} ORDER BY rowid`).iterate()) {
