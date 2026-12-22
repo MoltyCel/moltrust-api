@@ -48,8 +48,8 @@ plugins:
           end
 
   # One line per call for the ledger's `status` and `ms` (docs/gateway.md).
-  # Kong's log entry carries the caller's address and headers; the ledger keeps
-  # neither, so they are taken out here.
+  # Kong's log entry carries the caller's address, headers and query; the ledger
+  # keeps none of them, so they are taken out here.
   - name: file-log
     config:
       path: /tmp/ledger-status.log
@@ -63,3 +63,4 @@ plugins:
         route: return nil
         service: return nil
         latencies: return nil
+        upstream_uri: return nil

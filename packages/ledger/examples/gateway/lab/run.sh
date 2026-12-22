@@ -54,11 +54,15 @@ call registered 200 /api/orders "${proof[@]}"
 
 log=/tmp/ledger-status.log
 [ "$gateway" != nginx ] || log=/var/log/nginx/ledger-status.log
-for _ in $(seq 40); do # Envoy writes its log out every ten seconds
-  docker compose exec -T gateway cat "$log" > "$tmp/gateway.log" || true
-  [ "$(wc -l < "$tmp/gateway.log")" -lt 3 ] || break
-  sleep 0.5
-done
+gateway_log() { # number of lines to wait for; Envoy writes its log out every ten seconds
+  for _ in $(seq 40); do
+    docker compose exec -T gateway cat "$log" > "$tmp/gateway.log" || true
+    [ "$(wc -l < "$tmp/gateway.log")" -lt "$1" ] || return 0
+    sleep 0.5
+  done
+  fail "fewer than $1 lines in the gateway log"
+}
+gateway_log 3
 docker compose exec -T ledger cat /data/ledger.ndjson > "$tmp/ledger.ndjson"
 
 echo "== rows in the ledger"
@@ -91,11 +95,19 @@ docker compose stop --timeout 5 ledger
 call stopped 200 /api/orders
 quick
 
+echo "== the two calls in the gateway log: no ledger_id"
+gateway_log 5
+tail -n 2 "$tmp/gateway.log"
+tail -n 2 "$tmp/gateway.log" | jq -es 'length == 2 and all(.[]; (.ledger_id // "") == "")' \
+  >/dev/null || fail 'expected two lines without ledger_id'
+sh "$here/../fill-status.sh" "$tmp/ledger.ndjson" "$tmp/gateway.log" >/dev/null
+
 if [ "$gateway" = envoy ]; then
   echo "== Envoy's own counter of calls it let through"
   docker compose exec -T gateway bash -c 'exec 3<>/dev/tcp/127.0.0.1/9901
-    printf "GET /stats?filter=ext_authz.failure_mode_allowed HTTP/1.0\r\n\r\n" >&3
-    cat <&3' | tail -n 1
+    printf "GET /stats?filter=ext_authz.failure_mode_allowed HTTP/1.1\r\nHost: admin\r\nConnection: close\r\n\r\n" >&3
+    cat <&3' > "$tmp/envoy-stats"
+  grep -a 'failure_mode_allowed: 2' "$tmp/envoy-stats" || fail "Envoy's counter is not 2"
 fi
 
 echo "== $gateway: ok"
