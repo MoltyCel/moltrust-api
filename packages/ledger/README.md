@@ -26,6 +26,13 @@ app.use(book);                               // first middleware
 Refresh `jwks.json` once a day (cron). The ledger reads it at start; it never
 fetches it.
 
+## Behind an API gateway
+
+`moltrust-ledger serve` writes the same rows for calls that pass an API gateway:
+Envoy (ext_authz), nginx (auth_request) and Kong. [docs/gateway.md](docs/gateway.md)
+has the options, the time limit and how to fill `status` from the gateway's log;
+`examples/gateway/` has a docker compose setup for each.
+
 ## Modes
 
 | `mode` | What happens to the request | Row `decision` |
@@ -36,7 +43,7 @@ fetches it.
 In `log` mode the ledger never blocks. A sink that cannot write, a malformed
 header or an error in the ledger's own code is counted and never reaches the
 request. The invariant `docs/invariants/c-ledger-log-never-blocks.yaml` checks
-this daily.
+this daily, for the middleware and for `serve`.
 
 The policy options of `requireMolTrust` are passed through: `minScore`,
 `credentialType`, `requiredCredentials`, `maxAgeSeconds`, `allowWithheld`,
@@ -143,8 +150,8 @@ order.
 | `method` | string | HTTP method |
 | `path` | string | path without query, max. 2048 chars |
 | `query_sha256` | hex | SHA-256 of the query string, never the query itself |
-| `status` | int | response status; `null` if the client left before a response |
-| `ms` | float | duration |
+| `status` | int | response status; `null` if the client left before a response, and in rows from `serve` |
+| `ms` | float | duration; `null` in rows from `serve` |
 | `ip_net` | string | IPv4 /24 or IPv6 /64 of `req.ip` (follows your `trust proxy` setting) |
 | `ua` | string | User-Agent, max. 300 chars |
 | `id_level` | enum | `moltrust`, `signed`, `payment`, `claimed`, `anonymous`: the highest level the request reached |
@@ -186,8 +193,8 @@ receives none.
 
 ## Not in 0.1.0
 
-CEF/syslog, OCSF, the gateway service, the local view, retention and erasure,
-the hash chain, Hono and Python ports.
+CEF/syslog, OCSF, the local view, retention and erasure, the hash chain, Hono
+and Python ports.
 
 ## Tests
 
