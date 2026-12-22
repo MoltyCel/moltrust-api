@@ -1,0 +1,156 @@
+# The ledger's SIEM output (packages/ledger/siem.js, syslog.js) against the real
+# receivers: rsyslog over UDP, TCP and TLS, the OCSF validator, and Splunk
+# Enterprise reading files. The unit tests run in ledger.yml.
+#
+# Everything runs on the runner with synthetic rows. The OCSF schema server and
+# the schema are built here from pinned commits, so no event goes to
+# schema.ocsf.io. The Splunk job starts the vendor's container, which requires
+# accepting the Splunk General Terms; it uses the trial licence of the image and
+# is removed with the runner.
+
+name: ledger-siem
+
+on:
+  pull_request:
+    paths:
+      - 'packages/ledger/**'
+      - '.github/workflows/ledger-siem.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ledger-siem-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rsyslog:
+    name: syslog against rsyslog (udp, tcp, tls)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: rsyslog with the gtls driver
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q rsyslog rsyslog-gnutls
+          # AppArmor confines /usr/sbin/rsyslogd to its own directories; the
+          # copy runs unprivileged on files in a temp directory.
+          cp /usr/sbin/rsyslogd "$RUNNER_TEMP/rsyslogd"
+      - name: install
+        working-directory: packages/ledger
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: UDP, TCP, TLS
+        working-directory: packages/ledger
+        run: node test/integration/rsyslog.js "$RUNNER_TEMP/rsyslogd"
+
+  ocsf:
+    name: OCSF validator (1.3.0 and 1.10.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SERVER_COMMIT: b573f347f5cf2595a3f9ccc529e389458fe6407d
+      SCHEMA_1_3_0: c8bde8c4cc7e93bb4a36e873623bbe099da22fb5
+      SCHEMA_1_10_0: 2d209039d9c476ab76e83fb58b6f99374d40a994
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14'
+      - name: compile both schema releases
+        run: |
+          echo 'ocsf-schema-compiler==1.1.1 --hash=sha256:3a499075d484075723a724ca0345246cbf8c0e77bd4947c91b966a31a1a1b2c3' > "$RUNNER_TEMP/req.txt"
+          pip install --quiet --require-hashes --no-deps -r "$RUNNER_TEMP/req.txt"
+          mkdir "$RUNNER_TEMP/schemas"
+          for pair in "1.3.0 $SCHEMA_1_3_0" "1.10.0 $SCHEMA_1_10_0"; do
+            set -- $pair
+            git init -q "$RUNNER_TEMP/src-$1"
+            git -C "$RUNNER_TEMP/src-$1" fetch -q --depth 1 https://github.com/ocsf/ocsf-schema.git "$2"
+            git -C "$RUNNER_TEMP/src-$1" checkout -q FETCH_HEAD
+            ocsf-schema-compiler "$RUNNER_TEMP/src-$1" -b > "$RUNNER_TEMP/schemas/$1.json"
+          done
+          ls -l "$RUNNER_TEMP/schemas"
+      - name: build the schema server
+        run: docker build -q -t ocsf-server "https://github.com/ocsf/ocsf-server.git#$SERVER_COMMIT"
+      - name: install
+        working-directory: packages/ledger
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: validate
+        working-directory: packages/ledger
+        run: |
+          port=18080
+          for v in 1.3.0 1.10.0; do
+            docker run -d --name "ocsf-$v" -p "127.0.0.1:$port:8080" \
+              -v "$RUNNER_TEMP/schemas:/app/schemas:ro" -e "SCHEMA_FILE=/app/schemas/$v.json" ocsf-server
+            for _ in $(seq 60); do
+              curl -fsS "http://127.0.0.1:$port/api/version" >/dev/null 2>&1 && break
+              sleep 2
+            done
+            node test/integration/ocsf-validate.js "http://127.0.0.1:$port" "$v" \
+              || { docker logs --tail 50 "ocsf-$v"; exit 1; }
+            port=$((port + 1))
+          done
+
+  splunk:
+    name: Splunk reads the files
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      IMAGE: splunk/splunk:10.6.2.5@sha256:e26840dfe69ec9ff305c10681664900168849c3ff346a9cf49322b5351841f3f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: install
+        working-directory: packages/ledger
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: write the files
+        working-directory: packages/ledger
+        run: |
+          node test/siem-rows.js "$RUNNER_TEMP/moltrust"
+          chmod 755 "$RUNNER_TEMP/moltrust"
+          chmod 644 "$RUNNER_TEMP"/moltrust/*
+      - name: start Splunk
+        working-directory: packages/ledger
+        run: |
+          SPLUNK_PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$SPLUNK_PASSWORD"
+          echo "SPLUNK_PASSWORD=$SPLUNK_PASSWORD" >> "$GITHUB_ENV"
+          export SPLUNK_PASSWORD
+          docker create --name splunk \
+            -e SPLUNK_START_ARGS=--accept-license \
+            -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+            -e SPLUNK_PASSWORD \
+            -v "$RUNNER_TEMP/moltrust:/var/lib/moltrust:ro" "$IMAGE"
+          docker cp test/integration/splunk-app splunk:/opt/splunk-etc-app
+          docker start splunk
+          for _ in $(seq 90); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' splunk)"
+            [ "$state" = healthy ] && break
+            sleep 5
+          done
+          echo "container: $state"
+          [ "$state" = healthy ] || { docker logs --tail 80 splunk; exit 1; }
+          docker exec -u root splunk sh -c 'cp -R /opt/splunk-etc-app /opt/splunk/etc/apps/moltrust_ledger && chown -R splunk:splunk /opt/splunk/etc/apps/moltrust_ledger'
+          docker exec -u splunk splunk /opt/splunk/bin/splunk restart
+          docker exec -u splunk splunk /opt/splunk/bin/splunk version
+      - name: search
+        working-directory: packages/ledger
+        run: node test/integration/splunk.js splunk "$RUNNER_TEMP/moltrust"
+      - name: Splunk log on failure
+        if: failure()
+        run: docker exec -u splunk splunk sh -c 'grep -E "ERROR|WARN" /opt/splunk/var/log/splunk/splunkd.log | tail -40' || true
