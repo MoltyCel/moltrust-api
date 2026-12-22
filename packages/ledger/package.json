@@ -19,9 +19,10 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "vectors": "node test/make-vectors.js > test/id-level-vectors.json"
+    "vectors": "node test/make-vectors.js > test/id-level-vectors.json",
+    "bench:export": "node bench/export-1m.js"
   },
-  "files": ["index.js", "sinks.js", "cli.js", "serve-cli.js", "gateway.js", "gateway-worker.js", "docs/", "examples/", "README.md", "CHANGELOG.md"],
+  "files": ["index.js", "schema.js", "sinks.js", "rotate.js", "export.js", "cli.js", "serve-cli.js", "gateway.js", "gateway-worker.js", "docs/", "examples/", "README.md", "CHANGELOG.md"],
   "dependencies": {
     "@moltrust/x402": "file:../x402"
   },
