@@ -31,7 +31,7 @@ Take `context` from your own state and never from the agent:
 | `audience` | both | yes. The identifier the agent had to sign for |
 | `issuer_jwk`, or `issuer_jwks` with the `kid` of the token | `ap2` | yes. The key you trust for the open mandate |
 | `open_checkout_hash` | `ap2` | yes. Hash of the open checkout mandate; without it the answer is `step_up` |
-| `transaction_id` | `ap2` | no. If given, it has to match the closed mandate |
+| `transaction_id` | `ap2` | no, but send it. If given, it has to match the closed mandate; without it an `allow` says nothing about which order is paid |
 | `trusted_issuers` | `ack-id` | yes. List of issuer DIDs you accept |
 | `agent_did_document` | `ack-id` | yes. The agent's DID document as you resolved it |
 | `issuer_jwk` | `ack-id` | for issuers other than `did:key` and `did:jwk` |
@@ -66,7 +66,7 @@ HTTP 200 for each of the three outcomes:
 
 The other members are those of a MolCheck answer (`grant_index`, `trace`, `record`), the inputs of the record (`mandate`, `transaction`), and `checks`, `facts` and `limits` of the format. For AP2, `facts` holds payee, amount, currency and `transaction_id`: compare them with the order you are about to fulfil.
 
-Some rules are stricter than the formats themselves. The open AP2 mandate needs an expiry, and the agent's signature may be at most 300 seconds old. A limit the agent did not disclose is `deny`. An ACK-ID credential with a status list is `deny`, because the service does not fetch the list. AP2 checkout mandates, x5c certificate chains and delegation from one agent to another are not read and end in `deny`.
+Some rules are stricter than the formats themselves. The open AP2 mandate needs an expiry, and the signature of the agent, on the closed mandate or the handshake, may be at most 300 seconds old. A limit the agent did not disclose is `deny`; a decoy digest looks the same and is `deny` too, so issue mandates without decoys. An ACK-ID credential with a status list is `deny`, because the service does not fetch the list. AP2 checkout mandates, x5c certificate chains and delegation from one agent to another are not read and end in `deny`.
 
 HTTP 422 means that the body is not a request (no JSON, a repeated or unknown member, more than 64 KiB). Nothing is counted then.
 
