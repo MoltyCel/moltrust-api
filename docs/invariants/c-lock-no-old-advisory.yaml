@@ -1,0 +1,29 @@
+id: c-lock-no-old-advisory
+titel: No pin in requirements.lock carries a medium or higher advisory older than 45 days
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Asks api.osv.dev about every pin. pip-audit reads the venv and never sees
+  # a package the lock pins and the server does not have.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE kein Checkout"; exit 0; }
+    test -x ./venv/bin/python || { echo "UNREADABLE kein venv"; exit 0; }
+    ./venv/bin/python -I scripts/lock_advisories.py --max-age 45 2>&1
+    exit 0
+erwartung:
+  operator: contains
+  wert: "old=0;"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, ops NACHWEIS-OPENSSF. The entry on bestpractices.dev (project
+  18494, passing) states that no unpatched vulnerability of medium or higher
+  severity has been public for more than 60 days. requirements.lock pinned
+  opentelemetry-api 1.44.0 with GHSA-xcq7-p3pf-p88h, published 22.10.2026 and
+  fixed in 1.45.1. The package is transitive (google-api-core) and was not
+  installed on the server, so pip-audit had nothing to report. 45 days leave
+  two weeks to raise a pin before the public statement stops being true. Warn
+  and not fail: the lock documents, the deploy installs from requirements.txt.
