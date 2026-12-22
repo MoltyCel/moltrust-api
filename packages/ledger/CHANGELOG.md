@@ -15,3 +15,5 @@
   run as a formula get a leading `'`.
 - NDJSON rotation by UTC day and by size (100 MiB), on by default;
   `rotate: false` switches it off. `stats().rotateErrors` counts failures.
+- `moltrust-ledger serve`: check service for Envoy ext_authz, nginx auth_request
+  and Kong, with a docker compose example for each.

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * moltrust-ledger, the command line tool of the ledger. One command so far:
+ * moltrust-ledger, the command line tool of the ledger:
  *
  *   moltrust-ledger export --from 2026-12-01 --to 2026-12-31 --format csv \
  *     --ledger /var/lib/moltrust/ledger.ndjson --out december.csv
+ *   moltrust-ledger serve --site shop-eu-1 --jwks jwks.json --ledger ledger.ndjson
  *
  * Exit codes: 0 done; 1 failed; 2 wrong usage; 3 done, but the ledger contains
  * lines that are not readable rows and are missing from the export.
@@ -13,6 +14,7 @@
 const fs = require('fs');
 const { parseArgs } = require('node:util');
 const { exportCsv, parsePeriod } = require('./export');
+const { runServe, serveOptions, SERVE_USAGE } = require('./serve-cli');
 
 const USAGE = `usage: moltrust-ledger export --from <limit> --to <limit> [--format csv]
                               [--ledger <path>] [--out <file>]
@@ -22,7 +24,8 @@ const USAGE = `usage: moltrust-ledger export --from <limit> --to <limit> [--form
   --format       csv
   --ledger       the ledger's sink path; default: $MOLTRUST_LEDGER
   --out          a new file; default: standard output
-`;
+
+${SERVE_USAGE}`;
 
 class UsageError extends Error {}
 
@@ -97,6 +100,15 @@ async function main(argv) {
   }
   try {
     if (command === 'export') return await runExport(rest);
+    if (command === 'serve') {
+      let options;
+      try {
+        options = serveOptions(rest, process.env);
+      } catch (err) {
+        throw new UsageError(err.message);
+      }
+      return await runServe(options);
+    }
     throw new UsageError(command ? `unknown command ${command}` : 'a command is required');
   } catch (err) {
     process.stderr.write(`moltrust-ledger: ${err.message}\n`);
