@@ -140,7 +140,7 @@ def telegram(text, *, art: str):
 
 async def main(quiet):
     w3 = Web3(Web3.HTTPProvider(os.getenv("BASE_RPC", "https://mainnet.base.org")))
-    conn = await asyncpg.connect(host="localhost", user="moltstack", database="moltstack")
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     reports = [await audit_iprs(conn, w3), await audit_credentials(conn, w3)]
     await conn.close()
 

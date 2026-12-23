@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Do the API and MoltGuard log in to PostgreSQL without a password?
+"""Do the API, MoltGuard and the ambassador log in to PostgreSQL without a password?
 
-Runs on the server, as the account both services run under (ops
-FIX-ASVS-DB-ZUGANG-1223). Two questions:
+Runs on the server, as the account the services run under (ops
+FIX-ASVS-DB-ZUGANG-1223, FIX-DB-PASSWORT-SKRIPTE-1223). Two questions:
 
 1. Does PostgreSQL recognise that account on the local socket? Asked with every
    password source switched off. PostgreSQL 16 names the method it applied in
    `system_user`.
-2. Does either service hold a TCP connection to port 5432? Over TCP the server
+2. Does one of the services hold a TCP connection to port 5432? Over TCP the server
    asks for a password, so such a connection was opened with one.
 
 Prints one line per finding and the number of findings last. UNREADABLE and
@@ -19,7 +19,7 @@ import sys
 
 SOCKET_DIR = "/var/run/postgresql"
 EXPECTED = "peer:moltstack"
-UNITS = ("moltstack", "moltguard")
+UNITS = ("moltstack", "moltguard", "moltrust-agent")
 
 
 def tcp_sessions(ss_lines, pid: int) -> int:

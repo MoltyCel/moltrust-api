@@ -34,7 +34,6 @@ from app import notify
 from app import tagesbericht_eingang
 
 # Configuration
-DB_PASSWORD = os.getenv('MOLTSTACK_DB_PW', '')
 TRUSTED_PREFIXES = ['127.', '::1', '10.', '172.16.', '192.168.', '88.99.', '116.202.', '46.225.175.']
 
 NEW_WINDOW_HOURS = 24      # first_seen newer than this => "truly new"
@@ -43,12 +42,7 @@ MIN_REQUESTS = 10          # min requests in active window to count
 
 
 def db_connect():
-    return psycopg2.connect(
-        host="localhost",
-        database="moltstack",
-        user="moltstack",
-        password=DB_PASSWORD,
-    )
+    return psycopg2.connect(dbname="moltstack", user="moltstack")
 
 
 def is_trusted_ip(ip):

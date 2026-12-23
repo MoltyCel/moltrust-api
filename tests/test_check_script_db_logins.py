@@ -142,7 +142,7 @@ class Stop(BaseException):
 
 @pytest.fixture
 def login(monkeypatch, tmp_path):
-    """Run an entry point in the server's environment, return the login it asks for."""
+    """Run an entry point in the server's environment, return its login."""
     import asyncpg
 
     calls = []
@@ -155,7 +155,7 @@ def login(monkeypatch, tmp_path):
     monkeypatch.setattr(asyncpg, "create_pool", record)
     monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=record))
     monkeypatch.setenv("HOME", str(tmp_path))
-    for name in ("DB_HOST", "PGHOST", "DATABASE_URL"):
+    for name in ("DB_HOST", "DB_NAME", "PGHOST", "DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
     def run(entry, password=PASSWORD):
