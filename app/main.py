@@ -2965,7 +2965,7 @@ async def get_identity_badge_svg(request: Request, did: str = Path(max_length=80
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -8587,7 +8587,7 @@ async def signal_provider_badge(request: Request, provider_id: str = Path(max_le
     svg = generate_badge_svg(provider["provider_name"], accuracy)
 
     from starlette.responses import Response
-    return Response(content=svg, media_type="image/svg+xml",
+    return Response(content=svg, media_type="image/svg+xml; charset=utf-8",
                     headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -13632,7 +13632,7 @@ async def get_trust_badge(request: Request, did: str):
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
