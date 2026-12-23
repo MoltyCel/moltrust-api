@@ -18,6 +18,8 @@ Trust bundles
     used is 503 trust_bundle_unreadable. To add a domain, take the CA
     certificates from its operator over a channel that proves who they are and
     commit the file; scripts/check_spiffe_trust_bundles.py reads every one.
+    This repository is public, so only a domain whose name may be public goes
+    in here.
     `svid` may carry intermediate certificates after the leaf.
 
 Keys and algorithms
