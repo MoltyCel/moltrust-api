@@ -1,0 +1,26 @@
+id: c-x402-verify-caller-within-retention
+titel: No caller address in x402_verify_calls is older than the 30 days of the request log
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # 31 and not 30: agents/retention_cleanup.py clears once a day at 03:30 UTC,
+  # so right before a run an address can be 30 days and 24 hours old. A row
+  # without a date has no provable age and counts.
+  wert: |
+    SELECT count(*) FROM x402_verify_calls
+     WHERE caller_ip IS NOT NULL
+       AND (called_at IS NULL OR called_at < (now() AT TIME ZONE 'UTC') - interval '31 days')
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-X402-VERIFY-IP-1223). GET /x402/verify stored the caller's
+  address with every call, and no program cleared it, while request_log is
+  deleted after 30 days. agents/retention_cleanup.py now clears the address
+  after the same 30 days and keeps the row, because /x402/stats publishes the
+  number of calls since start. This query catches a job that stopped.
+  c-ip-anonymized-per-network checks that new rows hold only the network.
