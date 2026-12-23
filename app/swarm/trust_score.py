@@ -24,6 +24,11 @@ from app.swarm.violation_penalty import compute_violation_penalty
 MAX_SCORE = 100.0
 DECAY_HALF_LIFE_DAYS = 90
 MIN_ENDORSERS = 3
+# The endorser_did POST /identity/import-score and POST /identity/register-batch
+# write for an imported score. The caller reports that score, no other agent
+# vouches for it, so its row is no endorsement here: it counts neither toward
+# MIN_ENDORSERS nor in the average (docs/invariants/c-min-endorsers-without-import.yaml).
+IMPORT_ENDORSER = "did:moltrust:external_import"
 DEFAULT_ENDORSER_WEIGHT = 0.1
 MAX_RECURSION_DEPTH = 3
 CACHE_TTL_HOURS = 1
@@ -230,7 +235,7 @@ async def compute_phase2_score(
         "SELECT base_score FROM swarm_seeds WHERE did = $1", did
     )
 
-    # Fetch valid endorsements
+    # Fetch valid endorsements, without score imports (IMPORT_ENDORSER)
     endorsements = await conn.fetch(
         """
         SELECT endorser_did, evidence_hash, vertical,
@@ -238,9 +243,10 @@ async def compute_phase2_score(
         FROM endorsements
         WHERE endorsed_did = $1
           AND expires_at > $2
+          AND endorser_did <> $3
         ORDER BY issued_at DESC
         """,
-        did, now
+        did, now, IMPORT_ENDORSER
     )
 
     unique_endorsers = {e["endorser_did"] for e in endorsements}
