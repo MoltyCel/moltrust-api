@@ -123,9 +123,8 @@ def test_an_empty_body_registers_in_one_call(env):
     assert body["did"].startswith("did:moltrust:")
     assert re.fullmatch(r"mt_[0-9a-f]{32}", body["api_key"])
     assert pool.agents[body["did"]]["platform"] == usage_register.PLATFORM
-    assert pool.keys[stored_form(body["api_key"])] == {"did": body["did"],
-                                          "method": usage_register.SIGNUP_METHOD,
-                                          "active": True}
+    assert pool.keys[stored_form(body["api_key"])] == {
+        "did": body["did"], "method": usage_register.SIGNUP_METHOD, "active": True}
     assert body["credits"]["balance"] == 0
     assert body["monthly_credit_floor"] == 0
     assert stored_form(body["api_key"]) in m.API_KEY_DIGESTS
@@ -223,7 +222,7 @@ def test_after_the_window_the_same_caller_registers_anew(env):
     b = client.post(PATH, json={}, headers=ua("agent-d/1.0")).json()
     assert b["status"] == "created" and b["did"] != a["did"]
     # The first key is not touched by the second registration either.
-    assert pool.keys[a["api_key"]]["active"] is True
+    assert pool.keys[stored_form(a["api_key"])]["active"] is True
 
 
 def test_optional_fields_are_stored(env):
