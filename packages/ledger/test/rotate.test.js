@@ -19,6 +19,8 @@ const f = require('./fixtures');
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 
 const row = (ts, id) => ({ v: 1, ts, id, ua: 'x'.repeat(100) });
+// Without the lock file next to the ledger (lock.js).
+const ledgerFiles = (dir) => fs.readdirSync(dir).filter((n) => !n.endsWith('.lock')).sort();
 const ids = (file) => readNdjson(file).map((r) => r.id);
 
 async function exportedIds(file, from, to) {
@@ -47,7 +49,7 @@ test('by day: requests on two UTC days end up in two files', async () => {
   } finally {
     await app.close();
   }
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['ledger.2026-12-21.0001.ndjson', 'ledger.ndjson']);
+  assert.deepEqual(ledgerFiles(dir), ['ledger.2026-12-21.0001.ndjson', 'ledger.ndjson']);
   assert.deepEqual(readNdjson(path.join(dir, 'ledger.2026-12-21.0001.ndjson')).map((r) => r.path), ['/before']);
   assert.deepEqual(readNdjson(file).map((r) => r.path), ['/after']);
   assert.equal(mw.stats().rotateErrors, 0);
@@ -86,7 +88,7 @@ test('by size: no file grows beyond maxBytes, every row is kept once and in orde
     if (i % 7 === 0) await sink.flush();
   }
   await sink.close();
-  const names = fs.readdirSync(dir);
+  const names = ledgerFiles(dir);
   assert.ok(names.length > 10, `${names.length} files`);
   for (const n of names) assert.ok(fs.statSync(path.join(dir, n)).size <= maxBytes, n);
   assert.equal(sink.stats().written, 200);
@@ -99,7 +101,7 @@ test('a row larger than maxBytes is written, alone in its file', async () => {
   const sink = ndjsonSink(file, { rotate: { maxBytes: 10 } });
   for (const id of ['a', 'b', 'c']) sink.write(row('2026-12-21T10:00:00.000Z', id));
   await sink.close();
-  assert.equal(fs.readdirSync(path.dirname(file)).length, 3);
+  assert.equal(ledgerFiles(path.dirname(file)).length, 3);
   assert.deepEqual(await exportedIds(file, '2026-12-21', '2026-12-21'), ['a', 'b', 'c']);
 });
 
@@ -176,7 +178,7 @@ test('rotate: false keeps one file; wrong options are refused when the sink is b
   sink.write(row('2026-12-20T10:00:00.000Z', 'a'));
   sink.write(row('2026-12-21T10:00:00.000Z', 'b'));
   await sink.close();
-  assert.deepEqual(fs.readdirSync(dir), ['ledger.ndjson']);
+  assert.deepEqual(ledgerFiles(dir), ['ledger.ndjson']);
   for (const rotate of [true, null, { maxBytes: 0 }, { maxBytes: '1MB' }, { daily: 1 }, { maxbytes: 5 }]) {
     assert.throws(() => ndjsonSink(file, { rotate }), TypeError, JSON.stringify(rotate));
   }

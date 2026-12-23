@@ -1,0 +1,28 @@
+# What the three examples share: the check service and an API to protect.
+# Included by nginx/, envoy/ and kong/compose.yml.
+services:
+  ledger:
+    build:
+      context: ../../..
+      dockerfile: ledger/examples/gateway/Dockerfile
+    command: [serve, --host, 0.0.0.0, --mode, log, --site, gateway-example,
+              --jwks, /etc/moltrust/jwks.json, --ledger, /data/ledger.ndjson]
+    # No `ports:`. Only the gateway talks to this service; whoever else reaches
+    # it can write rows.
+    volumes:
+      - ${MOLTRUST_JWKS:-./jwks.json}:/etc/moltrust/jwks.json:ro
+      - ledger-data:/data
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:8790/healthz"]
+      interval: 2s
+      retries: 15
+
+  app:
+    image: node:22-alpine
+    init: true
+    command: [node, /app.js]
+    volumes:
+      - ./app.js:/app.js:ro
+
+volumes:
+  ledger-data:

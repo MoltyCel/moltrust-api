@@ -46,6 +46,9 @@ Rules 5 and 6 need the user agent and the DID of each request, which only
 filtered by rules 1 to 4 only; ``internal_filter_from`` in the response names
 the first day the stricter filter covers.
 
+``seven_days_ago`` carries both sums as they stood a week earlier
+(app/stats_history.py).
+
 The response is cached in process for ``CACHE_SECONDS`` and sent with the same
 ``max-age``, so a page that polls it costs at most one pair of queries per
 worker every five minutes.
@@ -61,6 +64,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app import stats_history
 from app.usage import BULK_REQUESTS_PER_DAY, TRAFFIC_CLASS_SQL
 
 router = APIRouter(tags=["Stats"])
@@ -141,6 +145,7 @@ class UsageStats(BaseModel):
     generated_at: dt.datetime = Field(description="When this figure was computed (UTC).",
                                       examples=["2026-12-20T01:00:00Z"])
     cache_seconds: int = Field(description="How long this answer is reused.", examples=[300])
+    seven_days_ago: stats_history.UsageSevenDaysAgo
 
 
 _cache: dict = {"at": 0.0, "body": None}
@@ -203,6 +208,8 @@ async def usage_stats(request: Request):
                 async with pool.acquire() as conn:
                     today = await _today(conn)
                     body = await compute(conn, today, dt.datetime.now(dt.timezone.utc))
+                    body["seven_days_ago"] = await stats_history.seven_days_ago(
+                        conn, stats_history.USAGE_FIELDS)
                 _cache["body"] = body
                 _cache["at"] = time.monotonic()
     return JSONResponse(content=body,

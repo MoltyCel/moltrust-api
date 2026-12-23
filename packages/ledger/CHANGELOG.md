@@ -15,3 +15,13 @@
   run as a formula get a leading `'`.
 - NDJSON rotation by UTC day and by size (100 MiB), on by default;
   `rotate: false` switches it off. `stats().rotateErrors` counts failures.
+- `moltrust-ledger serve`: check service for Envoy ext_authz, nginx auth_request
+  and Kong, with a docker compose example for each.
+- Every row carries in `prev` the SHA-256 of the row before it, in both sinks.
+  `moltrust-ledger verify-chain` checks it. The file sinks keep a small lock file
+  (`<ledger>.lock`) so several processes can write one chain.
+- Retention: rows older than `retentionDays` (default 90, 7 to 730) are removed
+  at the start and once a day, or with `moltrust-ledger purge`.
+  `stats().purged` and `stats().retentionErrors` count.
+- `moltrust-ledger erase --did | --ip-net | --payer` removes the rows of one
+  caller. Removals are recorded in control rows, so the chain still verifies.

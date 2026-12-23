@@ -33,6 +33,12 @@ from pathlib import Path
 from typing import Callable
 
 OUR_AUTHOR = "moltrust-agent"
+
+# Off since 23.12.2026 (decision Lars). The two replies the backlog sent on
+# 22.12. quoted a paragraph of our pages and did not answer the comment. The
+# normal run on current comments is not affected. While this is False, `due`
+# is False, also with force, and no run file is written.
+ENABLED = False
 MENTION = re.compile(r"@moltrust[-_]agent\b", re.I)
 
 # One backlog run a day, late, so it takes only what the day's new comments
@@ -240,6 +246,8 @@ def bstate(state: dict) -> dict:
 
 
 def due(state: dict, now: datetime | None = None, force: bool = False) -> bool:
+    if not ENABLED:
+        return False
     now = now or datetime.now(timezone.utc)
     if bstate(state).get("ran_on") == now.strftime("%Y-%m-%d"):
         return False

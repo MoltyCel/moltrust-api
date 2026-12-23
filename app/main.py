@@ -4686,7 +4686,11 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
 
 # --- x402 Stats ---
 
-@app.get("/x402/stats")
+# Last week's figures next to the current ones (ops STATS-DELTA-1222).
+from app import stats_history  # noqa: E402
+
+
+@app.get("/x402/stats", responses={200: {"model": stats_history.X402Stats}})
 @limiter.limit("30/minute")
 async def x402_stats(request: Request, did: str = Query(default=None, max_length=128)):
     """Stats on /x402/verify usage. Optional: filter by DID."""
@@ -4740,6 +4744,8 @@ async def x402_stats(request: Request, did: str = Query(default=None, max_length
                     }
                     for r in rows
                 ],
+                "seven_days_ago": await stats_history.seven_days_ago(
+                    conn, stats_history.X402_FIELDS),
             }
 
 
@@ -7567,12 +7573,13 @@ with open(os.path.join(os.path.dirname(__file__), "sql", "agent_counts.sql")) as
     AGENT_COUNTS_SQL = _f.read()
 
 
-@app.get("/stats")
+@app.get("/stats", responses={200: {"model": stats_history.PublicStats}})
 @limiter.limit("60/minute")
 async def public_stats(request: Request):
     stats = {"agents": 0, "agents_total": 0, "agents_external": 0, "ratings": 0, "credentials": 0,
              "agents_registered": 0, "agents_active": 0, "agents_active_window_days": 0,
-             "agents_test": 0, "agents_partner_test": 0, "agents_usage": 0}
+             "agents_test": 0, "agents_partner_test": 0, "agents_usage": 0,
+             "seven_days_ago": stats_history.empty(stats_history.STATS_FIELDS)}
     if db_pool:
         async with db_pool.acquire() as conn:
             ext = await conn.fetchval("SELECT COUNT(*) FROM agents WHERE agent_type = 'external'") or 0
@@ -7597,6 +7604,8 @@ async def public_stats(request: Request):
                 stats["agents_partner_test"] = counts["partner_test"]
                 # Origin group "usage": registered on first use (ops WM-3).
                 stats["agents_usage"] = counts["usage"]
+            stats["seven_days_ago"] = await stats_history.seven_days_ago(
+                conn, stats_history.STATS_FIELDS)
     return stats
 
 from fastapi.middleware.cors import CORSMiddleware
@@ -11194,7 +11203,8 @@ async def ipr_submit(request: Request, api_key: str = Depends(verify_api_key)):
     return result
 
 
-@app.get("/vc/ipr/stats", tags=["Output Provenance"])
+@app.get("/vc/ipr/stats", tags=["Output Provenance"],
+         responses={200: {"model": stats_history.IprStats}})
 async def ipr_stats_endpoint():
     """Get aggregate IPR statistics."""
     if not db_pool:
@@ -11202,6 +11212,8 @@ async def ipr_stats_endpoint():
 
     async with db_pool.acquire() as conn:
         stats = await get_ipr_stats(conn)
+        stats["seven_days_ago"] = await stats_history.seven_days_ago(
+            conn, stats_history.IPR_FIELDS)
     return stats
 
 

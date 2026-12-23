@@ -27,12 +27,14 @@
  * reason the 403 carries no registration invite (no `operatorDid`).
  */
 
-const crypto = require('crypto');
-const net = require('net');
 const {
   gateFor, gateBlock, loadJwks, REGISTER_HINT,
 } = require('@moltrust/x402');
 const { decodePaymentHeader } = require('@moltrust/x402/x402-gate');
+const { sha256, ulid, ipNet } = require('./values');
+const {
+  purge, erase, verifyChain, retentionDays, scheduleRetention,
+} = require('./privacy');
 const { makeSink, ndjsonSink, sqliteSink } = require('./sinks');
 const { FIELDS, SCHEMA_VERSION } = require('./schema');
 
@@ -64,10 +66,6 @@ const GATE_OPTIONS = [
 // Small helpers
 // --------------------------------------------------------------------------
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
-}
-
 function header(headers, name) {
   if (!headers) return '';
   const v = headers[name];
@@ -78,66 +76,6 @@ function header(headers, name) {
 function clip(value, max) {
   const s = String(value);
   return s.length > max ? s.slice(0, max) : s;
-}
-
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/** ULID: 48 bit milliseconds, 80 bit random, Crockford base32, 26 chars. */
-function ulid(ms) {
-  let t = Math.max(0, Math.floor(ms));
-  let time = '';
-  for (let i = 0; i < 10; i += 1) {
-    time = CROCKFORD[t % 32] + time;
-    t = Math.floor(t / 32);
-  }
-  const rand = crypto.randomBytes(10);
-  let bits = 0;
-  let acc = 0;
-  let out = '';
-  for (const byte of rand) {
-    acc = (acc << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      out += CROCKFORD[(acc >> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  return time + out;
-}
-
-/**
- * IPv4 to its /24, IPv6 to its /64, the same cut as `_anonymize_ip` in the
- * API. IPv4-mapped IPv6 counts as IPv4. Anything unparseable is null rather
- * than the raw value: a raw address in the row is what the cut is for.
- */
-function ipNet(raw) {
-  let ip = String(raw || '').trim();
-  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
-  const zone = ip.indexOf('%');
-  if (zone !== -1) ip = ip.slice(0, zone);
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) ip = mapped[1];
-  if (net.isIPv4(ip)) return `${ip.split('.').slice(0, 3).join('.')}.0`;
-  if (!net.isIPv6(ip)) return null;
-  // Expand to eight groups, then keep four.
-  let groups;
-  let tail = ip;
-  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(tail);
-  if (v4) {
-    const o = v4[1].split('.').map(Number);
-    tail = tail.slice(0, -v4[1].length)
-      + `${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
-  }
-  if (tail.includes('::')) {
-    const [head, rest] = tail.split('::');
-    const h = head ? head.split(':') : [];
-    const r = rest ? rest.split(':') : [];
-    groups = h.concat(new Array(8 - h.length - r.length).fill('0'), r);
-  } else {
-    groups = tail.split(':');
-  }
-  const kept = groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16));
-  return `${kept.join(':')}::`;
 }
 
 // --------------------------------------------------------------------------
@@ -233,8 +171,8 @@ function identify(decision, headers) {
 // The middleware
 // --------------------------------------------------------------------------
 
-function splitUrl(req) {
-  const raw = String(req.originalUrl || req.url || '/');
+function splitUrl(url) {
+  const raw = String(url || '/');
   const q = raw.indexOf('?');
   return {
     path: clip(q === -1 ? raw : raw.slice(0, q), PATH_MAX),
@@ -249,35 +187,130 @@ function remoteAddress(req) {
   return ip || '';
 }
 
-function buildRow(ctx) {
-  const { req, res, decision, mode, site, started, now } = ctx;
-  const end = now();
-  const { path, query } = splitUrl(req);
+/**
+ * One row from plain values, so the middleware and the gateway service
+ * (gateway.js) build the same row. `status` and `ms` are null where the caller
+ * does not know them.
+ */
+function makeRow(c) {
+  const { path, query } = splitUrl(c.url);
+  const { decision, mode, headers } = c;
   const row = Object.assign(
     {
       v: SCHEMA_VERSION,
-      ts: new Date(end).toISOString(),
-      id: ulid(end),
-      method: clip(String(req.method || '').toUpperCase(), 16),
+      ts: new Date(c.end).toISOString(),
+      id: c.id || ulid(c.end),
+      method: clip(String(c.method || '').toUpperCase(), 16),
       path,
       query_sha256: query ? sha256(query) : null,
-      status: res.headersSent || res.writableEnded ? res.statusCode : null,
-      ms: Math.round(Number(process.hrtime.bigint() - started) / 1e3) / 1e3,
-      ip_net: ipNet(remoteAddress(req)),
-      ua: clip(header(req.headers, 'user-agent'), UA_MAX),
+      status: c.status,
+      ms: c.ms,
+      ip_net: ipNet(c.ip),
+      ua: clip(header(headers, 'user-agent'), UA_MAX),
     },
-    identify(decision, req.headers),
+    identify(decision, headers),
     {
       decision: mode === 'log' ? 'pass' : (decision.allowed === true ? 'allow' : 'deny'),
       reason: decision.allowed === true ? 'ok' : String(decision.reason || 'gate_error'),
       mode,
       prev: null,
-      site,
+      site: c.site,
     },
   );
   const ordered = {};
   for (const f of FIELDS) ordered[f] = row[f] === undefined ? null : row[f];
   return ordered;
+}
+
+function buildRow({ req, res, decision, mode, site, started, now }) {
+  return makeRow({
+    end: now(),
+    method: req.method,
+    url: req.originalUrl || req.url,
+    headers: req.headers,
+    ip: remoteAddress(req),
+    status: res.headersSent || res.writableEnded ? res.statusCode : null,
+    ms: Math.round(Number(process.hrtime.bigint() - started) / 1e3) / 1e3,
+    decision,
+    mode,
+    site,
+  });
+}
+
+/** The body of a denial, the same as `requireMolTrust` sends. */
+function denyBody(decision) {
+  return {
+    error: decision.reason,
+    detail: decision.detail,
+    did: decision.did || null,
+    docs: REGISTER_HINT,
+    moltrustGate: gateBlock(decision, null),
+  };
+}
+
+/**
+ * Options checked, gate built, sinks opened: everything a ledger needs that
+ * does not depend on how requests arrive. `ledger()` puts Express in front of
+ * it, gateway-worker.js the gateway service.
+ */
+function recorder(options) {
+  const o = options || {};
+  if (o.autoRegister === true) {
+    throw new TypeError('autoRegister cannot be switched on in the ledger');
+  }
+  const mode = o.mode === undefined ? 'log' : o.mode;
+  if (!MODES.includes(mode)) throw new TypeError(`mode must be one of ${MODES.join(', ')}`);
+  if (typeof o.site !== 'string' || !o.site.trim()) throw new TypeError('site is required');
+  if (o.jwks === undefined || o.jwks === null) throw new TypeError('jwks is required');
+  // Well-formed: half a surrogate pair does not survive a SQLite column, and
+  // the row would no longer match its hash.
+  const site = clip(o.site.trim(), FIELD_MAX).toWellFormed();
+  const days = retentionDays(o.retentionDays);
+  const now = typeof o.now === 'function' ? o.now : Date.now;
+
+  const gateOptions = { jwks: loadJwks(o.jwks), autoRegister: false };
+  for (const k of GATE_OPTIONS) if (o[k] !== undefined) gateOptions[k] = o[k];
+  const decide = gateFor(gateOptions);
+
+  const sinks = (Array.isArray(o.sink) ? o.sink : [o.sink]).map(makeSink);
+  const retention = scheduleRetention(
+    sinks.filter((s) => ['ndjson', 'sqlite'].includes(s.type)).map((s) => s.path), days, now);
+  const counters = { rows: 0, sinkErrors: 0, rowErrors: 0, gateErrors: 0 };
+
+  function emit(row) {
+    counters.rows += 1;
+    for (const s of sinks) {
+      try {
+        s.write(row);
+      } catch (_) {
+        counters.sinkErrors += 1;
+      }
+    }
+  }
+
+  function stats() {
+    const out = Object.assign({}, counters, retention.counts,
+      { dropped: 0, pending: 0, rotateErrors: 0 });
+    for (const s of sinks) {
+      const st = typeof s.stats === 'function' ? s.stats() : {};
+      out.sinkErrors += st.errors || 0;
+      out.dropped += st.dropped || 0;
+      out.pending += st.pending || 0;
+      out.rotateErrors += st.rotateErrors || 0;
+    }
+    return out;
+  }
+  async function flush() {
+    await Promise.all(sinks.map((s) => (typeof s.flush === 'function' ? s.flush() : null)));
+  }
+  async function close() {
+    await retention.stop();
+    await flush();
+    await Promise.all(sinks.map((s) => (typeof s.close === 'function' ? s.close() : null)));
+  }
+  return {
+    mode, site, now, decide, counters, emit, stats, flush, close, purge: retention.start,
+  };
 }
 
 /**
@@ -295,40 +328,20 @@ function buildRow(ctx) {
  *   minScore, credentialType, requiredCredentials, maxAgeSeconds,
  *   allowWithheld, allowTrackRecord, seen
  *            passed to gateFor unchanged.
+ *   retentionDays
+ *            rows older than this are removed at the start and once a day,
+ *            7 to 730, default 90. Applies to file sinks.
  *   now      () => milliseconds, for tests. Defaults to Date.now.
  *
- * The returned function carries `stats()`, `flush()` and `close()`.
+ * The returned function carries `stats()`, `flush()`, `purge()` and `close()`.
  */
 function ledger(options) {
   const o = options || {};
-  if (o.autoRegister === true) {
-    throw new TypeError('autoRegister cannot be switched on in the ledger');
-  }
-  const mode = o.mode === undefined ? 'log' : o.mode;
-  if (!MODES.includes(mode)) throw new TypeError(`mode must be one of ${MODES.join(', ')}`);
-  if (typeof o.site !== 'string' || !o.site.trim()) throw new TypeError('site is required');
-  if (o.jwks === undefined || o.jwks === null) throw new TypeError('jwks is required');
-  const site = clip(o.site.trim(), FIELD_MAX);
-  const now = typeof o.now === 'function' ? o.now : Date.now;
+  const book = recorder(o);
+  const {
+    mode, site, now, decide, counters, emit,
+  } = book;
   const onDeny = typeof o.onDeny === 'function' ? o.onDeny : null;
-
-  const gateOptions = { jwks: loadJwks(o.jwks), autoRegister: false };
-  for (const k of GATE_OPTIONS) if (o[k] !== undefined) gateOptions[k] = o[k];
-  const decide = gateFor(gateOptions);
-
-  const sinks = (Array.isArray(o.sink) ? o.sink : [o.sink]).map(makeSink);
-  const counters = { rows: 0, sinkErrors: 0, rowErrors: 0, gateErrors: 0 };
-
-  function emit(row) {
-    counters.rows += 1;
-    for (const s of sinks) {
-      try {
-        s.write(row);
-      } catch (_) {
-        counters.sinkErrors += 1;
-      }
-    }
-  }
 
   function record(req, res, decision, started) {
     let done = false;
@@ -376,45 +389,31 @@ function ledger(options) {
       req.moltrust = decision;
       return next();
     }
-    const block = gateBlock(decision, null);
-    if (onDeny) return onDeny(req, res, decision, block);
-    return res.status(403).json({
-      error: decision.reason,
-      detail: decision.detail,
-      did: decision.did || null,
-      docs: REGISTER_HINT,
-      moltrustGate: block,
-    });
+    if (onDeny) return onDeny(req, res, decision, gateBlock(decision, null));
+    return res.status(403).json(denyBody(decision));
   }
 
-  middleware.stats = function stats() {
-    const out = Object.assign({}, counters, { dropped: 0, pending: 0, rotateErrors: 0 });
-    for (const s of sinks) {
-      const st = typeof s.stats === 'function' ? s.stats() : {};
-      out.sinkErrors += st.errors || 0;
-      out.dropped += st.dropped || 0;
-      out.pending += st.pending || 0;
-      out.rotateErrors += st.rotateErrors || 0;
-    }
-    return out;
-  };
-  middleware.flush = async function flush() {
-    await Promise.all(sinks.map((s) => (typeof s.flush === 'function' ? s.flush() : null)));
-  };
-  middleware.close = async function close() {
-    await middleware.flush();
-    await Promise.all(sinks.map((s) => (typeof s.close === 'function' ? s.close() : null)));
-  };
+  middleware.stats = book.stats;
+  middleware.flush = book.flush;
+  middleware.close = book.close;
+  /** Run retention now and wait for it. It also runs by itself every day. */
+  middleware.purge = book.purge;
   return middleware;
 }
 
 module.exports = {
   ledger,
+  purge,
+  erase,
+  verifyChain,
   ndjsonSink,
   sqliteSink,
   identify,
   ipNet,
   ulid,
+  recorder,
+  makeRow,
+  denyBody,
   FIELDS,
   ID_LEVELS,
   SCHEMA_VERSION,

@@ -66,3 +66,25 @@ jobs:
           if grep -niE "generated with|claude code|co-authored-by" packages/ledger/README.md; then
             echo "::error::README carries a tool signature"; exit 1
           fi
+
+  gateway:
+    # Each example configuration as it is in the repository, with the real
+    # gateway in front: three calls, three rows. The output is the lab record.
+    name: gateway lab (${{ matrix.gateway }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [nginx, envoy, kong]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: lab run
+        run: bash packages/ledger/examples/gateway/lab/run.sh ${{ matrix.gateway }}

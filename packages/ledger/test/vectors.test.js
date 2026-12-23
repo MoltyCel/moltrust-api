@@ -31,7 +31,7 @@ test('the vectors cover all five id_level values', () => {
   assert.deepEqual([...levels].sort(), [...ID_LEVELS].sort());
 });
 
-function checkRow(row, v, mode, site) {
+function checkRow(row, v, mode, site, first) {
   assert.deepEqual(Object.keys(row), FIELDS, `${v.name}: field order`);
   assert.equal(row.v, 1);
   assert.equal(row.method, V.method);
@@ -41,7 +41,9 @@ function checkRow(row, v, mode, site) {
   assert.equal(row.ua, v.headers['user-agent']);
   assert.equal(row.mode, mode);
   assert.equal(row.site, site);
-  assert.equal(row.prev, null);
+  // The value of `prev` is the subject of chain.test.js.
+  if (first) assert.equal(row.prev, null);
+  else assert.match(row.prev, /^[0-9a-f]{64}$/);
   assert.match(row.id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
   assert.equal(row.ts, new Date(V.now_ms).toISOString());
   assert.equal(typeof row.ms, 'number');
@@ -65,7 +67,7 @@ test('log mode, NDJSON sink: every vector passes with status 200 and its row', a
     const rows = readNdjson(file);
     assert.equal(rows.length, V.vectors.length);
     V.vectors.forEach((v, i) => {
-      checkRow(rows[i], v, 'log', 'vectors');
+      checkRow(rows[i], v, 'log', 'vectors', i === 0);
       assert.equal(rows[i].status, 200);
       assert.equal(rows[i].decision, 'pass');
     });
@@ -97,7 +99,7 @@ test('enforce mode, SQLite sink: allow and deny as the vectors say, one row each
       row.credential_types = row.credential_types === null ? null : JSON.parse(row.credential_types);
       const ordered = {};
       for (const k of FIELDS) ordered[k] = row[k];
-      checkRow(ordered, v, 'enforce', 'vectors-enforce');
+      checkRow(ordered, v, 'enforce', 'vectors-enforce', i === 0);
       assert.equal(ordered.status, v.enforce.status, v.name);
       assert.equal(ordered.decision, v.enforce.decision, v.name);
     });
