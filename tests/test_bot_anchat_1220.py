@@ -30,6 +30,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.delenv(MA.MAIL_TOKEN_VAR, raising=False)
     monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)
     (tmp_path / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
+    MA.chat_eingang.abholung_vermerken()        # the Mac fetches the files for the chat
     return tmp_path
 
 

@@ -6,6 +6,8 @@ the code before the fix as well and is red there. Nothing reaches a network.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from agents import mail_agent as MA
@@ -40,6 +42,9 @@ def test_direct_mail_of_a_list_contact_lies_ready_for_the_chat(root):
 
 
 def test_partner_card_leaves_the_draft_to_the_chat(root):
+    # The Mac has just fetched; only then does the card leave the draft out.
+    (root / "data" / "mail_agent").mkdir(parents=True)
+    (root / "data" / "mail_agent" / "chat-abholung.json").write_text(json.dumps({"ts": MA._iso()}))
     v = MA.verarbeiten(mail(), modell=Modell(kategorie="Partner"), kb={}, vor=[], scan=scan_pass)
     zeile = v["entwurf"].split("\n")[2]
     assert zeile in _ablage(root)

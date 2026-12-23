@@ -29,6 +29,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(MA, "MELDER", {})
     monkeypatch.delenv(MA.MAIL_TOKEN_VAR, raising=False)
     monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)
+    CE.abholung_vermerken()                                # the Mac fetches
     return tmp_path
 
 
@@ -168,6 +169,17 @@ def test_without_a_file_the_chat_card_keeps_the_draft(monkeypatch):
     assert len(CE.pruefen(_d())) == 1                      # and the invariant says so
 
 
+def test_while_the_mac_does_not_fetch_the_chat_card_keeps_the_draft(root):
+    """Between deployment and installation, or with a Mac that stopped fetching."""
+    v = _v(mail(), Modell(kategorie="Partner"))
+    assert v["entwurf"] not in MA.nachricht(v)
+    pfad = root / "data" / "mail_agent" / CE.ABHOLUNG
+    pfad.write_text(json.dumps({"ts": (MA._jetzt() - dt.timedelta(hours=49)).isoformat()}))
+    assert v["entwurf"] in MA.nachricht(v)
+    pfad.unlink()
+    assert v["entwurf"] in MA.nachricht(v)
+
+
 # ── What the Mac asks for ──
 
 def test_list_reports_the_card_and_the_digest_as_told_to_lars(capsys):
@@ -221,8 +233,9 @@ def test_new_version_gets_its_own_file_under_the_same_short_name(monkeypatch):
 def test_invariant_finds_a_missing_file_and_a_pickup_that_stopped(root):
     jetzt = MA._jetzt()
     v = _v(mail(), Modell(kategorie="Partner"), jetzt=jetzt - dt.timedelta(hours=50))
-    assert CE.pruefen(_d()) == []                          # nothing installed on the Mac yet
     abholung = root / "data" / "mail_agent" / CE.ABHOLUNG
+    abholung.unlink()
+    assert CE.pruefen(_d()) == []                          # nothing installed on the Mac yet
     abholung.write_text(json.dumps({"ts": (jetzt - dt.timedelta(hours=60)).isoformat()}))
     assert "unabgeholt" in CE.pruefen(_d())[0]
     assert CE.pruefen(_d(), jetzt - dt.timedelta(hours=20)) == []    # 30 h: the Mac slept

@@ -63,6 +63,7 @@ def test_routine_draft_keeps_the_senden_button():
 
 
 def test_partner_draft_shows_an_chat_instead_of_senden():
+    MA.chat_eingang.abholung_vermerken()
     v, knoepfe = _angeboten("Partner")
     assert f"ma|chat|{v['id']}" in knoepfe
     assert not any(k.startswith("ma|send|") for k in knoepfe)

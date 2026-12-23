@@ -254,6 +254,21 @@ def abholung_vermerken() -> None:
         json.dump({"ts": _jetzt().isoformat(timespec="seconds")}, fh)
 
 
+def abholung() -> dt.datetime | None:
+    """When the Mac last asked for the list; None before the first time."""
+    try:
+        with open(paths.data("mail_agent", ABHOLUNG), encoding="utf-8") as fh:
+            return dt.datetime.fromisoformat(json.load(fh)["ts"])
+    except FileNotFoundError:
+        return None
+
+
+def wird_abgeholt(jetzt: dt.datetime | None = None) -> bool:
+    """The Mac fetches: a draft left out of the Telegram card reaches the chat."""
+    t = abholung()
+    return t is not None and (jetzt or _jetzt()) - t <= ABHOLUNG_FRIST
+
+
 def datei_lesen(name: str) -> str:
     with open(_pfad(name), encoding="utf-8") as fh:
         return fh.read()
@@ -273,12 +288,7 @@ def pruefen(d: dict, jetzt: dt.datetime | None = None) -> list[str]:
     """
     jetzt = jetzt or _jetzt()
     grenze = jetzt - dt.timedelta(days=TAGE)
-    befunde, aelteste = [], None
-    try:
-        with open(paths.data("mail_agent", ABHOLUNG), encoding="utf-8") as fh:
-            abgeholt = dt.datetime.fromisoformat(json.load(fh)["ts"])
-    except FileNotFoundError:
-        abgeholt = None
+    befunde, aelteste, abgeholt = [], None, abholung()
     for vid, v in d.items():
         if "chat_auswahl" not in v or v.get("liste") or v.get("probe"):
             continue

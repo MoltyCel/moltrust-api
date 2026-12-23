@@ -1254,8 +1254,9 @@ def _kb(vid: str, mit_senden: bool, mit_aendern: bool = True, mit_chat: bool = F
 
 
 def entwurf_beim_chat(v: dict) -> bool:
-    """The draft goes over the chat and is in the chat's file."""
-    return bool(v.get("entwurf") and v.get("chat_datei") and weg(v.get("kategorie", "")) == WEG_CHAT)
+    """The draft goes over the chat, is in the chat's file, and the Mac fetches."""
+    return bool(v.get("entwurf") and v.get("chat_datei") and weg(v.get("kategorie", "")) == WEG_CHAT
+                and chat_eingang.wird_abgeholt())
 
 
 def nachricht(v: dict) -> str:
@@ -1268,8 +1269,8 @@ def nachricht(v: dict) -> str:
     A draft that goes over the chat is not shown here (ops
     DEFEKT-CHATEINGANG-1223): Lars got two drafts for one mail, the agent's and
     the chat's. The draft is in the chat's file, and the card carries the short
-    name, the channel and the summary. Without that file the card keeps the
-    draft, so it is never nowhere.
+    name, the channel and the summary. Without that file, or while the Mac does
+    not fetch, the card keeps the draft, so it is never nowhere.
     """
     h = html.escape
     kennung = (f"<b>{chat_eingang.kuerzel(v)}</b>"
