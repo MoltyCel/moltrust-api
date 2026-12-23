@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-WIDERRUF-REST-1217 — more routes refuse a revoked DID
+
+- `POST /vc/aae/submit`, `POST /compliance/assess` and
+  `POST /compliance/incident`: the API key of a revoked DID is answered 403
+  `did_revoked` with `revoked: {at, reason}`. `/compliance/assess` also refuses
+  a revoked DID named in `did`.
+- `POST /vc/aae/evaluate`: an envelope whose issuer has been revoked is answered
+  403 `did_revoked` with `role: "issuer"`. Until now it was evaluated.
+- `GET /music/verify/{credential_id}`: `valid` is `false` when the agent's DID
+  has been revoked, and `subject_revoked` names when and why. The field is
+  `null` for a live DID.
+- All five answer 503 `revocation_status_unavailable` when the status cannot be
+  read.
+
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
 - New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
