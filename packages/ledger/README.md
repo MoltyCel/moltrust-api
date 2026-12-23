@@ -208,7 +208,8 @@ ledger({ sink, site, jwks, retentionDays: 30 });
 By hand: `moltrust-ledger purge --retention-days 30 --ledger <path>`. A row can
 be up to a day older than the limit, and longer if the process does not run.
 `stats().purged` counts the rows removed, `stats().retentionErrors` the runs that
-failed. Your own sink has to do this itself.
+failed. Your own sink has to do this itself, and the files of `siemFileSink`
+are not covered.
 
 ### Erasure
 
@@ -225,8 +226,9 @@ the path of other callers' rows, the command says how many; `--include-path`
 erases those too.
 
 The rows are replaced in the files, and SQLite overwrites their content. CSV
-exports, backups and rows already sent to a SIEM are yours to clean. An NDJSON
-file that was changed is a new file to a log forwarder, which may read it again.
+exports, backups, files of `siemFileSink` and rows already sent to a SIEM are
+yours to clean. An NDJSON file that was changed is a new file to a log
+forwarder, which may read it again.
 
 Both commands work while the ledger is running.
 
