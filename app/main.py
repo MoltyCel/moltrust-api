@@ -624,9 +624,19 @@ _PUBLIC_ENVELOPE_TYPES = frozenset({
 })
 
 
+# A raw 32-byte public key in standard base64: 44 characters in the one canonical
+# spelling. `authenticity.envelopes[].public_key` of /enforce/check carries one, and
+# the 40-character AWS pattern above matches about 9 % of them (ops
+# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23). Exempt only under the name `public_key`
+# and only in this form. An AWS secret has 40 characters and is still redacted there.
+_PUBLIC_KEY_B64 = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
+
+
 def scrub_secrets(obj, _key=None):
     if isinstance(obj, str):
         if _key in _KNOWN_PUBLIC_CREDENTIAL_FIELDS:
+            return obj
+        if _key == "public_key" and _PUBLIC_KEY_B64.fullmatch(obj):
             return obj
         for pat in SENSITIVE_PATTERNS:
             obj = pat.sub("[REDACTED]", obj)
@@ -2982,7 +2992,7 @@ async def get_identity_badge_svg(request: Request, did: str = Path(max_length=80
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -8606,7 +8616,7 @@ async def signal_provider_badge(request: Request, provider_id: str = Path(max_le
     svg = generate_badge_svg(provider["provider_name"], accuracy)
 
     from starlette.responses import Response
-    return Response(content=svg, media_type="image/svg+xml",
+    return Response(content=svg, media_type="image/svg+xml; charset=utf-8",
                     headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -13673,7 +13683,7 @@ async def get_trust_badge(request: Request, did: str):
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
