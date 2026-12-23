@@ -16,6 +16,9 @@ deviation stood outside the register: 25 messages on 2026-10-22 for one 404.
 Now an urgent message goes out once per deviation and again only after the
 deviation was gone and came back. Sending goes through app.notify.
 
+A check that could not be carried out is named as such (did_not_run). The daily
+slot names it after one run, --urgent after FAILED_RUNS hourly runs in a row.
+
   python scripts/daily_report.py            the daily slot: always one message
   python scripts/daily_report.py --urgent   only new deviations or a failed run
   python scripts/daily_report.py --dry-run  compose and print, send nothing
@@ -58,6 +61,12 @@ def checks() -> list:
     ]
 
 
+# The row run_checks adds for the clone itself. It is not a check.
+CHECKOUT_ROW = "conformance-checkout"
+# So many hourly runs in a row must fail before --urgent says so. Two missed runs
+# are a blip, three are not: the same line conformance_checkout.GRACE draws.
+FAILED_RUNS = 3
+
 # The checks are code from another repository. They get the variables they read,
 # not the environment of the cron line.
 CHECK_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "MOLTRUST_API", "MOLTRUST_DRIVER",
@@ -73,7 +82,7 @@ def run_checks() -> list:
     """
     ok, line = conformance_checkout.update(CONFORMANCE)
     print(f"did-moltrust-conformance: {line}")
-    out = [("conformance-checkout", 0 if ok else 1, line)]
+    out = [(CHECKOUT_ROW, 0 if ok else 1, line)]
     env = {k: os.environ[k] for k in CHECK_ENV if k in os.environ}
     for name, cmd in checks():
         try:
@@ -97,6 +106,20 @@ def findings(results: list) -> tuple[list, list]:
             elif s.startswith("WEG "):
                 gone.append((name, s[4:].strip()))
     return new, gone
+
+
+def did_not_run(result: tuple) -> bool:
+    """Whether a check ended without a verdict.
+
+    Both checks end with 0 (nothing new), 1 (a deviation is new or gone, and is
+    named) or 2 (the run could not be carried out). Python itself ends with 2 on
+    a missing script and with 1 on a traceback, so a 1 that names no deviation is
+    no verdict either.
+    """
+    name, code, _text = result
+    if name == CHECKOUT_ROW or code == 0:
+        return False
+    return code != 1 or findings([result]) == ([], [])
 
 
 _URL_STATUS = re.compile(r"^urls-resolve: URL named publicly answers (\d+): (\S+)")
@@ -249,7 +272,7 @@ def compose(now, new, gone, failed, known: dict, *, urgent: bool, merges: str,
     for name, _code, text in failed:
         last = text.strip().splitlines()[-1][:160] if text.strip() else "ohne Ausgabe"
         lines += ["", f"{_upper(CHECK_NAMES.get(name, name))} ist nicht durchgelaufen ({last}).",
-                  "Was heißt das: Heute ist dort nichts geprüft, eine neue Abweichung bliebe unbemerkt.",
+                  "Was heißt das: Dieser Lauf hat dort nichts geprüft, eine neue Abweichung bliebe unbemerkt.",
                   "Musst du etwas tun: nein, die Console sieht nach."]
     for check, text in new:
         sentence, means, act = plain(check, text)
@@ -320,18 +343,29 @@ def main(argv: list[str], now: datetime.datetime | None = None, run=run_checks,
     now = now or datetime.datetime.now(datetime.UTC).replace(microsecond=0)
     send = send or notify.send_telegram
     results = run()
-    failed = [r for r in results if r[1] is None]
+    failed = [r for r in results if did_not_run(r)]
+    idle = {name for name, _, _ in failed}
     new, gone = findings(results)
 
     state = load_state(state_path)
     known = state.get("gemeldet", {})
     # A deviation that is no longer reported drops out, so its return is new.
     current = {_key(c, t) for c, t in new} | {f"lauf|{n}" for n, _, _ in failed}
-    known = {k: v for k, v in known.items() if k in current}
+    # A check that did not run says nothing about its deviations: they stay known.
+    known = {k: v for k, v in known.items() if k in current or k.split("|", 1)[0] in idle}
+    # Hourly runs in a row that ended without a verdict. The daily slot runs in
+    # between and does not count, or 75 minutes would look like three hours.
+    before = state.get("nicht_gelaufen", {})
+    streak = {n: before.get(n, 0) + (1 if urgent else 0) for n in sorted(idle)}
+    state["nicht_gelaufen"] = streak
 
     if urgent:
         new = [(c, t) for c, t in new if _key(c, t) not in known]
-        failed = [r for r in failed if f"lauf|{r[0]}" not in known]
+        for n in streak:
+            print(f"{n} nicht durchgelaufen, {streak[n]}. stündlicher Lauf in Folge "
+                  f"(Meldung ab dem {FAILED_RUNS}.)")
+        failed = [r for r in failed
+                  if f"lauf|{r[0]}" not in known and streak[r[0]] >= FAILED_RUNS]
         if not new and not failed:
             print("nichts Neues außerhalb des Tagesberichts, keine Nachricht")
             state["gemeldet"] = known
@@ -369,7 +403,9 @@ def main(argv: list[str], now: datetime.datetime | None = None, run=run_checks,
         stamp = now.isoformat(timespec="seconds")
         for c, t in new:
             known.setdefault(_key(c, t), stamp)
-        for n, _, _ in failed:
+        # A failure that was only filed has not been said: the hourly run still
+        # sends it once it lasts.
+        for n, _, _ in [] if filed else failed:
             known.setdefault(f"lauf|{n}", stamp)
     state.update({"gemeldet": known, "last_run": now.isoformat(timespec="seconds"),
                   "sent": bool(sent), "filed": filed, "urgent": urgent})

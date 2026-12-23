@@ -4,10 +4,12 @@
     "writes": ["INSERT trust_score_cache", "INSERT caep_events"],
     "routes": [
       "/a2a/agent-card/{did}",
+      "/attestations/{attestation_id}",
       "/badge/{did:path}",
       "/explorer/agent/{identifier}",
       "/identity/badge/{did}",
       "/identity/badge/{did}.svg",
+      "/identity/spiffe/{spiffe_uri:path}",
       "/resolve/erc8004/{agent_id}",
       "/skill/trust-score/{did:path}",
       "/swarm/graph/{did:path}",

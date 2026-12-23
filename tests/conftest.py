@@ -259,6 +259,21 @@ def ephemeral_signing_key(monkeypatch):
     monkeypatch.delenv("DID_PRIVATE_KEY_ENCRYPTED", raising=False)
 
 
+@pytest.fixture
+def status_position(monkeypatch):
+    """A granted position in the status lists, for suites with a stand-in pool.
+
+    Every issued credential reserves one (app/status_list.py), and a stand-in
+    pool has no credential_status_entries. Reserving itself is tested in
+    tests/test_check_status_list.py and tests/test_credential_status_routes.py.
+    """
+    from app import status_list
+
+    async def granted(conn, subject_did):
+        return status_list.entries(1, 7)
+    monkeypatch.setattr(status_list, "reserve", granted)
+
+
 @pytest_asyncio.fixture
 async def async_client(app_with_lifespan):
     """httpx.AsyncClient over ASGITransport against the live app."""
