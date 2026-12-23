@@ -1,11 +1,12 @@
-# The agent inbound ledger (packages/ledger), version 0.1.0, not published.
+# The agent inbound ledger (packages/ledger), @moltrust/ledger on npm.
 #
-# Its own workflow because the package has its own Node test suite and is not
-# part of any publish job. `private: true` in its package.json keeps npm from
-# publishing it even by hand; this workflow checks that the flag stays.
+# Publishing is npm-publish-ledger.yml; this workflow is what every change has
+# to pass.
 #
 # Runs on changes to the ledger and to packages/x402, which the ledger builds
-# on (`gateFor`, through a file: dependency, so the two never drift apart).
+# on (`gateFor`). The package depends on the published x402, so the tests run
+# twice: against that, and against the x402 of this checkout, so the two never
+# drift apart unnoticed.
 
 name: ledger
 
@@ -49,9 +50,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: not publishable
+      - name: no file dependency
+        # A path dependency installs here and nowhere else.
         run: |
-          node -e "const p=require('./packages/ledger/package.json'); if (p.private!==true) { console.error('::error::packages/ledger must stay private: true'); process.exit(1) } console.log(p.name+'@'+p.version+' private')"
+          node -e "const p=require('./packages/ledger/package.json'); const bad=Object.entries(p.dependencies).filter(([,v])=>/^(file|link|workspace):/.test(v)); if (bad.length) { console.error('::error::not installable from npm: '+JSON.stringify(bad)); process.exit(1) } console.log(p.name+'@'+p.version, JSON.stringify(p.dependencies))"
 
       - name: install
         working-directory: packages/ledger
@@ -60,6 +62,17 @@ jobs:
       - name: test (all files; CI is unset for the no-network test inside it)
         working-directory: packages/ledger
         run: node --test test/*.test.js
+
+      - name: pack, install into an empty directory, quickstart steps
+        working-directory: packages/ledger
+        run: node test/integration/pack-install.js
+
+      - name: test again, against the x402 of this checkout
+        working-directory: packages/ledger
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund ../x402
+          test -L node_modules/@moltrust/x402
+          node --test test/*.test.js
 
       - name: no tool signature in the README
         run: |
