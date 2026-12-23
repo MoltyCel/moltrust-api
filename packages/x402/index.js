@@ -335,6 +335,17 @@ function verifyProof(att, method, path, timestamp, proofB64, maxAgeSeconds, now)
   return ok ? null : 'proof does not verify under the attested public key';
 }
 
+/**
+ * The key a proof has in the replay store: its bytes, in one spelling. The
+ * header is text and the decoder is lenient: spare bits in the last character,
+ * padding, `+/` for `-_` and characters outside the alphabet all decode to the
+ * same 64 bytes. A store asked about the text would let a used proof through
+ * again under another spelling.
+ */
+function replayKey(proofB64) {
+  return b64urlEncode(b64urlDecode(proofB64));
+}
+
 // --------------------------------------------------------------------------
 // The gate
 // --------------------------------------------------------------------------
@@ -403,7 +414,7 @@ function gateFor(options) {
     const problem = verifyProof(att, method, path, timestamp, proof, maxAgeSeconds, now);
     if (problem) return deny('proof_invalid', problem, { did: att.did });
 
-    if (seen && !seen(proof)) {
+    if (seen && !seen(replayKey(proof))) {
       return deny('proof_replayed', 'this proof has been presented before', { did: att.did });
     }
 

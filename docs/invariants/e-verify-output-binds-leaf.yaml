@@ -1,0 +1,75 @@
+id: e-verify-output-binds-leaf
+titel: The published @moltrust/verify accepts an IPR only for the record its leaf commits to, anchored by an IPR signer
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest @moltrust/verify from npm into a temporary directory
+  # and calls verifyOutput() offline with a stub chain client (no RPC, nothing
+  # goes to api.moltrust.ch). Record: the public IPR
+  # c1f54fd0-1db6-4224-896c-5459f855ac6c, anchored by the legacy signer
+  # 0x3802...38F5 in block 44262559. Silence probe: the genuine record must
+  # verify. Then three claims must be refused: another agentDid and outputHash
+  # on the genuine proof, a one-leaf root anchored by a wallet that is not an
+  # IPR signer, and the legacy signer after its rotation block 52527148.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    cd "$d" && npm init -y >/dev/null 2>&1
+    if ! npm install --no-save --ignore-scripts --no-audit --no-fund @moltrust/verify@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/verify"; exit 0
+    fi
+    node - <<'EOF'
+    const { createHash } = require('crypto');
+    const ver = require('@moltrust/verify/package.json').version;
+    const { verifyOutput } = require('@moltrust/verify/dist/ipr.js');
+    const LEGACY = '0x380238347e58435f40b4da1f1a045a271d5838f5';
+    const STRANGER = '0x1111111111111111111111111111111111111111';
+    const rec = { agentDid: 'did:moltrust:d34ed796a4dc4698', outputHash: 'sha256:' + 'b'.repeat(64),
+      producedAt: '2026-03-29T08:30:00+00:00', confidence: 0.7 };
+    const proof = { leaf: '1d187ff6641842988209e0d60d58f05617371fbd9adc4f6d9f61e613acdc7f25',
+      root: '6449fd23c934ab2716ef57e5a34fc69c6ec55f761d1dca03fb06bf7b23d1a063', leaf_index: 1,
+      proof: ['cf0cd51c08975182709abee74481cc9ffd25c7fffe095dc7db9a4eb1cc9ecdae',
+        '914d7736e91e1ab3e92747eebbfd0332cc7dac6060d4a64e98c5948f8b92651a',
+        'bbff2d0ac36633661e60ab938675b8b74bcc75db7d4894ab45b89d3b6fa42d5a',
+        '6c0ed58c89e0f08a4a1c070b6fb0d05396a2a2f3e45e0a4cf217c2e61dd64f04',
+        '576cbaf84e9f5697de50debcc6d7a182ba1de2ffcdbaf873942f87f1be8c9dbc',
+        '00185c35cd2d45efd529f5fb57557eb9b08673160bd7e0514cf36d48b37810b5',
+        'f49c06c80a00daee6a7f6de7cf5eaf6070e34ac16baaab75963f15a836686cd7'],
+      anchorTx: '0x5563c1088fce897da15f997f833b4f63dd90bf565d89e38976f17439da996e92' };
+    const chain = (from, root, block) => ({ getTransaction: async ({ hash }) => ({ hash, from, to: from,
+      blockNumber: BigInt(block), input: '0x' + Buffer.from('MolTrust/IPR/v1/' + root).toString('hex') }) });
+    const fake = { agentDid: 'did:moltrust:deadbeefdeadbeef', outputHash: 'sha256:' + 'c'.repeat(64),
+      producedAt: '2026-12-19T00:00:00+00:00', confidence: 0.9 };
+    const fl = createHash('sha256').update(`${fake.outputHash}|${fake.agentDid}|${fake.producedAt}|0.9`).digest('hex');
+    const fp = { leaf: fl, root: fl, proof: [], leaf_index: 0, anchorTx: '0x' + 'ee'.repeat(32) };
+    (async () => {
+      const ok = await verifyOutput({ ...rec, merkleProof: proof }, chain(LEGACY, proof.root, 44262559));
+      if (ok.verified !== true) { console.log(`UNREADABLE: silence probe failed on ${ver} (${ok.reason})`); return; }
+      const bad = [];
+      const forged = await verifyOutput({ ...rec, agentDid: fake.agentDid, outputHash: fake.outputHash, merkleProof: proof },
+        chain(LEGACY, proof.root, 44262559));
+      if (forged.verified) bad.push('foreign-did-on-genuine-proof');
+      const self = await verifyOutput({ ...fake, merkleProof: fp }, chain(STRANGER, fl, 60000000));
+      if (self.verified) bad.push('self-anchored-root');
+      const late = await verifyOutput({ ...fake, merkleProof: fp }, chain(LEGACY, fl, 52527148));
+      if (late.verified) bad.push('legacy-signer-after-rotation');
+      console.log(bad.length ? `verify-output=UNBOUND ${bad.join(',')}; ${ver}` : `verify-output=bound; ${ver}`);
+    })().catch((e) => console.log(`UNREADABLE: ${e.message}`));
+    EOF
+erwartung:
+  operator: contains
+  wert: "verify-output=bound;"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, external report (ops DEFEKT-VERIFY-1219). @moltrust/verify 1.1.0
+  verifyOutput() replayed the caller-supplied Merkle leaf to a root found in
+  the anchor TX calldata but never recomputed the leaf from agentDid and
+  outputHash, and accepted an anchor TX from any wallet. Any anchored proof
+  verified any DID/output claim. The API side (/vc/ipr/verify) already
+  recomputes the leaf (app/provenance/anchor.py compute_leaf). Fixed in
+  moltrust-verify (leaf from outputHash|agentDid|producedAt|confidence, exact
+  MolTrust/IPR/v1/<root> calldata, self-send from an IPR signer per
+  docs/spec-fakten/anchor-commitment.md); warn until that version is on npm.

@@ -306,8 +306,9 @@ batch has run.
 
 The proof is fresh within `max_age_seconds` (default 300). Inside that window
 the same proof can be presented twice unless you pass `seen`, a callable that
-records a proof and returns `False` if it has seen it before. Without it the
-gate is replay-resistant, not replay-proof.
+records a proof and returns `False` if it has seen it before. It is called with
+the verified signature as unpadded base64url, so a proof has one key however the
+header spelled it. Without it the gate is replay-resistant, not replay-proof.
 
 ### Keeping the key set current
 

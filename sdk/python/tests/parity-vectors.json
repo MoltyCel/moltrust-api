@@ -424,5 +424,258 @@
     "reason": "attestation_missing"
    }
   }
+ ],
+ "replay_vectors": [
+  {
+   "name": "same spelling again",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "spare bits of the last character",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCx"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "padding",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw=="
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "+ and / for - and _",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo/H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "foreign characters inside",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn!!!!3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "spaces inside",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn    3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "padded first, as issued second",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw=="
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_replayed",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "another signature is invalid and not asked about",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "AeUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "proof_invalid",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+    ]
+   }
+  },
+  {
+   "name": "a second proof of the same agent",
+   "method": "GET",
+   "path": "/api/agent/score",
+   "options": {
+    "minScore": 50,
+    "allowWithheld": false,
+    "allowTrackRecord": true
+   },
+   "first": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790856000",
+    "x-moltrust-proof": "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw"
+   },
+   "second": {
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6InBhcml0eS1yZWdpc3RyeSJ9.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDAwMSIsInB1YmxpY19rZXkiOiJhMDlhYTVmNDdhNjc1OTgwMmZmOTU1ZjhkYzJkMmExNGE1Yzk5ZDIzYmU5N2Y4NjQxMjdmZjkzODM0NTVhNGYwIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEwLTAxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTAtMDFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.c-2xqahP2H8bxXjyHq3zG_HLIrRP7Tzr6J9bK6uRXKO2JhQqknIjXDUXgPHBiEA66VjYH3lVzOySEj9VUoRjCA",
+    "x-moltrust-timestamp": "1790855999",
+    "x-moltrust-proof": "DMePF4gKYLVTGlXuF88B07ektNuiFhLShywjm8B9EWY9PGUtJ2fJy37u-z3R82giEFu49L9KGRhncVNM5mrdDQ"
+   },
+   "expected": {
+    "first": "ok",
+    "second": "ok",
+    "seen": [
+     "neUBpKNn3EVI9BpyH5tP2kscwMKKB9CtOqRfN1uoKhRo_H0grfFBu0B60S60v1k6E5bRH5ddhGH31H2BTsIKCw",
+     "DMePF4gKYLVTGlXuF88B07ektNuiFhLShywjm8B9EWY9PGUtJ2fJy37u-z3R82giEFu49L9KGRhncVNM5mrdDQ"
+    ]
+   }
+  }
  ]
 }

@@ -300,8 +300,12 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # data a blog post publishes next to itself, blog/data/<slug>/ with scripts,
 # CSV, text and checksum files one level deep (since 2026-12-16, ops
 # X402-OPTION: moltrust-web#428 merged with a green deploy, and the five data
-# files the post links stayed a 404). A
-# new folder of pages is a change to this list, by PR.
+# files the post links stayed a 404), and the security page in both languages,
+# security/index.html and security/de/index.html (since 2026-12-22, ops
+# NACHWEIS-SEITE: moltrust-web#475 merged with a green deploy that shipped
+# llms.txt, sitemap.xml and four footers linking to /security/, while
+# /security/ stayed a 404). A new folder of pages is a change to this list, by
+# PR; sitemap_unshipped below names a sitemap page that is not on it.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
 ^(img|assets|\.well-known)/
@@ -320,6 +324,7 @@ WEB_ALLOW='^[^/]+\.html$
 ^billing/(success|cancel)/index\.html$
 ^investors/index\.html$
 ^participation/index\.html$
+^security/(de/)?index\.html$
 ^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|txt|sha256)$'
 
 # /.well-known/x402.json carries the receiving address, and the address lives
@@ -404,18 +409,59 @@ WEB_DOCS_PAGES='docs/caep.html'
 # /participation/ stayed a 404 (ops WEB-TRUST-1, 2026-12-15).
 # blog/data/ was merged (moltrust-web#428) before WEB_ALLOW named it, the same
 # case (ops X402-OPTION, 2026-12-16).
-WEB_SYNC_DIRS='use-cases extensions billing participation blog/data'
+# security/ was merged (moltrust-web#475) before WEB_ALLOW named it, the same
+# case (ops NACHWEIS-SEITE, 2026-12-22).
+WEB_SYNC_DIRS='use-cases extensions billing participation blog/data security'
 
-web_files() {
-  { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . \
-    | grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
+# web_allowed: reads paths on stdin, prints those a web deploy ships. One
+# filter for web_files and sitemap_unshipped, so the two cannot disagree.
+web_allowed() {
+  grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
     | grep -v -E '^(docs|scripts|checks|partials|test|tests|\.github)/' \
     | grep -v -E '(^|/)CLAUDE\.md$' \
     | grep -v -E '^blog/index\.html$' \
     | grep -E -f <(printf '%s\n' "$WEB_ALLOW")
+}
+
+web_files() {
+  { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . | web_allowed
     # shellcheck disable=SC2086 # a list of fixed paths, split on purpose
     git diff --name-only --diff-filter=ACMRT "$1" "$2" -- $WEB_DOCS_PAGES
   } || true
+}
+
+# sitemap_unshipped: the pages sitemap.xml lists that no web deploy ships.
+# Run from the web checkout; prints one checkout path per line, nothing when
+# every listed page is shipped. A URL ending in / is its index.html; a URL
+# without an extension is the file itself, else <path>.html, else
+# <path>/index.html. blog/index.html is written by the index cron, not by a
+# deploy (website-deploy.md section 3), and counts as shipped.
+#
+# Four times a web merge added a page in a folder WEB_ALLOW did not name, the
+# deploy was green, and the page stayed a 404 while the sitemap and other pages
+# already linked to it: billing/ (moltrust-web#399), participation/ (#456),
+# blog/data/ (#428), security/ (#475, 2026-12-22). deploy_web logs what this
+# prints, and the invariant c-sitemap-pages-shipped runs it every hour.
+sitemap_unshipped() {
+  [ -f sitemap.xml ] || return 0
+  local u p f
+  grep -o '<loc>[^<]*</loc>' sitemap.xml \
+    | sed -e 's#^<loc>##' -e 's#</loc>$##' \
+    | while read -r u; do
+        case $u in https://moltrust.ch/*|https://moltrust.ch) : ;; *) continue ;; esac
+        p=${u#https://moltrust.ch}; p=${p#/}; p=${p%%[?#]*}
+        case $p in
+          ''|*/) f=${p}index.html ;;
+          *) if [ -f "$p" ]; then f=$p
+             elif [ -f "$p.html" ]; then f=$p.html
+             elif [ -f "$p/index.html" ]; then f=$p/index.html
+             else f=$p; fi ;;
+        esac
+        [ "$f" = blog/index.html ] && continue
+        case " $WEB_DOCS_PAGES " in *" $f "*) continue ;; esac
+        [ -n "$(printf '%s\n' "$f" | web_allowed)" ] || printf '%s\n' "$f"
+      done | sort -u
+  return 0
 }
 
 # web_sync_files: the docs pages whose web-root bytes are not the checkout's.
@@ -855,6 +901,16 @@ deploy_web() {
       [ -n "$cl" ] && log "gate: $cl"
     done
   fi
+  # Reported, never fatal: a rollback would take back the pages that did ship,
+  # and the missing one is a change to WEB_ALLOW in moltrust-api, not here.
+  local miss
+  miss=$(cd "$WEB_DIR" && sitemap_unshipped)
+  if [ -n "$miss" ]; then
+    printf '%s\n' "$miss" | while IFS= read -r m; do
+      log "WARN sitemap lists $m, which no web deploy ships (WEB_ALLOW in moltrust-api ops/deploy/deploy.sh)"
+    done
+  fi
+  return 0
 }
 
 probe_moltguard() {  # probe_moltguard <port>

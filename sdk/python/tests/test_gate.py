@@ -426,3 +426,37 @@ def test_the_python_gate_replays_the_reference_vectors():
         d = gate(v["method"], v["path"], v["headers"], now=now)
         assert d.allowed == v["expected"]["allowed"], f"{v['name']}: {d.detail}"
         assert d.reason == v["expected"]["reason"], f"{v['name']}: {d.detail}"
+
+
+def _replay_vectors():
+    import os
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parity-vectors.json")
+    with open(path, encoding="utf-8") as fh:
+        fixture = json.load(fh)
+    assert len(fixture["replay_vectors"]) >= 9
+    return [pytest.param(fixture, v, id=v["name"]) for v in fixture["replay_vectors"]]
+
+
+@pytest.mark.parametrize("fixture, v", _replay_vectors())
+def test_a_used_proof_is_refused_in_every_spelling(fixture, v):
+    """The replay store is asked about the signature, not about its spelling.
+
+    The same vectors run in @moltrust/x402 and in the copy in moltguard.
+    """
+    asked = []
+
+    def seen(key: str) -> bool:
+        asked.append(key)
+        return asked.count(key) == 1
+
+    opts = v["options"]
+    gate = require_moltrust(min_score=opts.get("minScore"), jwks=fixture["jwks"],
+                            allow_withheld=bool(opts.get("allowWithheld", False)),
+                            allow_track_record=bool(opts.get("allowTrackRecord", False)),
+                            seen=seen)
+    now = fixture["now_ms"] / 1000.0
+    got = {"first": gate(v["method"], v["path"], v["first"], now=now).reason,
+           "second": gate(v["method"], v["path"], v["second"], now=now).reason,
+           "seen": asked}
+    assert got == v["expected"]

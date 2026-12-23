@@ -21,19 +21,38 @@ export interface VerifyResult {
   };
 }
 
+/**
+ * Shape of GET /skill/trust-score/<did>. The score field is `trust_score`:
+ * a number, or null when the score is withheld (unknown DID, too new).
+ * Until 2.0.0-alpha.3 this type declared `score`, which the endpoint never
+ * returned, and the trust gate compared undefined (external report
+ * 19.12.2026). Read the score through gateScore(), not directly.
+ */
 export interface TrustScoreResult {
   did: string;
-  score: number;
-  grade: string;
-  verifications?: string[];
-  sybilRisk?: string;
-  lastUpdated?: string;
+  trust_score: number | null;
+  grade?: string;
+  withheld?: boolean;
+  flags?: string[];
+  revoked?: { at?: string; reason?: string } | null;
 }
 
+/** Shape of GET /guard/api/agent/score-free/<address>. */
 export interface WalletScoreResult {
-  address: string;
+  wallet: string;
   score: number;
-  grade: string;
+}
+
+/**
+ * The score a trust gate may compare: a finite number, or null when there is
+ * none (withheld, missing field, wrong type). Callers block on null.
+ */
+export function gateScore(result: unknown): number | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { trust_score?: unknown; withheld?: unknown };
+  if (r.withheld === true) return null;
+  const s = r.trust_score;
+  return typeof s === "number" && Number.isFinite(s) ? s : null;
 }
 
 export interface EndorseRequest {

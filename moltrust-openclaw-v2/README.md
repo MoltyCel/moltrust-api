@@ -102,6 +102,17 @@ Opt-in fail-open is available via `failOpen: true` for fleets where
 availability matters more than trust-gating (e.g. internal dev environments,
 non-financial tools). Set it explicitly and monitor the warn-log.
 
+### Withheld scores block (v2.0.0-alpha.3)
+
+The gate compares `trust_score` from `GET /skill/trust-score/<did>`. A DID
+whose score is withheld (`trust_score: null`, `withheld: true`, e.g. unknown
+or too new) counts as below `minTrustScore` and is blocked, also with
+`failOpen: true`: the lookup succeeded, it just returned no score.
+
+**v2.0.0-alpha.2 is affected:** it read a field the API does not return and
+let every DID through regardless of `minTrustScore`. Upgrade to
+v2.0.0-alpha.3. See `CHANGELOG.md`.
+
 ### Response signature verification — planned for v2.1
 
 This release does **not** verify the Ed25519 JWS signatures that

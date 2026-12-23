@@ -1,0 +1,316 @@
+{
+ "generated_by": "@moltrust/ledger test/make-vectors.js",
+ "schema": 1,
+ "note": "Pinned clock and constant key seeds. Row fields in `expected` are the log-mode row minus ts, id, ms; every vector also checks method, path, status 200, ip_net, ua, mode and site.",
+ "now_ms": 1797854400000,
+ "method": "GET",
+ "path": "/api/orders",
+ "jwks": {
+  "keys": [
+   {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "kid": "ledger-test-registry",
+    "x": "25lf4lFp0UHKubu6krqgH58uHs599MsqwFGQ83_MH50",
+    "use": "sig",
+    "alg": "EdDSA"
+   }
+  ]
+ },
+ "vectors": [
+  {
+   "name": "moltrust: valid attestation and proof",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImxlZGdlci10ZXN0LXJlZ2lzdHJ5In0.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDBhMSIsInB1YmxpY19rZXkiOiIyMTUyZjhkMTliNzkxZDI0NDUzMjQyZTE1ZjJlYWI2Y2I3Y2ZmYTdiNmE1ZWQzMDA5Nzk2MGUwNjk4ODFkYjEyIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEyLTIxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTItMjFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.O_bnPvftJpUhDlWgchJ_-OHtjWGprJ5m4mvWIhEeqCqXG0QwW3qcg1K7jY9TqiK1gcNMY4zTC6exWWvj4ej-BA",
+    "x-moltrust-timestamp": "1797854400",
+    "x-moltrust-proof": "puqw8JiyGpW6GNpk-vNcRS8_N27p_UTlZI-eO_pKKNB80FJ46VMzP8Emlrd_ToSAnZPby9jhRyXID4ZyCG_DCA"
+   },
+   "expected": {
+    "did": "did:moltrust:00000000000000a1",
+    "trust_score": 75,
+    "credential_types": [
+     "AgentTrustCredential"
+    ],
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "moltrust",
+    "reason": "ok"
+   },
+   "enforce": {
+    "status": 200,
+    "decision": "allow"
+   }
+  },
+  {
+   "name": "signed: RFC 9421 signature with Signature-Agent (read, not verified in 0.1.0)",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "signature-agent": "\"https://agent.example\"",
+    "signature-input": "sig1=(\"@authority\" \"signature-agent\");created=1766318400;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";tag=\"web-bot-auth\"",
+    "signature": "sig1=:AAAA:"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": "https://agent.example",
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "signed",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "payment: x402 v2 PAYMENT-SIGNATURE, payer read from the authorization",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "payment-signature": "eyJ4NDAyVmVyc2lvbiI6MiwiYWNjZXB0ZWQiOnsic2NoZW1lIjoiZXhhY3QiLCJuZXR3b3JrIjoiZWlwMTU1Ojg0NTMiLCJhc3NldCI6IjB4ODMzNTg5ZkNENmVEYjZFMDhmNGM3QzMyRDRmNzFiNTRiZEEwMjkxMyIsImFtb3VudCI6IjEwMDAwIiwicGF5VG8iOiIweDIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJtYXhUaW1lb3V0U2Vjb25kcyI6NjB9LCJyZXNvdXJjZSI6eyJ1cmwiOiJodHRwczovL3Nob3AuZXhhbXBsZS9hcGkvb3JkZXJzIn0sInBheWxvYWQiOnsic2lnbmF0dXJlIjoiMHhhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwiYXV0aG9yaXphdGlvbiI6eyJmcm9tIjoiMHgxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwidG8iOiIweDIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJ2YWx1ZSI6IjEwMDAwIiwidmFsaWRBZnRlciI6IjAiLCJ2YWxpZEJlZm9yZSI6IjE3OTc4NTUwMDAiLCJub25jZSI6IjB4Y2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZCJ9fX0="
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": "0x1111111111111111111111111111111111111111",
+    "amount": "10000",
+    "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "claimed_did_sha256": null,
+    "id_level": "payment",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "claimed: X-Agent-DID only, kept as a hash",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "x-agent-did": "did:moltrust:0000000000000000"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": "3dde6340a25d03e424147bef753c873793ea7c829dcfac241d5ee7912733a573",
+    "id_level": "claimed",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "anonymous: nothing but a user agent",
+   "headers": {
+    "user-agent": "vector-agent/1.0"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "anonymous",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "moltrust: verified DID with a withheld score is still moltrust, enforce denies",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImxlZGdlci10ZXN0LXJlZ2lzdHJ5In0.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDBhMSIsInB1YmxpY19rZXkiOiIyMTUyZjhkMTliNzkxZDI0NDUzMjQyZTE1ZjJlYWI2Y2I3Y2ZmYTdiNmE1ZWQzMDA5Nzk2MGUwNjk4ODFkYjEyIiwidHJ1c3Rfc2NvcmUiOm51bGwsIndpdGhoZWxkIjp0cnVlLCJjcmVkZW50aWFsX3R5cGVzIjpbIkFnZW50VHJ1c3RDcmVkZW50aWFsIl0sImNvbXB1dGVkX2F0IjoiMjAyNi0xMi0yMVQxMjowMDowMC4wMDBaIiwidmFsaWRfdW50aWwiOiIyMDI2LTEyLTIxVDEzOjAwOjAwLjAwMFoiLCJwb2xpY3lfdmVyc2lvbiI6InBoYXNlMiJ9.wdm9-tdnp2CLGh6_9kgrKMaOw7eCaMs8whJ1Ez629kQXdOcmJ7xu5LGzmsTzPqPNKJLlcnD-OPRhedxFPE6GCQ",
+    "x-moltrust-timestamp": "1797854400",
+    "x-moltrust-proof": "puqw8JiyGpW6GNpk-vNcRS8_N27p_UTlZI-eO_pKKNB80FJ46VMzP8Emlrd_ToSAnZPby9jhRyXID4ZyCG_DCA"
+   },
+   "expected": {
+    "did": "did:moltrust:00000000000000a1",
+    "trust_score": null,
+    "credential_types": [
+     "AgentTrustCredential"
+    ],
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "moltrust",
+    "reason": "score_withheld"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "not moltrust: a copied attestation with a proof from another key",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImxlZGdlci10ZXN0LXJlZ2lzdHJ5In0.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDBhMSIsInB1YmxpY19rZXkiOiIyMTUyZjhkMTliNzkxZDI0NDUzMjQyZTE1ZjJlYWI2Y2I3Y2ZmYTdiNmE1ZWQzMDA5Nzk2MGUwNjk4ODFkYjEyIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEyLTIxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTItMjFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.O_bnPvftJpUhDlWgchJ_-OHtjWGprJ5m4mvWIhEeqCqXG0QwW3qcg1K7jY9TqiK1gcNMY4zTC6exWWvj4ej-BA",
+    "x-moltrust-timestamp": "1797854400",
+    "x-moltrust-proof": "GIUXAxwHavpuM6tqCONP5QoqosPF9SWEiR6r6B9vygfwzpCDtmtScFWeTy-CsEGYEIwh6VXaXSk8L6Yw4Md3BA"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "anonymous",
+    "reason": "proof_invalid"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "claimed: Bearer did: in Authorization",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "authorization": "Bearer did:web:agent.example"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": "74f123e4b3e26e332afe7febab4d73f19f03dc3ec5d0c4ea3abb7ff4e0a6d1e6",
+    "id_level": "claimed",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "anonymous: X-Payment that names no payer, as in the lab run of 19.12.2026",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "x-payment": "eyJ4IjoxfQ=="
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "anonymous",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "anonymous: Signature-Agent without a signature",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "signature-agent": "\"https://agent.example\""
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": null,
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "anonymous",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "signed: keyid names the signer when there is no Signature-Agent",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "signature-input": "sig1=(\"@method\" \"@path\");created=1766318400;keyid=\"test-key-ed25519\"",
+    "signature": "sig1=:AAAA:"
+   },
+   "expected": {
+    "did": null,
+    "trust_score": null,
+    "credential_types": null,
+    "signer": "test-key-ed25519",
+    "payer": null,
+    "amount": null,
+    "asset": null,
+    "claimed_did_sha256": null,
+    "id_level": "signed",
+    "reason": "attestation_missing"
+   },
+   "enforce": {
+    "status": 403,
+    "decision": "deny"
+   }
+  },
+  {
+   "name": "moltrust wins, and the payment fields land in the same row",
+   "headers": {
+    "user-agent": "vector-agent/1.0",
+    "payment-signature": "eyJ4NDAyVmVyc2lvbiI6MiwiYWNjZXB0ZWQiOnsic2NoZW1lIjoiZXhhY3QiLCJuZXR3b3JrIjoiZWlwMTU1Ojg0NTMiLCJhc3NldCI6IjB4ODMzNTg5ZkNENmVEYjZFMDhmNGM3QzMyRDRmNzFiNTRiZEEwMjkxMyIsImFtb3VudCI6IjEwMDAwIiwicGF5VG8iOiIweDIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJtYXhUaW1lb3V0U2Vjb25kcyI6NjB9LCJyZXNvdXJjZSI6eyJ1cmwiOiJodHRwczovL3Nob3AuZXhhbXBsZS9hcGkvb3JkZXJzIn0sInBheWxvYWQiOnsic2lnbmF0dXJlIjoiMHhhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwiYXV0aG9yaXphdGlvbiI6eyJmcm9tIjoiMHgxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwidG8iOiIweDIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIiLCJ2YWx1ZSI6IjEwMDAwIiwidmFsaWRBZnRlciI6IjAiLCJ2YWxpZEJlZm9yZSI6IjE3OTc4NTUwMDAiLCJub25jZSI6IjB4Y2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZCJ9fX0=",
+    "x-agent-did": "did:moltrust:0000000000000000",
+    "x-moltrust-attestation": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImxlZGdlci10ZXN0LXJlZ2lzdHJ5In0.eyJ2IjoyLCJkaWQiOiJkaWQ6bW9sdHJ1c3Q6MDAwMDAwMDAwMDAwMDBhMSIsInB1YmxpY19rZXkiOiIyMTUyZjhkMTliNzkxZDI0NDUzMjQyZTE1ZjJlYWI2Y2I3Y2ZmYTdiNmE1ZWQzMDA5Nzk2MGUwNjk4ODFkYjEyIiwidHJ1c3Rfc2NvcmUiOjc1LCJ3aXRoaGVsZCI6ZmFsc2UsImNyZWRlbnRpYWxfdHlwZXMiOlsiQWdlbnRUcnVzdENyZWRlbnRpYWwiXSwiY29tcHV0ZWRfYXQiOiIyMDI2LTEyLTIxVDEyOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjYtMTItMjFUMTM6MDA6MDAuMDAwWiIsInBvbGljeV92ZXJzaW9uIjoicGhhc2UyIn0.O_bnPvftJpUhDlWgchJ_-OHtjWGprJ5m4mvWIhEeqCqXG0QwW3qcg1K7jY9TqiK1gcNMY4zTC6exWWvj4ej-BA",
+    "x-moltrust-timestamp": "1797854400",
+    "x-moltrust-proof": "puqw8JiyGpW6GNpk-vNcRS8_N27p_UTlZI-eO_pKKNB80FJ46VMzP8Emlrd_ToSAnZPby9jhRyXID4ZyCG_DCA"
+   },
+   "expected": {
+    "did": "did:moltrust:00000000000000a1",
+    "trust_score": 75,
+    "credential_types": [
+     "AgentTrustCredential"
+    ],
+    "signer": null,
+    "payer": "0x1111111111111111111111111111111111111111",
+    "amount": "10000",
+    "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "claimed_did_sha256": "3dde6340a25d03e424147bef753c873793ea7c829dcfac241d5ee7912733a573",
+    "id_level": "moltrust",
+    "reason": "ok"
+   },
+   "enforce": {
+    "status": 200,
+    "decision": "allow"
+   }
+  }
+ ]
+}
