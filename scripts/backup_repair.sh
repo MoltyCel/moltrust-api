@@ -8,9 +8,9 @@
 # the console can do that itself, and does it here.
 #
 # What it does, inside one lock:
-#   1. Is there a complete DB dump of today (UTC)? If not, run backup_db.sh
-#      (not in this repository, path configurable) and check that the new dump
-#      ends with "PostgreSQL database dump complete".
+#   1. Is there a complete DB dump of today (UTC)? If not, run backup_db.sh.
+#      Whether a dump is complete says backup_db.sh --today: it decrypts the
+#      file and looks for "PostgreSQL database dump complete" at its end.
 #   2. Is the newest off-site snapshot younger than OFFSITE_MAX_AGE_H, and was
 #      no new dump made? Then there is nothing to do. Otherwise run
 #      offsite_backup.sh with a short wait for the dump, because the dump is
@@ -41,7 +41,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_DB="${BACKUP_DB_SCRIPT:-/home/moltstack/backup_db.sh}"
+BACKUP_DB="${BACKUP_DB_SCRIPT:-$HERE/backup_db.sh}"
 OFFSITE="${OFFSITE_BACKUP_BIN:-$HERE/offsite_backup.sh}"
 CHECK="${OFFSITE_CHECK_BIN:-$HERE/offsite_backup_check.sh}"
 ENV_FILE="${OFFSITE_ENV:-${HOME}/.config/restic/offsite.env}"
@@ -121,11 +121,7 @@ CONSOLE="im Console-Tab BAK-REPAIR nennen, die Console liest das Protokoll und b
 
 today_dump() {
   # Newest complete dump of today (UTC), the same rule offsite_backup.sh uses.
-  local cand
-  cand=$(ls -1t "$DUMPS"/moltstack_"$(date -u +%Y%m%d)"_*.sql 2>/dev/null | head -1)
-  [ -n "$cand" ] || return 1
-  tail -c 4096 "$cand" | grep -q 'PostgreSQL database dump complete' || return 1
-  printf '%s\n' "$cand"
+  OFFSITE_DUMP_DIR="$DUMPS" "$HERE/backup_db.sh" --today 2>/dev/null
 }
 
 disk_use() {
@@ -234,11 +230,11 @@ log "Lauf $((recent + 1)) von $DECKEL in 24 h; Dump von heute fehlt: $need_dump,
 
 # --- 1. the dump -------------------------------------------------------------
 if [ "$need_dump" -eq 1 ]; then
-  mkdir -p "$DUMPS" 2>/dev/null
+  mkdir -p -m 700 "$DUMPS" 2>/dev/null
   if [ ! -x "$BACKUP_DB" ]; then
     fail "backup_db.sh fehlt oder ist nicht ausfuehrbar unter $BACKUP_DB" "$CONSOLE"
   fi
-  run_step backup_db "$DB_TIMEOUT" "$BACKUP_DB"
+  run_step backup_db "$DB_TIMEOUT" "$BACKUP_DB" --if-missing
   if ! dump=$(today_dump); then
     classify backup_db "$STEP_RC" "$TMP/backup_db.out"
   fi
