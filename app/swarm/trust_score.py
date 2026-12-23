@@ -14,19 +14,12 @@ Seed agents get base_score directly when no endorsements exist.
 """
 import math
 import asyncpg
-import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from app.swarm.anti_collusion import (
     circular_endorsers, compute_sybil_penalty, seed_scores,
 )
 from app.swarm.violation_penalty import compute_violation_penalty
-
-DB_CONFIG = {
-    "host": "localhost",
-    "database": os.getenv("DB_NAME", "moltstack"),
-    "user": "moltstack",
-}
 
 MAX_SCORE = 100.0
 DECAY_HALF_LIFE_DAYS = 90

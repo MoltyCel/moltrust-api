@@ -294,18 +294,10 @@ async def startup():
     global db_pool
     # The marker c-app-info-reaches-journal looks for after each start.
     logger.info("app logging ready: INFO from moltrust reaches stderr")
-    # MOLTSTACK_DB_PW is required at startup. Empty password against a
-    # misconfigured Postgres could silently succeed in development and
-    # mask credential-rotation incidents in production.
-    _db_pw = os.getenv("MOLTSTACK_DB_PW")
-    if not _db_pw:
-        raise RuntimeError("MOLTSTACK_DB_PW environment variable is required")
+    # On the server: the local socket, no password (app/db_login.py).
+    from app.db_login import db_login
     try:
-        db_pool = await asyncpg.create_pool(
-            host=os.getenv("DB_HOST", "localhost"), database=os.getenv("DB_NAME", "moltstack"),
-            user="moltstack", password=_db_pw,
-            min_size=2, max_size=10
-        )
+        db_pool = await asyncpg.create_pool(**db_login(), min_size=2, max_size=10)
     except Exception as e:
         print(f"DB pool warning: {e} - running without DB")
     # Create sports table
