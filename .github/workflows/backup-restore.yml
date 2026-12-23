@@ -1,0 +1,97 @@
+# The backup scripts with the real programs, and one measured restore.
+#
+# Its own workflow because the jobs in fork-ci.yml have neither age nor restic;
+# there tests/test_backup_db.py and tests/test_backup_repair.py are skipped.
+# BACKUP_TESTS_REQUIRE_TOOLS=1 turns that skip into a failure here.
+#
+# The restore: a database of generated rows in the size of the production
+# database is dumped with scripts/backup_db.sh and loaded into a throwaway
+# cluster with scripts/db_restore_probe.sh. No production data, no secret.
+
+name: backup-restore
+
+on:
+  pull_request:
+    paths: &paths
+      - 'scripts/*backup*'
+      - 'scripts/db_restore_probe.sh'
+      - 'scripts/check_plaintext_dumps.py'
+      - 'scripts/security_check.sh'
+      - 'tests/test_backup*'
+      - 'tests/test_check_plaintext_dumps.py'
+      - '.github/workflows/backup-restore.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-restore-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backup:
+    name: backup, repair and restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install age, PostgreSQL 16 and restic 0.19.1
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age postgresql-16
+          sudo systemctl stop postgresql || true
+          gh release download v0.19.1 -R restic/restic -p 'restic_0.19.1_linux_amd64.bz2' -p SHA256SUMS -D "$RUNNER_TEMP/restic"
+          cd "$RUNNER_TEMP/restic"
+          sha256sum -c --ignore-missing SHA256SUMS
+          bunzip2 restic_0.19.1_linux_amd64.bz2
+          sudo install -m 755 restic_0.19.1_linux_amd64 /usr/local/bin/restic
+          age --version; restic version; /usr/lib/postgresql/16/bin/postgres --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: tests
+        env:
+          BACKUP_TESTS_REQUIRE_TOOLS: '1'
+        run: |
+          pip install -q -r requirements.txt pytest pytest-asyncio pytest-timeout httpx
+          touch "$HOME/.moltrust_secrets"
+          pytest -v --tb=short -rfEs --noconftest --timeout=300 tests/test_backup_db.py tests/test_backup_repair.py tests/test_check_plaintext_dumps.py
+      - name: measure one restore
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:/usr/lib/postgresql/16/bin"
+          W="$RUNNER_TEMP/src"; mkdir -p "$W"
+          initdb -D "$W/data" -U moltstack -A trust -E UTF8 >/dev/null
+          pg_ctl -D "$W/data" -w -l "$W/log" -o "-c listen_addresses='' -c unix_socket_directories='$W'" start >/dev/null
+          createdb -h "$W" -U moltstack moltstack
+          # About 500 MB: ids and hashes as text, one JSON document per row, indexes.
+          psql -h "$W" -U moltstack -d moltstack -Xq -v ON_ERROR_STOP=1 <<'SQL'
+          create table agents (did text primary key, mail text, created_at timestamptz default now());
+          insert into agents select 'did:moltrust:'||md5(i::text), md5(i::text)||'@example.org' from generate_series(1,2000) i;
+          create table request_log (id bigserial primary key, did text references agents(did), path text, at timestamptz, digest text);
+          insert into request_log (did, path, at, digest)
+            select 'did:moltrust:'||md5((1+i%2000)::text), '/identity/verify/'||(i%500), now()-i*interval '1 second', encode(sha256(i::text::bytea),'hex')
+            from generate_series(1,1500000) i;
+          create index on request_log (did, at);
+          create table credentials (id bigserial primary key, did text references agents(did), raw_vc jsonb);
+          insert into credentials (did, raw_vc)
+            select 'did:moltrust:'||md5((1+i%2000)::text), jsonb_build_object('id', i, 'proof', repeat(encode(sha256(i::text::bytea),'hex'), 8))
+            from generate_series(1,60000) i;
+          SQL
+          mkdir -p "$HOME/.config/age"; age-keygen -o "$HOME/.config/age/secrets.key" 2>/dev/null
+          before=$(psql -h "$W" -U moltstack -d moltstack -AtXc "select (select count(*) from agents)||' '||(select count(*) from request_log)||' '||(select count(*) from credentials)||' '||pg_database_size('moltstack')")
+          echo "source: agents request_log credentials bytes = $before"
+          s=$(date +%s.%N)
+          PGHOST="$W" scripts/backup_db.sh > "$W/path"
+          e=$(date +%s.%N)
+          awk -v a="$s" -v b="$e" 'BEGIN {printf "dump, encrypt and check: %.1f s\n", b - a}'
+          head -c 21 "$(cat "$W/path")"; echo; stat -c '%a %s %n' "$(cat "$W/path")"
+          out=$(PG_BIN=/usr/lib/postgresql/16/bin scripts/db_restore_probe.sh); echo "$out"
+          case "$out" in *" errors=0 psql_exit=0 tables=3 "*) ;; *) exit 1 ;; esac
+          python3 -I scripts/check_plaintext_dumps.py --max-age-min 0
