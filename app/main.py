@@ -28,6 +28,7 @@ from app.did_web_identity import require_document_for as require_did_web_documen
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import usage_register as _usage_register
+from app import api_key_store as _api_key_store
 from app import renewal as _renewal
 from app import track_record_score as _track_record_score
 from app import referral as _referral
@@ -260,6 +261,9 @@ SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',presets:[SwaggerUIBund
 if not os.getenv("MOLTRUST_API_KEYS"):
     raise RuntimeError("MOLTRUST_API_KEYS environment variable is required — no default key allowed")
 API_KEYS = set(os.getenv("MOLTRUST_API_KEYS").split(","))
+# Digests of the keys in api_keys (app/api_key_store.py): filled at startup and at
+# every issuance. The keys themselves are held nowhere after they were handed out.
+API_KEY_DIGESTS: set[str] = set()
 # Use a benign default for DATABASE_URL — the previous default contained a
 # `$(...)` shell-injection antipattern that did nothing because the value
 # was never shelled out, but was confusing on review.
@@ -1434,6 +1438,8 @@ def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
     for known in API_KEYS:
         if secrets.compare_digest(provided, known.encode("utf-8", "surrogateescape")):
             matched = True
+    if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
+        matched = True
     if not matched:
         raise HTTPException(403, "Invalid API key")
     return x_api_key
@@ -1451,6 +1457,8 @@ def _api_key_auth(x_api_key: str) -> dict:
     for known in API_KEYS:
         if secrets.compare_digest(provided, known.encode("utf-8", "surrogateescape")):
             matched = True
+    if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
+        matched = True
     if not matched:
         raise HTTPException(401, "Invalid API key")
     return {"auth_method": "api_key", "key_id": x_api_key}
@@ -2060,7 +2068,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
             #  tracked in email_path_registrations (owned by this role) because
             #  the agents table is postgres-owned and can't take a new column.
             reg_domain = None
-            key_email = await conn.fetchval("SELECT email FROM api_keys WHERE key = $1", api_key)
+            key_email = await conn.fetchval("SELECT email FROM api_keys WHERE key = ANY($1::text[])", _api_key_store.lookup_forms(api_key))
             if key_email:
                 reg_domain = _email_domain(key_email)
             if reg_domain and reg_domain not in PUBLIC_EMAIL_PROVIDERS:
@@ -2650,7 +2658,7 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
                 await _usage_register.touch(conn, fp)
     if not created:
         return JSONResponse(status_code=409, content=_usage_register_repeat_body(agent_did))
-    API_KEYS.add(api_key)
+    API_KEY_DIGESTS.add(_api_key_store.stored_form(api_key))
     if body.referrer_did:
         await _referral.refresh_quietly(db_pool, body.referrer_did)
     return {
@@ -5416,9 +5424,9 @@ async def register_batch(request: Request):
             api_key = f"mt_{secrets.token_hex(16)}"
             await conn.execute(
                 "INSERT INTO api_keys (key, owner_did, active, email) VALUES ($1, $2, true, $3)",
-                api_key, agent_did, f"batch-{body.external_system}@moltrust.ch"
+                _api_key_store.stored_form(api_key), agent_did, f"batch-{body.external_system}@moltrust.ch"
             )
-            API_KEYS.add(api_key)
+            API_KEY_DIGESTS.add(_api_key_store.stored_form(api_key))
 
             # 3. Bridge external DID
             await conn.execute(
@@ -6373,16 +6381,16 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
             # `OR email = $2` keeps exact-match dedup working for legacy rows
             # whose email_normalized has not been backfilled yet.
             existing = await conn.fetchval(
-                "SELECT key FROM api_keys WHERE email_normalized = $1 OR email = $2",
+                "SELECT 1 FROM api_keys WHERE email_normalized = $1 OR email = $2 LIMIT 1",
                 email_norm, body.email,
             )
             if existing:
                 return {"status": "exists", "message": "API key already issued for this email. Contact support if lost."}
             await conn.execute(
                 "INSERT INTO api_keys (key, email, email_normalized) VALUES ($1, $2, $3)",
-                key, body.email, email_norm,
+                _api_key_store.stored_form(key), body.email, email_norm,
             )
-            API_KEYS.add(key)
+            API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
             # Mint the paying-account edge (payer_ref) at key issuance.
             from app.accounts import create_account_for_key
             payer_ref = await create_account_for_key(
@@ -6448,7 +6456,7 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
             )
 
         existing = await conn.fetchval(
-            "SELECT key FROM api_keys WHERE owner_did = $1 AND signup_method = 'did_signature'",
+            "SELECT 1 FROM api_keys WHERE owner_did = $1 AND signup_method = 'did_signature' LIMIT 1",
             did,
         )
         if existing:
@@ -6458,9 +6466,9 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
         key = f"mt_{secrets.token_hex(16)}"
         await conn.execute(
             "INSERT INTO api_keys (key, owner_did, signup_method) VALUES ($1, $2, 'did_signature')",
-            key, did,
+            _api_key_store.stored_form(key), did,
         )
-        API_KEYS.add(key)
+        API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
 
     return {
         "status": "created",
@@ -6481,7 +6489,7 @@ async def load_api_keys():
             async with db_pool.acquire() as conn:
                 rows = await conn.fetch("SELECT key FROM api_keys WHERE active = TRUE")
                 for row in rows:
-                    API_KEYS.add(row["key"])
+                    API_KEY_DIGESTS.add(_api_key_store.as_stored(row["key"]))
                 print(f"Loaded {len(rows)} API keys from DB")
         except Exception as e:
             print(f"Could not load API keys: {e}")
@@ -10806,7 +10814,8 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
             principal = auth.get("did")
         else:
             principal = await conn.fetchval(
-                "SELECT owner_did FROM api_keys WHERE key = $1 AND active = true", auth.get("key_id"))
+                "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+                _api_key_store.lookup_forms(auth.get("key_id")))
         if not principal:
             raise HTTPException(401, "could not resolve authenticated principal")
         if action_context.get("agent_did") != principal:
@@ -11178,8 +11187,8 @@ async def ipr_submit(request: Request, api_key: str = Depends(verify_api_key)):
     # Verify agent_did matches API key owner
     async with db_pool.acquire() as conn:
         owner = await conn.fetchval(
-            "SELECT owner_did FROM api_keys WHERE key = $1 AND active = true",
-            api_key
+            "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            _api_key_store.lookup_forms(api_key)
         )
         if not owner:
             raise HTTPException(403, "Invalid API key")
@@ -11373,8 +11382,8 @@ async def ipr_outcome(ipr_id: str, request: Request):
             raise HTTPException(404, "IPR not found")
 
         owner = await conn.fetchval(
-            "SELECT owner_did FROM api_keys WHERE key = $1 AND active = true",
-            api_key
+            "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            _api_key_store.lookup_forms(api_key)
         )
         if owner != row["agent_did"]:
             raise HTTPException(403, "Not the IPR owner")
@@ -13778,8 +13787,7 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
 
     if not api_key:
         raise HTTPException(401, "X-API-Key header required")
-    if api_key not in API_KEYS:
-        raise HTTPException(401, "Invalid API key")
+    _api_key_auth(api_key)
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -13787,7 +13795,8 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
     async with db_pool.acquire() as conn:
         # Check partner tier
         key_row = await conn.fetchrow(
-            "SELECT tier, label FROM api_keys WHERE key = $1 AND active = true", api_key
+            "SELECT tier, label FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            _api_key_store.lookup_forms(api_key)
         )
         if not key_row or key_row["tier"] != "partner":
             raise HTTPException(403, "Partner-tier API key required")
@@ -14135,7 +14144,8 @@ async def board_post(request: Request, body: BoardEntryRequest,
     now = _dt.datetime.now(timezone.utc)
     async with db_pool.acquire() as conn:
         owner = await conn.fetchval(
-            "SELECT owner_did FROM api_keys WHERE key = $1 AND active = true", api_key)
+            "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            _api_key_store.lookup_forms(api_key))
         if not owner:
             # A key that authenticates but is bound to no DID cannot post: the
             # entry would have no owner to answer for it.

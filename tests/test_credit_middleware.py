@@ -689,7 +689,7 @@ async def test_refused_call_is_charged_then_refunded_in_the_ledger(
     from app.main import db_pool
 
     did, _ = await credit_test_agent(balance=5)
-    _, other_key = await credit_test_agent(balance=5)
+    other_did, other_key = await credit_test_agent(balance=5)
 
     # Foreign DID: the handler answers 403 after the middleware charged.
     resp = await async_client.post(
@@ -698,8 +698,6 @@ async def test_refused_call_is_charged_then_refunded_in_the_ledger(
     assert resp.status_code == 403, f"{resp.status_code} {resp.text[:200]}"
 
     async with db_pool.acquire() as conn:
-        other_did = await conn.fetchval(
-            "SELECT owner_did FROM api_keys WHERE key = $1", other_key)
         rows = await conn.fetch(
             "SELECT from_did, to_did, amount, tx_type, reference, balance_after "
             "FROM credit_transactions WHERE $1 IN (from_did, to_did) "
