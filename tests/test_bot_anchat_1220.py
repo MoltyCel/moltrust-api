@@ -128,7 +128,7 @@ def test_success_is_written_into_the_message(monkeypatch):
     assert antworten == []                                      # no second message
     chat_id, mid, text, markup = edits[0]
     assert (chat_id, mid) == (LARS, 8223)
-    assert v["entwurf"].split("\n")[0] in text                   # the draft stays in the message
+    assert "Entwurf folgt im Chat" in text                      # the card stays in the message
     assert "An den Chat übergeben: https://github.com/x/31#issuecomment-1" in text
     assert [b["text"] for z in markup["inline_keyboard"] for b in z] == ["\U0001f4ac beim Chat"]
 
@@ -146,7 +146,9 @@ def test_forced_failure_names_reason_and_a_way_without_tools(monkeypatch):
     assert r == "fehlgeschlagen"
     text, markup = edits[0]
     assert "Nicht an den Chat übergeben: GitHub nicht erreichbar (ConnectionError)" in text
-    assert "Entwurf oben in dieser Nachricht markieren, kopieren und im Chat einfügen" in text
+    # The draft is in the chat's file, not in the message (ops DEFEKT-CHATEINGANG-1223).
+    assert "der Entwurf liegt schon in der Ablage chat-eingang" in text
+    assert f"das Kürzel {MA.chat_eingang.kuerzel(v)} nennen" in text
     # The keyboard comes back, so the press can be repeated.
     assert f"ma|chat|{v['id']}" in [b["callback_data"] for z in markup["inline_keyboard"] for b in z]
     assert "chat_claim" not in MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]

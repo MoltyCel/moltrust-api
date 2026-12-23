@@ -1,0 +1,30 @@
+id: c-mail-chat-eingang
+titel: Every mail the chat has to know about lies as a file in its handover folder, and the Mac fetches it
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-chateingang
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-CHATEINGANG-1223). Around midnight two direct mails of
+  a standards contact came in. The chat, which writes the answers, learned of
+  them at 05:32 and 05:33 MEZ, when Lars pasted them by hand: it has no
+  mailbox, and nothing handed it the text. Since then the mail agent writes one
+  file per selected mail (Lars has to act; Standards, Sicherheitsmeldung,
+  Partner; direct mail from someone who writes in a list thread) to
+  data/mail_agent/chat-eingang/, and a launchd job on the Mac fetches them.
+  This check reads the stored proposals, independently of the selection code:
+  every proposal made since the change that is in one of the three classes or
+  was offered to Lars names a file, the file is there until it is 30 days old,
+  and no file waits longer than 48 hours for the Mac. The 48 hours cover a
+  night and a day with the Mac asleep; before the first pickup that part is
+  silent. Exit 1 lists the finding. No autofix: the text of a mail that was
+  not filed has to be read from the mailbox again.

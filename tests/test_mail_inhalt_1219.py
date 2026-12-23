@@ -67,7 +67,9 @@ def test_partner_draft_shows_an_chat_instead_of_senden():
     assert f"ma|chat|{v['id']}" in knoepfe
     assert not any(k.startswith("ma|send|") for k in knoepfe)
     assert f"ma|edit|{v['id']}" in knoepfe          # Ändern stays
-    assert "Versand über den Chat" in knoepfe[-1]
+    # The card names the mail and points to the chat; the draft itself is in
+    # the chat's file (ops DEFEKT-CHATEINGANG-1223).
+    assert knoepfe[-1].endswith("Entwurf folgt im Chat") and v["entwurf"] not in knoepfe[-1]
     assert MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]["weg"] == MA.WEG_CHAT
 
 
