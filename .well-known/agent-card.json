@@ -331,6 +331,29 @@
       ]
     },
     {
+      "id": "foreign-proof-decision",
+      "name": "Decision on a foreign agent proof (AP2, ACK-ID)",
+      "description": "An agent calls your service and shows a proof from its own ecosystem: an AP2 v0.2 payment mandate or an ACK-ID ControllerCredential with a signed handshake. Checks signature, issuer, validity and the binding to the agent that made the request, and answers allow, deny or step_up with the reasons and a MolCheck record (core, core_digest) you recompute offline with the PyPI package moltrust-enforce. Any other format, and anything that cannot be checked, is deny. step_up: everything else holds and one AP2 limit needs state only you have. An allow on ACK-ID shows who controls the agent; the format states no scope and no limit. Each call draws one receipt from your verifier quota, no separate price. Served over REST, not as an A2A task: POST /molcheck/foreign/check (X-API-Key or X-MolTrust-DID, 60/minute); POST /molcheck/foreign/verify repeats the checks without a decision, free, and also reads x401 and ERC-8004 proofs. Docs: https://github.com/MoltyCel/moltrust-api/blob/main/docs/foreign-proofs.md",
+      "tags": [
+        "ap2",
+        "ack-id",
+        "mandate",
+        "authorization",
+        "verification",
+        "molcheck"
+      ],
+      "examples": [
+        "POST https://api.moltrust.ch/molcheck/foreign/check",
+        "POST https://api.moltrust.ch/molcheck/foreign/verify"
+      ],
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
+    },
+    {
       "id": "compliance-assess",
       "name": "EU AI Act risk classification",
       "description": "Classify an AI system under Regulation (EU) 2024/1689: risk tier (prohibited/high/limited/minimal), obligations checklist, gap analysis, with EUR-Lex article pins. Served over REST, not as an A2A task: POST /compliance/assess (X-API-Key).",
