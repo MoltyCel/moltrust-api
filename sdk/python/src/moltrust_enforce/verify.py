@@ -22,7 +22,13 @@ V4 Nachrechnung
     `f_ext(mandate, transaction, bundle)` ergibt denselben `core_digest` und dasselbe
     Verdikt wie der Record.
 
-Alle vier gruen: das Urteil steht unabhaengig vom Betreiber. Eine faellt: der Record traegt
+V5 Echtheit des Mandats (nur wenn der Beleg `authenticity` traegt)
+    Hat der Dienst eine signierte Vollmacht geprueft, wird das hier wiederholt: Signatur,
+    Aussteller, Delegationskette und Fenster, gegen Schluessel der eigenen Trust-List
+    (`envelope.py`). Hat er es nicht getan, steht NOT_CHECKED da. Das laesst den Beleg nicht
+    durchfallen, es sagt nur, was er nicht belegt; `require_signed=True` macht daraus ein FAIL.
+
+V1 bis V4 gruen und V5 nicht rot: das Urteil steht unabhaengig vom Betreiber. Eine faellt: der Record traegt
 nicht. Das ist keine Aussage darueber, ob die Aktion erlaubt waere — nur darueber, dass diese
 Antwort sie nicht belegt.
 
@@ -56,6 +62,7 @@ from .evidence import (
 
 PASS = "PASS"
 FAIL = "FAIL"
+NOT_CHECKED = "NOT_CHECKED"
 
 _CHECKS = ("V1", "V2", "V3", "V4")
 
@@ -76,6 +83,13 @@ class AerVerifyResult:
 
     def __bool__(self) -> bool:
         return self.ok
+
+    @property
+    def mandate_signature_verified(self) -> bool:
+        """The service verified the mandate's signature and V5 repeated it here. False for a
+        bare mandate, for a refused envelope and for a receipt that says nothing about it."""
+        check = self.checks.get("V5", {})
+        return check.get("result") == PASS and isinstance(check.get("detail"), dict)
 
 
 @dataclass
@@ -303,17 +317,40 @@ def _check_v4(report: _Report, record: Any, bundle: Any,
                          fresh["core_digest"]), fresh["verdict"]
 
 
+def _check_v5(report: _Report, record: Any, bundle: Any, authenticity: Any,
+              trust_list: Any, require_signed: bool) -> None:
+    from .envelope import check_authenticity
+    if authenticity is None:
+        if require_signed:
+            report.record("V5", False, "the receipt does not say whether the mandate "
+                                       "signature was checked")
+        return
+    timestamp = bundle.get("decision_timestamp") if isinstance(bundle, dict) else None
+    result, reason, detail = check_authenticity(
+        authenticity, record.get("core") if isinstance(record, dict) else None,
+        trust_list, parse_timestamp(timestamp), timestamp)
+    if result == NOT_CHECKED and not require_signed:
+        report.checks["V5"] = {"result": NOT_CHECKED, "reason": reason, "detail": detail}
+        return
+    report.record("V5", result == PASS, reason, detail)
+
+
 # ------------------------------------------------------------------------ oeffentlich
 
 def verify_record(record: Any, bundle: Any, mandate: Any, transaction: Any,
-                  trust_list: Any) -> AerVerifyResult:
+                  trust_list: Any, authenticity: Any = None,
+                  require_signed: bool = False) -> AerVerifyResult:
     """V1 bis V4 gegen einen Verdikt-Record. Alle vier laufen, auch wenn eine schon faellt —
-    ein Bericht, der nach der ersten Abweichung abbricht, verschweigt die anderen."""
+    ein Bericht, der nach der ersten Abweichung abbricht, verschweigt die anderen.
+
+    `authenticity` ist der gleichnamige Teil eines Belegs; mit ihm laeuft V5 dazu."""
     report = _Report()
     _check_v1(report, record, bundle, mandate, transaction)
     _check_v2(report, bundle, trust_list)
     _check_v3(report, bundle)
     _ok4, verdict = _check_v4(report, record, bundle, mandate, transaction)
-    ok = all(report.checks.get(name, {}).get("result") == PASS for name in _CHECKS)
+    _check_v5(report, record, bundle, authenticity, trust_list, require_signed)
+    ok = (all(report.checks.get(name, {}).get("result") == PASS for name in _CHECKS)
+          and report.checks.get("V5", {}).get("result") != FAIL)
     return AerVerifyResult(ok=ok, checks=report.checks, failures=tuple(report.failures),
                            recomputed_verdict=verdict)
