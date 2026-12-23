@@ -22,6 +22,9 @@ Who signs what:
 - Evidence items: the source that knows the fact (shop, ERP, block list). The
   service does not authenticate them; it does not know which sources the
   verifier trusts. That is V2 at the verifier.
+- The mandate: its issuer, if the caller sends the envelope (`aae_jws`). The service
+  verifies it (envelope_proof.py) and says so in `authenticity`; V5 at the verifier
+  repeats that. A bare mandate is `not_checked`, in every receipt about one.
 - The verdict record: nobody. Its value is V4, everyone recomputes it.
 - The issuer proof `moltrust_receipt.signature`: the receipt key, its own key
   (MOLTRUST_RECEIPT_PRIVATE_KEY, kid moltrust-receipt-2026-v1), never the
@@ -48,6 +51,8 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.enforcement import envelope_proof
+
 RECEIPT_FORMAT = "moltrust-aer-receipt/v1"
 ISSUER = "did:web:api.moltrust.ch#enforce"
 # The source id under which MolTrust would sign facts the service knows itself
@@ -68,7 +73,8 @@ ENABLED_ALGS = frozenset({ED25519})
 
 # Up to 64 evidence items of up to 8 KiB each do not fit the 64 KiB of /enforce/check.
 MAX_BODY_BYTES = 262144
-REQUEST_KEYS = ("mandate", "transaction", "evidence", "prev_core_digest")
+REQUEST_KEYS = ("mandate", "transaction", "evidence", "prev_core_digest",
+                "aae_jws", "ancestor_jws", "expected_issuer")
 
 
 class ReceiptKeyUnavailable(RuntimeError):
@@ -278,7 +284,15 @@ def parse_request(body: Any) -> dict:
         if problem is not None:
             raise ReceiptInputError(f"evidence[{i}]: {problem}")
         statements.append(statement)
-    return {"mandate": body.get("mandate"), "transaction": body.get("transaction"),
+    try:
+        envelope = envelope_proof.envelope_request(body)
+    except ValueError as e:
+        raise ReceiptInputError(str(e))
+    # With an envelope the mandate is the verified one, set by the route together with
+    # `authenticity`; until then there is none.
+    return {"mandate": body.get("mandate") if envelope is None else None,
+            "transaction": body.get("transaction"), "envelope": envelope,
+            "authenticity": envelope_proof.bare_statement() if envelope is None else None,
             "evidence": evidence, "statements": statements, "prev_core_digest": prev}
 
 
@@ -309,6 +323,9 @@ def _partition(req: dict, decision_ts: str) -> Tuple[List[dict], List[dict]]:
 def issue(req: dict, signer: ReceiptSigner, now: datetime.datetime) -> dict:
     """The response of POST /enforce/check-with-evidence. Pure apart from the signature."""
     sdk = _sdk()
+    authenticity = req["authenticity"]
+    if authenticity is None:
+        raise RuntimeError("the envelope was not verified before issuing")
     decision_ts = _ts(now)
     kept, excluded = _partition(req, decision_ts)
     mandate, transaction = req["mandate"], req["transaction"]
@@ -332,6 +349,8 @@ def issue(req: dict, signer: ReceiptSigner, now: datetime.datetime) -> dict:
         "bundle": bundle,
         "mandate": mandate,
         "transaction": transaction,
+        # Whether the mandate's signature was checked; V5 of moltrust-verify repeats it.
+        "authenticity": envelope_proof.receipt_statement(authenticity, req["envelope"]),
         "moltrust_receipt": {
             "format": RECEIPT_FORMAT,
             "issuer": ISSUER,
@@ -341,9 +360,10 @@ def issue(req: dict, signer: ReceiptSigner, now: datetime.datetime) -> dict:
     }
     return {
         "verdict": result["verdict"],
-        "reason": result["reason"],
+        "reason": authenticity.get("reason") or result["reason"],
         "grant_index": result["grant_index"],
         "trace": result["trace"],
+        "authenticity": authenticity,
         "decision_timestamp": decision_ts,
         "evidence_excluded": excluded,
         "receipt": sign_receipt(receipt, signer),
@@ -354,7 +374,10 @@ def issue(req: dict, signer: ReceiptSigner, now: datetime.datetime) -> dict:
 OPENAPI_EXTRA: Dict[str, Any] = {
     "requestBody": {"required": True, "content": {"application/json": {
         "schema": {"type": "object", "properties": {
-            "mandate": {"type": "object", "description": "AAE mandate with grants, as for /enforce/check"},
+            "aae_jws": {"type": "string", "description": "the signed envelope as a compact JWS; signature, issuer, chain, window and revocation are verified and the mandate is taken from it"},
+            "ancestor_jws": {"type": "array", "items": {"type": "string"}, "description": "the signed parents of a delegated envelope, in any order"},
+            "expected_issuer": {"type": "string", "description": "DID that must stand at the root of the chain; anything else is DENY"},
+            "mandate": {"type": "object", "description": "bare AAE mandate with grants, as for /enforce/check; its origin is not verified, and authenticity.status says not_checked"},
             "transaction": {"type": "object", "description": "the intended action; transaction.action carries exactly the type_fields of the grant"},
             "evidence": {"type": "array", "items": {"type": "object"},
                          "description": "DSSE envelopes (payloadType application/vnd.moltrust.aer-evidence+json), signed by their sources; brought by the caller"},

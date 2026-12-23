@@ -45,8 +45,20 @@ async def test_switched_off_denies_without_a_lookup(monkeypatch):
     assert v["verdict"] == "DENY" and "not yet enforceable" in v["reason"]
 
 
-def test_the_switch_ships_off():
-    assert evaluator.REVOCATION_FETCH is False
+def test_the_switch_is_on():
+    assert evaluator.REVOCATION_FETCH is True
+
+
+async def test_an_answer_about_another_envelope_denies(lookup):
+    lookup((200, body(id="urn:uuid:2", revoked=False)))
+    v = await _eval_revocation_check({"revocation_check": TEMPLATE}, "urn:uuid:1")
+    assert v["verdict"] == "DENY" and "another id" in v["reason"]
+
+
+async def test_an_empty_template_is_not_an_absent_one(lookup):
+    calls = lookup((200, body(id="urn:uuid:1", revoked=False)))
+    v = await _eval_revocation_check({"revocation_check": 0}, "urn:uuid:1")
+    assert v["verdict"] == "DENY" and calls == []
 
 
 async def test_no_revocation_check_means_no_verdict(lookup):

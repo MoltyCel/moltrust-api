@@ -67,6 +67,8 @@ with `write(row)`, or an array of these. NDJSON also takes `rotate`, see below.
 - **SQLite** (path ending in `.db`, `.sqlite`, `.sqlite3`): table `ledger`, one
   column per field, `credential_types` as JSON text. Uses `node:sqlite`, so
   Node 22.13 or newer.
+- **CEF over syslog, OCSF**: `syslogSink` and `siemFileSink` from
+  `@moltrust/ledger/siem`, see [docs/siem.md](docs/siem.md).
 
 Writes are queued and happen after the response; nothing on the request path
 waits for a disk. A failed write loses those rows and counts them. The queue is
@@ -193,8 +195,7 @@ receives none.
 
 ## Not in 0.1.0
 
-CEF/syslog, OCSF, the local view, retention and erasure, the hash chain, Hono
-and Python ports.
+The local view, retention and erasure, the hash chain, Hono and Python ports.
 
 ## Tests
 
