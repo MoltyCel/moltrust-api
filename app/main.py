@@ -92,6 +92,7 @@ from app.enforcement.subject_binding import (
 )
 from app.enforcement.enforce_check import enforce_check
 from app.enforcement.ratify import ratify, RatifyError
+from app.enforcement import envelope_proof as _envelope
 from app.enforcement import receipt as _receipt
 from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
@@ -11020,10 +11021,39 @@ async def _evidence_boundary(auth: dict, mandate, transaction, request: Request 
     return None, headers
 
 
+async def _envelope_boundary(envelope: dict, now: datetime.datetime):
+    """The signed form at the /enforce boundary (app/enforcement/envelope_proof.py).
+
+    Returns (refused, mandate, statement). refused is a 503 when the registry cannot be
+    read; an envelope that does not hold is no refusal here but mandate None, over which
+    the kernel answers DENY.
+    """
+    unavailable = JSONResponse(status_code=503, content={
+        "error": "registry_unavailable",
+        "reason": "the signing keys could not be read; the envelope was not verified"})
+    if not db_pool:
+        return unavailable, None, None
+    try:
+        mandate, statement = await _envelope.verify_envelope(envelope, db_pool, now)
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as e:
+        logger.error("envelope verification failed: %s", type(e).__name__)
+        return unavailable, None, None
+    return None, mandate, statement
+
+
 @app.post("/enforce/check", tags=["AAE Enforcement"])
 @limiter.limit("60/minute")
 async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_api_key_or_did)):
     """Laufzeit-Check fuer constraint_mode=enforce. Mandat und Transaktion kommen im Request.
+
+    Two request forms (ops ENFORCE-ECHTHEIT-1222). With `aae_jws`, the signed envelope as
+    a compact JWS (`ancestor_jws` for a delegated one, `expected_issuer` to pin who may
+    grant), the server verifies signature and key in force, issuer, delegation chain,
+    validity window and revocation, and decides over the mandate inside the envelope. If
+    any of it fails or cannot be determined the verdict is DENY with the reason and a
+    stable code in `authenticity`. With a bare `mandate` none of this is checked; the
+    answer says so: `authenticity.status` is `not_checked`. `authenticity` stands next to
+    `record`, whose core is unchanged.
 
     Der Kern (app/enforcement/enforce_check.py) liest keine Datenbank und haelt keinen
     Zustand: das Verdikt haengt ausschliesslich an mandate + transaction. Wer beide hat,
@@ -11056,23 +11086,38 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
     # `ancestors` (optional): parent mandates of a delegated mandate, root first. Each hop
     # is checked for grant attenuation (AAE -02 §5 step 9) and lands in the trace. Not
     # shaped here either; a malformed value is a DENY from the kernel.
+    try:
+        envelope = _envelope.envelope_request(body)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    # For the plan and the quota the mandate counts that the caller names; in the signed
+    # form that is the envelope's, read without trust before anything is verified.
+    mandate = (body.get("mandate") if envelope is None
+               else _envelope.claimed_mandate(envelope["aae_jws"]))
     # MolTrust Ads plan (Free/Pro) for mandates with profile "ads"; the kernel stays plan-blind.
-    if (refused := await _ads_boundary(auth, body.get("mandate"), body.get("transaction"))) is not None:
+    if (refused := await _ads_boundary(auth, mandate, body.get("transaction"))) is not None:
         return refused
     # Evidence quota (ops BELEG-ZAEHLUNG-1216): one count per operation, before the kernel,
     # so nothing over the free quota comes back as a verdict.
-    refused, ev_headers = await _evidence_boundary(auth, body.get("mandate"), body.get("transaction"),
-                                                   request)
+    refused, ev_headers = await _evidence_boundary(auth, mandate, body.get("transaction"), request)
     if refused is not None:
         return refused
-    result = enforce_check(body.get("mandate"), body.get("transaction"), prev_core_digest=prev,
+    authenticity = _envelope.bare_statement()
+    if envelope is not None:
+        refused, mandate, authenticity = await _envelope_boundary(
+            envelope, datetime.datetime.now(datetime.timezone.utc))
+        if refused is not None:
+            return refused
+    result = enforce_check(mandate, body.get("transaction"), prev_core_digest=prev,
                            ancestors=body.get("ancestors"))
     return JSONResponse(content=jsonable_encoder({
         "verdict": result["verdict"],
-        "reason": result["reason"],
+        # A refused envelope hands the kernel no mandate; its reason is the one that counts.
+        "reason": authenticity.get("reason") or result["reason"],
         "grant_index": result["grant_index"],
         "trace": result["trace"],
         "record": {"core": result["core"], "core_digest": result["core_digest"]},
+        "authenticity": authenticity,
     }), headers=ev_headers)
 
 
@@ -11092,6 +11137,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     other agents on the evidence quota, 402 when the free quota is used up.
     Nothing else is stored. The receipt carries an issuer signature by the receipt key, published
     at GET /enforce/trust-list. No receipt key: 503, never an unsigned receipt.
+    `aae_jws` instead of a bare `mandate` has the signed envelope verified as on
+    /enforce/check; `receipt.authenticity` says whether that happened and carries the
+    envelopes, so moltrust-verify repeats the check (V5).
     Logic: app/enforcement/receipt.py.
     """
     now = _receipt.decision_time()
@@ -11101,6 +11149,13 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     try:
         req = _receipt.parse_request(_json_intake.parse(raw))
         signer = _receipt.get_signer()
+        if (envelope := req["envelope"]) is not None:
+            counted = _envelope.claimed_mandate(envelope["aae_jws"])
+            refused, req["mandate"], req["authenticity"] = await _envelope_boundary(envelope, now)
+            if refused is not None:
+                return refused
+        else:
+            counted = req["mandate"]
         response = _receipt.issue(req, signer, now)
     except _json_intake.JsonIntakeError as e:
         raise HTTPException(422, f"JSON intake refused the body: {e}")
@@ -11109,9 +11164,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     except _receipt.ReceiptKeyUnavailable as e:
         return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
                                                       "reason": str(e)})
-    if (refused := await _ads_boundary(auth, req["mandate"], req["transaction"])) is not None:
+    if (refused := await _ads_boundary(auth, counted, req["transaction"])) is not None:
         return refused
-    refused, ev_headers = await _evidence_boundary(auth, req["mandate"], req["transaction"], request)
+    refused, ev_headers = await _evidence_boundary(auth, counted, req["transaction"], request)
     if refused is not None:
         return refused
     return JSONResponse(content=jsonable_encoder(response), headers=ev_headers)
