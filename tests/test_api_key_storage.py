@@ -9,6 +9,7 @@ import uuid
 import pytest
 
 import app.main as m
+from app.api_key_store import lookup_forms, stored_form
 
 
 @pytest.fixture(autouse=True)
@@ -160,3 +161,26 @@ async def test_the_row_is_no_key_in_a_request_body_either(async_client, monkeypa
 
 async def test_an_unknown_key_is_refused_as_before(async_client, key_sets):
     assert await _status(async_client, f"mt_{uuid.uuid4().hex}") == 403
+
+
+def test_the_stored_form_is_the_one_moltguard_looks_for():
+    """moltguard reads the same table (src/lib/api-key-store.ts there) and carries
+    this vector in src/invariants/api-key-lookup.test.ts."""
+    assert stored_form("mt_00112233445566778899aabbccddeeff") == \
+        "sha256:bGNriV0KNdtlRr7x7iwsyU1eeVGekf_xnIV__x5rnYU"
+
+
+@pytest.mark.parametrize("presented, forms", [
+    ("mt_x", 2),              # digest, and the key itself for a row not converted yet
+    (stored_form("mt_x"), 1),  # the content of a row: only ever the digest of it
+    ("sha256:", 1),
+    ("mt_\x00", 1),           # Postgres takes no NUL; no issued key has one
+    ("mt_\ud800", 1),
+    ("", 0),
+    (None, 0),
+])
+def test_what_is_looked_up_for_a_presented_value(presented, forms):
+    found = lookup_forms(presented)
+    assert len(found) == forms
+    assert all(f.startswith("sha256:") for f in found[:1])
+    assert presented not in found[:1]
