@@ -1,0 +1,6 @@
+# The search-time settings in props.conf (KV_MODE) have to apply in every app.
+# Without the export the Search app extracts the JSON a second time and every
+# field comes back twice.
+[]
+access = read : [ * ], write : [ admin ]
+export = system
