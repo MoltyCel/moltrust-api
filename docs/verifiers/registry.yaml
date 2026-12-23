@@ -142,7 +142,7 @@ verifiers:
   - id: api-mandate-envelope
     file: app/enforcement/envelope_proof.py
     function: _one
-    signed: [header, payload]
+    signed: [header, kid, payload, mandate]
     trusted:
       payload: signed
       kid: signed
@@ -433,7 +433,7 @@ verifiers:
   - id: sdk-mandate-envelope
     file: sdk/python/src/moltrust_enforce/envelope.py
     function: _open
-    signed: [header, payload]
+    signed: [header, kid, payload]
     trusted:
       payload: signed
       kid: signed
