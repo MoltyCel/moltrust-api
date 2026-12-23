@@ -3,7 +3,7 @@
 
 Runs the measurement of agents/proof_post.py as the Sunday post would, reads the
 x402 line the drafter gets, and holds it against a second count: every receipt of
-the window, its payer looked up in Python with app/own_addresses.is_own_address.
+the window, its payer looked up in Python against the same wallets.
 The two share the wallet list and nothing else, so a query in proof_post.py that
 stops asking who paid turns this red as soon as one of our wallets has paid.
 
@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.own_addresses import is_own_address  # noqa: E402
+from app.zahlungen_split import eigene_adressen  # noqa: E402
 
 # Ten minutes more than the post's own week. The two reads are seconds apart, and
 # a payment at the edge must not turn the check red. The comparison is one-sided,
@@ -44,8 +44,9 @@ def judge(facts: str, receipts) -> tuple[int, str]:
         return 2, "UNREADABLE: the facts name no x402 figure"
     n, usdc = int(claim.group(1)), float(claim.group(2))
     x402 = [r for r in receipts if r[2] != DEPOSIT_PATH]
-    foreign = [r for r in x402 if r[0] and not is_own_address(r[0])]
-    own = sum(1 for r in x402 if r[0] and is_own_address(r[0]))
+    ours = set(eigene_adressen())
+    foreign = [r for r in x402 if r[0] and r[0].lower() not in ours]
+    own = sum(1 for r in x402 if r[0] and r[0].lower() in ours)
     total = float(sum(r[1] for r in foreign))
     if n > len(foreign) or usdc > total + 1e-6:
         return 1, (f"weekly proof claims {n} x402 payments, {usdc} USDC; "
