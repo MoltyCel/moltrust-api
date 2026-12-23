@@ -186,6 +186,37 @@ async def test_the_credits_stay_with_the_account(async_client, domain, mails, cr
     assert ok.status_code == 200, ok.text
 
 
+@pytest.mark.parametrize("review_first", [True, False])
+async def test_a_test_account_and_an_own_signup_do_not_block_each_other(
+        async_client, domain, mails, review_first):
+    address = f"a@{domain}"
+
+    async def signup():
+        r = await async_client.post("/auth/signup", json={"email": address})
+        assert r.json()["status"] == "created", r.text
+
+    if review_first:
+        await _account(async_client, mails, address)
+        await signup()
+    else:
+        await signup()
+        await _account(async_client, mails, address)
+    again = await async_client.post("/auth/signup", json={"email": address})
+    assert again.json()["status"] == "exists"
+
+
+async def test_a_missing_table_does_not_end_the_transaction_of_a_transfer(async_client):
+    async with m.db_pool.acquire() as conn:
+        tx = conn.transaction()
+        await tx.start()
+        try:
+            await conn.execute("DROP TABLE reviewer_access")
+            assert await ra.is_reviewer_did(conn, "did:moltrust:aaaaaaaaaaaaaaaa") is False
+            assert await conn.fetchval("SELECT 1") == 1
+        finally:
+            await tx.rollback()
+
+
 async def test_the_invariant_is_silent_and_sees_a_key_past_its_end(async_client, domain, mails):
     inv = yaml.safe_load((ROOT / "docs/invariants/c-reviewer-access-limits.yaml").read_text())
     _, body = await _account(async_client, mails, f"a@{domain}")

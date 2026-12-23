@@ -47,6 +47,10 @@ The most one domain can hold is 3 accounts with 6,000 credits. An ended key is
 switched off within ten minutes. Requests that were never claimed are deleted after
 two days.
 
+Anybody can use up the five mails a domain gets in a day, since the request carries no
+proof. The reviewer then writes to info@moltrust.ch. An address that asked for a test
+account can still sign up for its own free key.
+
 ## Adding a catalog
 
 Add the mail domain and the catalog's name to `config/reviewer_domains.json` in a pull

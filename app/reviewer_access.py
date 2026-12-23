@@ -141,15 +141,13 @@ async def ensure_tables(conn) -> None:
 async def is_reviewer_did(conn, did: str) -> bool:
     """True when `did` belongs to a reviewer account, ended or not.
 
-    Only a missing table answers False: no such account can exist before it.
-    Any other failure raises and the caller's request fails.
+    Only a missing table answers False: no such account can exist before it. It
+    is asked for first, because an error would end the caller's transaction. Any
+    other failure raises and the caller's request fails.
     """
-    import asyncpg
-    try:
-        return bool(await conn.fetchval(
-            "SELECT 1 FROM reviewer_access WHERE did = $1", did))
-    except asyncpg.exceptions.UndefinedTableError:
+    if await conn.fetchval("SELECT to_regclass('reviewer_access')") is None:
         return False
+    return bool(await conn.fetchval("SELECT 1 FROM reviewer_access WHERE did = $1", did))
 
 
 async def _open_accounts(conn, domain: str) -> int:

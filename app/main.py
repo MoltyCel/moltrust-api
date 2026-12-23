@@ -6401,9 +6401,12 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
             # Dedup on the NORMALIZED email so plus-aliasing (user+1@x.com) and
             # gmail dot-tricks can't mint unlimited keys from one mailbox. The
             # `OR email = $2` keeps exact-match dedup working for legacy rows
-            # whose email_normalized has not been backfilled yet.
+            # whose email_normalized has not been backfilled yet. A reviewer's test
+            # key (app/reviewer_access.py) ends after 30 days and takes nobody's
+            # own signup away.
             existing = await conn.fetchval(
-                "SELECT 1 FROM api_keys WHERE email_normalized = $1 OR email = $2 LIMIT 1",
+                "SELECT 1 FROM api_keys WHERE (email_normalized = $1 OR email = $2) "
+                "AND signup_method IS DISTINCT FROM 'reviewer_access' LIMIT 1",
                 email_norm, body.email,
             )
             if existing:
