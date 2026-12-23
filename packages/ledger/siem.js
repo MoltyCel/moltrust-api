@@ -220,7 +220,8 @@ function toOcsf(row) {
     },
     http_request: request,
     // OCSF 1.3 requires a response with a code. 0 is no HTTP status: it stands
-    // for "the client left before a response", next to status_id 0 (Unknown).
+    // for "not known", next to status_id 0 (Unknown): the client left before a
+    // response, or the row comes from the gateway service.
     http_response: { code: answered ? row.status : 0 },
     src_endpoint: isSet(row.ip_net) ? { ip: row.ip_net } : { name: 'unknown' },
     dst_endpoint: { svc_name: row.site },

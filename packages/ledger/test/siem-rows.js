@@ -75,6 +75,7 @@ const EDGE = () => [
   row({ ip_net: '2001:db8:0:1::' }),
   row({ ip_net: null }),
   row({ status: null, ms: 30000.5 }),
+  row({ status: null, ms: null }), // every row of the gateway service
   row({ status: 500 }),
   row({ method: 'PATCH' }),
   row({ method: 'PROPFIND' }),
