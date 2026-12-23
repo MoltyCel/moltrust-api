@@ -150,7 +150,7 @@ def update(repo: pathlib.Path, state: pathlib.Path | None = None,
     return ok, line
 
 
-def problems(repo: pathlib.Path = CHECKOUT, state: pathlib.Path = STATE,
+def problems(repo: pathlib.Path, state: pathlib.Path,
              now: dt.datetime | None = None) -> list[str]:
     """What keeps the report from running main's checks. Changes nothing."""
     now = now or dt.datetime.now(dt.UTC)
@@ -174,7 +174,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     try:
-        found = problems()
+        found = problems(CHECKOUT, STATE)
     except (NotUpdated, OSError, ValueError, subprocess.TimeoutExpired) as e:
         print(f"UNREADABLE: {e}")
         return 2

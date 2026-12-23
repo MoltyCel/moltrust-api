@@ -234,10 +234,21 @@ def test_guard_reports_a_changed_tool(env):
     assert check(env) == ["tools/artefact_check.py im Checkout von Hand geändert"]
 
 
+def test_guard_command_prints_the_count_last(env, monkeypatch, capsys):
+    from scripts import conformance_checkout as cc
+    monkeypatch.setattr(cc, "CHECKOUT", env.clone)
+    assert cc.main(["--check"]) == 0
+    assert capsys.readouterr().out == "0\n"
+    push(env.src, 2)
+    assert cc.main(["--check"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and lines[-1] == "1"
+
+
 def test_guard_says_unreadable_without_a_remote(env, monkeypatch, capsys):
     from scripts import conformance_checkout as cc
+    monkeypatch.setattr(cc, "CHECKOUT", env.clone)
     env.remote.rename(env.remote.with_name("gone"))
-    monkeypatch.setattr(cc, "problems", lambda: check(env))
     assert cc.main(["--check"]) == 2
     assert capsys.readouterr().out.startswith("UNREADABLE: git ls-remote")
 
