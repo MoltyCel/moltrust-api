@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as m
-from app import accounts, agent_profile, referral
+from app import accounts, agent_profile, referral, status_list
 
 KNOWN = "did:moltrust:aaaaaaaaaaaaaaaa"
 REVOKED = "did:moltrust:bbbbbbbbbbbbbbbb"
@@ -70,7 +70,7 @@ class Pool:
 
 
 @pytest.fixture
-def env(monkeypatch, status_position):
+def env(monkeypatch):
     pool = Pool()
     refreshed = []
 
@@ -80,6 +80,12 @@ def env(monkeypatch, status_position):
     async def refresh(_pool, did):
         refreshed.append(did)
 
+    # Not the conftest fixture status_position: CI also runs this suite with
+    # --noconftest (job "onboarding routes").
+    async def position(conn, did):
+        return status_list.entries(1, 7)
+
+    monkeypatch.setattr(status_list, "reserve", position)
     monkeypatch.setattr(m, "db_pool", pool)
     monkeypatch.setattr(m, "check_registration_rate", lambda *a, **k: None)
     monkeypatch.setattr(m, "anchor_to_base", none)
