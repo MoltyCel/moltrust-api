@@ -146,7 +146,7 @@ describe("before_tool_call", () => {
   // The host names an MCP server's tool <server>__<tool>. Up to 2.0.0-alpha.3
   // the prefixes were compared with the whole name, so no MCP payment tool was
   // gated (ops DEFEKT-OPENCLAW-HOST-1223).
-  it.each(["wallet__pay_send", "moltrust_wallet__pay_send", "x402_pay__send"])(
+  it.each(["wallet__pay_send", "moltrust_wallet__pay_send", "x402_pay__send", "my__wallet__pay_send"])(
     "gates the payment tool %s",
     async (toolName) => {
       const h = makeBeforeToolCallHandler({

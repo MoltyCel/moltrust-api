@@ -10,7 +10,7 @@
  *   - toolName starts with "moltrust_" (own tools — avoid recursion)
  *   - toolName not in any cfg.sensitivePrefixes AND cfg.gateAllTools is false.
  *     A tool of an MCP server is called <server>__<tool> by the host; a prefix
- *     matches the whole name or the part after the server.
+ *     matches the whole name or any part between the separators.
  *   - cfg.minTrustScore <= 0 (opt-in design)
  *
  * A score that is withheld, missing or not a number counts as below the
@@ -51,8 +51,8 @@ function isSensitive(
   gateAll: boolean,
 ): boolean {
   if (gateAll) return true;
-  const mcpTool = toolName.slice(toolName.indexOf(MCP_SEPARATOR) + MCP_SEPARATOR.length);
-  const names = toolName.includes(MCP_SEPARATOR) ? [toolName, mcpTool] : [toolName];
+  // Every part, so that a server name with the separator in it hides nothing.
+  const names = [toolName, ...toolName.split(MCP_SEPARATOR)];
   return prefixes.some((p) => names.some((n) => n.startsWith(p)));
 }
 
