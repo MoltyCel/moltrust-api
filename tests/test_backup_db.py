@@ -228,12 +228,15 @@ def test_offsite_copy_is_readable_without_the_age_identity(box):
     (tmp / "pass").write_text("lab\n")
     (tmp / "offsite.env").write_text(
         f"RESTIC_REPOSITORY={tmp / 'repo'}\nRESTIC_PASSWORD_FILE={tmp / 'pass'}\n")
-    # The script names directories of the server; here only the ones that exist
-    # are passed on.
+    # The script names directories of the server; the ones under $HOME are made
+    # here, those outside of it are not passed on.
+    for d in ("moltstack/logs", "moltguard"):
+        (tmp / d).mkdir(parents=True)
+    (tmp / "moltstack" / "main.py").write_text("x\n")
     real = shutil.which("restic", path=_path())
     wrapper = box["stub"] / "restic"
     wrapper.write_text('#!/usr/bin/env bash\nargs=()\nfor a in "$@"; do\n'
-                       '  case "$a" in /var/*|/etc/*|"$HOME"/molt*) [ -e "$a" ] && [ "${a#"$HOME"}" != "$a" ] || continue ;; esac\n'
+                       '  case "$a" in /var/*|/etc/*) continue ;; esac\n'
                        '  args+=("$a")\ndone\n'
                        f'exec "{real}" "${{args[@]}}"\n')
     wrapper.chmod(0o755)
