@@ -1,6 +1,10 @@
 """Only listeners reachable from outside count as open ports (ops SEC-1025-SRV)."""
 import importlib.util
 import pathlib
+import subprocess
+import sys
+
+import pytest
 
 _spec = importlib.util.spec_from_file_location(
     "public_ports",
@@ -106,3 +110,62 @@ def test_addresses_next_to_the_tailnet_ranges_are_open():
     # Any other interface does not make a public address internal.
     assert pp.public_ports(["LISTEN 0 511 0.0.0.0%eth0:3006 0.0.0.0:*"]) == [3006]
     assert pp.public_ports(["LISTEN 0 511 [2a01:4f8::1]%eth0:3006 [::]:*"]) == [3006]
+
+
+# ── --loopback: services that talk plain HTTP on this host (ops FIX-ASVS-11) ──
+
+INTERNAL = [8000, 3003, 3006]
+
+
+def _cli(lines, *args):
+    proc = subprocess.run([sys.executable, "-I", pp.__file__, *args],
+                          input="\n".join(lines) + "\n", capture_output=True, text=True)
+    return proc.returncode, proc.stdout.splitlines()
+
+
+def test_the_live_host_keeps_the_internal_services_on_loopback():
+    # Silence test.
+    assert pp.beyond_loopback(LIVE_20261025 + TAILNET_20261108, INTERNAL) == ([], [])
+    assert _cli(LIVE_20261025, "--loopback", "8000", "3003", "3006") == (0, ["0"])
+
+
+@pytest.mark.parametrize("local", [
+    "0.0.0.0:8000", "*:8000", "[::]:8000", "46.225.175.218:8000",
+    # Internal for public_ports, not loopback: plain HTTP would leave the host.
+    "100.110.191.8:8000", "0.0.0.0%tailscale0:8000", "[fd7a:115c:a1e0::1]%tailscale0:8000",
+])
+def test_an_internal_service_outside_loopback_is_found(local):
+    # Next to the loopback listener, not instead of it.
+    lines = LIVE_20261025 + [f"LISTEN 0 2048 {local} 0.0.0.0:*"]
+    assert pp.beyond_loopback(lines, INTERNAL) == ([local], [])
+    assert _cli(lines, "--loopback", "8000", "3003", "3006") == (
+        0, [f"listens outside loopback: {local}", "1"])
+
+
+def test_ipv6_loopback_is_loopback_and_other_ports_are_not_judged():
+    lines = ["LISTEN 0 2048 [::1]:8000 [::]:*", "LISTEN 0 511 0.0.0.0:443 0.0.0.0:*"]
+    assert pp.beyond_loopback(lines, [8000]) == ([], [])
+
+
+def test_a_port_without_listener_is_unreadable_not_fine():
+    lines = [line for line in LIVE_20261025 if ":3003 " not in line]
+    code, out = _cli(lines, "--loopback", "8000", "3003", "3006")
+    assert code == 2 and out == ["UNREADABLE: nothing listens on 3003"]
+    # An empty ss output is the same case.
+    assert _cli([], "--loopback", "8000")[1] == ["UNREADABLE: nothing listens on 8000"]
+    assert _cli(LIVE_20261025, "--loopback")[0] == 2
+
+
+def test_a_finding_is_not_hidden_by_a_silent_port():
+    lines = ["LISTEN 0 2048 0.0.0.0:8000 0.0.0.0:*"]
+    assert _cli(lines, "--loopback", "8000", "3003") == (
+        0, ["listens outside loopback: 0.0.0.0:8000", "1"])
+
+
+def test_without_arguments_the_output_is_unchanged():
+    assert _cli(LIVE_20261025) == (0, ["22", "80", "443"])
+
+
+def test_the_gateway_calls_molcheck_on_loopback():
+    from app.molcheck import MOLCHECK_UPSTREAM
+    assert MOLCHECK_UPSTREAM == "http://127.0.0.1:3006"

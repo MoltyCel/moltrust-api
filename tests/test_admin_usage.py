@@ -9,11 +9,11 @@ from pathlib import Path
 MAIN = Path(__file__).resolve().parents[1] / "app" / "main.py"
 SRC = MAIN.read_text()
 
-START = SRC.index('@app.get("/admin/usage")')
+START = SRC.index('@app.get("/admin/usage"')
 # /admin/funnel is the next endpoint in the file. The boundary is named so the
 # block stays this endpoint only — a wider block would let a neighbour's code
 # satisfy or break assertions about which table this one reads.
-END = SRC.index('@app.get("/admin/funnel")')
+END = SRC.index('@app.get("/admin/funnel"')
 BLOCK = SRC[START:END]
 
 

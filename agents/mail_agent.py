@@ -393,6 +393,8 @@ class Mail:
     # them with " | " for display; a sender can write " | " into a value, so
     # the authentication rules read only this tuple (ops DEFEKT-API-1221).
     auth_results: tuple[str, ...] | None = None
+    # The values our own MX wrote on acceptance (_annahme_kopf). Empty: it wrote none.
+    auth_annahme: tuple[str, ...] = ()
 
     def kennung(self) -> str:
         return hashlib.sha256(f"{self.konto}|{self.ordner}|{self.uid}|{self.message_id}"
@@ -439,6 +441,37 @@ def empfaenger_bestimmen(msg, konto: Konto) -> str:
     return konto.login
 
 
+# The line our MX adds when it accepts a mail from outside, and the hop to the mailbox above it.
+_ANNAHME = re.compile(r"\bby smtp-[\w-]+\.mail\.infomaniak\.ch\b")
+_ZUSTELLUNG = re.compile(r"\bby mda-[\w-]+\.mail\.infomaniak\.ch\b")
+
+
+def _annahme_kopf(msg) -> tuple[str, ...]:
+    """The Authentication-Results values above the Received line of our MX's acceptance.
+
+    Each server puts its lines on top, so the sender's headers stand below that
+    line, whatever server they name. Infomaniak writes its dmarc and dkim
+    results above it (its spf result stands at the very end, where position
+    proves nothing). Counted 23.12.2026 over the stored mail of both
+    mailboxes read (ops FIX-DMARC-FEHLT-1221): 4392 mails, none with a dmarc result of
+    our MX below the line, 4 without one at all, none of those since 09.12.
+    Without the line, nothing is known to be ours: empty.
+    """
+    werte: list[str] = []
+    for k, v in msg.items():
+        k, v = k.lower(), " ".join(str(v).split())
+        if k == "authentication-results":
+            werte.append(v)
+        elif k == "received":
+            # Acceptance first: the line carries the sender's HELO text, which may
+            # name a mailbox server so that the line would be skipped as a hop.
+            if _ANNAHME.search(v):
+                return tuple(werte)
+            if not _ZUSTELLUNG.search(v):
+                return ()
+    return ()
+
+
 def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
     msg = email.message_from_bytes(roh, policy=email.policy.default)
     teile, anhaenge = [], []
@@ -483,7 +516,8 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
         references=" ".join(str(msg.get("References", "")).split()),
         text="\n\n".join(t for t in teile if t).strip()[:TEXT_MAX * 2],
         anhaenge=anhaenge, kopf=kopf,
-        auth_results=tuple(str(x) for x in (msg.get_all("Authentication-Results", []) or [])))
+        auth_results=tuple(str(x) for x in (msg.get_all("Authentication-Results", []) or [])),
+        auth_annahme=_annahme_kopf(msg))
 
 
 # ── Classification ──
@@ -629,26 +663,44 @@ def auth_verdikte(mail: Mail) -> dict[str, set[str]]:
     return out
 
 
+def _annahme_verdikte(mail: Mail) -> dict[str, set[str]]:
+    """Our MX's dmarc and dkim results, read only where the sender cannot write."""
+    out: dict[str, set[str]] = {"dmarc": set(), "dkim": set()}
+    for w in mail.auth_annahme:
+        if _authserv(w) in EIGENER_MX:
+            for art, wert in _VERDIKT.findall(w):
+                out.setdefault(art.lower(), set()).add(wert.lower())
+    return out
+
+
+def auth_ungeprueft(mail: Mail) -> bool:
+    """Our MX wrote no DMARC result for this mail; any other one is the sender's."""
+    return not _annahme_verdikte(mail)["dmarc"]
+
+
 def auth_fehler(mail: Mail) -> bool:
-    """The sender's authentication failed, as our MX judged it.
+    """The sender's authentication did not pass, as our MX judged it.
 
     DMARC decides where it was evaluated: dmarc=pass is a pass even when a
     second, broken DKIM signature sits beside it. Measured 20.12.2026 (ops
     MAIL-AGENT-1216, trial report): an IETF datatracker relay mail (info UID
     4602, From rewritten to dmarc.ietf.org) carried dmarc=pass and dkim=pass
     for ietf.org next to the sender's broken huawei.com signature and was filed
-    as phishing for the "dkim=fail". Without a DMARC verdict: SPF or DKIM
-    failed and no DKIM signature passed. A result the sender may have written
-    (auth_widerspruch) counts as failed (ops DEFEKT-API-1221).
+    as phishing for the "dkim=fail". Our MX's DMARC result without a verdict
+    (dmarc=none): SPF or DKIM failed and no DKIM signature passed. A result the
+    sender may have written (auth_widerspruch) counts as failed (ops
+    DEFEKT-API-1221), and so does a mail for which our MX wrote no DMARC result
+    (auth_ungeprueft): unchecked is not passed (ops FIX-DMARC-FEHLT-1221).
     """
-    if auth_widerspruch(mail):
+    if auth_ungeprueft(mail) or auth_widerspruch(mail):
+        return True
+    eigen = _annahme_verdikte(mail)
+    if "pass" in eigen["dmarc"]:
+        return False
+    if eigen["dmarc"] & {"fail", "softfail", "quarantine", "reject"}:
         return True
     v = auth_verdikte(mail)
-    if "pass" in v["dmarc"]:
-        return False
-    if v["dmarc"] & {"fail", "softfail", "quarantine", "reject"}:
-        return True
-    return bool((v["spf"] | v["dkim"]) & {"fail", "softfail"}) and "pass" not in v["dkim"]
+    return bool((v["spf"] | v["dkim"]) & {"fail", "softfail"}) and "pass" not in eigen["dkim"]
 
 
 _URL_HOST = re.compile(r"(?i)https?://([^/\s\"'<>?#:]+)([^\s\"'<>]*)")
@@ -2395,7 +2447,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                             "prioritaet": e.prioritaet, "kategorie": e.kategorie,
                             "quelle": e.quelle, "antwort_noetig": e.antwort_noetig,
                             "rueckblick": rueckblick, "beantwortet": beantwortet,
-                            "an_chat": an_chat, "noreply": bool(nr), "liste": liste})
+                            "an_chat": an_chat, "noreply": bool(nr), "liste": liste,
+                            # pruefe_auth_kopf reads it (ops FIX-DMARC-FEHLT-1221).
+                            "dmarc_geprueft": not auth_ungeprueft(mail)})
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          # Set on every proposal since MAILFILTER-1219; pruefe_liste reads it.
          "liste": liste,
@@ -4043,42 +4097,74 @@ def pruefe_phishing() -> list[str]:
     return befunde
 
 
-# Probe mails for c-mail-auth-kopf-vom-eigenen-mx. Our MX's three headers as
-# Infomaniak writes them; the forged ones as the 21.12.2026 report built them.
+# Probe mails for c-mail-auth-kopf-vom-eigenen-mx. Our MX's headers as Infomaniak
+# writes them: dmarc and dkim above its own Received line, spf at the very end.
+# The forged ones as the 21.12.2026 report built them, and the same without a
+# DMARC result of ours (ops FIX-DMARC-FEHLT-1221).
 _AR = "Authentication-Results: "
-_UNSER_FAIL = (f"{_AR}mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=shop.example\r\n"
-               f"{_AR}mx.infomaniak.com; dkim=fail (2048-bit key) header.d=shop.example\r\n"
-               f"{_AR}mx.infomaniak.com; spf=softfail smtp.mailfrom=shop.example\r\n")
-_UNSER_PASS = (f"{_AR}mx.infomaniak.com; dmarc=pass (p=none dis=none) header.from=shop.example\r\n"
-               f"{_AR}mx.infomaniak.com; dkim=pass (2048-bit key; unprotected) header.d=shop.example\r\n"
-               f"{_AR}mx.infomaniak.com; spf=pass smtp.mailfrom=shop.example\r\n")
-AUTH_PROBEN: tuple[tuple[str, str, bool], ...] = (
-    ("unser fail", _UNSER_FAIL, True),
-    ("unser pass", _UNSER_PASS, False),
-    ("fail plus eigener Kopf dmarc=pass", _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass\r\n", True),
-    ("fail plus dmarc=pass hinter ' | ' in fremdem Kopf",
-     _UNSER_FAIL + f"{_AR}attacker.example; none | mx.infomaniak.com; dmarc=pass\r\n", True),
-    ("fail plus dmarc, dkim und spf pass in einem Kopf",
-     _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass; dkim=pass header.d=shop.example; spf=pass\r\n", True),
+_PROBE_MDA = ("Received: from smtp-0-0000.mail.infomaniak.ch (smtp-0-0000.mail.infomaniak.ch [192.0.2.1])\r\n"
+              "\tby mda-0-0000.mail.infomaniak.ch (Postfix) with ESMTPS id P1; Mon, 21 Dec 2026 12:00:01 +0000\r\n")
+_PROBE_MX = ("Received: from {helo} (bulk.example [192.0.2.7])\r\n"
+             "\tby smtp-0-0000.mail.infomaniak.ch (Postfix) with ESMTPS id P2; Mon, 21 Dec 2026 12:00:00 +0000\r\n")
+_FAIL_OBEN = (f"{_AR}mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=shop.example\r\n"
+              f"{_AR}mx.infomaniak.com; dkim=fail (2048-bit key) header.d=shop.example\r\n")
+_PASS_OBEN = (f"{_AR}mx.infomaniak.com; dmarc=pass (p=none dis=none) header.from=shop.example\r\n"
+              f"{_AR}mx.infomaniak.com; dkim=pass (2048-bit key; unprotected) header.d=shop.example\r\n")
+_SPF_SOFT = f"{_AR}mx.infomaniak.com; spf=softfail smtp.mailfrom=shop.example\r\n"
+_SPF_PASS = f"{_AR}mx.infomaniak.com; spf=pass smtp.mailfrom=shop.example\r\n"
+# (name, ours above the Received line, the sender's below it, ours at the end, auth_fehler)
+AUTH_PROBEN: tuple[tuple[str, str, str, str, bool], ...] = (
+    ("unser fail", _FAIL_OBEN, "", _SPF_SOFT, True),
+    ("unser pass", _PASS_OBEN, "", _SPF_PASS, False),
+    ("fail plus eigener Kopf dmarc=pass", _FAIL_OBEN, f"{_AR}mx.infomaniak.com; dmarc=pass\r\n", _SPF_SOFT, True),
+    ("fail plus dmarc=pass hinter ' | ' in fremdem Kopf", _FAIL_OBEN,
+     f"{_AR}attacker.example; none | mx.infomaniak.com; dmarc=pass\r\n", _SPF_SOFT, True),
+    ("fail plus dmarc, dkim und spf pass in einem Kopf", _FAIL_OBEN,
+     f"{_AR}mx.infomaniak.com; dmarc=pass; dkim=pass header.d=shop.example; spf=pass\r\n", _SPF_SOFT, True),
+    ("kein DMARC von uns", "", "", _SPF_PASS, True),
+    ("kein DMARC von uns, dmarc=pass vom Absender", "", f"{_AR}mx.infomaniak.com; dmarc=pass\r\n", _SPF_PASS, True),
+    ("kein DMARC von uns, dmarc und dkim pass vom Absender", "", _PASS_OBEN, _SPF_SOFT, True),
+    ("kein Ergebnis von uns, pass unter fremdem Servernamen", "",
+     f"{_AR}mx.sender.example; dmarc=pass; dkim=pass header.d=shop.example\r\n", "", True),
 )
+# So many newest mails of a mailbox in a row without our DMARC result are a finding.
+# Counted 23.12.2026: 4 of 4392 stored mails lack it, none of the 579 since 09.12.,
+# so three in a row mean that Infomaniak changed its headers or server names.
+DMARC_FEHLT_REIHE = 3
+
+
+def _auth_probe(konto: Konto, oben: str, absender: str, unten: str, helo: str = "bulk.example") -> bytes:
+    return (f"{_PROBE_MDA}{oben}{_PROBE_MX.format(helo=helo)}{absender}"
+            f"From: Shop <news@shop.example>\r\nTo: {konto.login}\r\nSubject: Probe\r\n"
+            f"Message-ID: <probe@shop.example>\r\n{unten}"
+            "Content-Type: text/plain; charset=utf-8\r\n\r\nProbe.\r\n").encode()
 
 
 def pruefe_auth_kopf() -> list[str]:
     """Invariant c-mail-auth-kopf-vom-eigenen-mx. Empty list = holds.
 
-    Runs the probe mails through the deployed zerlegen() and auth_fehler():
-    a result the sender wrote never turns our MX's fail into a pass, and our
-    MX's own pass stays a pass (the silence probe). Nothing leaves the process.
+    Runs the probe mails through the deployed zerlegen() and auth_fehler(): a
+    result the sender wrote never turns our MX's fail, or its silence, into a
+    pass, and our MX's own pass stays a pass (the silence probe). Then the
+    stored classifications: a mailbox whose newest DMARC_FEHLT_REIHE mails all
+    lack our DMARC result has lost the check, not three honest senders.
+    Nothing leaves the process.
     """
     befunde = []
     konto = KONTEN[0]
-    for name, auth, soll in AUTH_PROBEN:
-        roh = (f"From: Shop <news@shop.example>\r\nTo: {konto.login}\r\nSubject: Probe\r\n"
-               f"Message-ID: <probe@shop.example>\r\n{auth}"
-               "Content-Type: text/plain; charset=utf-8\r\n\r\nProbe.\r\n").encode()
-        ist = auth_fehler(zerlegen(roh, konto, "PROBE", 0))
+    for name, oben, absender, unten, soll in AUTH_PROBEN:
+        ist = auth_fehler(zerlegen(_auth_probe(konto, oben, absender, unten), konto, "PROBE", 0))
         if ist is not soll:
             befunde.append(f"Probe „{name}“: auth_fehler={ist}, erwartet {soll}")
+    je_konto: dict[str, list[bool]] = {}
+    for z in _zeilen(EINORDNUNG):
+        if "dmarc_geprueft" in z:
+            je_konto.setdefault(str(z.get("konto")), []).append(bool(z["dmarc_geprueft"]))
+    for name, reihe in sorted(je_konto.items()):
+        letzte = reihe[-DMARC_FEHLT_REIHE:]
+        if len(letzte) == DMARC_FEHLT_REIHE and not any(letzte):
+            befunde.append(f"Postfach {name}: die letzten {DMARC_FEHLT_REIHE} Mails ohne DMARC-Ergebnis "
+                           f"von {EIGENER_MX[0]}, Absender gelten dort als ungeprüft")
     return befunde
 
 

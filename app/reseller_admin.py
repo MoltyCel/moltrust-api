@@ -260,7 +260,8 @@ async def require_reseller_admin(request: Request) -> str:
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
-router = APIRouter(prefix="/admin/reseller", tags=["reseller-admin"])
+router = APIRouter(prefix="/admin/reseller", tags=["reseller-admin"],
+                   include_in_schema=False)
 
 
 class CodeBody(BaseModel):

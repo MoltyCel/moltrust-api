@@ -446,6 +446,33 @@ OPERATOR_DID = "did:moltrust:214298170282752d"
 TOKEN = "t" * 48
 
 
+@pytest.mark.parametrize("presented,granted", [
+    (TOKEN, True),
+    (TOKEN[:-1] + "x", False),      # last character differs
+    ("x" + TOKEN[1:], False),       # first character differs
+    (TOKEN[:-1], False),
+    (TOKEN + "t", False),
+    ("\u00fc" * 48, False),         # not ASCII: refused, no exception
+    ("\udcff" * 48, False),         # lone surrogate
+])
+def test_the_internal_token_is_compared_in_full(monkeypatch, presented, granted):
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
+    assert eq.prepaid_by_internal_token(presented) is granted
+
+
+@pytest.mark.parametrize("answer", [True, False])
+@pytest.mark.parametrize("presented", [TOKEN, "x" * 48, "x"])
+def test_only_the_constant_time_compare_decides(monkeypatch, presented, answer):
+    # The answer of hmac.compare_digest is the result, for a right token as for a
+    # wrong one. A plain == before it or instead of it would show in the response
+    # time how much of the token matched, and it fails here.
+    seen = []
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
+    monkeypatch.setattr(eq.hmac, "compare_digest", lambda a, b: seen.append({a, b}) or answer)
+    assert eq.prepaid_by_internal_token(presented) is answer
+    assert seen == [{presented.encode(), TOKEN.encode()}]
+
+
 def test_molcheck_forward_with_the_internal_token_is_not_counted(client, db, monkeypatch):
     monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
     r = _check(client, {"X-MolTrust-DID": OPERATOR_DID, eq.PREPAID_HEADER: TOKEN})

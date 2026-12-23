@@ -24,6 +24,11 @@ from app.sports import (
 )
 from app.prediction_count import event_id_date_error
 from app import egress as _egress
+from app.error_log import log_internal as _log_internal
+from app.internal_error import (
+    InternalError as _InternalError, handler as _internal_error_handler,
+    internal_error as _internal_error,
+)
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
@@ -533,8 +538,13 @@ app.add_exception_handler(_StripeError, _stripe_error_handler)
 # --- Global Exception Handler ---
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
-    return JSONResponse(status_code=500, content={"error": "Internal server error"})
+    # Answered outside the middleware stack and raised again by Starlette, so
+    # uvicorn logs the traceback once more, without the id.
+    return await _internal_error_handler(
+        request, _internal_error(f"{request.method} {request.url.path}", exc))
+
+# What a route raises through app/internal_error.py: same answer, inside the stack.
+app.add_exception_handler(_InternalError, _internal_error_handler)
 
 # --- Outbound Content Filter ---
 # scrub_secrets is a belt-and-suspenders defence layered on top of
@@ -614,9 +624,19 @@ _PUBLIC_ENVELOPE_TYPES = frozenset({
 })
 
 
+# A raw 32-byte public key in standard base64: 44 characters in the one canonical
+# spelling. `authenticity.envelopes[].public_key` of /enforce/check carries one, and
+# the 40-character AWS pattern above matches about 9 % of them (ops
+# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23). Exempt only under the name `public_key`
+# and only in this form. An AWS secret has 40 characters and is still redacted there.
+_PUBLIC_KEY_B64 = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
+
+
 def scrub_secrets(obj, _key=None):
     if isinstance(obj, str):
         if _key in _KNOWN_PUBLIC_CREDENTIAL_FIELDS:
+            return obj
+        if _key == "public_key" and _PUBLIC_KEY_B64.fullmatch(obj):
             return obj
         for pat in SENSITIVE_PATTERNS:
             obj = pat.sub("[REDACTED]", obj)
@@ -2929,7 +2949,7 @@ def _anchor_proof(raw):
     return None
 
 
-@app.post("/credentials/admin/anchor", tags=["Output Provenance Admin"])
+@app.post("/credentials/admin/anchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def credentials_admin_anchor(request: Request):
     """Admin: Merkle-batch every unanchored credential into one Base L2 tx."""
     admin_key = request.headers.get("x-admin-key")
@@ -2972,7 +2992,7 @@ async def get_identity_badge_svg(request: Request, did: str = Path(max_length=80
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -3156,7 +3176,7 @@ async def create_interaction_proof_endpoint(request: Request, req: InteractionPr
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/interaction-proof", e)
 
 
 @app.post("/skill/endorse", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was written"}})
@@ -3198,7 +3218,7 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/endorse", e)
 
 
 @app.get("/skill/trust-score/{did:path}")
@@ -3371,7 +3391,7 @@ async def get_trust_score(request: Request, did: str):
                     )
             return score_response
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/trust-score", e)
 
 
 # ---------------------------------------------------------------------------
@@ -3878,7 +3898,7 @@ async def get_swarm_graph(request: Request, did: str):
                 "edge_count": len(edges),
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/graph", e)
 
 
 @app.get("/swarm/stats")
@@ -3926,7 +3946,7 @@ async def get_swarm_stats():
                 ],
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/stats", e)
 
 
 class SeedRequest(BaseModel):
@@ -3935,7 +3955,7 @@ class SeedRequest(BaseModel):
     base_score: float = 80.0
 
 
-@app.post("/swarm/seed")
+@app.post("/swarm/seed", include_in_schema=False)
 async def register_seed(request: Request, req: SeedRequest):
     """Register a trusted seed agent. Requires ADMIN_KEY header."""
     admin_key = request.headers.get("x-admin-key")
@@ -3962,7 +3982,7 @@ async def register_seed(request: Request, req: SeedRequest):
                 "base_score": req.base_score,
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/seed", e)
 
 
 @app.post("/swarm/propagate/{did:path}", include_in_schema=False)
@@ -4003,7 +4023,7 @@ async def propagate_trust(request: Request, did: str):
                 "recomputed": True,
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/propagate", e)
 
 
 @app.post("/payment/lightning/invoice")
@@ -4814,7 +4834,7 @@ async def payment_webhook(request: Request):
 
 # --- Ghost Agent Detection (RSAC Gap 3) ---
 
-@app.get("/agents/inactive")
+@app.get("/agents/inactive", include_in_schema=False)
 @limiter.limit("10/minute")
 async def get_inactive_agents(request: Request, days: int = Query(default=30, ge=1, le=365)):
     """Returns agents inactive for more than `days` days. Admin-only. RSAC Gap 3."""
@@ -5362,7 +5382,7 @@ async def list_agent_types(request: Request):
         }
     }
 
-@app.post("/identity/register-batch", tags=["Identity"])
+@app.post("/identity/register-batch", tags=["Identity"], include_in_schema=False)
 @limiter.limit("5/minute")
 async def register_batch(request: Request):
     """Batch-register external agents with Merkle anchoring. Requires ADMIN_KEY."""
@@ -5374,8 +5394,10 @@ async def register_batch(request: Request):
     try:
         raw = await request.json()
         body = BatchRegisterRequest(**raw)
-    except Exception as e:
-        raise HTTPException(400, f"Invalid request: {e}")
+    except ValidationError as e:
+        raise HTTPException(400, f"Invalid request: {_validation_reason(e)}")
+    except Exception:
+        raise HTTPException(400, "Invalid request: the body must be a JSON object")
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -8594,7 +8616,7 @@ async def signal_provider_badge(request: Request, provider_id: str = Path(max_le
     svg = generate_badge_svg(provider["provider_name"], accuracy)
 
     from starlette.responses import Response
-    return Response(content=svg, media_type="image/svg+xml",
+    return Response(content=svg, media_type="image/svg+xml; charset=utf-8",
                     headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -9157,7 +9179,7 @@ def _format_violation_record(row) -> dict:
     }
 
 
-@app.post("/violation/record")
+@app.post("/violation/record", include_in_schema=False)
 @limiter.limit("10/minute")
 async def create_violation_record(request: Request, body: ViolationRecordRequest):
     """Record a protocol violation. Requires X-Admin-Key header. Tech Spec 2.7."""
@@ -9202,7 +9224,7 @@ async def get_violation_record(request: Request, record_id: str = Path(max_lengt
     return _format_violation_record(row)
 
 
-@app.post("/violation/{record_id}/reverse")
+@app.post("/violation/{record_id}/reverse", include_in_schema=False)
 @limiter.limit("10/minute")
 async def reverse_violation(request: Request, body: ViolationReversalRequest, record_id: str = Path(max_length=64)):
     """Reverse a violation record. Requires X-Admin-Key header. Tech Spec 2.7."""
@@ -9619,7 +9641,7 @@ async def rotate_key(
     }
 
 
-@app.post("/identity/unrevoke/{did}")
+@app.post("/identity/unrevoke/{did}", include_in_schema=False)
 @limiter.limit("10/minute")
 async def unrevoke_agent(
     request: Request,
@@ -9970,7 +9992,7 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
             "svid_chain": "verified"}
 
 
-@app.delete("/identity/spiffe/bind/{spiffe_uri:path}")
+@app.delete("/identity/spiffe/bind/{spiffe_uri:path}", include_in_schema=False)
 @limiter.limit("10/minute")
 async def spiffe_unbind(request: Request, spiffe_uri: str, api_key: str = Depends(verify_api_key)):
     """Remove a SPIFFE binding. Admin only."""
@@ -10610,7 +10632,7 @@ async def get_agent_music_credentials(request: Request, did: str):
     }
 
 
-@app.post("/music/credential/{credential_id}/revoke")
+@app.post("/music/credential/{credential_id}/revoke", include_in_schema=False)
 @limiter.limit("10/minute")
 async def revoke_music_credential(request: Request, body: MusicRevokeRequest, credential_id: str = Path(max_length=64)):
     """Revoke a music credential. Requires X-Admin-Key."""
@@ -11122,8 +11144,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     except _receipt.ReceiptInputError as e:
         raise HTTPException(422, str(e))
     except _receipt.ReceiptKeyUnavailable as e:
-        return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
-                                                      "reason": str(e)})
+        return JSONResponse(status_code=503, content={
+            "error": "receipt_key_unavailable",
+            "id": _log_internal("enforce/check-with-evidence", e)})
     if (refused := await _ads_boundary(auth, counted, req["transaction"])) is not None:
         return refused
     refused, ev_headers = await _evidence_boundary(auth, counted, req["transaction"], request)
@@ -11140,8 +11163,8 @@ async def enforce_trust_list():
     try:
         return _receipt.trust_list()
     except (_receipt.ReceiptKeyUnavailable, RuntimeError) as e:
-        return JSONResponse(status_code=503, content={"error": "trust_list_unavailable",
-                                                      "reason": str(e)})
+        return JSONResponse(status_code=503, content={
+            "error": "trust_list_unavailable", "id": _log_internal("enforce/trust-list", e)})
 
 
 @app.post("/enforce/ratify", tags=["AAE Enforcement"])
@@ -11500,7 +11523,7 @@ async def ipr_outcome(ipr_id: str, request: Request):
 
 # --- Admin Endpoints ---
 
-@app.post("/vc/ipr/admin/anchor", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/anchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_anchor(request: Request):
     """Admin: Trigger Merkle batch anchoring for all pending IPRs."""
     admin_key = request.headers.get("x-admin-key")
@@ -11516,7 +11539,7 @@ async def ipr_admin_anchor(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/retry", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/retry", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_retry(request: Request):
     """Admin: Reset failed IPRs back to pending."""
     admin_key = request.headers.get("x-admin-key")
@@ -11532,7 +11555,7 @@ async def ipr_admin_retry(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/reconcile", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/reconcile", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_reconcile(request: Request):
     """Admin: Verify all anchored IPRs against chain and reset missing."""
     admin_key = request.headers.get("x-admin-key")
@@ -11548,7 +11571,7 @@ async def ipr_admin_reconcile(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/reanchor", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/reanchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_reanchor(request: Request):
     """Admin: Force re-anchor a specific IPR."""
     admin_key = request.headers.get("x-admin-key")
@@ -11598,7 +11621,7 @@ def _get_admin_session(request: Request) -> dict:
     return session
 
 
-@app.post("/admin/login")
+@app.post("/admin/login", include_in_schema=False)
 @limiter.limit("5/minute")
 async def admin_login(request: Request, body: AdminLoginRequest):
     from app import admin_totp
@@ -11634,7 +11657,7 @@ async def admin_login(request: Request, body: AdminLoginRequest):
     return resp
 
 
-@app.post("/admin/logout")
+@app.post("/admin/logout", include_in_schema=False)
 async def admin_logout(request: Request):
     token = admin_token_from(request)
     if token:
@@ -11647,7 +11670,7 @@ async def admin_logout(request: Request):
 # The Plausible share link for the admin dashboard's analytics tab. Until
 # 2026-10-08 it sat in the public HTML of /admin/ and gave anyone the full
 # visitor statistics without a login; the page now asks for it after login.
-@app.get("/admin/analytics/share")
+@app.get("/admin/analytics/share", include_in_schema=False)
 async def admin_analytics_share(request: Request):
     _get_admin_session(request)
     url = os.environ.get("PLAUSIBLE_SHARE_URL", "").strip()
@@ -11656,13 +11679,13 @@ async def admin_analytics_share(request: Request):
     return JSONResponse({"url": url}, headers={"Cache-Control": "no-store"})
 
 
-@app.get("/admin/me")
+@app.get("/admin/me", include_in_schema=False)
 async def admin_me(request: Request):
     session = _get_admin_session(request)
     return {"username": session["username"], "role": session["role"]}
 
 
-@app.get("/admin/dashboard/overview")
+@app.get("/admin/dashboard/overview", include_in_schema=False)
 async def dashboard_overview(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -11799,7 +11822,7 @@ DASHBOARD_GHOSTS_SQL = _DASHBOARD_AGENT_COLUMNS + """
 """
 
 
-@app.get("/admin/dashboard/agents")
+@app.get("/admin/dashboard/agents", include_in_schema=False)
 async def dashboard_agents(request: Request, status: str = Query(default=None, max_length=10)):
     _get_admin_session(request)
     if not db_pool:
@@ -11831,7 +11854,7 @@ async def dashboard_agents(request: Request, status: str = Query(default=None, m
     }
 
 
-@app.get("/admin/dashboard/agent-clusters")
+@app.get("/admin/dashboard/agent-clusters", include_in_schema=False)
 async def dashboard_agent_clusters(request: Request, days: int = 30):
     """Where the agents come from, what they run, and what they actually do.
 
@@ -11957,7 +11980,7 @@ async def dashboard_agent_clusters(request: Request, days: int = 30):
     }
 
 
-@app.get("/admin/dashboard/activity")
+@app.get("/admin/dashboard/activity", include_in_schema=False)
 async def dashboard_activity(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -12042,7 +12065,7 @@ async def dashboard_activity(request: Request):
     }
 
 
-@app.get("/admin/dashboard/security")
+@app.get("/admin/dashboard/security", include_in_schema=False)
 async def dashboard_security(request: Request):
     _get_admin_session(request)
     import pathlib
@@ -12059,7 +12082,7 @@ async def dashboard_security(request: Request):
     return {"report_lines": lines[-60:] if lines else ["No security report found"]}
 
 
-@app.get("/admin/usage")
+@app.get("/admin/usage", include_in_schema=False)
 async def admin_usage(request: Request, days: int = 30):
     """API usage over 7, 30 or 90 days, read from the daily rollups.
 
@@ -12294,7 +12317,7 @@ def _acquisition_from(count_rule: dict) -> dict:
     }
 
 
-@app.get("/admin/funnel")
+@app.get("/admin/funnel", include_in_schema=False)
 async def admin_funnel(request: Request):
     """Acquisition funnel since the epoch: registrations, then what followed.
 
@@ -12419,8 +12442,8 @@ async def admin_funnel(request: Request):
         count_rule = await asyncio.to_thread(
             _public_count.window, None, since=epoch.isoformat())
     except Exception as e:  # noqa: BLE001 - shown in the response, not swallowed
-        logger.error("admin funnel: registry export read failed: %s", e)
-        count_rule = {"error": f"{type(e).__name__}: {e}",
+        count_rule = {"error": "internal_error",
+                      "id": _log_internal("admin funnel: registry export read", e),
                       "source": _public_count.SOURCE}
 
     today = _dt.date.today()
@@ -12595,7 +12618,7 @@ async def admin_funnel(request: Request):
     }
 
 
-@app.get("/admin/pools")
+@app.get("/admin/pools", include_in_schema=False)
 async def admin_pools(request: Request, days: int = 7):
     """Per-pool acquisition: arrivals, conversion, and what each one cost.
 
@@ -12764,7 +12787,7 @@ async def admin_pools(request: Request, days: int = 7):
     }
 
 
-@app.get("/admin/dashboard/x402")
+@app.get("/admin/dashboard/x402", include_in_schema=False)
 async def dashboard_x402(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -12800,7 +12823,7 @@ async def dashboard_x402(request: Request):
     }
 
 
-@app.get("/admin/dashboard/discovery")
+@app.get("/admin/dashboard/discovery", include_in_schema=False)
 async def dashboard_discovery(request: Request):
     """Discovery-Tracking dashboard — latest snapshot + 7-day history + baseline.
 
@@ -12896,7 +12919,7 @@ KNOWN_CALLERS = {
     "46.225.175.": "Team (Hetzner)",
 }
 
-@app.get("/admin/dashboard/journal")
+@app.get("/admin/dashboard/journal", include_in_schema=False)
 async def dashboard_journal(request: Request):
     """Return today's and recent journal entries."""
     _get_admin_session(request)
@@ -12923,7 +12946,7 @@ async def dashboard_journal(request: Request):
 
 
 
-@app.get("/admin/dashboard/journal/list")
+@app.get("/admin/dashboard/journal/list", include_in_schema=False)
 async def dashboard_journal_list(request: Request):
     """List ALL available journal entries with preview. Admin auth."""
     _get_admin_session(request)
@@ -12941,7 +12964,7 @@ async def dashboard_journal_list(request: Request):
     return entries
 
 
-@app.get("/admin/dashboard/journal/search")
+@app.get("/admin/dashboard/journal/search", include_in_schema=False)
 async def dashboard_journal_search(request: Request, q: str = Query("", min_length=2, max_length=100)):
     """Full-text search across all journal entries. Admin auth."""
     _get_admin_session(request)
@@ -12969,7 +12992,7 @@ async def dashboard_journal_search(request: Request, q: str = Query("", min_leng
     return results
 
 
-@app.get("/admin/dashboard/journal/{date}")
+@app.get("/admin/dashboard/journal/{date}", include_in_schema=False)
 async def dashboard_journal_entry(request: Request, date: str):
     """Return a specific journal entry by date (YYYY-MM-DD)."""
     _get_admin_session(request)
@@ -12992,7 +13015,7 @@ class JournalAppendRequest(BaseModel):
     text: str = Field(max_length=2000)
     date: str = Field(default=None, max_length=10)
 
-@app.post("/admin/journal/append")
+@app.post("/admin/journal/append", include_in_schema=False)
 async def journal_append(request: Request, body: JournalAppendRequest):
     """Append a note to today's (or specified date's) journal entry."""
     _get_admin_session(request)
@@ -13126,7 +13149,7 @@ async def site_search(request: Request, q: str = Query("", min_length=2, max_len
 # CALLERS REGISTRY (Admin Dashboard)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@app.get("/admin/dashboard/callers")
+@app.get("/admin/dashboard/callers", include_in_schema=False)
 async def dashboard_callers(
     request: Request,
     limit: int = Query(50, ge=1, le=500),
@@ -13200,7 +13223,7 @@ async def dashboard_callers(
         }
 
 
-@app.get("/admin/dashboard/callers/{ip}")
+@app.get("/admin/dashboard/callers/{ip}", include_in_schema=False)
 async def dashboard_caller_detail(request: Request, ip: str):
     """Detail view for a single IP. Admin auth."""
     _get_admin_session(request)
@@ -13323,7 +13346,7 @@ async def _resolve_api_key_label(api_key_prefix: str, conn) -> dict | None:
     return None
 
 
-@app.get("/admin/dashboard/health")
+@app.get("/admin/dashboard/health", include_in_schema=False)
 async def dashboard_health(request: Request):
     """Discovery & error-health panel for the admin dashboard: high-error
     endpoints (24h), discovery failures (callers getting ONLY 404s over 7d), and
@@ -13401,7 +13424,7 @@ async def dashboard_health(request: Request):
     }
 
 
-@app.get("/admin/dashboard/traffic")
+@app.get("/admin/dashboard/traffic", include_in_schema=False)
 async def dashboard_traffic(request: Request, hours: int = Query(default=24, ge=1, le=168),
                             source: str = Query(default=None, max_length=20)):
     _get_admin_session(request)
@@ -13502,7 +13525,7 @@ async def _build_caller_list(callers, conn):
     return result
 
 
-@app.get("/admin/traffic/caller/{ip}", tags=["Admin"])
+@app.get("/admin/traffic/caller/{ip}", tags=["Admin"], include_in_schema=False)
 async def caller_detail(ip: str, request: Request):
     """Admin: Get detailed traffic info for a specific IP."""
     _get_admin_session(request)
@@ -13558,7 +13581,7 @@ async def caller_detail(ip: str, request: Request):
     }
 
 
-@app.post("/admin/traffic/caller/{ip}/label", tags=["Admin"])
+@app.post("/admin/traffic/caller/{ip}/label", tags=["Admin"], include_in_schema=False)
 async def set_caller_label(ip: str, request: Request):
     """Admin: Set or update label for a caller IP."""
     _get_admin_session(request)
@@ -13660,7 +13683,7 @@ async def get_trust_badge(request: Request, did: str):
     """
     svg = await _badge_svg_for_did(did)
     return revalidated_response(
-        request, svg.encode(), "image/svg+xml",
+        request, svg.encode(), "image/svg+xml; charset=utf-8",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -13757,7 +13780,7 @@ app.include_router(reseller_admin_router)
 
 # The test harness is not a production surface: /test-harness/invoke has no auth
 # and no rate limit, auto-creates shadow agents in the agents table for any DID
-# it is handed, and returns internal exception strings in db_status/bridge_error.
+# it is handed.
 # Its own docstring says "NOT a production skill". Mount it only outside
 # production; the deployment sets MOLTRUST_ENV=production.
 # The same flag governs /test-harness/endorse further down (ops AUTHZ-4).
@@ -13979,7 +14002,7 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
 
 if _TEST_HARNESS_ENABLED:
     app.add_api_route("/test-harness/endorse", test_harness_endorse,
-                      methods=["POST"], tags=["Test Harness"])
+                      methods=["POST"], tags=["Test Harness"], include_in_schema=False)
 else:
     logger.info("/test-harness/endorse not registered (MOLTRUST_ENV=production)")
 
@@ -14329,7 +14352,7 @@ async def linkedin_oauth_start(request: Request):
     try:
         out = linkedin_oauth.start(session_ref(admin_token_from(request)))
     except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        raise _internal_error("oauth/linkedin/start", e, 503)
     resp = JSONResponse({
         "authorize_url": out["url"], "scopes": out["scopes"],
         "state_expires_at": out["expires_at"],
@@ -14365,7 +14388,7 @@ async def linkedin_oauth_callback(
         logger.warning("linkedin oauth callback refused: %s", e)
         raise HTTPException(status_code=403, detail=str(e))
     except RuntimeError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise _internal_error("oauth/linkedin/callback", e, 502)
     # The token itself never leaves the server. What comes back is what the
     # report needs: which scopes were actually granted, when it expires, and
     # whether a refresh token came with it.
