@@ -1,0 +1,31 @@
+id: c-ipr-submit-values
+titel: POST /vc/ipr/submit nimmt confidence und produced_at nur mit Typ und Wertebereich, sonst 422
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: Wahrheitswerte als
+  # confidence, produced_at ohne Zeitzone, als Zahl oder in der Zukunft, und
+  # falsche Typen in den Textfeldern muessen als ValueError (422) enden; der
+  # gewoehnliche Datensatz geht durch (Schweigeprobe).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_k4_ipr_submit_values.py >/tmp/inv-ipr-submit-values.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-ipr-submit-values.out; echo "ipr-submit-values-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "ipr-submit-values-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K4-13. validate_ipr_input in
+  app/provenance/ipr.py nahm confidence true als 1.0, uebersprang produced_at,
+  wenn es kein String war, und liess naive, reine Datums- und kuenftige Zeiten
+  zu. Ein output_hash, agent_did oder aae_ref, der kein String war, warf
+  TypeError oder AttributeError und kam als 500 zurueck. Beide Werte stehen im
+  Datensatz, den der Agent signiert und die Registry verankert.
+  Test: tests/test_k4_ipr_submit_values.py. Die SDK-Haelfte (K4-15,
+  moltrust_enforce minor_units bei inf) prueft sdk/python/tests/test_adapter_amazon_ads_finite.py
+  im CI-Job sdk-tests.

@@ -132,20 +132,27 @@ def test_report_words_are_no_pressure_from_any_sender(betreff, text):
     assert MA.regeln(m)["phishing"] == []
 
 
-def test_pressure_plus_link_stays_phishing():
-    m = mail(von="Support <help@wallet-help.example>", betreff="Action required",
-             text="Verify your wallet within 24 hours or it will be closed: https://x.example/v")
-    assert MA.regeln(m)["phishing"] == ["Aufforderung zu Zugangsdaten oder Zahlung mit Link"]
-    # Same pressure without a link is no phishing by rule.
-    m2 = mail(von="Support <help@wallet-help.example>", betreff="Action required",
-              text="Verify your wallet within 24 hours or it will be closed.")
+def test_pressure_plus_link_is_phishing_only_with_failed_authentication():
+    """Since 7821211317 (Lars, 17.12.2026 22:15 MEZ) pressure needs a failed authentication."""
+    fail = {"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=wallet-help.example"}
+    text = "Verify your wallet within 24 hours or it will be closed: https://x.example/v"
+    m = mail(von="Support <help@wallet-help.example>", betreff="Action required", text=text, kopf=fail)
+    assert MA.regeln(m)["phishing"] == [
+        "Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Druck auf Zugangsdaten oder Zahlung"]
+    # The same mail from a sender who passed authentication is no phishing by rule.
+    m2 = mail(von="Support <help@wallet-help.example>", betreff="Action required", text=text,
+              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=pass header.from=wallet-help.example;"
+                                              " spf=pass smtp.mailfrom=wallet-help.example"})
     assert MA.regeln(m2)["phishing"] == []
 
 
-def test_failed_authentication_beats_the_reporter_list():
+def test_failed_authentication_keeps_a_forged_reporter_out_but_is_no_phishing():
+    """A forged reporter address is neither filed nor a job; it is no phishing either."""
     m = mail(von=KTA, betreff=FEHLFAELLE[0][0], text=FEHLFAELLE[0][1],
              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=gmail.com"})
-    assert MA.einordnen(m).kategorie == "Phishing-Verdacht"
+    assert not MA.ist_melder(m)
+    e = MA.einordnen(m)
+    assert e.kategorie != "Phishing-Verdacht" and "Melderliste" not in e.quelle
 
 
 # ── Our own system mails ──

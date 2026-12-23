@@ -11,6 +11,12 @@
  *   - toolName not in any cfg.sensitivePrefixes AND cfg.gateAllTools is false
  *   - cfg.minTrustScore <= 0 (opt-in design)
  *
+ * A score that is withheld, missing or not a number counts as below the
+ * threshold and blocks, whatever cfg.failOpen says: the lookup succeeded and
+ * returned no score (gateScore() in client.ts). 2.0.0-alpha.2 compared the
+ * non-existent field `.score` and so let every DID through (external report
+ * 19.12.2026).
+ *
  * Failure mode (lookup errors — network, rate-limit, 5xx): controlled by
  * cfg.failOpen. Default cfg.failOpen=false → fail-CLOSED: block the call
  * with a clear blockReason ("API unreachable"). Opt-in cfg.failOpen=true →
@@ -18,7 +24,7 @@
  * where availability beats trust-gating). See ADR 0001 + README "Security
  * Posture & Roadmap".
  */
-import type { MolTrustClient } from "../client.js";
+import { gateScore, type MolTrustClient } from "../client.js";
 import type {
   BeforeToolCallContext,
   BeforeToolCallEvent,
@@ -65,9 +71,9 @@ export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
     // Check 1: own agent DID
     if (cfg.agentDid) {
       try {
-        const own = await client.getTrustScore(cfg.agentDid);
-        if (own.score < cfg.minTrustScore) {
-          const reason = `[moltrust] tool ${toolName} blocked: own agent ${cfg.agentDid} score ${own.score} < threshold ${cfg.minTrustScore}`;
+        const score = gateScore(await client.getTrustScore(cfg.agentDid));
+        if (score === null || score < cfg.minTrustScore) {
+          const reason = `[moltrust] tool ${toolName} blocked: own agent ${cfg.agentDid} score ${score ?? "withheld/none"} < threshold ${cfg.minTrustScore}`;
           logger.warn(reason);
           return { block: true, blockReason: reason };
         }
@@ -100,8 +106,9 @@ export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
       const did = counterparties[i];
       const r = results[i];
       if (r.status === "fulfilled") {
-        if (r.value.score < cfg.minTrustScore) {
-          const reason = `[moltrust] tool ${toolName} blocked: counterparty ${did} score ${r.value.score} < threshold ${cfg.minTrustScore}`;
+        const score = gateScore(r.value);
+        if (score === null || score < cfg.minTrustScore) {
+          const reason = `[moltrust] tool ${toolName} blocked: counterparty ${did} score ${score ?? "withheld/none"} < threshold ${cfg.minTrustScore}`;
           logger.warn(reason);
           return { block: true, blockReason: reason };
         }

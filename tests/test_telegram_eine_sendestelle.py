@@ -60,9 +60,10 @@ AUSGENOMMEN = {
         "getMe ist ein Lesezugriff, der prueft, ob der Token gilt; es geht "
         "keine Nachricht raus.",
     "app/telegram_inbox.py":
-        "Eingangsseite des Webhooks: answerCallbackQuery und "
-        "editMessageReplyMarkup beantworten einen Knopfdruck, keine "
-        "ausgehende Meldung.",
+        "Eingangsseite des Webhooks: answerCallbackQuery, "
+        "editMessageReplyMarkup und editMessageText (edit_message, ops "
+        "BOT-ANCHAT-1220) beantworten einen Knopfdruck in der gedrueckten "
+        "Nachricht, keine neue ausgehende Meldung.",
     "scripts/telegram_webhook_admin.py":
         "setzt und prueft den Webhook (setWebhook, getWebhookInfo), keine "
         "Meldung.",

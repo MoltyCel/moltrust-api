@@ -96,8 +96,77 @@ async def store_update(conn, update: dict) -> bool:
 TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 ACK_TIMEOUT = 5          # the webhook must answer Telegram fast; this is a side trip
 
+# Every press leaves one line here, answered or not, so the check below can
+# tell a press that got its answer from one that kept spinning.
+CALLBACK_LOG_ENV = "TELEGRAM_CALLBACK_LOG"
 
-def acknowledge_callback(update: dict) -> None:
+
+def callback_log_path() -> str:
+    """<checkout>/logs/telegram-callbacks.jsonl, read at call time.
+
+    Under logs/ because that is the one directory the moltstack.service
+    sandbox lets the API write (ProtectSystem=strict, ProtectHome=read-only,
+    ReadWritePaths=<checkout>/logs), the same reason as app/agent_watch.py.
+    Until 21.12.2026 the log sat in ~/selftest next to notify's send log; the
+    webhook got OSError on every press and the check below had nothing to
+    compare (ops BOT-ANCHAT-1220). Not *.log, so logrotate leaves it alone.
+    TELEGRAM_CALLBACK_LOG overrides it, so a test run never writes the live one.
+    """
+    if os.environ.get(CALLBACK_LOG_ENV):
+        return os.environ[CALLBACK_LOG_ENV]
+    import pathlib
+    return str(pathlib.Path(__file__).resolve().parents[1] / "logs" / "telegram-callbacks.jsonl")
+# A press must be answered within this many seconds (ops BOT-ANCHAT-1220).
+ANSWER_LIMIT_S = 60
+
+MAIL_CHAT_LABEL = "\U0001f4ac Übergabe an den Chat läuft"
+
+
+def callback_label(data: str) -> str | None:
+    """What a pressed button turns into on the message; None leaves the keyboard alone."""
+    verb = data.split("|")[1] if "|" in data else ""
+    if data.startswith("ma|"):
+        # Mail drafts (agents/mail_agent.py): the keyboard goes dead on the
+        # first press, so a draft cannot be approved twice from the same
+        # message. "chat" was missing here until 20.12.2026 (ops
+        # BOT-ANCHAT-1220): the press got no answer and the button spun.
+        return {"send": "✅ Freigegeben", "drop": "\U0001f5d1 Verworfen",
+                "edit": "✍️ Änderung angefragt", "later": "⏰ Später",
+                "wrong": "❓ Fehleinordnung vermerkt",
+                "chat": MAIL_CHAT_LABEL}.get(verb)
+    if not data.startswith("rr|"):
+        return None
+    # The reason keys under a discard (ops CM6, agents/reply_radar.py).
+    if verb == "why-frei":
+        return "✍️ Freitext"
+    if verb.startswith("why-"):
+        return "✔️ Grund festgehalten"
+    return {"post": "✅ Freigegeben", "drop": "\U0001f5d1 Verworfen"}.get(verb)
+
+
+def _now_iso() -> str:
+    import datetime as dt
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def _log_callback(update: dict, answered: bool, status) -> None:
+    """One line per press: update id, prefix, verb, answered or not. Best-effort."""
+    data = (update.get("callback_query") or {}).get("data") or ""
+    parts = data.split("|")
+    line = {"ts": _now_iso(), "update_id": update.get("update_id"),
+            "prefix": parts[0] if len(parts) > 1 else "",
+            "verb": parts[1] if len(parts) > 1 else "",
+            "answered": bool(answered), "status": status}
+    path = callback_log_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(json.dumps(line) + "\n")
+    except OSError as e:
+        logger.warning("callback log not written: %s", type(e).__name__)
+
+
+def acknowledge_callback(update: dict) -> bool:
     """Answer a button press inside the webhook request, not later.
 
     Telegram invalidates a callback id in about thirty seconds. The consumer
@@ -105,47 +174,46 @@ def acknowledge_callback(update: dict) -> None:
     forever and the person pressing it with no idea whether anything happened —
     observed on 2026-09-22, pressed at 13:03 and read at 14:05.
 
+    Every press is answered, whatever button it is. Until 20.12.2026 only
+    presses with a label here were, and "an Chat" under a mail draft had none
+    (ops BOT-ANCHAT-1220): Lars pressed it at 20:19:33Z, the button pulsed,
+    and the result came 31 seconds later as a separate message.
+
     Two calls: answerCallbackQuery stops the spinner, editMessageReplyMarkup
     replaces the keyboard with what was chosen so the message itself records
-    the decision. Both are best-effort; neither may cost the 200.
+    the decision (only for buttons with a label). Both are best-effort;
+    neither may cost the 200. Returns whether Telegram took the answer.
     """
     cq = update.get("callback_query") or {}
     data, cq_id = cq.get("data") or "", cq.get("id")
-    if not cq_id or not data.startswith(("rr|", "ma|")):
-        return
+    if not cq_id:
+        return False
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         logger.warning("callback arrived but TELEGRAM_BOT_TOKEN is unset")
-        return
-    verb = data.split("|")[1] if "|" in data else ""
-    label = {"post": "\u2705 Freigegeben", "drop": "\U0001f5d1 Verworfen"}.get(verb)
-    # Mail drafts (agents/mail_agent.py): the keyboard goes dead on the first
-    # press, so a draft cannot be approved twice from the same message.
-    if data.startswith("ma|"):
-        label = {"send": "\u2705 Freigegeben", "drop": "\U0001f5d1 Verworfen",
-                 "edit": "\u270d\ufe0f \u00c4nderung angefragt", "later": "\u23f0 Sp\u00e4ter",
-                 "wrong": "\u2753 Fehleinordnung vermerkt"}.get(verb)
-    # The reason keys under a discard (ops CM6, agents/reply_radar.py).
-    if verb == "why-frei":
-        label = "\u270d\ufe0f Freitext"
-    elif verb.startswith("why-"):
-        label = "\u2714\ufe0f Grund festgehalten"
-    if not label:
-        return
+        _log_callback(update, False, "no token")
+        return False
+    label = callback_label(data)
 
     import requests
+    answered, status = False, None
     try:
-        requests.post(TELEGRAM_API.format(token=token, method="answerCallbackQuery"),
-                      data={"callback_query_id": cq_id, "text": label},
-                      timeout=ACK_TIMEOUT)
+        r = requests.post(TELEGRAM_API.format(token=token, method="answerCallbackQuery"),
+                          data={"callback_query_id": cq_id, "text": label or ""},
+                          timeout=ACK_TIMEOUT)
+        status = getattr(r, "status_code", None)
+        answered = status == 200
     except Exception as e:
-        logger.warning("answerCallbackQuery failed: %s", type(e).__name__)
-
+        status = type(e).__name__
+        logger.warning("answerCallbackQuery failed: %s", status)
+    _log_callback(update, answered, status)
+    if not label:
+        return answered
     msg = cq.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     message_id = msg.get("message_id")
     if not chat_id or not message_id:
-        return
+        return answered
     # A single dead button, so the record of the decision stays on the message
     # and it cannot be pressed twice.
     markup = {"inline_keyboard": [[{"text": label, "callback_data": "rr|noop|0"}]]}
@@ -156,6 +224,38 @@ def acknowledge_callback(update: dict) -> None:
                       timeout=ACK_TIMEOUT)
     except Exception as e:
         logger.warning("editMessageReplyMarkup failed: %s", type(e).__name__)
+    return answered
+
+
+def edit_message(chat_id, message_id, text: str, *, reply_markup: dict | None = None,
+                 parse_mode: str | None = "HTML") -> bool:
+    """Write an outcome into the message whose button was pressed. True when Telegram took it.
+
+    The answer to a press belongs in the message that carries the button, not
+    in a new one further down (ops BOT-ANCHAT-1220). Bot API editMessageText
+    (core.telegram.org/bots/api#editmessagetext): chat_id, message_id, text,
+    optional parse_mode and reply_markup. No new message goes out.
+    """
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not (token and chat_id and message_id and text):
+        return False
+    body = {"chat_id": chat_id, "message_id": message_id, "text": text[:4096],
+            "disable_web_page_preview": True}
+    if parse_mode:
+        body["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        body["reply_markup"] = json.dumps(reply_markup)
+    import requests
+    try:
+        r = requests.post(TELEGRAM_API.format(token=token, method="editMessageText"),
+                          data=body, timeout=15)
+    except Exception as e:
+        logger.warning("editMessageText failed: %s", type(e).__name__)
+        return False
+    if getattr(r, "status_code", None) != 200:
+        logger.warning("editMessageText refused: HTTP %s", getattr(r, "status_code", None))
+        return False
+    return True
 
 
 def kind(update: dict) -> str:
@@ -271,3 +371,107 @@ def pending(kinds: list[str] | None = None) -> int:
             return int(cur.fetchone()[0])
     finally:
         conn.close()
+
+
+# ── Check: no button press stays unanswered (ops BOT-ANCHAT-1220) ──
+
+# Presses before the answer log could be written have no line in it and are
+# not checked. #1247 (deployed 22:05:09Z) logged to ~/selftest, which the API
+# sandbox may not write; #1249 moved the log under logs/, deployed 20.12.2026
+# 23:16:48Z (ops BOT-ANCHAT-1220).
+CHECK_FROM = "2026-12-20T23:17:00+00:00"
+CHECK_WINDOW_H = 26
+
+
+def unanswered(presses: list[tuple[int, "object", str]], log_lines: list[dict], now,
+               limit_s: int = ANSWER_LIMIT_S) -> list[str]:
+    """Findings: presses older than `limit_s` without an answer within `limit_s`.
+
+    `presses` are (update_id, ts, data) rows from telegram_inbox, `log_lines`
+    the parsed lines of callback_log_path(). A press younger than the limit is not
+    a finding yet; an answer that came later than the limit is one.
+    """
+    import datetime as dt
+    answers: dict[int, list] = {}
+    for z in log_lines:
+        if z.get("answered") and isinstance(z.get("update_id"), int):
+            try:
+                answers.setdefault(z["update_id"], []).append(dt.datetime.fromisoformat(z["ts"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    findings = []
+    for update_id, ts, data in presses:
+        if (now - ts).total_seconds() <= limit_s:
+            continue
+        # The log stamp is cut to the second, the inbox stamp is not: 2 s slack backwards.
+        ok = any(-2 <= (a - ts).total_seconds() <= limit_s for a in answers.get(update_id, []))
+        if not ok:
+            knopf = "|".join((data or "").split("|")[:2])
+            findings.append(f"update {update_id} at {ts.isoformat(timespec='seconds')} "
+                            f"({knopf}): no answer within {limit_s}s")
+    return findings
+
+
+def _read_log(path: str) -> list[dict]:
+    lines = []
+    with open(path) as fh:
+        for raw in fh:
+            try:
+                lines.append(json.loads(raw))
+            except ValueError:
+                continue
+    return lines
+
+
+def check_unanswered() -> int:
+    """Findings first, then their number as the last line; exit 0 clean, 1 findings, 2 unreadable.
+
+    scripts/selftest.py judges the last line of the output as a number, not
+    the exit code. The first fassung ended on a sentence, and the runner
+    reported "kein Zahlenwert" whatever the presses were (20.12.2026 22:40Z).
+    A source that cannot be read says UNREADABLE, which the runner takes as
+    FAIL. A log that does not exist yet holds no answer: every press older
+    than the limit is then a finding, not a reason to stay quiet.
+    """
+    import datetime as dt
+    import psycopg2
+    now = dt.datetime.now(dt.timezone.utc)
+    start = max(now - dt.timedelta(hours=CHECK_WINDOW_H), dt.datetime.fromisoformat(CHECK_FROM))
+    try:
+        conn = psycopg2.connect(DB_DSN)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT update_id, ts, payload->'callback_query'->>'data' "
+                            "FROM telegram_inbox WHERE payload ? 'callback_query' AND ts >= %s "
+                            "ORDER BY ts", (start,))
+                presses = cur.fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"UNREADABLE telegram_inbox: {type(e).__name__}")
+        return 2
+    path = callback_log_path()
+    log_lines: list[dict] = []
+    if presses:
+        try:
+            log_lines = _read_log(path)
+        except FileNotFoundError:
+            print(f"answer log {path} missing")
+        except OSError as e:
+            print(f"UNREADABLE answer log: {type(e).__name__}")
+            return 2
+    findings = unanswered(presses, log_lines, now)
+    print(f"{len(presses)} presses since {start.isoformat(timespec='minutes')}, "
+          f"{len(findings)} without an answer within {ANSWER_LIMIT_S}s")
+    for f in findings:
+        print("  " + f)
+    print(len(findings))
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--unbeantwortet"]:
+        sys.exit(check_unanswered())
+    print("usage: python -m app.telegram_inbox --unbeantwortet")
+    sys.exit(2)

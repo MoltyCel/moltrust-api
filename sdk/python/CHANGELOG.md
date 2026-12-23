@@ -6,6 +6,23 @@ break is listed under **BREAKING** with the migration line next to it.
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-22, tag sdk-v0.11.1 (set at release)
+
+### Fixed
+
+- **`require_moltrust` with a replay store refuses a used proof in every spelling.** The
+  store passed as `seen` was called with the text of `X-MolTrust-Proof`. base64url text
+  can be written in several ways that decode to the same signature (spare bits in the last
+  character, padding, `+/` instead of `-_`, characters outside the alphabet), so a proof
+  that was already used passed again in another spelling, within `max_age_seconds`.
+  `seen` is now called with the verified signature as unpadded base64url. Affected: every
+  release up to 0.11.0, only where `seen` is set. Upgrade.
+
+### Unchanged
+
+- A proof sent as unpadded base64url keeps the key it had, so an existing store stays
+  valid. Other spellings are still accepted as a first request.
+
 ## [0.11.0] — 2026-12-16, tag sdk-v0.11.0 (set at release)
 
 ### BREAKING

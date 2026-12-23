@@ -9,6 +9,29 @@ C. Merkle proof doesn't verify
 import json
 from typing import Optional
 
+# K6-19 (ops KLASSEN-SWEEP-1219, 19.12.2026): the addresses that have signed
+# `MolTrust/IPR/v1` anchors (app/chain_keys.py ipr_anchor_signer): the
+# productive signer before and after the 2026-10 rotation. A positive list, so
+# a new signer is added here on purpose and not admitted by default.
+IPR_ANCHOR_SENDERS = frozenset({
+    "0x380238347e58435f40b4da1f1a045a271d5838f5",  # OLD, until the 2026-10 rotation
+    "0xd63f988201a0bd184deab7d4e97b1717b25a5800",  # NEW, since the 2026-10 rotation
+})
+IPR_CALLDATA_PREFIX = "MolTrust/IPR/v1/"
+
+
+def _proof_root(merkle_proof) -> Optional[str]:
+    """The root in the record's own stored proof, or None."""
+    if merkle_proof is None:
+        return None
+    if isinstance(merkle_proof, str):
+        try:
+            merkle_proof = json.loads(merkle_proof)
+        except ValueError:
+            return None
+    root = merkle_proof.get("root") if isinstance(merkle_proof, dict) else None
+    return root if isinstance(root, str) and root else None
+
 
 async def check_ipr_status(conn, ipr_id: str) -> dict:
     """
@@ -32,10 +55,13 @@ async def check_ipr_status(conn, ipr_id: str) -> dict:
 
     if db_status == "anchored" and anchor_tx:
         # Verify TX exists on chain
-        chain_status = await _check_tx_on_chain(anchor_tx)
+        chain_status = await _check_tx_on_chain(anchor_tx, _proof_root(row["merkle_proof"]))
         if chain_status == "not_found":
             discrepancy = True
             resolution = "re-anchoring scheduled"
+        elif chain_status == "mismatch":
+            discrepancy = True
+            resolution = "anchor transaction does not carry this record's root; needs review"
     elif db_status == "pending":
         chain_status = "not_checked"
 
@@ -55,15 +81,21 @@ async def reconcile_pending(conn) -> dict:
     Reset any with missing TXs to 'pending'.
     """
     rows = await conn.fetch(
-        "SELECT id, anchor_tx FROM interaction_proof_records "
+        "SELECT id, anchor_tx, merkle_proof FROM interaction_proof_records "
         "WHERE anchor_status = 'anchored' AND anchor_tx IS NOT NULL"
     )
 
     checked = 0
     reset = 0
+    mismatch = 0
     for r in rows:
         checked += 1
-        status = await _check_tx_on_chain(r["anchor_tx"])
+        status = await _check_tx_on_chain(r["anchor_tx"], _proof_root(r["merkle_proof"]))
+        if status == "mismatch":
+            # Not reset: re-anchoring would anchor whatever the row says now,
+            # and a row that disagrees with its anchor is the case to look at.
+            mismatch += 1
+            continue
         if status == "not_found":
             await conn.execute(
                 """UPDATE interaction_proof_records
@@ -75,7 +107,7 @@ async def reconcile_pending(conn) -> dict:
             )
             reset += 1
 
-    return {"checked": checked, "reset_to_pending": reset}
+    return {"checked": checked, "reset_to_pending": reset, "mismatch": mismatch}
 
 
 async def retry_failed(conn) -> dict:
@@ -109,15 +141,50 @@ async def reanchor_ipr(conn, ipr_id: str) -> dict:
     return {"ipr_id": ipr_id, "status": "not_found"}
 
 
-async def _check_tx_on_chain(tx_hash: str) -> str:
-    """Check if a TX exists on Base L2. Returns 'confirmed' or 'not_found'."""
+def _input_text(data) -> Optional[str]:
+    if isinstance(data, str):
+        data = data[2:] if data.startswith("0x") else data
+        try:
+            data = bytes.fromhex(data)
+        except ValueError:
+            return None
+    try:
+        return bytes(data).decode("utf-8")
+    except (TypeError, ValueError):
+        return None
+
+
+async def _check_tx_on_chain(tx_hash: str, expected_root: Optional[str]) -> str:
+    """Is `tx_hash` the anchor of a record with Merkle root `expected_root`?
+
+    'confirmed' only for a successful self-send from IPR_ANCHOR_SENDERS whose
+    calldata is exactly MolTrust/IPR/v1/<expected_root>. 'not_found' when no
+    successful transaction exists, 'mismatch' when one exists but is not that
+    anchor, 'unknown' when the chain could not be asked (no BASE_RPC, RPC error).
+
+    Until 19.12.2026 only `status == 1` was checked, so any successful
+    transaction confirmed any record (K6-19), and a missing BASE_RPC fell back
+    to the public node.
+    """
+    from app.base_rpc import BaseRpcNotConfigured, base_rpc_url
+    try:
+        url = base_rpc_url()
+    except BaseRpcNotConfigured:
+        return "unknown"
     try:
         from web3 import Web3
-        import os
-        w3 = Web3(Web3.HTTPProvider(os.getenv("BASE_RPC", "https://mainnet.base.org")))
+        w3 = Web3(Web3.HTTPProvider(url))
         receipt = w3.eth.get_transaction_receipt(tx_hash)
-        if receipt and receipt.status == 1:
-            return "confirmed"
-        return "not_found"
-    except Exception:
+        if not receipt or receipt.status != 1:
+            return "not_found"
+        tx = w3.eth.get_transaction(tx_hash)
+    except Exception:  # noqa: BLE001 - any RPC failure means the chain was not reached
         return "unknown"
+
+    sender = str(tx.get("from") or "").lower()
+    to = str(tx.get("to") or "").lower()
+    if sender not in IPR_ANCHOR_SENDERS or to != sender:
+        return "mismatch"
+    if not expected_root or _input_text(tx.get("input")) != IPR_CALLDATA_PREFIX + expected_root:
+        return "mismatch"
+    return "confirmed"

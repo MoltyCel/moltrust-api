@@ -732,7 +732,8 @@ pipelines:
     # kersten.kroehl@cryptokri.ch every 15 minutes (read-only, nothing deleted,
     # moved or flagged), classifies each new mail and offers a draft on
     # Telegram. It sends only on Lars' Senden button; during the three-day
-    # trial VERSAND_FREIGESCHALTET is False and nothing is sent at all.
+    # trial (17.12. to 20.12.2026) VERSAND_FREIGESCHALTET was False and nothing
+    # was sent at all. Opened after Lars' go on the trial report.
     # --sammel at 08:00 and 20:00 UTC is the digest for everything below
     # "sofort". Both write the same heartbeat; `fehler` is a finding.
     cron:

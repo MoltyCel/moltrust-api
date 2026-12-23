@@ -1,0 +1,34 @@
+id: c-moltbook-backlog-gets-through
+titel: Der Moltbook-Rueckstand entwirft nicht drei Abende in Folge, ohne eine Antwort zu senden oder zurueckzuhalten
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/agents/moltbook_backlog.py --check-stall
+erwartung:
+  operator: contains
+  wert: "stuck=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  20.12.2026 (ops MOLTBOOK-ANTWORT-1210). Der Rueckstandsmodus in
+  agents/ambassador.py (cmd_backlog) lief vom 14. bis 19.12.2026 an sechs
+  Abenden, entwarf je acht Antworten und sendete keine einzige. 37 Entwuerfe
+  fielen im Sprachscan durch, mindestens 21 davon an der Laenge (151 bis 215
+  Woerter bei Grenze 150), 11 an der Quellenpruefung. Jeder Entwurf zaehlte
+  als Versuch, und nach drei Versuchen fielen 16 Kommentare endgueltig aus der
+  Liste. Jede Laufdatei ~/moltbook-rueckstand/<Datum>/lauf.json stand da, und
+  niemand las sie. Die Pruefung liest die Laufdateien der letzten sieben Tage
+  und zaehlt die juengsten Laeufe in Folge, die entworfen (nicht_gesendet nicht
+  leer) und weder gesendet noch zurueckgehalten haben. Ab drei in Folge FAIL;
+  ein Lauf ohne Platz oder ohne Entwurf unterbricht die Folge, er nennt seinen
+  Grund. Ohne lesbare Laufdatei UNREADABLE und Exit 2.
+  22.12.2026: am 20. und 21.12. gingen erneut alle sechzehn Entwuerfe nicht
+  raus. Seitdem zitiert die Antwort einen Absatz einer veroeffentlichten Seite
+  woertlich und haengt eine Rueckfrage an, ohne passenden Absatz geht die
+  Rueckfrage allein. Damit faellt nicht mehr auf, wenn die Seiten keinen Absatz
+  mehr hergeben (umgebaut, nicht abrufbar, Pruefung verwirft alle). Deshalb
+  auch FAIL, wenn der juengste Lauf, der seine zitierbaren Absaetze gezaehlt
+  hat, keinen fand (absaetze=0).

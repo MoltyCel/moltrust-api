@@ -126,6 +126,12 @@ def _decode_token(token: str) -> tuple[dict, dict, bytes, bytes]:
     header = json.loads(_b64url_decode(parts[0]))
     payload = json.loads(_b64url_decode(parts[1]))
     sig = _b64url_decode(parts[2])
+    # One spelling per signature (ops DEFEKT-API-1222). The decoder also reads
+    # padding, foreign characters and set spare bits in the last character, but
+    # the leak canary looks the token up by the SHA-256 of its text. The first
+    # two segments are covered by the signature as text; this one is not.
+    if _b64url_encode(sig) != parts[2]:
+        raise ValueError("signature is not canonical base64url, the form the token was issued in")
     signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
     return header, payload, sig, signing_input
 

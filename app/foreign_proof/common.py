@@ -151,6 +151,25 @@ def now_utc(now: Optional[float] = None) -> _dt.datetime:
     return _dt.datetime.fromtimestamp(now, _dt.timezone.utc)
 
 
+def printable(value: Any) -> Any:
+    """A value of the proof, fit for a JSON answer. What the presenter sent may be a
+    lone surrogate, NaN, a huge number or a nested document; none of it may stop the
+    answer or blow it up."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= 2 ** 53 - 1 else "<integer out of range>"
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else "<not a number>"
+    if isinstance(value, str):
+        text = value.encode("utf-8", "backslashreplace").decode("utf-8")
+        return text if len(text) <= 500 else text[:500] + "..."
+    if isinstance(value, (list, tuple)) and len(value) <= 50 and all(
+            v is None or isinstance(v, (str, int, float)) for v in value):
+        return [printable(v) for v in value]
+    return f"<{type(value).__name__}>"
+
+
 # ── keys ────────────────────────────────────────────────────────────────────
 
 # multicodec prefixes (varint-encoded) for did:key
@@ -234,6 +253,63 @@ def key_from_offline_did(did: str):
     return None
 
 
+def key_thumbprint(key) -> str:
+    """RFC 7638 JWK thumbprint (SHA-256) of a public key, hex."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    kind = _key_kind(key)
+    if kind == "ed25519":
+        jwk = {"crv": "Ed25519", "kty": "OKP",
+               "x": b64url_encode(key.public_bytes(Encoding.Raw, PublicFormat.Raw))}
+    elif kind in ("p256", "secp256k1"):
+        n = key.public_numbers()
+        jwk = {"crv": "P-256" if kind == "p256" else "secp256k1", "kty": "EC",
+               "x": b64url_encode(n.x.to_bytes(32, "big")),
+               "y": b64url_encode(n.y.to_bytes(32, "big"))}
+    else:
+        raise ProofError("unsupported key type")
+    return sha256_hex(canonical_json(jwk))
+
+
+JKT_URN = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"  # RFC 9278
+
+
+def check_agent(report: Report, context: dict, *, did: Optional[str] = None, key=None) -> None:
+    """Does the proof belong to the agent the verifier is dealing with?
+
+    `context.agent` names that agent: its DID, or its key as an RFC 9278
+    thumbprint URN. The format hands over what the proof established, a DID
+    (ACK-ID) or a key (AP2). No `context.agent`: no check is recorded, as for
+    every caller of /molcheck/foreign/verify until now; the decision endpoint
+    always sets it and refuses a proof without this check.
+    """
+    if "agent" not in context:
+        return
+    agent = context["agent"]
+    if not isinstance(agent, str) or not agent:
+        report.fail("agent", "the requesting agent is not named")
+        return
+    if did is not None and agent == did:
+        report.ok("agent", "the proof is about the requesting agent")
+        return
+    if key is not None:
+        try:
+            if agent.startswith(JKT_URN):
+                named = b64url_decode(agent[len(JKT_URN):]).hex()
+            else:
+                offline = key_from_offline_did(agent)
+                named = key_thumbprint(offline) if offline is not None else None
+        except ValueError:
+            named = None
+        if named is None:
+            report.fail("agent", "the agent must be named by did:key, did:jwk or a "
+                                 "jwk-thumbprint URN; this format binds a key, not a DID")
+            return
+        if named == key_thumbprint(key):
+            report.ok("agent", "the requesting agent holds the key the proof names")
+            return
+    report.fail("agent", "the proof belongs to a different agent")
+
+
 # ── JWS ─────────────────────────────────────────────────────────────────────
 
 _ALG_FOR_KEY = {
@@ -314,6 +390,20 @@ def sign_jws(header: dict, payload: Any, private_key) -> str:
         r, s = decode_dss_signature(private_key.sign(msg, ec.ECDSA(hashes.SHA256())))
         sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
     return f"{h}.{p}.{b64url_encode(sig)}"
+
+
+def check_not_future(report: Report, name: str, claims: dict, at: _dt.datetime,
+                     skew_seconds: int = 60) -> None:
+    """`iat` and `nbf` of claims that need not state an expiry: readable if there,
+    and not ahead of the decision time."""
+    for claim in ("iat", "nbf"):
+        if claim not in claims:
+            continue
+        t = parse_time(claims[claim])
+        if t is None:
+            report.fail(name, f"{claim} is not a readable time")
+        elif (t - at).total_seconds() > skew_seconds:
+            report.fail(name, f"{claim} {t.isoformat()} is ahead of the decision time")
 
 
 def check_window(report: Report, name: str, not_before: Optional[_dt.datetime],

@@ -21,6 +21,8 @@ SCHEMA_VERSION = "1.0"
 MAX_SOURCE_HASHES = 20
 HASH_PATTERN = re.compile(r"^sha256:[a-f0-9]{64}$")
 AAE_REF_PATTERN = re.compile(r"^sha256:[a-f0-9]{64}$")
+# Clock skew allowed for produced_at ahead of the server clock (K4-13).
+PRODUCED_AT_MAX_SKEW_S = 300
 VALID_CONFIDENCE_BASES = ("declared", "rule_based", "model_logprob", "ensemble", "human_reviewed")
 VALID_OUTPUT_TYPES = ("generic", "text", "code", "prediction", "analysis", "recommendation", "credential", "report")
 
@@ -163,21 +165,24 @@ def validate_ipr_input(data: dict) -> dict:
     """
     Validate IPR submit input. Returns cleaned data or raises ValueError.
     """
+    # K4-13 (ops KLASSEN-SWEEP-1219, 19.12.2026): every field is type-checked
+    # before it is matched, so a wrong type is a 422 and not a 500, and the
+    # values that go into the signed record keep their meaning.
     errors = []
 
     # output_hash
     oh = data.get("output_hash", "")
-    if not HASH_PATTERN.match(oh):
+    if not isinstance(oh, str) or not HASH_PATTERN.match(oh):
         errors.append("output_hash must be 'sha256:<64 hex chars>'")
 
     # agent_did
     agent_did = data.get("agent_did", "")
-    if not agent_did.startswith("did:moltrust:"):
+    if not isinstance(agent_did, str) or not agent_did.startswith("did:moltrust:"):
         errors.append("agent_did must start with 'did:moltrust:'")
 
     # output_type
     output_type = data.get("output_type", "generic")
-    if output_type not in VALID_OUTPUT_TYPES:
+    if not isinstance(output_type, str) or output_type not in VALID_OUTPUT_TYPES:
         errors.append(f"output_type must be one of {VALID_OUTPUT_TYPES}")
 
     # source_hashes
@@ -188,7 +193,7 @@ def validate_ipr_input(data: dict) -> dict:
         errors.append(f"source_hashes max {MAX_SOURCE_HASHES} entries")
     else:
         for i, sh in enumerate(source_hashes):
-            if not HASH_PATTERN.match(sh):
+            if not isinstance(sh, str) or not HASH_PATTERN.match(sh):
                 errors.append(f"source_hashes[{i}] must be 'sha256:<64 hex chars>'")
 
     # source_refs
@@ -200,33 +205,42 @@ def validate_ipr_input(data: dict) -> dict:
 
     # confidence
     confidence = data.get("confidence")
-    if confidence is None or not isinstance(confidence, (int, float)):
+    # bool is an int in Python; `true` is not a confidence of 1.0.
+    if confidence is None or isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         errors.append("confidence must be a float 0.0-1.0")
     elif not (0.0 <= confidence <= 1.0):
         errors.append("confidence must be between 0.0 and 1.0")
 
     # confidence_basis
     cb = data.get("confidence_basis", "declared")
-    if cb not in VALID_CONFIDENCE_BASES:
+    if not isinstance(cb, str) or cb not in VALID_CONFIDENCE_BASES:
         errors.append(f"confidence_basis must be one of {VALID_CONFIDENCE_BASES}")
 
     # aae_ref
     aae_ref = data.get("aae_ref")
-    if aae_ref is not None and not AAE_REF_PATTERN.match(aae_ref):
+    if aae_ref is not None and (not isinstance(aae_ref, str) or not AAE_REF_PATTERN.match(aae_ref)):
         errors.append("aae_ref must be 'sha256:<64 hex chars>' or null")
 
     # agent_signature
     sig = data.get("agent_signature", "")
-    if not sig or len(sig) < 10:
+    if not isinstance(sig, str) or len(sig) < 10:
         errors.append("agent_signature is required")
 
-    # produced_at
+    # produced_at: a string, with a zone, not ahead of our clock by more than
+    # the skew. A non-string used to be skipped, a naive or future value passed.
     produced_at = data.get("produced_at", "")
-    try:
-        if isinstance(produced_at, str):
-            datetime.fromisoformat(produced_at.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+    if not isinstance(produced_at, str):
         errors.append("produced_at must be a valid ISO 8601 timestamp")
+    else:
+        try:
+            ts = datetime.fromisoformat(produced_at.replace("Z", "+00:00"))
+        except ValueError:
+            errors.append("produced_at must be a valid ISO 8601 timestamp")
+        else:
+            if ts.tzinfo is None:
+                errors.append("produced_at must carry a time zone (e.g. Z or +00:00)")
+            elif (ts - datetime.now(timezone.utc)).total_seconds() > PRODUCED_AT_MAX_SKEW_S:
+                errors.append("produced_at lies in the future")
 
     if errors:
         raise ValueError("; ".join(errors))

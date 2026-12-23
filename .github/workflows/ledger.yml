@@ -1,0 +1,90 @@
+# The agent inbound ledger (packages/ledger), version 0.1.0, not published.
+#
+# Its own workflow because the package has its own Node test suite and is not
+# part of any publish job. `private: true` in its package.json keeps npm from
+# publishing it even by hand; this workflow checks that the flag stays.
+#
+# Runs on changes to the ledger and to packages/x402, which the ledger builds
+# on (`gateFor`, through a file: dependency, so the two never drift apart).
+
+name: ledger
+
+on:
+  push:
+    paths:
+      - 'packages/ledger/**'
+      - 'packages/x402/**'
+      - '.github/workflows/ledger.yml'
+  pull_request:
+    paths:
+      - 'packages/ledger/**'
+      - 'packages/x402/**'
+      - '.github/workflows/ledger.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ledger-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ledger tests (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is the oldest line with node:sqlite unflagged (22.13); 26 is what
+        # the publish workflows of the other packages use.
+        node: ['22', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: not publishable
+        run: |
+          node -e "const p=require('./packages/ledger/package.json'); if (p.private!==true) { console.error('::error::packages/ledger must stay private: true'); process.exit(1) } console.log(p.name+'@'+p.version+' private')"
+
+      - name: install
+        working-directory: packages/ledger
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: test (all files; CI is unset for the no-network test inside it)
+        working-directory: packages/ledger
+        run: node --test test/*.test.js
+
+      - name: no tool signature in the README
+        run: |
+          if grep -niE "generated with|claude code|co-authored-by" packages/ledger/README.md; then
+            echo "::error::README carries a tool signature"; exit 1
+          fi
+
+  gateway:
+    # Each example configuration as it is in the repository, with the real
+    # gateway in front: three calls, three rows. The output is the lab record.
+    name: gateway lab (${{ matrix.gateway }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [nginx, envoy, kong]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: lab run
+        run: bash packages/ledger/examples/gateway/lab/run.sh ${{ matrix.gateway }}
