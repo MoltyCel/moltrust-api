@@ -61,6 +61,7 @@ def einzahlung(task_id, mikro):
 def rueckzahlung(task_id, mikro, *, status="0x1", von=VERTRAG, token=er.USDC, gebucht=None):
     return {"status": status, "logs": [
         usdc_log(von, WALLET, mikro, token),
+        {"address": von, "topics": ["0x9410", task_id, wort(WALLET)], "data": "0x"},
         {"address": von, "topics": ["0xe4ec", task_id, wort(WALLET)],
          "data": "0x" + format(mikro if gebucht is None else gebucht, "064x")}]}
 
