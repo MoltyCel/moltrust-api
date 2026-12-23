@@ -17,6 +17,8 @@ import json
 import hashlib
 import os
 
+from app.error_log import reference
+
 router = APIRouter(prefix="/test-harness", tags=["test-harness"])
 
 TEST_HARNESS_DID = "did:moltrust:7e57da001e550001"
@@ -134,13 +136,13 @@ async def invoke(req: InvokeRequest):
                     )
                     bridge_status = "auto_bridged"
             except Exception as be:
-                bridge_status = f"bridge_error: {str(be)[:80]}"
+                bridge_status = f"bridge_error. {reference('test harness bridge', be)}"
         else:
             bridge_status = "native_did"
 
         await conn.close()
     except Exception as e:
-        db_status = f"non_fatal_error: {str(e)[:100]}"
+        db_status = f"non_fatal_error. {reference('test harness', e)}"
         bridge_status = "skipped"
 
     return {

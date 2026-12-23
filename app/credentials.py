@@ -15,6 +15,7 @@ from nacl.signing import SigningKey
 from app.crypto.kms_signer import get_decrypted_signing_key_hex
 from app.crypto.hybrid import dual_sign, verify_proof
 from app.crypto.issuer_did import build_issuer_did_document
+from app.error_log import reference
 
 ISSUER_DID = "did:web:api.moltrust.ch"
 
@@ -190,4 +191,5 @@ def _verify_signed(credential: dict) -> dict:
             "pqc_policy": result.get("pqc_policy"),
         }
     except Exception as e:
-        return {"valid": False, "error": str(e)}
+        return {"valid": False,
+                "error": f"the credential could not be checked. {reference('credential verification', e)}"}

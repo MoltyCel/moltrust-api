@@ -29,6 +29,8 @@ import os
 
 import httpx
 
+from app.error_log import reference
+
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.moltrust.ch"
@@ -224,8 +226,8 @@ async def publish_verdict(conn, kind: str, subject: str, agent_id: int, value: f
                 "basescan": f"https://basescan.org/tx/{tx_hash}", "sent": preview}
     except Exception as e:
         await release_budget(conn)
-        logger.error("erc8004 verdict failed kind=%s agent=%s: %s", kind, agent_id, type(e).__name__)
-        return {"status": "error", "detail": f"{type(e).__name__}: {e}", "would_send": preview}
+        return {"status": "error", "detail": reference(f"erc8004 verdict {kind} agent={agent_id}", e),
+                "would_send": preview}
 
 
 CREATE_BUDGET_TABLE = """

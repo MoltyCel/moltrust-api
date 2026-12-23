@@ -24,6 +24,11 @@ from app.sports import (
 )
 from app.prediction_count import event_id_date_error
 from app import egress as _egress
+from app.error_log import log_internal as _log_internal
+from app.internal_error import (
+    InternalError as _InternalError, handler as _internal_error_handler,
+    internal_error as _internal_error,
+)
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
@@ -533,8 +538,13 @@ app.add_exception_handler(_StripeError, _stripe_error_handler)
 # --- Global Exception Handler ---
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
-    return JSONResponse(status_code=500, content={"error": "Internal server error"})
+    # Answered outside the middleware stack and raised again by Starlette, so
+    # uvicorn logs the traceback once more, without the id.
+    return await _internal_error_handler(
+        request, _internal_error(f"{request.method} {request.url.path}", exc))
+
+# What a route raises through app/internal_error.py: same answer, inside the stack.
+app.add_exception_handler(_InternalError, _internal_error_handler)
 
 # --- Outbound Content Filter ---
 # scrub_secrets is a belt-and-suspenders defence layered on top of
@@ -3156,7 +3166,7 @@ async def create_interaction_proof_endpoint(request: Request, req: InteractionPr
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/interaction-proof", e)
 
 
 @app.post("/skill/endorse", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was written"}})
@@ -3198,7 +3208,7 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/endorse", e)
 
 
 @app.get("/skill/trust-score/{did:path}")
@@ -3371,7 +3381,7 @@ async def get_trust_score(request: Request, did: str):
                     )
             return score_response
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("skill/trust-score", e)
 
 
 # ---------------------------------------------------------------------------
@@ -3878,7 +3888,7 @@ async def get_swarm_graph(request: Request, did: str):
                 "edge_count": len(edges),
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/graph", e)
 
 
 @app.get("/swarm/stats")
@@ -3926,7 +3936,7 @@ async def get_swarm_stats():
                 ],
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/stats", e)
 
 
 class SeedRequest(BaseModel):
@@ -3962,7 +3972,7 @@ async def register_seed(request: Request, req: SeedRequest):
                 "base_score": req.base_score,
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/seed", e)
 
 
 @app.post("/swarm/propagate/{did:path}", include_in_schema=False)
@@ -4003,7 +4013,7 @@ async def propagate_trust(request: Request, did: str):
                 "recomputed": True,
             }
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise _internal_error("swarm/propagate", e)
 
 
 @app.post("/payment/lightning/invoice")
@@ -5374,8 +5384,10 @@ async def register_batch(request: Request):
     try:
         raw = await request.json()
         body = BatchRegisterRequest(**raw)
-    except Exception as e:
-        raise HTTPException(400, f"Invalid request: {e}")
+    except ValidationError as e:
+        raise HTTPException(400, f"Invalid request: {_validation_reason(e)}")
+    except Exception:
+        raise HTTPException(400, "Invalid request: the body must be a JSON object")
 
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -11122,8 +11134,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     except _receipt.ReceiptInputError as e:
         raise HTTPException(422, str(e))
     except _receipt.ReceiptKeyUnavailable as e:
-        return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
-                                                      "reason": str(e)})
+        return JSONResponse(status_code=503, content={
+            "error": "receipt_key_unavailable",
+            "id": _log_internal("enforce/check-with-evidence", e)})
     if (refused := await _ads_boundary(auth, counted, req["transaction"])) is not None:
         return refused
     refused, ev_headers = await _evidence_boundary(auth, counted, req["transaction"], request)
@@ -11140,8 +11153,8 @@ async def enforce_trust_list():
     try:
         return _receipt.trust_list()
     except (_receipt.ReceiptKeyUnavailable, RuntimeError) as e:
-        return JSONResponse(status_code=503, content={"error": "trust_list_unavailable",
-                                                      "reason": str(e)})
+        return JSONResponse(status_code=503, content={
+            "error": "trust_list_unavailable", "id": _log_internal("enforce/trust-list", e)})
 
 
 @app.post("/enforce/ratify", tags=["AAE Enforcement"])
@@ -12419,8 +12432,8 @@ async def admin_funnel(request: Request):
         count_rule = await asyncio.to_thread(
             _public_count.window, None, since=epoch.isoformat())
     except Exception as e:  # noqa: BLE001 - shown in the response, not swallowed
-        logger.error("admin funnel: registry export read failed: %s", e)
-        count_rule = {"error": f"{type(e).__name__}: {e}",
+        count_rule = {"error": "internal_error",
+                      "id": _log_internal("admin funnel: registry export read", e),
                       "source": _public_count.SOURCE}
 
     today = _dt.date.today()
@@ -13757,7 +13770,7 @@ app.include_router(reseller_admin_router)
 
 # The test harness is not a production surface: /test-harness/invoke has no auth
 # and no rate limit, auto-creates shadow agents in the agents table for any DID
-# it is handed, and returns internal exception strings in db_status/bridge_error.
+# it is handed.
 # Its own docstring says "NOT a production skill". Mount it only outside
 # production; the deployment sets MOLTRUST_ENV=production.
 # The same flag governs /test-harness/endorse further down (ops AUTHZ-4).
@@ -14329,7 +14342,7 @@ async def linkedin_oauth_start(request: Request):
     try:
         out = linkedin_oauth.start(session_ref(admin_token_from(request)))
     except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        raise _internal_error("oauth/linkedin/start", e, 503)
     resp = JSONResponse({
         "authorize_url": out["url"], "scopes": out["scopes"],
         "state_expires_at": out["expires_at"],
@@ -14365,7 +14378,7 @@ async def linkedin_oauth_callback(
         logger.warning("linkedin oauth callback refused: %s", e)
         raise HTTPException(status_code=403, detail=str(e))
     except RuntimeError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise _internal_error("oauth/linkedin/callback", e, 502)
     # The token itself never leaves the server. What comes back is what the
     # report needs: which scopes were actually granted, when it expires, and
     # whether a refresh token came with it.

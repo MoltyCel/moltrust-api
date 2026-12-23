@@ -27,6 +27,7 @@ from typing import Optional
 
 from app.credits import grant_credits, ensure_balance_row
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
+from app.error_log import reference
 
 REF_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -737,8 +738,7 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
         logger.warning("Webhook signature verification failed")
         raise HTTPException(400, "Invalid signature")
     except Exception as e:
-        logger.error("Webhook error: %s", e)
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, f"Payload could not be read. {reference('billing/webhook', e)}")
 
     # The signature is verified; read the payload as plain JSON. Stripe objects
     # are not dicts since stripe-python 12, and every `.get()` below would raise.

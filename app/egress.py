@@ -141,7 +141,7 @@ def resolve_and_check(host: str, port: int) -> list[str]:
     try:
         infos = socket.getaddrinfo(name, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise EgressFailed(f"host does not resolve: {exc}") from exc
+        raise EgressFailed("host does not resolve") from exc
     addresses: list[str] = []
     for info in infos:
         ip = info[4][0].split("%", 1)[0]
@@ -169,7 +169,7 @@ def check_url(url: str) -> tuple[str, int, str, list[str]]:
     try:
         port = parts.port or 443
     except ValueError as exc:
-        raise EgressRefused(f"bad port: {exc}") from exc
+        raise EgressRefused("bad port") from exc
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
@@ -237,7 +237,7 @@ def fetch(url: str, *, accept: str = "application/json", max_bytes: int = 256 * 
     current = url
     for _hop in range(max_redirects + 1):
         host, port, path, addresses = check_url(current)
-        last_error: Exception | None = None
+        last_error: str | None = None
         result = None
         for address in addresses:
             remaining = deadline - time.monotonic()
@@ -251,9 +251,9 @@ def fetch(url: str, *, accept: str = "application/json", max_bytes: int = 256 * 
             except EgressError:
                 raise
             except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
-                last_error = exc
+                last_error = type(exc).__name__
         if result is None:
-            raise EgressFailed(f"no address answered: {last_error.__class__.__name__}: {last_error}")
+            raise EgressFailed(f"no address answered: {last_error}")
         status, headers, body = result
         if 300 <= status < 400:
             location = headers.get("location")
@@ -283,7 +283,7 @@ def post(url: str, body: bytes, *, headers: dict | None = None,
     extra = {"Content-Type": content_type, "Content-Length": str(len(body))}
     extra.update(headers or {})
     connected: list[str] = []
-    last_error: Exception | None = None
+    last_error: str | None = None
     for address in addresses:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -299,8 +299,8 @@ def post(url: str, body: bytes, *, headers: dict | None = None,
         except EgressError:
             raise
         except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
-            last_error = exc
-    raise EgressFailed(f"no address answered: {last_error.__class__.__name__}: {last_error}")
+            last_error = type(exc).__name__
+    raise EgressFailed(f"no address answered: {last_error}")
 
 
 async def afetch(url: str, **kwargs) -> Response:
