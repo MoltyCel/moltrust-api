@@ -22,7 +22,7 @@ herkunft: >
   DID. 2.0.0-alpha.0 (alpha) has the hooks and compares `.score`, a field
   /skill/trust-score does not return. Neither was deprecated, while
   @moltrust/openclaw-plugin 2.0.0-alpha.2 carried "Not maintained. Use
-  @moltrust/openclaw instead" since 16.11.2026: the notice led from the package
-  with the gate to the one without. A version published later under the old name
+  @moltrust/openclaw instead" since 16.11.2026: the notice led from the
+  maintained package to the abandoned one. A version published later under the old name
   turns this red as well, as does deprecating the successor's latest.
   e-openclaw-gate-blocks-withheld checks that the successor's gate blocks.
