@@ -99,5 +99,5 @@ def sign_pkcs1v15(key, message: bytes) -> str:
 def configure(monkeypatch, directory, bundles):
     """Point the app at `directory`, holding one PEM bundle per trust domain."""
     for trust_domain, cas in bundles.items():
-        (directory / f"{trust_domain}.pem").write_text("".join(c.pem for c in cas))
+        (directory / f"{trust_domain}.crt").write_text("".join(c.pem for c in cas))
     monkeypatch.setattr(spiffe_proof, "BUNDLE_DIR", directory, raising=False)

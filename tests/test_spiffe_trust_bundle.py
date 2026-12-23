@@ -81,3 +81,28 @@ async def test_svid_with_a_weak_key_is_403(weak, async_client, credit_test_agent
         assert await _stored(uri) == (0, 0)
     finally:
         await _cleanup(uri)
+
+
+async def test_a_binding_from_before_the_check_says_so(async_client, credit_test_agent, _no_rate_limit):
+    """A row without a proof and one whose proof names no root: not_checked, in
+    the lookup and in the list."""
+    from app.main import db_pool
+    did, api_key = await credit_test_agent()
+    bare, old = _uri(), _uri()
+    try:
+        async with db_pool.acquire() as conn:
+            for uri in (bare, old):
+                await conn.execute(
+                    "INSERT INTO spiffe_bindings (spiffe_uri, did, bound_by) VALUES ($1, $2, $2)", uri, did)
+            await conn.execute(
+                "INSERT INTO spiffe_binding_proofs (spiffe_uri, did, svid_sha256, svid_not_after) "
+                "VALUES ($1, $2, $3, now())", old, did, "0" * 64)
+        for uri in (bare, old):
+            r = await async_client.get(f"/identity/spiffe/{uri}")
+            assert r.status_code == 200 and r.json()["svid_chain"] == "not_checked"
+        r = await async_client.get("/identity/spiffe", headers={"X-API-Key": api_key})
+        listed = {b["spiffe_uri"]: b["svid_chain"] for b in r.json()["bindings"]}
+        assert listed[bare] == listed[old] == "not_checked"
+    finally:
+        await _cleanup(bare)
+        await _cleanup(old)
