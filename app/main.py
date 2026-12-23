@@ -2198,7 +2198,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     # ERC-8004 dual registration
     erc8004_result = None
     if body.erc8004:
-        erc8004_result = erc8004_register_for_platform(body.platform, agent_did)
+        erc8004_result = await erc8004_register_for_platform(body.platform, agent_did)
         if erc8004_result.get("agent_id") and db_pool:
             async with db_pool.acquire() as conn:
                 await conn.execute(
@@ -6559,7 +6559,10 @@ from app import anchor_guard as _anchor_guard
 # anchor_to_base, and /anchors/batch reached the wallet without it (reported
 # by kta1kri, 01.12.2026). scripts/check_anchor_slot_before_signer.py turns red
 # on a signing function without the slot (docs/invariants/
-# c-anchor-slot-before-signer.yaml).
+# c-anchor-slot-before-signer.yaml). The ERC-8004 identity register
+# (erc8004_register_for_platform, signed by the KMS registry owner) takes a
+# slot from the same counter since 19.12.2026; scripts/check_server_signers.py
+# covers every server signer (docs/invariants/c-server-signers-budgeted.yaml).
 ANCHOR_DAILY_BUDGET = int(os.getenv("ANCHOR_DAILY_BUDGET", "200"))
 
 
@@ -6665,15 +6668,28 @@ async def anchor_registration(platform, payload: str, timestamp: str) -> tuple:
     return tx_hash, (_anchor_guard.ANCHOR_DONE if tx_hash else _anchor_guard.ANCHOR_NOT_DONE)
 
 
-def erc8004_register_for_platform(platform, agent_did: str) -> dict:
+async def erc8004_register_for_platform(platform, agent_did: str) -> dict:
     """The one door from a register route to the ERC-8004 `register` write.
 
-    Same rule as `anchor_registration`: the registry write is signed by the
-    same productive key, so a test registration does not reach it.
+    Same rule as `anchor_registration`: the registry write is signed by a
+    productive signer (the KMS registry owner, app/chain_keys.py
+    registry_write_signer), so a test registration does not reach it.
+
+    The write costs gas, so it takes a slot from today's anchor budget before
+    the signer is reached (class K1, ops KLASSEN-SWEEP-1219, 19.12.2026). With
+    no slot the result carries the refusal reason (app/anchor_guard.py
+    SLOT_REFUSAL_REASONS) and no agent_id; the DID itself is registered either
+    way. scripts/check_server_signers.py turns red on a caller of
+    register_onchain_agent without the slot.
     """
     if _anchor_guard.is_test_platform(platform):
         return {"agent_id": None, "tx_hash": None,
                 "status": _anchor_guard.ANCHOR_SKIPPED_TEST}
+    allowed, used = await _claim_anchor_slot()
+    if not allowed:
+        _log_refused_slot(used, "ERC-8004 registration for " + agent_did)
+        return {"agent_id": None, "tx_hash": None,
+                "status": _anchor_guard.slot_refusal_reason(used)}
     from app.erc8004 import register_onchain_agent
     return register_onchain_agent(agent_did)
 
@@ -8033,7 +8049,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
     async with db_pool.acquire() as conn:
         await _vc_archive.archive(conn, auto_vc, "erc8004/dual-register")
 
-    erc8004_result = erc8004_register_for_platform(body.platform, agent_did)
+    erc8004_result = await erc8004_register_for_platform(body.platform, agent_did)
     erc8004_agent_id = erc8004_result.get("agent_id")
     if erc8004_agent_id:
         async with db_pool.acquire() as conn:
