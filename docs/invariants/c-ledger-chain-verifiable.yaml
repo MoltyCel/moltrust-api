@@ -12,7 +12,9 @@ abfrage:
   # vorgetaeuschte Loeschung, geleerter Loeschvermerk, fehlender Anfang ohne
   # Vermerk - jeder Fall muss rot sein. Schweigeprobe: nach erase, nach dem
   # Loeschlauf, nach Neustart und bei gleichzeitigem Schreiben aus drei
-  # Prozessen bleibt die Kette gruen und keine Zeile fehlt. Dazu die Bytes im
+  # Prozessen bleibt die Kette gruen und keine Zeile fehlt. Eine Rotation oder
+  # ein Loeschlauf mitten in erase, purge oder export aendert das Ergebnis
+  # nicht. Dazu die Bytes im
   # Verzeichnis: keine volle IP, kein Query-Text, keine behauptete DID, kein
   # Kopfzeilen- oder Bodyinhalt, und nach erase nichts mehr von der Zeile.
   # Kein Netz ausser npm ci gegen die Registry; nichts an api.moltrust.ch.
@@ -39,7 +41,7 @@ abfrage:
     fail=$(grep -E '^# fail|^ℹ fail' "$d/out" | grep -oE '[0-9]+' | tail -1)
     skip=$(grep -E '^# skipped|^ℹ skipped' "$d/out" | grep -oE '[0-9]+' | tail -1)
     echo "tests-rc=$rc pass=$pass fail=$fail skipped=$skip"
-    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 35 ] \
+    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 38 ] \
       && echo "ledger-chain-verifiable=ok"
 erwartung:
   operator: contains
@@ -63,3 +65,8 @@ herkunft: >
   23.12.2026: der Server hat Node 20.20.2, die Pruefung gab dort nur UNREADABLE
   aus. Seitdem bringt sie ihr Node selbst mit, und der Workflow
   ledger-invariants faehrt sie unter der Version des Servers.
+  23.12.2026: erase und purge sahen vor der Sperre nach, ob es das Buch gibt,
+  und fanden es nicht, wenn ein Schreiber dabei die laufende Datei umbenannte
+  (roter Lauf 51307713330). erase brach ab, purge meldete 0 Zeilen. Drei Tests
+  erzwingen seitdem die Rotation und den Loeschlauf an diesen Stellen, daher
+  38 statt 35.

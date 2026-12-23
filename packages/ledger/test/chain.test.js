@@ -332,6 +332,12 @@ test('a file that a retention run deletes meanwhile does not hide the ledger fro
   assert.equal(rotateIfFree(file), true);
   assert.equal((await duringPurge(file, () => erase({ ledger: file, did: DID, now: NOW }))).rows, 1);
   assert.equal((await verifyChain({ ledger: file })).ok, true);
+
+  // Nothing but the record of the retention run is left.
+  const last = await book('ndjson', [row({ ts: at(100), did: DID })]);
+  assert.equal(rotateIfFree(last), true);
+  assert.equal((await duringPurge(last, () => erase({ ledger: last, did: DID, now: NOW }))).rows, 0);
+  assert.equal((await verifyChain({ ledger: last })).ok, true);
 });
 
 test('a file that a retention run deletes meanwhile does not stop an export', async () => {
