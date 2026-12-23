@@ -42,6 +42,12 @@ CASES = [
      {"did": DID, "revoked": REV, "nodes": [{"did": DID, "grade": "REVOKED", "score": None}]}),
     ("attestation", {"did": DID, "value": 85.0, "grade": "A"},
      {"did": DID, "value": None, "grade": "REVOKED", "revoked": REV}),
+    # Never seen in an answer: a signed statement next to REVOKED would pass an
+    # offline gate, which reads the attestation and not the grade beside it.
+    ("gate attestation", {"did": DID, "grade": "REVOKED", "gate_attestation": "e30.e30.sig"},
+     {"did": DID, "grade": "REVOKED", "gate_attestation": None}),
+    ("score signature", {"did": DID, "grade": "REVOKED", "registry_jws": "e30.e30.sig"},
+     {"did": DID, "grade": "REVOKED", "revoked": REV}),
 ]
 
 
