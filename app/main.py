@@ -7784,8 +7784,12 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
                 # cold or stale /24 -> (re)enrich in background (off the response path)
                 if (geo is None or geo[2]) and "." in client_ip and client_ip.endswith(".0"):
                     _spawn_warm(raw_ip, client_ip)
-            except Exception:
-                pass
+            except Exception as e:
+                # The caller gets the answer either way, but a lost or partial
+                # entry (request_log, usage_meter, usage_daily_keys) is in the
+                # journal. Only the type: the text of `e` can carry values.
+                logger.warning("request_log: entry for %s %r failed: %s",
+                               request.method, path[:200], type(e).__name__)
         return response
 
 app.add_middleware(RequestLoggerMiddleware)
@@ -14084,18 +14088,12 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
             "DELETE FROM trust_score_cache WHERE did = $1", target_mt
         )
 
-        # Audit log
-        try:
-            await conn.execute(
-                "INSERT INTO request_log (method, path, ip, api_key_prefix, response_status, logged_at) "
-                "VALUES ($1, $2, $3, $4, $5, $6)",
-                "POST", "/test-harness/endorse",
-                _get_client_ip(request),
-                f"{partner_label}:{api_key[:12]}...",
-                200, now
-            )
-        except Exception:
-            pass  # Audit log failure should not break the endpoint
+    # The request_log entry of this call is the one RequestLoggerMiddleware
+    # writes: route, status, network of the caller, DID of the key. A second
+    # INSERT here would count the call twice (/stats/usage, app/usage.py). Which
+    # partner made which endorsement goes to the journal, without key or address.
+    logger.info("test-harness endorsement %s: %s -> %s, partner %r",
+                endorsement_id, endorser_mt, target_mt, partner_label)
 
     return {
         "status": "recorded",
