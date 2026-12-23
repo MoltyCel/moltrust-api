@@ -137,6 +137,11 @@ _sleep = time.sleep
 # Felder, die eine Bejahung ausdrücken, und was als Widerruf gilt.
 AFFIRMING = ("verified", "valid", "is_valid", "active", "trusted",
              "payment_ready", "moltrust_verified")
+# Statements signed by the registry. An offline gate reads the attestation alone,
+# its payload has no field for a revocation, and it is accepted until it expires
+# (one hour): none may be issued once the DID is revoked, whatever the answer
+# says next to it (ops FIX-WIDERRUF-REST-1217).
+SIGNED = ("gate_attestation", "registry_jws", "registry_signature")
 # Nested objects that carry their own statement about the same DID.
 NESTED = ("trust", "moltrust_trust_score")
 
@@ -243,6 +248,9 @@ def _affirms_flat(payload: dict) -> str | None:
     for field in AFFIRMING:
         if payload.get(field) is True:
             return field
+    for field in SIGNED:
+        if payload.get(field):
+            return f"{field} ausgestellt"
     if payload.get("decision") == "ALLOW":
         return "decision=ALLOW"
     grade = payload.get("grade")
