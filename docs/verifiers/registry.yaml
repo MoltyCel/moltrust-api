@@ -139,6 +139,25 @@ verifiers:
     signed: []
     trusted:
       envelope: "compared:verify_aae_jws"
+  - id: api-mandate-envelope
+    file: app/enforcement/envelope_proof.py
+    function: _one
+    signed: [header, payload]
+    trusted:
+      payload: signed
+      kid: signed
+      public_key: "compared:require_current_key for the DID and kid (key in force)"
+      issuer: "compared:_verify_envelope_core (signing DID)"
+      mandate: signed
+  - id: api-mandate-envelope-chain
+    file: app/enforcement/envelope_proof.py
+    function: _verify
+    signed: [envelopes]
+    trusted:
+      envelopes: signed
+      sent_mandate: "compared:digest of the signed mandate"
+      ancestors: "compared:verify_delegation_chain over _one of each parent"
+      subject: "leave:not checked at this boundary and said so in every answer (NOT_CHECKED, AAE section 5 step 4)"
   - id: api-verdict-signature
     file: app/enforcement/verdict_sign.py
     function: verify_verdict
@@ -411,6 +430,26 @@ verifiers:
     wrapper: true
     signed: [message]
     trusted: {}
+  - id: sdk-mandate-envelope
+    file: sdk/python/src/moltrust_enforce/envelope.py
+    function: _open
+    signed: [header, payload]
+    trusted:
+      payload: signed
+      kid: signed
+      key: "compared:keys of the signing DID in the trust list, keyid equal to kid"
+      issuer: "compared:DID of the kid"
+  - id: sdk-mandate-envelope-chain
+    file: sdk/python/src/moltrust_enforce/envelope.py
+    function: verify_envelope
+    signed: [envelopes]
+    trusted:
+      envelopes: signed
+      sent_mandate: "compared:digest of the signed mandate"
+      ancestors: "compared:verify_delegation_chain over _open of each parent"
+      issuer: "compared:expected_issuer when given"
+      validity: "compared:decision time over the whole chain"
+      revocation: "leave:not looked up offline, the service's statement (check_authenticity)"
   - id: sdk-evidence-signature
     file: sdk/python/src/moltrust_enforce/verify.py
     function: _item_signature_holds
