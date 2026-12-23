@@ -149,6 +149,15 @@ def test_the_market_is_asked_by_id_when_a_slug_is_stored(polymarket, flags, rele
     assert polymarket["asked"] == ["1706788"]
 
 
+def test_the_question_never_fitted_the_column(flags):
+    """What the old line 51 would have hit next: the production column holds ten characters."""
+    flags.add("a", "1706788", "0.0500")
+    with pytest.raises(psycopg2.errors.StringDataRightTruncation):
+        flags.rows("INSERT INTO outcome_records (flag_id, settlement_outcome) "
+                   f"VALUES ('a', '{recorded('1706788')['question']}') RETURNING flag_id")
+    flags.conn.rollback()
+
+
 # ── a run against the database ──────────────────────────────────────────────
 
 def test_a_run_settles_the_flags_on_closed_markets_only(polymarket, flags, released):
