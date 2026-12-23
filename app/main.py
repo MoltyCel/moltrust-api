@@ -6056,6 +6056,11 @@ async def compliance_assess(request: Request, body: ComplianceAssessRequest, api
         # Object-level authz: only the DID owner (or admin) may record an
         # assessment against a DID's compliance history.
         await _require_did_owner_or_admin(request, api_key, body.did)
+    # A revoked DID is not assessed, and its key assesses nothing.
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, api_key, {"subject": body.did})
+    if refused:
+        return refused
     result = _compliance.classify(
         use_case=body.use_case,
         intended_purpose=body.intended_purpose,
@@ -10278,6 +10283,12 @@ async def compliance_incident(request: Request, body: ComplianceIncidentRequest,
     # Object-level authz: only the DID owner (or admin) may file an incident
     # against a DID's compliance record.
     await _require_did_owner_or_admin(request, api_key, body.did)
+    # A revoked DID's key writes no record. body.did is not asked about: the
+    # incident may be the reason for the revocation and the Art 73 deadline runs
+    # either way, so an admin can still record it.
+    refused = await _revocation_guard.refuse_revoked_key(db_pool, api_key)
+    if refused:
+        return refused
     now = datetime.datetime.utcnow()
     aware = now
     if body.awareness_date:
@@ -10606,9 +10617,18 @@ async def verify_music_credential(request: Request, credential_id: str = Path(ma
     if not row:
         raise HTTPException(status_code=404, detail="Music credential not found")
 
+    # Same answer as POST /credentials/verify: not valid when the DID it names is
+    # revoked, no verdict when that cannot be read.
+    try:
+        subject_revoked = await _revocation_guard.subject_revocation(db_pool, row["agent_did"])
+    except _revocation_guard.LookupUnavailable:
+        return JSONResponse(status_code=503, content={
+            "valid": None, "error": _revocation_guard.UNAVAILABLE_CODE})
+
     vc = _build_music_vc(row)
     return {
-        "valid": not row["revoked"],
+        "valid": not row["revoked"] and subject_revoked is None,
+        "subject_revoked": subject_revoked,
         "revoked": row["revoked"],
         "revocationReason": row["revocation_reason"],
         "anchored": row["anchor_tx"] is not None,
@@ -10686,6 +10706,13 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
             raise HTTPException(422, "'ancestor_jws' must be an array of compact JWS strings")
         if len(ancestor_jws) > MAX_ANCESTORS:
             raise HTTPException(422, f"at most {MAX_ANCESTORS} inline ancestors")
+
+    # The signature path refuses a revoked DID in app/enforcement/did_key.py; the
+    # key path asks here, before the envelope is read and its nonce is spent.
+    if auth.get("auth_method") != "signature":
+        refused = await _revocation_guard.refuse_revoked_key(db_pool, auth.get("key_id"))
+        if refused:
+            return refused
 
     try:
         async with db_pool.acquire() as conn:
@@ -10819,13 +10846,23 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
                 409, "agent constraint_mode=enforce is evaluated by POST /enforce/check, not here")
 
         # --- vc_id <-> Envelope-Binding (Substitution-Schutz) ---
-        env_aae_id = await conn.fetchval("SELECT aae_id FROM aae_envelopes WHERE aae_ref = $1", aae_ref)
+        env_row = await conn.fetchrow(
+            "SELECT aae_id, issuer_did FROM aae_envelopes WHERE aae_ref = $1", aae_ref)
+        env_aae_id = env_row["aae_id"] if env_row else None
         if env_aae_id is not None:  # Envelope existiert -> vc_id MUSS direkt binden (sonst Substitution)
             if action_context.get("vc_id") != env_aae_id:
                 # Direkt-Binding (substitution-safe). Delegation-Chain-Binding = Follow-up
                 # (agent_delegations.aae_id ist die Envelope-id; eine vc_id<->child-Verknuepfung
                 #  existiert noch nicht im Schema). Hier konservativ: nur Direkt-Binding zulassen.
                 raise HTTPException(422, "vc_id does not bind to envelope aae_id")
+            # The submit checked the issuer's key when the envelope came in. A mandate
+            # whose issuer has been revoked since grants nothing; /enforce/check denies
+            # it too. A refusal and not a DENY row: the violation would be booked on
+            # the agent, who did not cause it.
+            refused = await _revocation_guard.refusal(
+                conn, None, {"issuer": env_row["issuer_did"]})
+            if refused:
+                return refused
 
         # What this endpoint has checked above, so the verdict can tell it apart from
         # what the caller only states (ops V5): agent_did against the authenticated

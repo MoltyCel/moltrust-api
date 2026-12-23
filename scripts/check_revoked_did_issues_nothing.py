@@ -8,6 +8,12 @@ own key, and /credentials/verify answered `valid: true` for a credential whose
 subject was revoked. Each handler below now calls a guard from
 app/revocation_guard.py before it signs, writes, charges or anchors anything.
 
+Since 23.12.2026 (ops FIX-WIDERRUF-REST-1217) the list also holds the routes the
+first fix left open: /vc/aae/submit on the API-key path, /compliance/assess,
+/compliance/incident, /vc/aae/evaluate for an envelope whose issuer is revoked,
+and GET /music/verify. An INSERT, UPDATE or DELETE counts as a write whatever
+method runs it; /compliance/incident inserts through fetchval.
+
 This check reads app/main.py with the AST (nothing is imported or executed),
 finds each handler by its route and confirms that a guard call is there and
 comes before the first call with a side effect. A refactor that drops the
@@ -21,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import sys
 
 # Calls that count as the revocation guard: the functions of
@@ -49,7 +56,22 @@ GUARDED = (
     "/sports/fantasy/lineups/commit",
     "/identity/erc8004/validate",
     "/anchors/batch",
+    "/vc/aae/submit",
+    "/vc/aae/evaluate",
+    "/compliance/assess",
+    "/compliance/incident",
 )
+
+# GET routes that answer whether a credential is valid.
+GUARDED_GET = (
+    "/music/verify/{credential_id}",
+)
+
+# Routes that must also ask about another party: {path: role}. The role is the
+# key in the `parties` mapping the guard is called with.
+REQUIRED_ROLES = {
+    "/vc/aae/evaluate": "issuer",
+}
 
 # Calls that sign, write, archive, anchor or send.
 SIDE_EFFECTS = {
@@ -57,8 +79,10 @@ SIDE_EFFECTS = {
     "execute", "executemany", "anchor_calldata_for_agents", "anchor_to_base",
     "anchor_for_agents", "schedule_music_anchor", "reputation_feedback_for_agents",
     "create_interaction_proof", "issue_endorsement", "mint_ucan", "insert_prediction",
-    "add_task",
+    "add_task", "verify_aae_jws", "persist_envelope", "evaluate_envelope",
 }
+
+_WRITE_SQL = re.compile(r"\s*(INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 
 
 def _name(call: ast.Call) -> str | None:
@@ -78,27 +102,55 @@ def _is_guard(call: ast.Call) -> bool:
             and isinstance(f.value, ast.Name) and f.value.id == "_revocation_guard")
 
 
-def _post_paths(fn: ast.AST) -> list[str]:
+def _side_effect(call: ast.Call) -> str | None:
+    """What makes this call a side effect: its name, or the SQL verb it runs."""
+    name = _name(call)
+    if name in SIDE_EFFECTS:
+        return name
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            verb = _WRITE_SQL.match(arg.value)
+            if verb:
+                return f"{name} {verb.group(1).upper()}"
+    return None
+
+
+def _asks_about(call: ast.Call, role: str) -> bool:
+    values = [*call.args, *(k.value for k in call.keywords)]
+    return any(isinstance(k, ast.Constant) and k.value == role
+               for v in values if isinstance(v, ast.Dict) for k in v.keys)
+
+
+def _paths(fn: ast.AST, method: str) -> list[str]:
     out = []
     for d in getattr(fn, "decorator_list", []):
         if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
-                and d.func.attr == "post" and d.args
+                and d.func.attr == method and d.args
                 and isinstance(d.args[0], ast.Constant)):
             out.append(d.args[0].value)
     return out
 
 
-def check(source: str, guarded=GUARDED) -> list[str]:
-    """Problems found in ``source``, one line each; empty when all routes hold."""
+def check(source: str, guarded=None, guarded_get=None, roles=None) -> list[str]:
+    """Problems found in ``source``, one line each; empty when all routes hold.
+
+    Without arguments the lists of this module apply; a caller that names its own
+    routes gets only those.
+    """
+    if guarded is None and guarded_get is None:
+        guarded, guarded_get, roles = GUARDED, GUARDED_GET, REQUIRED_ROLES
+    roles = roles or {}
     tree = ast.parse(source)
     handlers = {}
     for node in tree.body:
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
-            for path in _post_paths(node):
-                handlers[path] = node
+            for method in ("post", "get"):
+                for path in _paths(node, method):
+                    handlers[(method, path)] = node
     problems = []
-    for path in guarded:
-        fn = handlers.get(path)
+    for method, path in ([("post", p) for p in guarded or ()]
+                         + [("get", p) for p in guarded_get or ()]):
+        fn = handlers.get((method, path))
         if fn is None:
             problems.append(f"{path}: handler not found")
             continue
@@ -109,7 +161,14 @@ def check(source: str, guarded=GUARDED) -> list[str]:
         if guard_at is None:
             problems.append(f"{path} ({fn.name}): no revocation guard")
             continue
-        first = next(((ln, _name(c)) for ln, _, c in calls if _name(c) in SIDE_EFFECTS), None)
+        role = roles.get(path)
+        if role:
+            guard_at = next((ln for ln, _, c in calls if _is_guard(c) and _asks_about(c, role)),
+                            None)
+            if guard_at is None:
+                problems.append(f"{path} ({fn.name}): the guard is not asked about the {role}")
+                continue
+        first = next(((ln, what) for ln, _, c in calls if (what := _side_effect(c))), None)
         if first and first[0] < guard_at:
             problems.append(f"{path} ({fn.name}): {first[1]} at line {first[0]} "
                             f"runs before the revocation guard at line {guard_at}")
@@ -129,7 +188,7 @@ def main() -> int:
     for p in problems:
         print(f"  UNGUARDED {p}")
     if not problems:
-        print(f"  all {len(GUARDED)} routes ask the revocation guard")
+        print(f"  all {len(GUARDED) + len(GUARDED_GET)} routes ask the revocation guard")
     print(len(problems))
     return 1 if problems else 0
 
