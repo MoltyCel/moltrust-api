@@ -556,8 +556,9 @@ pipelines:
     fix: none
 
   - name: geo_db_refresh
-    # Ops UC-VID: the monthly copy of the DB-IP "IP to Country Lite" database
-    # behind GET /geo/lang (scripts/geo_db_refresh.py). DB-IP publishes on the
+    # Ops UC-VID: the monthly copies of the DB-IP databases "IP to Country Lite"
+    # (GET /geo/lang, request log) and "IP to ASN Lite" (request log, ops
+    # FIX-IP-DRITTANBIETER-1223), scripts/geo_db_refresh.py. DB-IP publishes on the
     # 1st; the run on the 3rd takes that month, or the previous one if it is
     # not out. A failed run keeps the last good file in place.
     cron:

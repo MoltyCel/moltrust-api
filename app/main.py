@@ -47,6 +47,7 @@ from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
 from app import agent_profile as _agent_profile
 from app import geo_lang as _geo_lang
+from app import network_geo as _network_geo
 from app import spiffe_proof as _spiffe_proof
 from app import erc8004_binding as _erc8004_binding
 from app import skills_discovery
@@ -708,43 +709,6 @@ async def did_revoked_refusal(conn, did: str) -> JSONResponse | None:
     return await _revocation_guard.refusal(conn, did)
 
 
-# --- IP Enrichment ---
-_IP_CACHE: dict[str, dict] = {}
-
-async def _enrich_ip(ip: str) -> dict:
-    if ip in _IP_CACHE:
-        return _IP_CACHE[ip]
-    info = {"org": None, "country": None}
-    try:
-        import urllib.request as _ur
-        # HTTPS so geolocation data isn't MITM-able. ip-api.com supports
-        # HTTPS on its paid tier; on the free tier, callers should set
-        # MOLTRUST_IP_ENRICH_BASE to an HTTPS-capable provider.
-        _base = os.environ.get("MOLTRUST_IP_ENRICH_BASE", "https://ip-api.com").rstrip("/")
-        if not _base.startswith(("http://", "https://")):
-            return info  # refuse non-HTTP(S) bases
-        # ip is percent-encoded: it reaches this function from request
-        # metadata, and an unencoded value could otherwise add path or query
-        # segments to the request. Mirrors the quote(wallet) in cold_start.
-        from urllib.parse import quote as _quote
-        req = _ur.Request(f"{_base}/json/{_quote(ip, safe='')}?fields=org,country",
-                          headers={"User-Agent": "MolTrust/1.0"})
-        with _ur.urlopen(req, timeout=2) as r:  # nosec B310 - base is env-configured and scheme-checked, and ip is percent-encoded above
-            import json as _j
-            data = _j.loads(r.read())
-            info["org"] = data.get("org", "")[:200]
-            info["country"] = data.get("country", "")[:100]
-    except Exception:
-        pass
-    _IP_CACHE[ip] = info
-    # Keep cache bounded
-    if len(_IP_CACHE) > 500:
-        oldest = list(_IP_CACHE.keys())[:100]
-        for k in oldest:
-            _IP_CACHE.pop(k, None)
-    return info
-
-
 def _get_client_ip(request) -> str:
     """
     Resolve the client IP from the request.
@@ -814,15 +778,11 @@ def _trusted_proxy_networks() -> list:
     return nets
 
 
-# --- IP geo cache (FIX 3): enrichment OFF the request hot path ---
-_GEO_INFLIGHT: set = set()
-_GEO_TASKS: set = set()
-
+# --- IP geo cache: operator and country per /24, from local files (app/network_geo.py) ---
 async def _geo_cache_get(conn, prefix):
     """(org, country, is_stale) from ip_geo_cache for a /24 prefix, or None if
-    absent. ``is_stale`` is True once the row is older than the 24h TTL (orgs
-    change rarely): it is still served on the hot path, but the caller schedules
-    a background refresh (stale-while-revalidate)."""
+    absent. ``is_stale`` is True once the row is older than 24 hours; the caller
+    then reads the local files again."""
     if not prefix:
         return None
     row = await conn.fetchrow(
@@ -832,95 +792,17 @@ async def _geo_cache_get(conn, prefix):
     )
     return None if row is None else (row["ip_org"], row["ip_country"], row["is_stale"])
 
-async def _warm_geo_cache(raw_ip: str, prefix: str):
-    """Background: enrich FULL ip and upsert ip_geo_cache keyed by /24.
-
-    Primary source is IPinfo Lite (org = ``as_name``) when ``IPINFO_TOKEN`` is
-    set; falls back to ip-api otherwise or on any IPinfo error/timeout. Only
-    upserts on a DEFINITIVE response (success/fail) so transient errors / 429
-    leave the row absent and get retried later."""
-    if not prefix or prefix in _GEO_INFLIGHT:
-        return
-    _GEO_INFLIGHT.add(prefix)
-    try:
-        org = country = None
-        definitive = False
-        empty = False
-
-        # 1) IPinfo Lite (preferred): org = as_name. Only when a token is set.
-        token = os.environ.get("IPINFO_TOKEN")
-        if token:
-            try:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    r = await client.get(
-                        f"https://api.ipinfo.io/lite/{raw_ip}",
-                        params={"token": token},
-                        headers={"User-Agent": "MolTrust/1.0"},
-                    )
-                if r.status_code == 200:
-                    d = r.json()
-                    if d.get("bogon"):        # private / reserved IP -> definitive empty
-                        definitive = True
-                        empty = True
-                    else:
-                        definitive = True
-                        org = (d.get("as_name") or d.get("asn") or "")[:200] or None
-                        country = (d.get("country") or "")[:100] or None
-                        empty = not (org or country)
-                elif r.status_code in (400, 404):
-                    definitive = True
-                    empty = True
-                # 401/403/429/5xx -> not definitive -> fall through to ip-api
-            except Exception:
-                definitive = False  # transient -> try fallback / retry later
-
-        # 2) Fallback: ip-api (legacy) when IPinfo is unset/unavailable/errored.
-        if not definitive:
-            base = os.environ.get("MOLTRUST_IP_ENRICH_BASE", "https://ip-api.com").rstrip("/")
-            if base.startswith(("http://", "https://")):
-                try:
-                    async with httpx.AsyncClient(timeout=3.0) as client:
-                        r = await client.get(
-                            f"{base}/json/{raw_ip}",
-                            params={"fields": "status,org,country"},
-                            headers={"User-Agent": "MolTrust/1.0"},
-                        )
-                    if r.status_code == 200:
-                        d = r.json()
-                        st = d.get("status")
-                        if st == "success":
-                            definitive = True
-                            org = (d.get("org") or "")[:200] or None
-                            country = (d.get("country") or "")[:100] or None
-                            empty = not (org or country)
-                        elif st == "fail":
-                            definitive = True
-                            empty = True
-                except Exception:
-                    definitive = False  # transient -> do not poison cache
-
-        if definitive and db_pool:
-            async with db_pool.acquire() as conn:
-                await conn.execute(
-                    "INSERT INTO ip_geo_cache (ip_prefix, ip_org, ip_country, status, enriched_at) "
-                    "VALUES ($1, $2, $3, $4, now()) "
-                    "ON CONFLICT (ip_prefix) DO UPDATE SET "
-                    "ip_org=EXCLUDED.ip_org, ip_country=EXCLUDED.ip_country, "
-                    "status=EXCLUDED.status, enriched_at=now()",
-                    prefix, org, country, ("empty" if empty else "ok"),
-                )
-    except Exception:
-        pass
-    finally:
-        _GEO_INFLIGHT.discard(prefix)
-
-def _spawn_warm(raw_ip: str, prefix: str):
-    try:
-        t = asyncio.create_task(_warm_geo_cache(raw_ip, prefix))
-        _GEO_TASKS.add(t)
-        t.add_done_callback(_GEO_TASKS.discard)
-    except RuntimeError:
-        pass
+async def _geo_cache_put(conn, prefix, org, country):
+    """Store what the local files say about a /24. (None, None) is a result as
+    well: both files were read and neither knows the network."""
+    await conn.execute(
+        "INSERT INTO ip_geo_cache (ip_prefix, ip_org, ip_country, status, enriched_at) "
+        "VALUES ($1, $2, $3, $4, now()) "
+        "ON CONFLICT (ip_prefix) DO UPDATE SET "
+        "ip_org=EXCLUDED.ip_org, ip_country=EXCLUDED.ip_country, "
+        "status=EXCLUDED.status, enriched_at=now()",
+        prefix, org, country, "ok" if org or country else "empty",
+    )
 
 
 def _anonymize_ip(ip: str) -> str:
@@ -7722,8 +7604,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # --- Request Logger Middleware ---
 # /geo/lang answers every visitor of moltrust.ch/use-cases. Logged, it would put
-# their /24 into request_log and send cold prefixes to the IP enrichment
-# service, a third party, which the route promises not to do (ops UC-VID).
+# their /24 into request_log, which the route promises not to do (ops UC-VID).
 SKIP_LOG_PATHS = {"/health", "/a2a/health", "/docs", "/openapi.json", "/favicon.ico", "/robots.txt",
                   "/geo/lang"}
 
@@ -7747,12 +7628,17 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if path not in SKIP_LOG_PATHS and db_pool:
             try:
-                raw_ip = _get_client_ip(request)
-                client_ip = _anonymize_ip(raw_ip)        # store anonymized /24
+                client_ip = _anonymize_ip(_get_client_ip(request))  # the /24, never the address
                 agent_did = request.scope.get("moltrust_agent_did")
                 key_fp = request.scope.get("moltrust_key_fp")
                 async with db_pool.acquire() as conn:
-                    geo = await _geo_cache_get(conn, client_ip)   # cached, no network
+                    geo = await _geo_cache_get(conn, client_ip)
+                    fresh = None
+                    if (geo is None or geo[2]) and "." in client_ip and client_ip.endswith(".0"):
+                        # New or older than 24 hours: read the local files. No
+                        # file, no result: the row stays as it is.
+                        fresh = _network_geo.lookup(client_ip)
+                        geo = fresh or geo
                     user_agent = (request.headers.get("user-agent") or "")[:500]
                     await conn.execute(
                         "INSERT INTO request_log (endpoint, method, status_code, ip, user_agent, response_ms, source, ip_org, ip_country, caller_framework, agent_did) "
@@ -7790,9 +7676,8 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
                             "did = COALESCE(usage_daily_keys.did, EXCLUDED.did)",
                             key_fp, agent_did,
                         )
-                # cold or stale /24 -> (re)enrich in background (off the response path)
-                if (geo is None or geo[2]) and "." in client_ip and client_ip.endswith(".0"):
-                    _spawn_warm(raw_ip, client_ip)
+                    if fresh is not None:
+                        await _geo_cache_put(conn, client_ip, *fresh)
             except Exception as e:
                 # The caller gets the answer either way, but a lost or partial
                 # entry (request_log, usage_meter, usage_daily_keys) is in the

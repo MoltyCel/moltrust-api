@@ -1,0 +1,25 @@
+id: c-geo-files-current
+titel: Both DB-IP files are in place, readable, right for a known address and at most 70 days old
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/geo_db_refresh.py --check
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+# Runs the monthly download again. Idempotent: a file is replaced only by one that
+# passes the same check.
+autofix: refresh_geo_files
+deckel: 3
+herkunft: >
+  24.12.2026, ops FIX-IP-DRITTANBIETER-1223. The request log takes operator and
+  country of a network from two local files instead of asking api.ipinfo.io with
+  the full address of the caller. Without a file it stores neither and says so
+  nowhere else, so a missing or outdated file would only show as empty columns in
+  the traffic report. The file with the operators is new with this change; the
+  monthly run is on the 3rd, so the first hourly selftest after the deploy
+  fetches it through the autofix.
