@@ -1,5 +1,6 @@
 """app/spiffe_proof.py: chain, bundle, keys and algorithms (ops FIX-ASVS-8), and
 the judge of c-spiffe-svid-chains-to-bundle. No database, no API rig."""
+import re
 import shutil
 
 import pytest
@@ -158,6 +159,23 @@ def test_a_bundle_holding_the_wrong_certificate_is_503(monkeypatch, tmp_path):
         bundle.write_text(CA().pem + pem)
         with pytest.raises(sp.TrustBundleUnreadable):
             sp.load_bundle(TRUST_DOMAIN)
+
+
+def test_a_broken_bundle_answers_with_an_id_and_logs_the_reason(monkeypatch, tmp_path, caplog):
+    """The route sends str() of this error in its 503 (ops FIX-ASVS-13)."""
+    configure(monkeypatch, tmp_path, {})
+    (tmp_path / f"{TRUST_DOMAIN}.crt").write_text(CA().pem + make_svid(URI)[1])
+    reason = "a certificate in it is not a CA"
+    with pytest.raises(sp.TrustBundleUnreadable) as e:
+        prove(*make_svid(URI))
+    answer = str(e.value)
+    assert reason not in answer
+    error_id = re.fullmatch(rf"the trust bundle for {TRUST_DOMAIN} cannot be used\. "
+                            r"Reference: (err_[0-9a-f]{16})", answer).group(1)
+    (line,) = [r.getMessage() for r in caplog.records if error_id in r.getMessage()]
+    assert reason in line
+    # The operator's check still names the reason.
+    assert check.check_bundles(tmp_path) == [f"{TRUST_DOMAIN}.crt: {reason}"]
 
 
 def test_a_trust_domain_never_names_a_path():

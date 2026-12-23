@@ -130,7 +130,8 @@ def check_bundles(folder: pathlib.Path) -> list[str]:
             try:
                 certs = spiffe_proof.load_bundle(p.stem)
             except spiffe_proof.SpiffeProofError as exc:
-                problems.append(f"{p.name}: {exc}")
+                # The operator gets the reason; the error's own message is the API's answer.
+                problems.append(f"{p.name}: {exc.__cause__ or exc}")
                 continue
             if not any(c.not_valid_before_utc <= now <= c.not_valid_after_utc for c in certs):
                 problems.append(f"{p.name}: no CA in it is valid today")
