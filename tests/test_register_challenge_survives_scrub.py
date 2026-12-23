@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app.keyless_register as kr
@@ -40,6 +41,35 @@ def test_the_old_tag_encoding_would_arrive_too():
         raw = hmac.new(kr._secret(), body.encode("ascii"), hashlib.sha256).digest()
         old = f"{body}." + base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
         assert scrub_secrets({"challenge": old}) == {"challenge": old}
+
+
+# With POP_CHALLENGE_SECRET "fixed-draw" the old tag of each body has the form of an API
+# key, "sk-" and 20 letters or digits. Found among 20,000,000 bodies, 38 of them like this.
+UNLUCKY = {
+    "000000000000000000000000000b8d42.1798053059":
+        ("sk-" + "D7GG2Pu28FFq3TzpXAZk", "-VM9bNXNyQ8Jdg4HSm08"),
+    "0000000000000000000000000013aaed.1798053059":
+        ("sk-" + "T8eusGl13Rt1uFiCrhk0LrqbwNSoJsKIOkUC8bl8", ""),
+}
+
+
+@pytest.mark.parametrize("body", UNLUCKY)
+def test_an_unlucky_challenge_does_not_fail_the_test_above(monkeypatch, body):
+    """CI run 51413493939 (23.12.2026) was red because one of its draws was like this."""
+    monkeypatch.setenv("POP_CHALLENGE_SECRET", "fixed-draw")
+    raw = hmac.new(kr._secret(), body.encode("ascii"), hashlib.sha256).digest()
+    assert base64.urlsafe_b64encode(raw).decode() == "".join(UNLUCKY[body]) + "="
+    monkeypatch.setattr(kr, "make_challenge", lambda: {"challenge": f"{body}.{kr._tag(body)}"})
+    test_the_old_tag_encoding_would_arrive_too()
+
+
+@pytest.mark.parametrize("body", UNLUCKY)
+def test_a_tag_in_the_form_of_an_api_key_is_still_taken_out(body):
+    """The filter cannot tell such a tag from a key and keeps the key safe. Another reason
+    why the tag is hex."""
+    key, rest = UNLUCKY[body]
+    assert scrub_secrets({"challenge": f"{body}.{key}{rest}"}) == {
+        "challenge": f"{body}.[REDACTED]{rest}"}
 
 
 def test_the_filter_is_on():
