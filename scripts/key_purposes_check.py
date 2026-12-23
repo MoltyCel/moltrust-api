@@ -23,6 +23,10 @@ Variable je Zweck gesetzt, und leitet der Kettenschlüssel die Adresse ab, die
 die Liste nennt. Ausgegeben werden nur Namen und Adressen — ein Schlüsselwert
 verlässt diese Datei nicht, auch nicht gekürzt.
 
+`--live` also reports a purpose whose rotation is due: `gesetzt_am` plus
+`rotation_tage`, from ROTATION_NOTICE_DAYS before that date on. It is not part
+of the repo check, so a date that passes cannot turn an unrelated PR red.
+
     python3 scripts/key_purposes_check.py            # nur das Repo
     python3 scripts/key_purposes_check.py --live     # dazu die Umgebung
 
@@ -33,6 +37,7 @@ laufen.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -44,6 +49,8 @@ CODE_SUFFIXES = (".py", ".js", ".ts", ".mjs", ".cjs", ".sh", ".bash")
 # halten Berichte, Prüfprotokolle und Spezifikationstexte; sie nennen die
 # Variablennamen und lesen sie nicht.
 SKIP_PREFIXES = ("docs/", "audits/", "reports/")
+# A month: a rotation needs a hand on the server, and the check runs daily.
+ROTATION_NOTICE_DAYS = 30
 
 
 def tracked_files(root: str) -> list[str]:
@@ -128,6 +135,26 @@ def findings(root: str, config: dict) -> list[str]:
     return out
 
 
+def rotation_findings(config: dict, today: datetime.date) -> list[str]:
+    """Purposes whose rotation is due within ROTATION_NOTICE_DAYS or overdue."""
+    out = []
+    for name, purpose in config["zwecke"].items():
+        if "gesetzt_am" not in purpose and "rotation_tage" not in purpose:
+            continue
+        try:
+            due = (datetime.date.fromisoformat(purpose["gesetzt_am"])
+                   + datetime.timedelta(days=int(purpose["rotation_tage"])))
+        except (KeyError, TypeError, ValueError):
+            out.append(f"{name}: gesetzt_am and rotation_tage must both be readable")
+            continue
+        left = (due - today).days
+        if left < 0:
+            out.append(f"{name}: rotation overdue since {due}")
+        elif left <= ROTATION_NOTICE_DAYS:
+            out.append(f"{name}: rotation due on {due}")
+    return out
+
+
 def _kms_finding(name: str, purpose: dict, addr: str) -> list[str]:
     """A managed signer (`"signierer": "kms"`): GetPublicKey via the accessor."""
     if any(not os.environ.get(v, "").strip() for v in purpose["variablen"]):
@@ -207,6 +234,7 @@ def main() -> int:
     problems = findings(args.root, config)
     if args.live:
         problems += live_findings(config)
+        problems += rotation_findings(config, datetime.date.today())
 
     for p in problems:
         print(p)

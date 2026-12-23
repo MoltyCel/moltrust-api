@@ -103,17 +103,23 @@ _OP_TAG = b"moltrust:evidence-op:v1\x00"
 # POST /evidence/charge), so it must not count a second time on the operator's
 # own quota. The DID header proves nothing, so the exemption needs a shared
 # secret: moltguard sends PREPAID_HEADER with the value of PREPAID_TOKEN_VAR,
-# set in the environment of both services. Unset, nothing is exempt and the call
+# set in the environment of both services (rotation: config/key_purposes.json,
+# purpose internal-quota-token). Unset, nothing is exempt and the call
 # counts like any other (the stricter direction).
 PREPAID_HEADER = "X-MolTrust-Quota-Prepaid"
 PREPAID_TOKEN_VAR = "MOLTRUST_INTERNAL_QUOTA_TOKEN"
 _MIN_TOKEN_LEN = 32
 
 
+def _prepaid_token() -> str:
+    # The name is spelled out: scripts/key_purposes_check.py finds readers by it.
+    return os.getenv("MOLTRUST_INTERNAL_QUOTA_TOKEN", "")
+
+
 def prepaid_by_internal_token(presented: Optional[str]) -> bool:
     """True when the request carries the internal prepaid token. Constant-time
     compare; an unset or short configured token exempts nothing."""
-    expected = os.getenv(PREPAID_TOKEN_VAR, "")
+    expected = _prepaid_token()
     if len(expected) < _MIN_TOKEN_LEN or not presented:
         return False
     return hmac.compare_digest(presented.encode("utf-8", "surrogateescape"),
