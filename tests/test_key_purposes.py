@@ -55,6 +55,12 @@ def test_der_baum_haelt_die_liste_ein():
     assert checker.findings(ROOT, _config()) == []
 
 
+def test_the_register_names_the_one_moltguard_keeps():
+    """MoltGuard's keys are listed in its own repository (ops FIX-ASVS-12)."""
+    assert _config()["weitere_register"]["moltguard"].startswith(
+        "MoltyCel/moltguard:config/key_purposes.json ")
+
+
 def _tiny_repo(tmp_path, files: dict[str, str]):
     for rel, text in files.items():
         p = tmp_path / rel
