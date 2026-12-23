@@ -479,9 +479,10 @@ async def admin_draft_invoice(payer_ref: str, body: InvoiceBody, actor: str = De
         await _audit(conn, actor, "draft_invoice", target_payer_ref=payer_ref,
                      detail={"count": int(count), "finalize": bool(body.finalize)})
     # Stripe call outside the DB connection. Test-key-only + live-faktura flag lives in reseller_invoice.
-    result = create_reseller_invoice(
-        count=int(count), wholesale_price_cents=int(row["wholesale_price_cents"]), currency="eur",
-        email=row["email"], display_name=row["display_name"], existing_customer_id=row["stripe_customer_id"],
+    # A new customer is bound to this account there (ops FIX-RESELLER-KUNDE-1223).
+    result = await create_reseller_invoice(
+        _pool(), payer_ref, count=int(count), wholesale_price_cents=int(row["wholesale_price_cents"]), currency="eur",
+        email=row["email"], display_name=row["display_name"], bound_customer_id=row["stripe_customer_id"],
         recipient_vat_id=row["customer_vat_id"], finalize=bool(body.finalize),
     )
     return result
