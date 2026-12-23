@@ -254,8 +254,11 @@ def test_offsite_copy_is_readable_without_the_age_identity(box):
     got = subprocess.run([real, "dump", "--tag", "daily-db", "latest", "/moltstack.sql"], env=env,
                          check=True, capture_output=True, text=True).stdout
     assert MARK in got and LAST in got
-    # both runs of today fall into one group per tag, so the policy keeps one each
+    # restic forget counts per list of paths: one list per tag over both runs, or
+    # the retention would never remove anything
     import json
     snaps = json.loads(subprocess.run([real, "snapshots", "--json"], env=env, check=True,
                                       capture_output=True, text=True).stdout)
-    assert sorted(t for s in snaps for t in s["tags"]) == ["daily", "daily-db"]
+    groups = {(s["tags"][0], tuple(s["paths"])) for s in snaps}
+    assert sorted(t for t, _ in groups) == ["daily", "daily-db"], groups
+    assert len(snaps) == 4
