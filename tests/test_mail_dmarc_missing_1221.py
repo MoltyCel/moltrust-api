@@ -11,7 +11,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh, scan_pass
 
 AR = b"Authentication-Results: "
 MDA = (b"Received: from smtp-0-0000.mail.infomaniak.ch (smtp-0-0000.mail.infomaniak.ch [192.0.2.1])\r\n"
@@ -83,3 +83,75 @@ def test_our_own_results_in_delivered_order_pass(hops):
                 text=DRUCK)
     assert not MA.auth_fehler(m)
     assert MA.einordnen(m, Modell(kategorie="Kunde/Anfrage")).kategorie != "Phishing-Verdacht"
+
+
+def test_a_domain_without_a_dmarc_policy_is_checked():
+    """dmarc=none is a result of ours: the mail was checked, SPF and DKIM decide."""
+    keine = AR + b"mx.infomaniak.com; dmarc=none header.from=shop.example\r\n"
+    m = zerlegt(keine + PASS_DKIM, b"", SPF_SOFT, von="Shop <news@shop.example>")
+    assert not MA.auth_ungeprueft(m) and not MA.auth_fehler(m)
+    # The DKIM pass has to be ours too: the same line below the acceptance is the sender's.
+    m = zerlegt(keine, PASS_DKIM, SPF_SOFT, von="Shop <news@shop.example>")
+    assert MA.auth_fehler(m)
+
+
+# ── The acceptance line ──
+
+def test_a_forged_acceptance_line_does_not_move_the_border():
+    m = zerlegt(b"", PASS_DMARC + PASS_DKIM + MX, SPF_PASS, von="Shop <news@shop.example>")
+    assert m.auth_annahme == () and MA.auth_fehler(m)
+
+
+def test_a_helo_naming_a_mailbox_server_does_not_hide_the_acceptance_line():
+    raw = MA._auth_probe(KONTO, "", (PASS_DMARC + PASS_DKIM + MX).decode(), SPF_PASS.decode(),
+                         helo="x by mda-0-0000.mail.infomaniak.ch")
+    m = MA.zerlegen(raw, KONTO, "INBOX", 1)
+    assert m.auth_annahme == () and MA.auth_fehler(m)
+
+
+def test_without_the_acceptance_line_nothing_is_ours():
+    m = MA.zerlegen(PASS_DMARC + PASS_DKIM + SPF_PASS + roh(), KONTO, "INBOX", 1)
+    assert m.auth_annahme == () and MA.auth_fehler(m)
+
+
+# ── The invariant c-mail-auth-kopf-vom-eigenen-mx ──
+
+def test_invariant_probe_finds_the_rule_before_this_fix(monkeypatch):
+    """Up to 23.12.2026: without a DMARC result of ours every result counted."""
+    def alt(mail):
+        if MA.auth_widerspruch(mail):
+            return True
+        v = MA.auth_verdikte(mail)
+        if v["dmarc"]:
+            return "pass" not in v["dmarc"]
+        return bool((v["spf"] | v["dkim"]) & {"fail", "softfail"}) and "pass" not in v["dkim"]
+    assert MA.pruefe_auth_kopf() == []
+    monkeypatch.setattr(MA, "auth_fehler", alt)
+    befunde = MA.pruefe_auth_kopf()
+    assert len(befunde) == 4 and all("von uns" in b and "erwartet True" in b for b in befunde)
+
+
+def _eingeordnet(konto, *geprueft):
+    for g in geprueft:
+        MA._anhaengen(MA.EINORDNUNG, {"konto": konto, "dmarc_geprueft": g})
+
+
+def test_invariant_reports_a_mailbox_that_lost_our_dmarc_result():
+    _eingeordnet("info", True, False, False, False)
+    _eingeordnet("hello", True, True, True)
+    (b,) = MA.pruefe_auth_kopf()
+    assert b.startswith("Postfach info: ")
+
+
+def test_invariant_is_silent_on_single_mails_without_a_result_and_on_old_records():
+    MA._anhaengen(MA.EINORDNUNG, {"konto": "info"})        # written before the field existed
+    _eingeordnet("info", False, False, True, False, False)
+    _eingeordnet("hello", False, False)
+    assert MA.pruefe_auth_kopf() == []
+
+
+@pytest.mark.parametrize("oben,geprueft", [(PASS_DMARC + PASS_DKIM, True), (b"", False)])
+def test_every_classified_mail_records_whether_our_result_was_there(oben, geprueft):
+    m = zerlegt(oben, b"", SPF_PASS, von="Shop <news@shop.example>")
+    MA.verarbeiten(m, modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    assert MA._zeilen(MA.EINORDNUNG)[-1]["dmarc_geprueft"] is geprueft
