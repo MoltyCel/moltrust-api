@@ -1,0 +1,40 @@
+id: c-identifier-one-spelling
+titel: An identifier that is a database key or passes a validator has one spelling (hashes, wallet addresses, DIDs, nonces)
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_identifier_canonical.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Class sweep of 19.12.2026 (ops KLASSEN-SWEEP-1219, class K5). The class:
+  one value with several spellings, and a key or a comparison that holds per
+  spelling instead of per value. Earlier incidents of the class:
+  DEFEKT-DEPOSIT-1219 (19.12.2026), where usdc_deposits.tx_hash was UNIQUE on
+  the caller's spelling and one USDC transfer could be claimed once per
+  spelling of its hash (fixed with canonical_tx_hash in app/usdc.py and the
+  CHECK in migrations/2026-12-19_usdc_deposits_tx_hash_canonical.sql), and
+  VC-BIND-1216 (16.12.2026, holder and author DID of a credential). The sweep found the same shape on POST /identity/bind (the wallet
+  stored and compared as sent, so "one wallet, one DID" held per spelling),
+  on the lookups GET /wallet/{address} and GET /identity/erc8004/{address}
+  (exact match against a column holding mixed spellings), and on the DID and
+  SPIFFE validators (re.match with a pattern ending in `$`, which also
+  accepts a final newline). Since then /identity/bind compares and stores the
+  canonical spelling (app/wallet_address.py), the two lookups compare lower
+  case, and the validators use \Z or re.fullmatch. This check reads
+  migrations/*.sql and init_db.sql: every UNIQUE, PRIMARY KEY or unique index
+  on a text column named like tx_hash, hash, address, wallet, did, nonce or
+  signature needs a canonical CHECK, a lower() unique index, or an entry in
+  config/identifier_columns.yaml that names its canonicaliser (checked to
+  exist) and its writers. It reads app/**/*.py with the AST: re.match,
+  re.search or re.compile with a did:, spiffe:, 0x or eip155: pattern that
+  ends in `$` is a finding. Positive and negative cases:
+  tests/test_check_identifier_canonical.py; behaviour:
+  tests/test_identifier_one_spelling.py and tests/test_deposit_tx_hash_canonical.py.
