@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
+
+- Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
+  not reversed violation now lowers the trust score: by 15 points for
+  `authorization-abuse` and by 25 for `behavioral-fraud`. Each new endorser
+  after the confirmation takes away a fifth of that. Until now the penalty was
+  not applied, and for such an agent the penalty for breached constraints was
+  dropped with it.
+- The principal of the violation and an imported score do not count as a new
+  endorser.
+- `breakdown.violation_penalty` and `breakdown.violation_breakdown` report the
+  amounts. A score cached before the deploy was served for at most one more
+  hour.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and
