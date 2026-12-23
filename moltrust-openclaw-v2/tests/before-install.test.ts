@@ -52,14 +52,41 @@ describe("before_install", () => {
     expect(r).toBeUndefined();
   });
 
-  it("falls back to requestedSpecifier when plugin.packageName missing", () => {
+  it("falls back to request.requestedSpecifier when nothing else names the package", () => {
     const h = makeBeforeInstallHandler({
       cfg: { ...DEFAULT_CONFIG, installBlocklist: ["@evil/pkg"] },
       logger: stubLogger(),
     });
-    const r = h({ requestedSpecifier: "@evil/pkg" }, {}) as
+    const r = h({ request: { requestedSpecifier: "@evil/pkg" } }, {}) as
       | { block?: boolean }
       | undefined;
     expect(r?.block).toBe(true);
+  });
+
+  // Event shape of OpenClaw 2026.12.18 for a skill: no `plugin`, the name is in
+  // `targetName`. 2.0.0-alpha.3 found no name there and let every skill pass
+  // the allowlist.
+  const skill = (name: string) => ({
+    targetType: "skill",
+    targetName: name,
+    request: { kind: "skill-install", mode: "install" as const },
+    skill: { installId: "node" },
+  });
+
+  it("holds a skill to the allowlist by its skill name", () => {
+    const h = makeBeforeInstallHandler({
+      cfg: { ...DEFAULT_CONFIG, installAllowlist: ["good-skill"] },
+      logger: stubLogger(),
+    });
+    expect(h(skill("other-skill"), {})).toMatchObject({ block: true });
+    expect(h(skill("good-skill"), {})).toBeUndefined();
+  });
+
+  it("blocks an install without any name when an allowlist is set", () => {
+    const h = makeBeforeInstallHandler({
+      cfg: { ...DEFAULT_CONFIG, installAllowlist: ["good-skill"] },
+      logger: stubLogger(),
+    });
+    expect(h({}, {})).toMatchObject({ block: true });
   });
 });

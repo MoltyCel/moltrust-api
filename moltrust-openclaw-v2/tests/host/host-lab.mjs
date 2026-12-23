@@ -144,16 +144,33 @@ async function invoke(tool, args) {
   }
 }
 
+// Not spawnSync: the score stub answers from this process.
+function run(args) {
+  return new Promise((resolve) => {
+    const child = spawn(nodeBin, args, { env, cwd: stateDir, timeout: 900_000 });
+    let out = "";
+    child.stdout.on("data", (b) => {
+      out += b;
+    });
+    child.stderr.on("data", (b) => {
+      out += b;
+    });
+    child.on("close", (status) => resolve({ status, out }));
+  });
+}
+
 let failed = 0;
 let total = 0;
 async function check(label, tool, args, wantLookups, want) {
   const before = lookups;
   const out = await invoke(tool, args);
   const seen = lookups - before;
-  const ok = want(out) && seen === wantLookups;
+  report(label, want(out) && seen === wantLookups, `${out.status} ${out.text.slice(0, 240)}`, seen);
+}
+function report(label, ok, detail, seen) {
   total++;
   if (!ok) failed++;
-  console.log(`${ok ? "ok  " : "FAIL"} ${label}: ${out.status} ${out.text.slice(0, 240)} [score lookups: ${seen}]`);
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}: ${detail} [score lookups: ${seen}]`);
 }
 const REACHED = "reached the agent";
 const blocked = (o) => o.status === 403 && o.text.includes("tool_call_blocked") && o.text.includes("[moltrust]");
@@ -171,6 +188,11 @@ if (up) {
   await check("message from a withheld score is refused", "probe_inbound", { senderId: WITHHELD }, 1, refused(WITHHELD));
   await check("message from score 85 reaches the agent", "probe_inbound", { senderId: GOOD }, 1, answers(REACHED));
   await check("message without a sender DID reaches the agent", "probe_inbound", { senderId: "+41000000000" }, 0, answers(REACHED));
+  await check("/trustscore answers in chat", "probe_inbound", { senderId: "+41000000000", text: `/trustscore ${GOOD}` }, 1, answers("85/100"));
+  const before = lookups;
+  const cli = await run([openclaw, "moltrust", "score", GOOD]);
+  report("openclaw moltrust score answers", cli.status === 0 && cli.out.includes("85/100"),
+    `exit ${cli.status} ${clean(cli.out).trim().slice(-240)}`, lookups - before);
 } else {
   console.log("gateway did not start");
   console.log(clean(log).trim().slice(-1500));

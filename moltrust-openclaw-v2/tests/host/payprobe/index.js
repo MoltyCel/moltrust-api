@@ -32,12 +32,12 @@ export default function register(api) {
   api.registerTool({
     name: "probe_inbound",
     description: "Lab tool: one inbound message through the host's dispatcher",
-    parameters: { type: "object", required: ["senderId"], properties: { senderId: { type: "string" } } },
+    parameters: { type: "object", required: ["senderId"], properties: { senderId: { type: "string" }, text: { type: "string" } } },
     async execute(_id, params) {
       const reply = api.runtime.channel.reply;
       const delivered = [];
       const id = randomUUID();
-      const body = "payprobe-message";
+      const body = params.text ?? "payprobe-message";
       const ctx = reply.finalizeInboundContext({
         Body: body,
         RawBody: body,
@@ -52,7 +52,7 @@ export default function register(api) {
         Surface: "payprobe",
         SenderId: params.senderId,
         MessageSid: id,
-        CommandAuthorized: false,
+        CommandAuthorized: true,
       });
       await reply.dispatchReplyWithBufferedBlockDispatcher({
         ctx,
