@@ -13836,6 +13836,9 @@ app.include_router(agent_watch_router)
 # Public count of API calls, sums only (ops STATS-USAGE-1220). /stats unchanged.
 from app.public_usage import router as public_usage_router  # noqa: E402
 app.include_router(public_usage_router)
+# Test accounts for teams that review MCP servers for a catalog (ops ARCADE-KATALOG-1223).
+from app.reviewer_access import router as reviewer_access_router  # noqa: E402
+app.include_router(reviewer_access_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router

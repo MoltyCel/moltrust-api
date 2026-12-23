@@ -1,0 +1,38 @@
+id: c-reviewer-access-limits
+titel: No reviewer key outlives its 30 days, and no mail domain holds more than three reviewer accounts
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: sql
+  # late: reviewer keys still active an hour after their end. The sweep in
+  # app/reviewer_access.py runs every ten minutes, so an hour is six missed runs.
+  # crowded: domains with more accounts at a time than ACCOUNTS_PER_DOMAIN.
+  # rich: a reviewer account that got its credits more than once.
+  # The sum comes first and ends in ';', so "=0;" cannot match "=10;".
+  wert: |
+    WITH c AS (
+      SELECT
+        (SELECT count(*) FROM reviewer_access r JOIN api_keys k ON k.owner_did = r.did
+          WHERE k.signup_method = 'reviewer_access' AND k.active
+            AND r.key_expires_at < now() - interval '1 hour') AS late,
+        (SELECT count(*) FROM (
+           SELECT email_domain FROM reviewer_access WHERE key_expires_at > now()
+            GROUP BY email_domain HAVING count(*) > 3) d) AS crowded,
+        (SELECT count(*) FROM (
+           SELECT to_did FROM credit_transactions WHERE reference = 'reviewer_access'
+            GROUP BY to_did HAVING count(*) > 1) g) AS rich
+    )
+    SELECT 'reviewer-access=' || (late + crowded + rich) || ';'
+           || ' late=' || late || ' crowded=' || crowded || ' rich=' || rich FROM c;
+erwartung:
+  operator: contains
+  wert: "reviewer-access=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops ARCADE-KATALOG-1223). Catalogs that review MCP servers ask for
+  a test account. The route issues a key with 20 times the credits of a free
+  signup to whoever reads mail at a listed domain, without a person in between.
+  The limits in docs/reviewer-access.md are what keeps that from being a credit
+  faucet, so they are checked on the data and not only in the route.

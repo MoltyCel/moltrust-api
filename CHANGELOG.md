@@ -4,6 +4,15 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops ARCADE-KATALOG-1223 — test accounts for catalog reviewers
+
+- New: `POST /auth/reviewer-access` with an address at the mail domain of a listed
+  MCP catalog sends a one-time code to that mailbox (202). `POST
+  /auth/reviewer-access/claim` with the code returns a DID, an API key for 30 days
+  and 2,000 credits. Domains that are not listed get 403 `domain_not_listed`.
+  Limits: `docs/reviewer-access.md`.
+- `POST /credits/transfer` refuses a transfer out of such an account with 402.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and
