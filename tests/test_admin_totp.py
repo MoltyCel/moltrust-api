@@ -1,5 +1,6 @@
 """Second factor for /admin/login (app/admin_totp.py, 2026-10-08)."""
 import asyncio
+import pathlib
 
 import pytest
 
@@ -86,8 +87,12 @@ def test_a_database_error_is_a_refusal_not_an_exception(monkeypatch):
     assert ok is False and why.startswith("error-")
 
 
-def test_the_switch_defaults_to_off(monkeypatch):
-    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
-    assert at.required() is False
-    monkeypatch.setenv("ADMIN_TOTP_REQUIRED", "1")
-    assert at.required() is True
+def test_no_setting_switches_the_second_factor_off():
+    """Until 23.12.2026 this file asserted the opposite: ADMIN_TOTP_REQUIRED
+    unset meant a password was enough (ops FIX-ASVS-3). Nothing in app/ reads
+    the variable any more; the route is tested in test_admin_auth_wiring.py."""
+    app = pathlib.Path(at.__file__).parent
+    readers = [p.name for p in app.rglob("*.py")
+               if "ADMIN_TOTP_REQUIRED" in p.read_text(encoding="utf-8")]
+    assert readers == []
+    assert not hasattr(at, "required")
