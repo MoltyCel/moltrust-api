@@ -4,6 +4,19 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
+
+- `http://api.moltrust.ch` answers an API path with 403 and
+  `{"error": "https_required", "detail": …}`. Until now it redirected to HTTPS
+  with a 301, and a client set to `http://` sent its API key in clear text on
+  every call before the redirect. Set the base URL to
+  `https://api.moltrust.ch`. If a client has used `http://` with a key, replace
+  the key.
+- `/docs` and `/redoc` still redirect to HTTPS.
+- The SVG badges (`/badge/{did}`, `/identity/badge/{did}.svg`,
+  `/sports/signals/badge/{provider_id}.svg`) are sent as
+  `image/svg+xml; charset=utf-8`. The `charset` is new; the images are the same.
+
 ## Live with the deploy of ops FIX-ASVS-8 — a SPIFFE ID is bound only with an SVID from its trust domain
 
 - `POST /identity/spiffe/bind` accepts an SVID only if it chains to the CA
