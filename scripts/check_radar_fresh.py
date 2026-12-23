@@ -21,10 +21,10 @@ URL = "https://api.moltrust.ch/guard/radar/clusters?limit=1"
 MAX_AGE_HOURS = 12
 
 
-def ask(url: str = URL, timeout: float = 20) -> tuple[int, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "MolTrust-Selftest/1.0"})
+def ask() -> tuple[int, str]:
+    req = urllib.request.Request(URL, headers={"User-Agent": "MolTrust-Selftest/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:  # nosec B310 - fixed https URL
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
