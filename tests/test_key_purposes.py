@@ -13,6 +13,7 @@ Befund löst aus, der Normalbetrieb schweigt.
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import os
@@ -132,6 +133,44 @@ def test_eine_zuweisung_ist_kein_leser(tmp_path):
     })
     out = checker.findings(root, MINI_CONFIG)
     assert out == [], out
+
+
+# ── rotation dates (ops FIX-ASVS-11) ─────────────────────────────────────────
+
+def _rotating(**fields) -> dict:
+    return {"zwecke": {"x": dict(fields)}}
+
+
+@pytest.mark.parametrize("today,expected", [
+    ("2026-12-16", []),                                      # set today
+    ("2027-11-15", []),                                      # 31 days left: silent
+    ("2027-11-16", ["x: rotation due on 2027-12-16"]),       # 30 days left
+    ("2027-12-16", ["x: rotation due on 2027-12-16"]),
+    ("2027-12-17", ["x: rotation overdue since 2027-12-16"]),
+])
+def test_a_rotation_is_reported_from_thirty_days_before(today, expected):
+    config = _rotating(gesetzt_am="2026-12-16", rotation_tage=365)
+    assert checker.rotation_findings(config, datetime.date.fromisoformat(today)) == expected
+
+
+@pytest.mark.parametrize("fields", [
+    {"gesetzt_am": "2026-12-16"}, {"rotation_tage": 365},
+    {"gesetzt_am": "soon", "rotation_tage": 365},
+    {"gesetzt_am": "2026-12-16", "rotation_tage": None},
+])
+def test_an_incomplete_rotation_entry_is_a_finding(fields):
+    assert len(checker.rotation_findings(_rotating(**fields), datetime.date(2026, 12, 23))) == 1
+
+
+def test_a_purpose_without_rotation_date_stays_silent():
+    assert checker.rotation_findings(MINI_CONFIG, datetime.date(2099, 1, 1)) == []
+
+
+def test_the_internal_quota_token_has_a_reader_and_a_rotation_date():
+    purpose = _config()["zwecke"]["internal-quota-token"]
+    assert purpose["variablen"] == ["MOLTRUST_INTERNAL_QUOTA_TOKEN"]
+    assert purpose["rotation_tage"] <= 365
+    datetime.date.fromisoformat(purpose["gesetzt_am"])
 
 
 # ---------------------------------------------------------------------------
