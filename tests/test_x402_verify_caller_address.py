@@ -78,6 +78,7 @@ async def shadow():
     await c.execute("CREATE TEMP TABLE agents (registration_ip text, created_at timestamp)")
     await c.execute("CREATE TEMP TABLE gate_events (caller_ip text, created_at timestamptz)")
     await c.execute("CREATE TEMP TABLE x402_verify_calls (caller_ip text, called_at timestamp)")
+    await c.execute("CREATE TEMP TABLE request_log (ip text, ts timestamptz)")
     try:
         yield c
     finally:
@@ -94,14 +95,16 @@ async def invariant(c):
     return value, doc["erwartung"]["wert"] in value
 
 
+@pytest.mark.parametrize("table", ["x402_verify_calls", "request_log"])
 @pytest.mark.parametrize("address", [V4, V6])
-async def test_the_invariant_finds_a_full_address(shadow, address):
-    await shadow.execute("INSERT INTO x402_verify_calls VALUES ($1, now()), ($2, now())", address, V4_NET)
+async def test_the_invariant_finds_a_full_address(shadow, address, table):
+    await shadow.execute(f"INSERT INTO {table} VALUES ($1, now()), ($2, now())", address, V4_NET)
     assert await invariant(shadow) == ("ip-with-host-bits-24h=1;", False)
 
 
 async def test_the_invariant_is_silent_on_networks_and_on_no_address(shadow):
-    for value in (V4_NET, V6_NET, None, "unknown", "127.0.0.1"):
-        await shadow.execute("INSERT INTO x402_verify_calls VALUES ($1, now())", value)
-    await shadow.execute("INSERT INTO x402_verify_calls VALUES ($1, now() - interval '25 hours')", V4)
+    for table in ("x402_verify_calls", "request_log"):
+        for value in (V4_NET, V6_NET, None, "unknown", "127.0.0.1"):
+            await shadow.execute(f"INSERT INTO {table} VALUES ($1, now())", value)
+        await shadow.execute(f"INSERT INTO {table} VALUES ($1, now() - interval '25 hours')", V4)
     assert await invariant(shadow) == ("ip-with-host-bits-24h=0;", True)
