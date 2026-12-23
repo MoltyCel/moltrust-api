@@ -39,6 +39,14 @@ ANALYTICS_NOTE = ("memberCreatorPostAnalytics steht dieser App nicht zur "
                   "(scripts/linkedin_metrics.py).")
 
 
+MEMBER_TEXT = {
+    "ok": "ja, der Token gehört ihm",
+    "mismatch": "<b>NEIN, der Token gehört einem anderen Konto</b>",
+    "not_configured": f"nicht hinterlegt ({li.EXPECTED_MEMBER_VAR}), "
+                      "eine neue Autorisierung wird abgelehnt",
+}
+
+
 def check() -> dict:
     st = li.status()
     out = {"stored": st}
@@ -64,8 +72,10 @@ def report(k: dict) -> str:
     L = ["🔗 <b>LinkedIn-Autorisierung</b>", ""]
     if st["state"] == "none":
         L += ["Nicht autorisiert. Ablauf:",
-              "1. <code>GET https://api.moltrust.ch/oauth/linkedin/start</code>",
-              "2. die zurückgegebene URL im Browser öffnen, als @moltrust bestätigen",
+              "1. im Admin-Browser anmelden (moltrust.ch/admin) und dort "
+              "<code>GET https://api.moltrust.ch/admin/oauth/linkedin/start</code> "
+              "mit Sitzungs-Cookie abrufen",
+              "2. die zurückgegebene URL im selben Browser öffnen, als @moltrust bestätigen",
               "3. dieser Trockenlauf bestätigt dann die Mitglieds-Kennung", "",
               ANALYTICS_NOTE]
         return "\n".join(L)
@@ -82,7 +92,8 @@ def report(k: dict) -> str:
           + (f" (in {st['days_left']} Tagen)" if st.get("days_left") is not None
              else ""),
           f"Mitglieds-Kennung: <code>{st.get('member_sub') or '—'}</code>",
-          f"Autor-URN: <code>{st.get('author_urn') or '—'}</code>", ""]
+          f"Autor-URN: <code>{st.get('author_urn') or '—'}</code>",
+          f"Erwartetes Mitglied: {MEMBER_TEXT[st['member_check']]}", ""]
     if st.get("refreshable"):
         L += [f"Erneuerbar: <b>ja</b>, Refresh läuft "
               f"{st.get('refresh_expires_at') or '—'} ab. Automatische "
@@ -122,7 +133,7 @@ def main(argv=None) -> int:
             out = li.refresh()
             print(f"erneuert, neu bis {out['access_expires_at']}")
             return 0
-        except RuntimeError as e:
+        except (RuntimeError, li.MemberRefused) as e:
             # Into the collected report, as instructed — not an interruption.
             notify.send_telegram(
                 f"🔗 <b>LinkedIn-Erneuerung fehlgeschlagen</b>\n{e}",

@@ -1036,6 +1036,10 @@ def check_linkedin_token(now: datetime.datetime) -> dict:
         return finding("dep/linkedin", RED,
                        f"Token-Speicher liegt da und öffnet nicht: "
                        f"{st.get('detail')}", fix=None)
+    if state == "wrong_member":
+        return finding("dep/linkedin", RED,
+                       "der gespeicherte Token gehört nicht dem erwarteten "
+                       "Mitglied — nichts posten, Token entziehen", fix=None)
     days = st.get("days_left")
     tail = (f", {days} Tage übrig" if days is not None else "")
     if state == "expired":

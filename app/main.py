@@ -36,6 +36,7 @@ from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
 from app import board as _board
+from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
 from app import agent_profile as _agent_profile
 from app import geo_lang as _geo_lang
@@ -91,6 +92,7 @@ from app.enforcement.subject_binding import (
 )
 from app.enforcement.enforce_check import enforce_check
 from app.enforcement.ratify import ratify, RatifyError
+from app.enforcement import envelope_proof as _envelope
 from app.enforcement import receipt as _receipt
 from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
@@ -6238,26 +6240,26 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
 # truthy check at the call sites is cleaner.
 GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
-_oauth_states: dict[str, float] = {}  # state -> timestamp
+# The flow belongs to the browser that started it (ops FIX-ASVS-5): the state
+# alone used to be enough, and anybody can ask for a state here.
+_github_flows = _oauth_flow.Flows(cookie_name="github_oauth_flow",
+                                  cookie_path="/auth/github", ttl_seconds=600)
 
 @app.get("/auth/github")
 @limiter.limit("10/minute")
 async def github_auth_start(request: Request):
-    """Redirect to GitHub OAuth"""
+    """Redirect to GitHub OAuth. The callback needs the cookie set here."""
     if not GITHUB_CLIENT_ID:
         raise HTTPException(503, "GitHub OAuth not yet configured")
-    # MEDIUM-1: CSRF protection via state parameter
-    import time as _time
-    # Hex, not token_urlsafe: this state travels in the JSON body, where the
-    # 40-character pattern in SENSITIVE_PATTERNS redacted about 2.9 % of them
-    # (ops SCRUB-SWEEP).
-    state = secrets.token_hex(32)
-    _oauth_states[state] = _time.time()
-    # Purge expired states (>10min)
-    cutoff = _time.time() - 600
-    for k in [k for k, v in _oauth_states.items() if v < cutoff]:
-        _oauth_states.pop(k, None)
-    return JSONResponse({"redirect_url": f"https://github.com/login/oauth/authorize?client_id={GITHUB_CLIENT_ID}&scope=read:user&state={state}"})
+    flow = _github_flows.begin()
+    # state, code_challenge and code_challenge_method as documented in
+    # docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
+    resp = JSONResponse({"redirect_url": (
+        f"https://github.com/login/oauth/authorize?client_id={GITHUB_CLIENT_ID}"
+        f"&scope=read:user&state={flow.state}"
+        f"&code_challenge={flow.challenge}&code_challenge_method=S256")})
+    _github_flows.set_cookie(resp, flow)
+    return resp
 
 @app.get("/auth/github/callback")
 @limiter.limit("10/minute")
@@ -6265,16 +6267,15 @@ async def github_auth_callback(request: Request, code: str = Query(max_length=12
                                state: str = Query(default="", max_length=64)):
     if not GITHUB_CLIENT_ID:
         raise HTTPException(503, "GitHub OAuth not yet configured")
-    # MEDIUM-1: Validate CSRF state parameter
-    import time as _time
-    if not state or state not in _oauth_states:
-        raise HTTPException(403, "Invalid or missing state parameter")
-    if _time.time() - _oauth_states.pop(state) > 600:
-        raise HTTPException(403, "State parameter expired")
+    try:
+        flow = _github_flows.claim(state, _github_flows.cookie_from(request))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     async with httpx.AsyncClient(timeout=10.0) as client:
         token_resp = await client.post(
             "https://github.com/login/oauth/access_token",
-            json={"client_id": GITHUB_CLIENT_ID, "client_secret": GITHUB_CLIENT_SECRET, "code": code},
+            json={"client_id": GITHUB_CLIENT_ID, "client_secret": GITHUB_CLIENT_SECRET, "code": code,
+                  "code_verifier": flow.verifier},
             headers={"Accept": "application/json"}
         )
         if token_resp.status_code != 200:
@@ -10896,10 +10897,39 @@ async def _evidence_boundary(auth: dict, mandate, transaction, request: Request 
     return None, headers
 
 
+async def _envelope_boundary(envelope: dict, now: datetime.datetime):
+    """The signed form at the /enforce boundary (app/enforcement/envelope_proof.py).
+
+    Returns (refused, mandate, statement). refused is a 503 when the registry cannot be
+    read; an envelope that does not hold is no refusal here but mandate None, over which
+    the kernel answers DENY.
+    """
+    unavailable = JSONResponse(status_code=503, content={
+        "error": "registry_unavailable",
+        "reason": "the signing keys could not be read; the envelope was not verified"})
+    if not db_pool:
+        return unavailable, None, None
+    try:
+        mandate, statement = await _envelope.verify_envelope(envelope, db_pool, now)
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as e:
+        logger.error("envelope verification failed: %s", type(e).__name__)
+        return unavailable, None, None
+    return None, mandate, statement
+
+
 @app.post("/enforce/check", tags=["AAE Enforcement"])
 @limiter.limit("60/minute")
 async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_api_key_or_did)):
     """Laufzeit-Check fuer constraint_mode=enforce. Mandat und Transaktion kommen im Request.
+
+    Two request forms (ops ENFORCE-ECHTHEIT-1222). With `aae_jws`, the signed envelope as
+    a compact JWS (`ancestor_jws` for a delegated one, `expected_issuer` to pin who may
+    grant), the server verifies signature and key in force, issuer, delegation chain,
+    validity window and revocation, and decides over the mandate inside the envelope. If
+    any of it fails or cannot be determined the verdict is DENY with the reason and a
+    stable code in `authenticity`. With a bare `mandate` none of this is checked; the
+    answer says so: `authenticity.status` is `not_checked`. `authenticity` stands next to
+    `record`, whose core is unchanged.
 
     Der Kern (app/enforcement/enforce_check.py) liest keine Datenbank und haelt keinen
     Zustand: das Verdikt haengt ausschliesslich an mandate + transaction. Wer beide hat,
@@ -10932,23 +10962,38 @@ async def enforce_check_endpoint(request: Request, auth: dict = Depends(verify_a
     # `ancestors` (optional): parent mandates of a delegated mandate, root first. Each hop
     # is checked for grant attenuation (AAE -02 §5 step 9) and lands in the trace. Not
     # shaped here either; a malformed value is a DENY from the kernel.
+    try:
+        envelope = _envelope.envelope_request(body)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    # For the plan and the quota the mandate counts that the caller names; in the signed
+    # form that is the envelope's, read without trust before anything is verified.
+    mandate = (body.get("mandate") if envelope is None
+               else _envelope.claimed_mandate(envelope["aae_jws"]))
     # MolTrust Ads plan (Free/Pro) for mandates with profile "ads"; the kernel stays plan-blind.
-    if (refused := await _ads_boundary(auth, body.get("mandate"), body.get("transaction"))) is not None:
+    if (refused := await _ads_boundary(auth, mandate, body.get("transaction"))) is not None:
         return refused
     # Evidence quota (ops BELEG-ZAEHLUNG-1216): one count per operation, before the kernel,
     # so nothing over the free quota comes back as a verdict.
-    refused, ev_headers = await _evidence_boundary(auth, body.get("mandate"), body.get("transaction"),
-                                                   request)
+    refused, ev_headers = await _evidence_boundary(auth, mandate, body.get("transaction"), request)
     if refused is not None:
         return refused
-    result = enforce_check(body.get("mandate"), body.get("transaction"), prev_core_digest=prev,
+    authenticity = _envelope.bare_statement()
+    if envelope is not None:
+        refused, mandate, authenticity = await _envelope_boundary(
+            envelope, datetime.datetime.now(datetime.timezone.utc))
+        if refused is not None:
+            return refused
+    result = enforce_check(mandate, body.get("transaction"), prev_core_digest=prev,
                            ancestors=body.get("ancestors"))
     return JSONResponse(content=jsonable_encoder({
         "verdict": result["verdict"],
-        "reason": result["reason"],
+        # A refused envelope hands the kernel no mandate; its reason is the one that counts.
+        "reason": authenticity.get("reason") or result["reason"],
         "grant_index": result["grant_index"],
         "trace": result["trace"],
         "record": {"core": result["core"], "core_digest": result["core_digest"]},
+        "authenticity": authenticity,
     }), headers=ev_headers)
 
 
@@ -10968,6 +11013,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     other agents on the evidence quota, 402 when the free quota is used up.
     Nothing else is stored. The receipt carries an issuer signature by the receipt key, published
     at GET /enforce/trust-list. No receipt key: 503, never an unsigned receipt.
+    `aae_jws` instead of a bare `mandate` has the signed envelope verified as on
+    /enforce/check; `receipt.authenticity` says whether that happened and carries the
+    envelopes, so moltrust-verify repeats the check (V5).
     Logic: app/enforcement/receipt.py.
     """
     now = _receipt.decision_time()
@@ -10977,6 +11025,13 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     try:
         req = _receipt.parse_request(_json_intake.parse(raw))
         signer = _receipt.get_signer()
+        if (envelope := req["envelope"]) is not None:
+            counted = _envelope.claimed_mandate(envelope["aae_jws"])
+            refused, req["mandate"], req["authenticity"] = await _envelope_boundary(envelope, now)
+            if refused is not None:
+                return refused
+        else:
+            counted = req["mandate"]
         response = _receipt.issue(req, signer, now)
     except _json_intake.JsonIntakeError as e:
         raise HTTPException(422, f"JSON intake refused the body: {e}")
@@ -10985,9 +11040,9 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     except _receipt.ReceiptKeyUnavailable as e:
         return JSONResponse(status_code=503, content={"error": "receipt_key_unavailable",
                                                       "reason": str(e)})
-    if (refused := await _ads_boundary(auth, req["mandate"], req["transaction"])) is not None:
+    if (refused := await _ads_boundary(auth, counted, req["transaction"])) is not None:
         return refused
-    refused, ev_headers = await _evidence_boundary(auth, req["mandate"], req["transaction"], request)
+    refused, ev_headers = await _evidence_boundary(auth, counted, req["transaction"], request)
     if refused is not None:
         return refused
     return JSONResponse(content=jsonable_encoder(response), headers=ev_headers)
@@ -14171,26 +14226,33 @@ async def board_get(request: Request):
 # Authorise and confirm. **Nothing posts from here** — by instruction, the
 # decision about automatic posting comes after this flow has run once.
 #
-# Both endpoints are admin-only in effect: /start hands back a URL that only
-# helps somebody who can then log in as @moltrust, and /callback is useless
-# without the state this server issued seconds earlier. They are not in the
-# agent card and not in the public OpenAPI surface — an OAuth handshake for one
-# human is not a capability other agents consume (Discovery-Checklist gate).
+# /start needs an admin session, and /callback needs the flow that session
+# opened, from the same browser (app/oauth_flow.py). They are not in the agent
+# card and not in the public OpenAPI surface — an OAuth handshake for one human
+# is not a capability other agents consume (Discovery-Checklist gate).
+#
+# Two paths, one handler: the admin page's cookie is scoped to /admin, so the
+# browser sends it only to the second. A bearer token works on both.
 
 @app.get("/oauth/linkedin/start", include_in_schema=False)
+@app.get("/admin/oauth/linkedin/start", include_in_schema=False)
 @limiter.limit("6/minute")
 async def linkedin_oauth_start(request: Request):
+    _get_admin_session(request)
     from app import linkedin_oauth
+    from app.admin_auth import session_ref
     try:
-        out = linkedin_oauth.start()
+        out = linkedin_oauth.start(session_ref(admin_token_from(request)))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
-    # The state goes back so a caller can see it was issued; it is single-use
-    # and worthless without the browser round trip.
-    return {"authorize_url": out["url"], "scopes": out["scopes"],
-            "state_expires_at": out["expires_at"],
-            "note": "Im Browser öffnen, als @moltrust bestätigen. "
-                    "Danach bestätigt der Trockenlauf die Mitglieds-Kennung."}
+    resp = JSONResponse({
+        "authorize_url": out["url"], "scopes": out["scopes"],
+        "state_expires_at": out["expires_at"],
+        "note": "Im selben Browser öffnen, als @moltrust bestätigen. "
+                "Danach bestätigt der Trockenlauf die Mitglieds-Kennung."},
+        headers={"Cache-Control": "no-store"})
+    linkedin_oauth.FLOWS.set_cookie(resp, out["flow"])
+    return resp
 
 
 @app.get("/oauth/linkedin/callback", include_in_schema=False)
@@ -14211,12 +14273,12 @@ async def linkedin_oauth_callback(
     if not code:
         raise HTTPException(status_code=400, detail="no code in callback")
     try:
-        linkedin_oauth.check_state(state or "")
+        linkedin_oauth.claim(state or "", linkedin_oauth.FLOWS.cookie_from(request))
+        stored = linkedin_oauth.complete(code)
     except PermissionError as e:
+        # Not our flow, or not the expected member. Nothing was stored.
+        logger.warning("linkedin oauth callback refused: %s", e)
         raise HTTPException(status_code=403, detail=str(e))
-    try:
-        stored = linkedin_oauth.exchange(code)
-        member = linkedin_oauth.fetch_member(stored["access_token"])
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
     # The token itself never leaves the server. What comes back is what the
@@ -14227,8 +14289,8 @@ async def linkedin_oauth_callback(
             "access_expires_at": stored.get("access_expires_at"),
             "refreshable": stored.get("refreshable"),
             "refresh_expires_at": stored.get("refresh_expires_at"),
-            "member_sub": member["member_sub"],
-            "author_urn": member["author_urn"],
+            "member_sub": stored["member_sub"],
+            "author_urn": stored["author_urn"],
             "posting": "nicht aktiviert"}
 
 mount_a2a(app)
