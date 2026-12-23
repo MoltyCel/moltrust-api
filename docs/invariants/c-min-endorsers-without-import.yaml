@@ -1,0 +1,42 @@
+id: c-min-endorsers-without-import
+titel: No agent holds a score with fewer than three endorsers besides the score import
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # A score needs three endorsers (MIN_ENDORSERS, app/swarm/trust_score.py),
+  # unless the agent is a seed. A score import is stored as an endorsements row
+  # by did:moltrust:external_import (POST /identity/import-score and the admin
+  # POST /identity/register-batch) and is no endorser. Counted: every cached
+  # score still in force, of an agent that is no seed, with fewer than three
+  # endorsers other than the import. Endorsements are taken as valid at the
+  # time the score was computed, so one that expired since is no hit.
+  # A withheld score is stored as -1 and stays outside.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'scored-below-three-endorsers=' || count(*) || ';'
+      FROM trust_score_cache c
+     WHERE c.score >= 0
+       AND c.cache_valid_until > now()
+       AND NOT EXISTS (SELECT 1 FROM swarm_seeds s WHERE s.did = c.did)
+       AND (SELECT count(DISTINCT e.endorser_did)
+              FROM endorsements e
+             WHERE e.endorsed_did = c.did
+               AND e.endorser_did <> 'did:moltrust:external_import'
+               AND e.expires_at > c.computed_at) < 3;
+erwartung:
+  operator: contains
+  wert: "scored-below-three-endorsers=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, found in our own review of the merges to main (ops
+  DIFF-SICHTUNG-1216, fixed in FIX-IMPORT-ENDORSER-1223). The import row
+  counted as an endorser, so two endorsers and one import reached
+  MIN_ENDORSERS and the score was no longer withheld. The score reads
+  neither the weight column nor who reported the value, so a cap on the
+  weight would not have changed that. Fixed by leaving the import out of the
+  endorsements compute_phase2_score reads. This check watches the minimum on
+  live data, whatever path a row came in on. Behaviour per route:
+  tests/test_score_import_is_no_endorser.py, in the whole-suite CI job.

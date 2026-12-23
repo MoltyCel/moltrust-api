@@ -45,19 +45,13 @@ def main() -> int:
             print(f"UNREADABLE #{z['id']} ohne tx_hash")
             return 0
         try:
-            task = er.aufgabe_zu(z["tx"])
-            receipts = {}
-            for a in (task or {}).get("awards") or []:
-                h = a.get("settlementTxHash")
-                if h and h not in receipts:
-                    receipts[h] = er.rpc("eth_getTransactionReceipt", [h])
+            neu, text, _, _ = er.beurteile(z)
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt oder Kette
             # SystemExit mit: ein fehlendes BASE_RPC ist keine Abweichung in
             # der Buchhaltung, sondern eine Prüfung, die nicht gelesen hat.
             print(f"UNREADABLE #{z['id']}: {type(exc).__name__}: {exc}")
             return 0
         gelesen += 1
-        neu, text = er.befund(z, task, receipts)
         if neu in er.SCHREIBBAR:
             abweichend.append(f"#{z['id']} {neu} — {text}")
 

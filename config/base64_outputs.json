@@ -25,6 +25,7 @@
     "app/signature.py::build_registry_jws": {"count": 3, "reach": "field:registry_jws", "why": "compact JWS of the trust score; the same function makes gate_attestation"},
     "app/signature.py::sign_agent_card": {"count": 3, "reach": "field:signature", "why": "signatures[].protected and .signature of the agent card; the third value is signed, not sent"},
     "app/signature.py::sign_payload": {"count": 1, "reach": "field:registry_signature", "why": "detached signature of the trust score"},
+    "app/status_list.py::encode_list": {"count": 1, "reach": "none", "why": "encodedList of /status-lists/, base64url by the W3C standard; sent as application/vc, and the filter reads application/json only"},
     "app/subscriptions.py::request_confirmation": {"count": 1, "reach": "none", "why": "confirmation token, goes out by mail"},
     "app/x_lars_oauth2.py::_basic": {"count": 1, "reach": "none", "why": "Authorization header of our own request to X"},
     "app/x_lars_oauth2.py::pkce_pair": {"count": 2, "reach": "none", "why": "verifier and challenge of scripts/x_oauth2_read_grant.py, no request path"}

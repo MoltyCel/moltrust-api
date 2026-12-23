@@ -1,0 +1,27 @@
+id: c-zugang-ablauf-rechtzeitig
+titel: Jeder Zugang mit Ablaufdatum ist lesbar und läuft noch mindestens 5 Tage
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Eine Zeile je Befund (Name und Datum, nie ein Wert), zuletzt die Anzahl.
+  # Liest dieselben Quellen wie die Meldung, sendet und schreibt nichts.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    venv/bin/python scripts/zugang_ablauf.py --unter 5
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+detail_aus_wert: true
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops ZUGANG-ABLAUF-1221). Die Ablaufwarnung kam am 16.11. mit
+  #1036 in ops/crontab.txt, in die Live-Crontab nicht. Gelaufen wäre sie leer:
+  config/zugaenge.yaml hatte seit dem 16.11. keinen Eintrag, während auf dem
+  Server GitHub-Token lagen, deren erstes am 03.01.2027 abläuft. Das Skript
+  liest das Ablaufdatum seitdem bei GitHub. Die Meldung kommt sieben Tage
+  vorher; diese Prüfung läuft unabhängig von ihrer Crontab-Zeile und schlägt
+  an, wenn zwei Tage nach der Meldung nichts erneuert ist oder ein Datum sich
+  nicht lesen lässt.

@@ -28,6 +28,8 @@ SAFETY GATES (build & test, do NOT scharf-schalten):
 import os
 import logging
 
+from fastapi import HTTPException
+
 log = logging.getLogger("reseller_invoice")
 
 # Mandatory reverse-charge text — English, configurable, tax-exact (both norms).
@@ -84,24 +86,45 @@ def _resolve_key() -> str:
     return key
 
 
-def _find_or_create_customer(stripe, *, email, display_name, existing_customer_id):
-    if existing_customer_id:
-        try:
-            c = stripe.Customer.retrieve(existing_customer_id)
-            if not getattr(c, "deleted", False):
-                return c.id
-        except Exception:  # noqa: BLE001 — fall through to (re)create
-            pass
-    if email:
-        found = stripe.Customer.list(email=email, limit=1)
-        if found.data:
-            return found.data[0].id
-    c = stripe.Customer.create(
-        email=email,
-        name=display_name,
-        description=f"MolTrust reseller {display_name or email or ''}".strip(),
-    )
-    return c.id
+def _is_test_key(key: str) -> bool:
+    return key.startswith(("sk_test_", "rk_test_"))
+
+
+async def _invoice_customer(stripe, key, pool, payer_ref, *, email, display_name, bound_customer_id) -> str:
+    """The Stripe customer the invoice goes to: the one bound to the account, or
+    a new one that is bound here before it is used.
+
+    Never looked up by mail address. Anyone with an API key can create a customer
+    with any address through POST /billing/checkout, and would then see the
+    invoice in the customer portal (ops FIX-RESELLER-KUNDE-1223, 23.12.2026).
+
+    A bound customer that is deleted or cannot be read stops the invoice; it is
+    not replaced. accounts.stripe_customer_id holds live customers, so a test key
+    neither reads nor writes it and gets a new test customer each time.
+    """
+    new = {
+        "email": email,
+        "name": display_name,
+        "description": f"MolTrust reseller {display_name or email or ''}".strip(),
+        "metadata": {"payer_ref": payer_ref or "", "kind": "reseller"},
+    }
+    if _is_test_key(key):
+        return stripe.Customer.create(**new).id
+    if pool is None or not payer_ref:
+        raise ValueError("a live reseller invoice needs the account it belongs to")
+
+    if bound_customer_id:
+        if getattr(stripe.Customer.retrieve(bound_customer_id), "deleted", False):
+            raise HTTPException(409, "The Stripe customer bound to this account is deleted. No invoice was created.")
+        return bound_customer_id
+    from app import accounts
+    customer_id = stripe.Customer.create(**new).id
+    async with pool.acquire() as conn:
+        outcome = await accounts.bind_stripe_customer(conn, payer_ref, customer_id)
+    if outcome not in accounts.BIND_OK:
+        log.warning("reseller invoice: customer %s not bound to %s (%s)", customer_id, payer_ref, outcome)
+        raise HTTPException(409, "The billing account changed during this request. Try again.")
+    return customer_id
 
 
 def _attach_vat_id(stripe, customer_id, vat_id):
@@ -118,18 +141,21 @@ def _attach_vat_id(stripe, customer_id, vat_id):
         log.warning("could not attach vat id (non-fatal): %s", type(e).__name__)
 
 
-def create_reseller_invoice(*, count, wholesale_price_cents, currency="eur",
-                            email=None, display_name=None, existing_customer_id=None,
-                            recipient_vat_id=None, days_until_due=14, finalize=True):
+async def create_reseller_invoice(pool, payer_ref, *, count, wholesale_price_cents, currency="eur",
+                                  email=None, display_name=None, bound_customer_id=None,
+                                  recipient_vat_id=None, days_until_due=14, finalize=True):
     """Create a NET reseller invoice in Stripe TEST mode (reverse charge, EUR).
 
     Returns a dict with id, status, total, hosted_invoice_url, invoice_pdf,
     customer, finalized, finalize_reason, recipient_vat_id. The invoice is
     finalized (→ PDF) ONLY if a USt-IdNr is present; otherwise it stays draft.
-    Never sent.
+    Never sent. ``pool`` and ``payer_ref`` name the reseller's account, and
+    ``bound_customer_id`` is its accounts.stripe_customer_id; all three may be
+    None with a test key (scripts/reseller_test_invoice.py).
     """
     import stripe
-    stripe.api_key = _resolve_key()
+    key = _resolve_key()
+    stripe.api_key = key
     currency = (currency or "eur").lower()
     if currency != "eur":
         raise ValueError("reseller invoicing is pinned to EUR")
@@ -137,10 +163,9 @@ def create_reseller_invoice(*, count, wholesale_price_cents, currency="eur",
         raise ValueError("count and price must be non-negative")
 
     vat_id = (recipient_vat_id or "").strip() or None
-    customer_id = _find_or_create_customer(
-        stripe, email=email, display_name=display_name,
-        existing_customer_id=existing_customer_id,
-    )
+    customer_id = await _invoice_customer(
+        stripe, key, pool, payer_ref, email=email, display_name=display_name,
+        bound_customer_id=bound_customer_id)
     if vat_id:
         _attach_vat_id(stripe, customer_id, vat_id)
 
