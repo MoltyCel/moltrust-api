@@ -20,7 +20,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
+
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 SCENARIOS = ("budget", "bid", "user_permissions", "foreign_brand", "expired", "lite_delete")
 BODY_MAX_BYTES = 2048

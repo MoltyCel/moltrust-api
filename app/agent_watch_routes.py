@@ -15,9 +15,10 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app import agent_watch as aw
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app import egress
 
 router = APIRouter(tags=["caep"])

@@ -13,9 +13,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app import evidence_quota as eq
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 router = APIRouter(tags=["Evidence quota"])
 admin_router = APIRouter(prefix="/admin/evidence", tags=["billing-admin"])

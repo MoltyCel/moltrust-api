@@ -11,7 +11,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
+# Request models refuse NaN and the infinities (app/finite_model.py, ops K4).
+from app.finite_model import FiniteModel as BaseModel, require_finite_json, json_safe as _json_safe
 from typing import Annotated
 import uuid, datetime; import datetime as _dt; import httpx, os, re, asyncpg, json, asyncio, logging, time, hashlib, secrets, urllib.parse
 
@@ -510,7 +512,13 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         )
     else:
         logger.info("422 on %s %s: reason=%s", request.method, request.url.path, reason)
-    return await request_validation_exception_handler(request, exc)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        # The echoed input holds a NaN or an Infinity, which JSONResponse cannot
+        # render; the refusal stays a 422 instead of becoming a 500 (ops K4).
+        return JSONResponse(status_code=422,
+                            content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 # --- Stripe Error Handler ---
 # Registered ahead of the catch-all so payment-provider errors keep their real
@@ -8220,6 +8228,14 @@ class PredictionCommitRequest(BaseModel):
             raise ValueError("Invalid DID format")
         return v
 
+    # The prediction is hashed, anchored on Base and then stored as jsonb. A NaN
+    # or an Infinity in it fails only at the insert, after the anchor slot is
+    # spent, so it is refused here, before the handler runs (ops K4-09).
+    @field_validator("prediction")
+    @classmethod
+    def check_prediction_finite(cls, v):
+        return require_finite_json(v)
+
     @field_validator("event_start")
     @classmethod
     def check_event_start_future(cls, v):
@@ -8692,6 +8708,13 @@ class FantasyLineupCommitRequest(BaseModel):
         if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format")
         return v
+
+    # Same reason as PredictionCommitRequest.prediction: the lineup is hashed,
+    # anchored, put into a credential and stored as jsonb, in that order (ops K4-08).
+    @field_validator("lineup")
+    @classmethod
+    def check_lineup_finite(cls, v):
+        return require_finite_json(v)
 
     @field_validator("contest_start_iso")
     @classmethod
@@ -10365,9 +10388,9 @@ async def compliance_incident(request: Request, body: ComplianceIncidentRequest,
     aware = now
     if body.awareness_date:
         try:
-            aware = datetime.datetime.fromisoformat(body.awareness_date.replace("Z", ""))
-        except ValueError:
-            raise HTTPException(400, "awareness_date must be ISO8601")
+            aware = _compliance.parse_awareness_date(body.awareness_date, now)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     dl = _compliance.incident_deadline(body.category, aware)
     status = _compliance.deadline_status(dl["reporting_deadline"], now)
     incident_id = None
