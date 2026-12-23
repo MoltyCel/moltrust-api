@@ -21,6 +21,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 import asyncpg
 
+from app.api_key_store import lookup_forms
+
 ENDORSEMENT_EXPIRY_DAYS = 90
 EVIDENCE_MAX_AGE_HOURS = 72
 
@@ -61,8 +63,8 @@ async def issue_endorsement(
 
     # 1. Endorser via API Key auflösen
     endorser = await conn.fetchrow(
-        "SELECT owner_did AS did FROM api_keys WHERE key = $1 AND active = true",
-        endorser_api_key
+        "SELECT owner_did AS did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+        lookup_forms(endorser_api_key)
     )
     if not endorser or not endorser["did"]:
         raise ValueError("Invalid API key")

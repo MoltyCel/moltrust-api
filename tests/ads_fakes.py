@@ -31,6 +31,11 @@ class FakeDB:
         if payer_ref:
             self.accounts.setdefault(payer_ref, {"stripe_customer_id": customer, "email": email})
 
+    def key_row(self, forms):
+        """The row for `key = ANY(forms)` (app/api_key_store.py). Rows are seeded
+        by the key itself, as they were written before keys were stored as digests."""
+        return next((self.api_keys[f] for f in forms if f in self.api_keys), None)
+
     def bind_agent(self, did, payer_ref):
         self.agent_payer[did] = payer_ref
 
@@ -72,7 +77,7 @@ class FakeConn:
         d = self.db
         d.statements.append(sql)
         if "SELECT payer_ref FROM api_keys WHERE key" in sql:
-            return (d.api_keys.get(a[0]) or {}).get("payer_ref")
+            return (d.key_row(a[0]) or {}).get("payer_ref")
         if "COALESCE(SUM(COALESCE(quantity" in sql:
             return sum((r["quantity"] or 1) for r in d.subs.values()
                        if r["payer_ref"] == a[0] and r["active"] and r["tier"] == a[1])
@@ -110,13 +115,13 @@ class FakeConn:
         d = self.db
         d.statements.append(sql)
         if "k.owner_did AS did" in sql:
-            k = d.api_keys.get(a[0])
+            k = d.key_row(a[0])
             if k is None:
                 return None
             acc = d.accounts.get(k["payer_ref"]) or {}
             return {"did": k.get("owner_did"), "email": acc.get("email") or k["email"]}
         if "FROM api_keys k LEFT JOIN accounts a" in sql:
-            k = d.api_keys.get(a[0])
+            k = d.key_row(a[0])
             if k is None:
                 return None
             acc = d.accounts.get(k["payer_ref"]) or {}
@@ -188,7 +193,7 @@ class FakeConn:
         elif "INSERT INTO accounts" in sql:
             d.accounts.setdefault(a[0], {"stripe_customer_id": None, "email": a[1]})
         elif "UPDATE api_keys SET payer_ref" in sql:
-            d.api_keys.setdefault(a[1], {"email": None})["payer_ref"] = a[0]
+            (d.key_row(a[1]) or d.api_keys.setdefault(a[1][0], {"email": None}))["payer_ref"] = a[0]
         elif "INSERT INTO evidence_ops" in sql:
             d.ev_ops.setdefault((a[0], a[1], a[2]), a[3])
         elif "INSERT INTO evidence_meter" in sql:

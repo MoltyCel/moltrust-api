@@ -24,6 +24,11 @@ class SubsDB:
         if payer_ref:
             self.accounts.setdefault(payer_ref, {"stripe_customer_id": customer, "email": email})
 
+    def key_row(self, forms):
+        """The row for `key = ANY(forms)` (app/api_key_store.py). Rows are seeded
+        by the key itself, as they were written before keys were stored as digests."""
+        return next((self.api_keys[f] for f in forms if f in self.api_keys), None)
+
     def held(self, kind, value):
         return [c for c in self.claims if c["kind"] == kind and c["value"] == value
                 and c["released_at"] is None]
@@ -58,7 +63,7 @@ class _Conn:
     async def fetchval(self, sql, *a):
         d = self.db
         if "SELECT payer_ref FROM api_keys WHERE key" in sql:
-            return (d.api_keys.get(a[0]) or {}).get("payer_ref")
+            return (d.key_row(a[0]) or {}).get("payer_ref")
         if "FROM billing_subscriptions WHERE payer_ref = $1" in sql and "status = 'paused'" in sql:
             for r in d.subs.values():
                 if r["payer_ref"] == a[0] and r["tier"] == a[1] and (r["active"] or r.get("status") == "paused"):
@@ -106,7 +111,7 @@ class _Conn:
     async def fetchrow(self, sql, *a):
         d = self.db
         if "FROM api_keys k LEFT JOIN accounts a" in sql:
-            k = d.api_keys.get(a[0])
+            k = d.key_row(a[0])
             if k is None:
                 return None
             acc = d.accounts.get(k["payer_ref"]) or {}
@@ -212,7 +217,7 @@ class _Conn:
         elif "INSERT INTO accounts" in sql:
             d.accounts.setdefault(a[0], {"stripe_customer_id": None, "email": a[1]})
         elif "UPDATE api_keys SET payer_ref" in sql:
-            d.api_keys.setdefault(a[1], {"email": None})["payer_ref"] = a[0]
+            (d.key_row(a[1]) or d.api_keys.setdefault(a[1][0], {"email": None}))["payer_ref"] = a[0]
         elif "UPDATE evidence_overage_events SET reported_at" in sql:
             for e in d.overage:
                 if e["id"] in a[0]:
