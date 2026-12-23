@@ -34,7 +34,7 @@
       },
       {
         "uri": "https://moltrust.ch/extensions/aae/v1",
-        "description": "Agent Authorization Envelope - Storage-only declarative permission model with MANDATE/CONSTRAINTS/VALIDITY blocks; runtime enforcement is roadmap (Q3 2026).",
+        "description": "Agent Authorization Envelope - declarative permission model with MANDATE/CONSTRAINTS/VALIDITY blocks. POST /enforce/check decides an intended action against it.",
         "required": false,
         "params": {
           "delegation_lookup": "https://api.moltrust.ch/identity/delegations/{did}",
@@ -223,7 +223,7 @@
     {
       "id": "credential-verification",
       "name": "Verifiable Credential Verification",
-      "description": "Verifies W3C Verifiable Credentials including Agent Authorization Envelopes (AAE) with delegation chain validation. Supports issuance via /credentials/issue and chain validation via /credentials/verify-chain. Served over REST, not as an A2A task: POST /credentials/verify and POST /credentials/verify-chain (no key).",
+      "description": "Verifies W3C Verifiable Credentials including Agent Authorization Envelopes (AAE) with delegation chain validation. Supports issuance via /credentials/issue and chain validation via /credentials/verify-chain. Served over REST, not as an A2A task: POST /credentials/verify and POST /credentials/verify-chain (no key). An agent showed you its DID and the id of its skill credential: GET /guard/vc/aae/envelope (free, no key) returns the authorization envelope only if the credential was issued to that DID and neither is revoked or expired; every other case is an error with a reason. It does not prove that the caller controls the DID.",
       "tags": [
         "vc",
         "credential",
@@ -232,7 +232,8 @@
         "w3c"
       ],
       "examples": [
-        "POST https://api.moltrust.ch/credentials/verify with body {\"credential\": <VC>}"
+        "POST https://api.moltrust.ch/credentials/verify with body {\"credential\": <VC>}",
+        "GET https://api.moltrust.ch/guard/vc/aae/envelope?credentialId=<skill hash>&did=<DID>"
       ],
       "inputModes": [
         "text/plain",
