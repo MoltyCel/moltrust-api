@@ -33,6 +33,11 @@ CONTACT_RETENTION_MONTHS = 12
 # on top for the gap between two runs.
 KNOWN_CALLERS_RETENTION_DAYS = 30
 
+# The same limit for the caller's network in x402_verify_calls (ops
+# FIX-X402-VERIFY-IP-1223). Checked by
+# docs/invariants/c-x402-verify-caller-within-retention.yaml.
+X402_CALLER_RETENTION_DAYS = 30
+
 
 def _record(**kw):
     """Das Ergebnis fuer die Sammelmeldung festhalten (ops KO1).
@@ -65,6 +70,23 @@ async def main():
                      known_deleted, KNOWN_CALLERS_RETENTION_DAYS)
         except Exception as exc:
             log.error("Caller ledger retention skipped (%s)", type(exc).__name__)
+
+        # Only the address goes, the row stays: /x402/stats publishes the number
+        # of calls since start (total_verify_calls), and deleted rows would lower
+        # it. A row without a date has no provable age, so its address goes too.
+        x402_cleared = None
+        try:
+            x402_result = await conn.execute(
+                "UPDATE x402_verify_calls SET caller_ip = NULL "
+                "WHERE caller_ip IS NOT NULL AND (called_at IS NULL OR called_at < "
+                "(NOW() AT TIME ZONE 'UTC') - ($1::int * INTERVAL '1 day'))",
+                X402_CALLER_RETENTION_DAYS,
+            )
+            x402_cleared = int(x402_result.split()[-1]) if x402_result else 0
+            log.info("x402 verify calls: %d address(es) older than %d days cleared",
+                     x402_cleared, X402_CALLER_RETENTION_DAYS)
+        except Exception as exc:
+            log.error("x402 verify call retention skipped (%s)", type(exc).__name__)
 
         # Aggregate before deleting. Scheduling the rollup as its own cron entry
         # would make the ordering a matter of clock luck; calling it here makes
@@ -121,7 +143,8 @@ async def main():
         # sind Routine und stehen als eine Zeile in der Sammelmeldung
         # (scripts/selftest.py --digest, ueber scripts/retention_status.py).
         _record(ok=True, request_log=deleted, contact_inbox=contact_deleted,
-                known_callers=known_deleted, days=days)
+                known_callers=known_deleted, x402_addresses=x402_cleared,
+                days=days)
     finally:
         await conn.close()
 

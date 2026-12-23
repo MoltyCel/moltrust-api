@@ -36,7 +36,8 @@ def state_path() -> str:
 
 
 def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
-           known_callers: int | None = None, days: int = 0, error: str = "",
+           known_callers: int | None = None, x402_addresses: int | None = None,
+           days: int = 0, error: str = "",
            now: dt.datetime | None = None, path: str | None = None) -> None:
     """Das Ergebnis eines Laufs festhalten. Ueberschreibt den vorigen Stand."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -44,6 +45,7 @@ def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
     doc = {"ts": now.isoformat(timespec="seconds"), "ok": bool(ok),
            "request_log": int(request_log), "contact_inbox": int(contact_inbox),
            "known_callers": None if known_callers is None else int(known_callers),
+           "x402_addresses": None if x402_addresses is None else int(x402_addresses),
            "days": int(days), "error": error}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -76,6 +78,10 @@ def lines(now: dt.datetime | None = None, path: str | None = None) -> list[str]:
     known = doc.get("known_callers")
     geloescht = "" if known is None else f", {known} known_callers"
     offen = "known_callers NICHT bereinigt, " if known is None else ""
+    # Dasselbe fuer die Netze in x402_verify_calls (ops FIX-X402-VERIFY-IP-1223).
+    x402 = doc.get("x402_addresses")
+    offen += ("x402_verify_calls NICHT bereinigt, " if x402 is None
+              else f"{x402} Adressen in x402_verify_calls geleert, ")
     return [f"DSGVO Retention: {doc.get('request_log', 0)} request_log, "
             f"{doc.get('contact_inbox', 0)} contact_inbox{geloescht} gelöscht, {offen}"
             f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"]

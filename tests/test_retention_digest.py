@@ -43,17 +43,19 @@ def test_state_path_follows_the_notify_state_dir(state_dir):
 
 def test_trigger_successful_run_renders_the_counts():
     R.record(ok=True, request_log=1234, contact_inbox=2, known_callers=7,
-             days=31, now=LAUF)
+             x402_addresses=5, days=31, now=LAUF)
     assert R.lines(NOW) == [
         "DSGVO Retention: 1234 request_log, 2 contact_inbox, 7 known_callers "
-        "gelöscht, 31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
+        "gelöscht, 5 Adressen in x402_verify_calls geleert, "
+        "31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
 
 
 def test_trigger_a_skipped_table_is_named_and_not_a_zero():
     R.record(ok=True, request_log=1234, contact_inbox=2, days=31, now=LAUF)
     assert R.lines(NOW) == [
         "DSGVO Retention: 1234 request_log, 2 contact_inbox gelöscht, "
-        "known_callers NICHT bereinigt, 31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
+        "known_callers NICHT bereinigt, x402_verify_calls NICHT bereinigt, "
+        "31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
 
 
 def test_trigger_aborted_run_is_named_as_aborted():
@@ -99,6 +101,8 @@ class _Conn:
         self.sql.append(sql)
         if "DELETE FROM known_callers" in sql:
             return "DELETE 3"
+        if "UPDATE x402_verify_calls" in sql:
+            return "UPDATE 4"
         if "DELETE FROM request_log" in sql:
             return "DELETE 1234"
         if "DELETE FROM contact_inbox" in sql:
@@ -148,7 +152,8 @@ def test_silence_successful_run_sends_nothing_itself(monkeypatch):
     assert any("DELETE FROM request_log" in s for s in conn.sql)
     (line,) = R.lines(dt.datetime.now(UTC))
     assert line.startswith("DSGVO Retention: 1234 request_log, 2 contact_inbox, "
-                           "3 known_callers gelöscht, 31 Tage verdichtet (Lauf ")
+                           "3 known_callers gelöscht, 4 Adressen in "
+                           "x402_verify_calls geleert, 31 Tage verdichtet (Lauf ")
 
 
 def test_trigger_aborted_rollup_alerts_immediately_via_notify(monkeypatch):
@@ -218,11 +223,13 @@ def _digest(tmp_path, monkeypatch):
 
 
 def test_trigger_digest_carries_the_retention_line(tmp_path, monkeypatch):
-    R.record(ok=True, request_log=1234, contact_inbox=2, known_callers=7, days=31,
+    R.record(ok=True, request_log=1234, contact_inbox=2, known_callers=7,
+             x402_addresses=5, days=31,
              now=dt.datetime.now(UTC) - dt.timedelta(hours=1))
     text = _digest(tmp_path, monkeypatch)
     assert "DSGVO Retention: 1234 request_log, 2 contact_inbox, 7 known_callers " \
-           "gelöscht, 31 Tage verdichtet" in text
+           "gelöscht, 5 Adressen in x402_verify_calls geleert, " \
+           "31 Tage verdichtet" in text
 
 
 def test_trigger_digest_says_no_run_without_state(tmp_path, monkeypatch):
