@@ -4,6 +4,31 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
+
+- New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
+  credential and answers `allow`, `deny` or `step_up` with a MolCheck record.
+  It checks signature, issuer, validity and that the proof belongs to the agent
+  that made the request. An unknown format, a missing binding or a signature
+  that cannot be checked is `deny` with the reason. Guide:
+  [docs/foreign-proofs.md](docs/foreign-proofs.md).
+- Each call draws one receipt from the caller's verifier quota; there is no
+  separate price. Recomputing an answer is free.
+- `POST /molcheck/foreign/verify`: `ap2` also takes the token as it goes over
+  the wire, `{"mandate_chain": "<open>~~<closed>"}`; `ack-id` reads the
+  handshake key of agents that are neither did:key nor did:jwk from
+  `context.agent_did_document` and accepts the credential object the ACK SDK
+  puts into the handshake; `context.agent` adds a check that the proof belongs
+  to that agent.
+- `POST /molcheck/foreign/verify` is stricter in these cases, `INVALID` where it
+  was `VALID` or `UNVERIFIED`. `ap2`: `payment.allowed_pisps` and no `pisp`; a
+  payee that shares only its name with an allowed entry; a budget in another
+  currency or already exceeded by this payment; a recurrence without a frequency
+  AP2 defines. `ack-id`: a handshake older than 300 seconds or dated ahead; an
+  expired `expirationDate`; a `credentialSubject.id` other than `sub`; credential
+  members beside `vc`, except `credentialStatus`, which is now read there as well.
+- `POST /molcheck/foreign/verify` accepts execution dates written as plain dates.
+
 ## Live with the deploy of ops DEFEKT-API-1222 — a signature is accepted only as issued
 
 - `POST /credentials/verify`: a `proofValue` that is not lower-case hex, the
