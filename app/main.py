@@ -3988,9 +3988,19 @@ async def register_seed(request: Request, req: SeedRequest):
             raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/swarm/propagate/{did:path}")
-async def propagate_trust(did: str):
-    """Force recompute trust score with Phase 2 algorithm."""
+@app.post("/swarm/propagate/{did:path}", include_in_schema=False)
+@limiter.limit("10/minute")
+async def propagate_trust(request: Request, did: str):
+    """Drop the cached trust score and compute it again. Requires ADMIN_KEY header.
+
+    A GET without a login until 23.12.2026 (ops FIX-ASVS-6): anybody could drop
+    any DID's cache row and have the score computed again, as often as asked.
+    GET /skill/trust-score/{did} reads a score and needs no key.
+    """
+    admin_key = request.headers.get("x-admin-key")
+    expected = os.environ.get("ADMIN_KEY", "")
+    if not expected or not admin_key or not secrets.compare_digest(admin_key, expected):
+        raise HTTPException(status_code=403, detail="Forbidden")
     from app.swarm.trust_score import compute_phase2_score, score_to_grade
     async with db_pool.acquire() as conn:
         try:
