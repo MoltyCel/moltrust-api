@@ -20,8 +20,11 @@ Tax treatment (confirmed CH->DE B2B reverse charge):
   deliberately NOT modelled here — no field, no code branch.
 
 SAFETY GATES (build & test, do NOT scharf-schalten):
-  * Key source is STRIPE_SECRET_KEY_TEST, a SEPARATE test-mode key. Refuses a
-    live key (sk_live...) unless RESELLER_INVOICE_LIVE=1 is explicitly set.
+  * Key source is STRIPE_SECRET_KEY_TEST, a SEPARATE test-mode key. Refuses every
+    other key unless RESELLER_INVOICE_LIVE=1 is explicitly set.
+  * The key goes with each call (api_key=...). stripe.api_key belongs to the whole
+    process, app/billing.py sets it for the checkouts; it is never written here
+    (ops DEFEKT-STRIPE-SCHLUESSEL-1223).
   * Never sent (`send_invoice` collection method, auto_advance off) — no email.
   * Live faktura waits on lawyer/Treuhaender sign-off — live mode flag-gated OFF.
 """
@@ -77,9 +80,10 @@ def _resolve_key() -> str:
             "STRIPE_SECRET_KEY_TEST is not set. Add a Stripe test-mode key to "
             "~/.moltrust_secrets to build/test reseller invoicing safely."
         )
-    if key.startswith("sk_live") and not live_ok:
+    if not live_ok and not _is_test_key(key):
         raise RuntimeError(
-            "Refusing to create a reseller invoice with a LIVE Stripe key. "
+            "Refusing to create a reseller invoice with a key that is not a Stripe "
+            "test-mode key (sk_test_ or rk_test_). "
             "Reseller invoicing is test-only until tax sign-off; set "
             "RESELLER_INVOICE_LIVE=1 to override (NOT before the sign-off)."
         )
@@ -109,16 +113,16 @@ async def _invoice_customer(stripe, key, pool, payer_ref, *, email, display_name
         "metadata": {"payer_ref": payer_ref or "", "kind": "reseller"},
     }
     if _is_test_key(key):
-        return stripe.Customer.create(**new).id
+        return stripe.Customer.create(api_key=key, **new).id
     if pool is None or not payer_ref:
         raise ValueError("a live reseller invoice needs the account it belongs to")
 
     if bound_customer_id:
-        if getattr(stripe.Customer.retrieve(bound_customer_id), "deleted", False):
+        if getattr(stripe.Customer.retrieve(bound_customer_id, api_key=key), "deleted", False):
             raise HTTPException(409, "The Stripe customer bound to this account is deleted. No invoice was created.")
         return bound_customer_id
     from app import accounts
-    customer_id = stripe.Customer.create(**new).id
+    customer_id = stripe.Customer.create(api_key=key, **new).id
     async with pool.acquire() as conn:
         outcome = await accounts.bind_stripe_customer(conn, payer_ref, customer_id)
     if outcome not in accounts.BIND_OK:
@@ -127,16 +131,16 @@ async def _invoice_customer(stripe, key, pool, payer_ref, *, email, display_name
     return customer_id
 
 
-def _attach_vat_id(stripe, customer_id, vat_id):
+def _attach_vat_id(stripe, key, customer_id, vat_id):
     """Best-effort: attach the recipient USt-IdNr as a Stripe customer tax id so
     it renders on the invoice. Non-fatal if it fails (also carried in custom_fields
     + footer). German VAT ids use Stripe type 'eu_vat'."""
     try:
-        existing = stripe.Customer.list_tax_ids(customer_id, limit=20)
+        existing = stripe.Customer.list_tax_ids(customer_id, limit=20, api_key=key)
         for t in existing.data:
             if getattr(t, "value", None) == vat_id:
                 return
-        stripe.Customer.create_tax_id(customer_id, type="eu_vat", value=vat_id)
+        stripe.Customer.create_tax_id(customer_id, type="eu_vat", value=vat_id, api_key=key)
     except Exception as e:  # noqa: BLE001
         log.warning("could not attach vat id (non-fatal): %s", type(e).__name__)
 
@@ -155,7 +159,6 @@ async def create_reseller_invoice(pool, payer_ref, *, count, wholesale_price_cen
     """
     import stripe
     key = _resolve_key()
-    stripe.api_key = key
     currency = (currency or "eur").lower()
     if currency != "eur":
         raise ValueError("reseller invoicing is pinned to EUR")
@@ -167,12 +170,13 @@ async def create_reseller_invoice(pool, payer_ref, *, count, wholesale_price_cen
         stripe, key, pool, payer_ref, email=email, display_name=display_name,
         bound_customer_id=bound_customer_id)
     if vat_id:
-        _attach_vat_id(stripe, customer_id, vat_id)
+        _attach_vat_id(stripe, key, customer_id, vat_id)
 
     # NET line item — no tax_rates, no automatic_tax. total == net.
     # InvoiceItem takes unit_amount_decimal (string cents), not unit_amount (a
     # Price-only field); quantity x unit_amount_decimal gives the itemized total.
     stripe.InvoiceItem.create(
+        api_key=key,
         customer=customer_id,
         currency=currency,
         unit_amount_decimal=str(int(wholesale_price_cents)),
@@ -190,6 +194,7 @@ async def create_reseller_invoice(pool, payer_ref, *, count, wholesale_price_cen
     footer = reverse_charge_text()
 
     invoice = stripe.Invoice.create(
+        api_key=key,
         customer=customer_id,
         collection_method="send_invoice",
         days_until_due=days_until_due,
@@ -215,7 +220,7 @@ async def create_reseller_invoice(pool, payer_ref, *, count, wholesale_price_cen
     result["finalized"] = allowed
     result["finalize_reason"] = reason
     if allowed:
-        final = stripe.Invoice.finalize_invoice(invoice.id, auto_advance=False)
+        final = stripe.Invoice.finalize_invoice(invoice.id, auto_advance=False, api_key=key)
         result.update({
             "status": final.status,
             "total": getattr(final, "total", None),
