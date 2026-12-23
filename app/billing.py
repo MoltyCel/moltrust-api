@@ -48,7 +48,8 @@ if not WEBHOOK_SECRET:
 
 logger = logging.getLogger("billing")
 router = APIRouter(prefix="/billing", tags=["billing"])
-admin_router = APIRouter(prefix="/admin/billing", tags=["billing-admin"])
+admin_router = APIRouter(prefix="/admin/billing", tags=["billing-admin"],
+                         include_in_schema=False)
 
 # -- Stripe error mapping ---------------------------------------------------
 # Stripe raises one exception family for two very different things: input the

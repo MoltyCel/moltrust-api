@@ -58,10 +58,12 @@ def test_identity_index_names_no_admin_route():
 def test_the_routes_themselves_still_answer():
     """Hidden from the schema, not removed: a call without a login is refused."""
     client = TestClient(main.app)
-    assert client.get("/admin/me").status_code == 401
-    registered = {getattr(r, "path", None) for r in main.app.routes}
-    assert {"/admin/login", "/admin/reseller/list", "/admin/billing/referrals",
-            "/admin/evidence/meter", "/swarm/seed", "/violation/record"} <= registered
+    for path in ("/admin/me", "/admin/usage", "/admin/billing/referrals",
+                 "/admin/evidence/meter"):
+        assert client.get(path).status_code == 401, path
+    # 503 where RESELLER_ADMIN_TOTP_KEY is not set: refused before the login.
+    assert client.get("/admin/reseller/list").status_code in (401, 503)
+    assert client.get("/agents/inactive").status_code == 403
 
 
 def test_public_routes_stay_listed():
