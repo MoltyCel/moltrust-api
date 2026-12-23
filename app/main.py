@@ -1345,7 +1345,7 @@ def validate_did(did: str) -> str:
 # endpoints after the bare identifier.
 _DID_IDCHAR = r"(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})"
 DID_ANY_METHOD_PATTERN = re.compile(
-    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+$"
+    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+\Z"
 )
 MAX_DID_LENGTH = 256
 
@@ -4429,7 +4429,7 @@ class WalletBindRequest(BaseModel):
     @field_validator("did")
     @classmethod
     def validate_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -4437,7 +4437,7 @@ class WalletBindRequest(BaseModel):
     @classmethod
     def validate_wallet(cls, v):
         # EVM: 0x + 40 hex chars; Solana: base58 32-44 chars
-        if not (re.match(r"^0x[0-9a-fA-F]{40}$", v) or re.match(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
+        if not (re.fullmatch(r"^0x[0-9a-fA-F]{40}$", v) or re.fullmatch(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
             raise ValueError("Invalid wallet address (EVM or Solana)")
         return v
 
@@ -4510,11 +4510,23 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
             if bound_at >= issued_at:
                 raise HTTPException(409, "Nonce already used: request a new one from /identity/nonce")
 
-        # Check wallet not already bound to another DID
-        existing = await conn.fetchval(
-            "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
-            body.wallet_address, body.did
-        )
+        # Check wallet not already bound to another DID. The signature above
+        # covers the caller's spelling; what is compared and stored is the
+        # canonical one (app/wallet_address.py), so another spelling of the
+        # same EVM address is the same wallet. Rows written before the
+        # canonical form are matched case-insensitively.
+        from app.wallet_address import canonical_wallet_address, is_evm_address
+        wallet = canonical_wallet_address(body.wallet_address)
+        if is_evm_address(wallet):
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE lower(wallet_address) = $1 AND did != $2",
+                wallet, body.did
+            )
+        else:
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
+                wallet, body.did
+            )
         if existing:
             raise HTTPException(409, "Wallet already bound to another DID")
 
@@ -4525,7 +4537,7 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
                SET wallet_address = $1, wallet_chain = $2,
                    wallet_bound_at = $3, wallet_signature = $4
                WHERE did = $5""",
-            body.wallet_address, body.wallet_chain, now, body.wallet_signature, body.did
+            wallet, body.wallet_chain, now, body.wallet_signature, body.did
         )
 
         # D: a wallet that is already registered on ERC-8004 brings that
@@ -4885,7 +4897,7 @@ class DIDBridgeRequest(BaseModel):
     @field_validator("moltrust_did")
     @classmethod
     def validate_moltrust_did(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid MolTrust DID format")
         return v
 
@@ -4962,7 +4974,11 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         )
         if not agent:
             raise HTTPException(404, "MolTrust DID not found")
-        if not agent["wallet_address"] or agent["wallet_address"] != body.wallet_address:
+        # /identity/bind stores the canonical spelling (app/wallet_address.py);
+        # the caller may present the wallet in another one.
+        from app.wallet_address import canonical_wallet_address
+        if not agent["wallet_address"] or (canonical_wallet_address(agent["wallet_address"])
+                                           != canonical_wallet_address(body.wallet_address)):
             raise HTTPException(400, "Wallet not bound to this DID")
 
         # Verify nonce
@@ -7785,7 +7801,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, RedirectResponse
 
 #: The did:moltrust shape a referral link may carry. The register decides
 #: whether the DID is real; the shape only keeps a lookup from running on junk.
-_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}$")
+_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}\Z")
 #: The channel a referral link may name (ops AMB-1), e.g. `moltbook`. Lower
 #: case, digits and hyphens, at most 32 characters: a label that ends up in
 #: agent_source, not free text. Anything else is dropped, never refused — a
@@ -7991,7 +8007,7 @@ class ERC8004RegisterRequest(BaseModel):
     @field_validator("wallet_address")
     @classmethod
     def check_wallet(cls, v):
-        if v is not None and not re.match(r"^0x[a-fA-F0-9]{40}$", v):
+        if v is not None and not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", v):
             raise ValueError("Invalid Ethereum address")
         return v
 
@@ -8086,16 +8102,19 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 @limiter.limit("30/minute")
 async def erc8004_resolve_by_address(request: Request, address: str = Path(max_length=42)):
     """Resolve ERC-8004 identity by Base wallet address."""
-    if not re.match(r"^0x[a-fA-F0-9]{40}$", address):
+    if not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", address):
         raise HTTPException(400, "Invalid Ethereum address")
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # Any spelling of the address names the same wallet (app/wallet_address.py).
+    # Should one wallet still sit on several rows, a revoked one answers first.
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT did, display_name, erc8004_agent_id, base_tx_hash, created_at, "
-            "revoked_at, revocation_reason FROM agents WHERE wallet_address = $1",
-            address
+            "revoked_at, revocation_reason FROM agents WHERE lower(wallet_address) = $1 "
+            "ORDER BY (revoked_at IS NULL), created_at LIMIT 1",
+            address.lower()
         )
     if not row:
         raise HTTPException(404, "No agent registered with this wallet address")
@@ -8196,7 +8215,7 @@ class PredictionCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -8481,7 +8500,7 @@ class SignalProviderRegisterRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format (expected did:moltrust:... or did:web:...)")
         return v
 
@@ -8669,7 +8688,7 @@ class FantasyLineupCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -9801,7 +9820,8 @@ async def get_delegations(request: Request, did: str):
 # SPIFFE BRIDGE (ZeroID Feature 3) — Lightweight SPIFFE ↔ MolTrust DID mapping
 # ═══════════════════════════════════════════════════════════════════════════════
 
-SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*$")
+# \Z, not $: `$` also matches in front of a final "\n" (scripts/check_identifier_canonical.py).
+SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*\Z")
 
 
 class SpiffeChallengeRequest(BaseModel):
@@ -13618,25 +13638,50 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # An EVM address is the same wallet in any case (app/wallet_address.py):
+    # payment_events holds it in lower case, agents.wallet_address in the
+    # canonical form or, on older rows, as the caller sent it. A Solana
+    # address is case-sensitive and is matched exactly.
+    from app.wallet_address import is_evm_address
+    evm = is_evm_address(address)
+    key = address.lower() if evm else address
     async with db_pool.acquire() as conn:
         # Payment activity
-        payments = await conn.fetchrow("""
-            SELECT COUNT(*) as tx_count,
-                   COALESCE(SUM(amount_usdc), 0) as total_usdc,
-                   MAX(received_at) as last_seen
-            FROM payment_events
-            WHERE to_address = $1 OR from_address = $1
-        """, address)
+        if evm:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE lower(to_address) = $1 OR lower(from_address) = $1
+            """, key)
+        else:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE to_address = $1 OR from_address = $1
+            """, key)
 
         tx_count = payments["tx_count"] if payments else 0
         total_usdc = float(payments["total_usdc"]) if payments else 0.0
         last_seen = payments["last_seen"]
 
-        # Check if wallet is registered to a DID
-        agent = await conn.fetchrow(
-            "SELECT did, display_name, revoked_at, revocation_reason "
-            "FROM agents WHERE wallet_address = $1", address
-        )
+        # Check if wallet is registered to a DID. Should one wallet still sit
+        # on several rows, a revoked one answers first.
+        if evm:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE lower(wallet_address) = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
+        else:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE wallet_address = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
 
         # Trust score if registered -- and not revoked: the wallet of a revoked
         # DID gets no grade and is not verified.

@@ -73,7 +73,7 @@ TRIGGER_VERIFIER = "verifier_presentation"
 TRIGGER_TOKEN = "token_presentation"
 TRIGGER_PATHS = {TRIGGER_VERIFIER: "/credentials/verify", TRIGGER_TOKEN: "/delegation/verify"}
 
-_DID_RE = re.compile(r"^did:(moltrust|web|key):[A-Za-z0-9._:%-]{1,112}$")
+_DID_RE = re.compile(r"^did:(moltrust|web|key):[A-Za-z0-9._:%-]{1,112}\Z")
 _TYPE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{1,63}$")
 
 
