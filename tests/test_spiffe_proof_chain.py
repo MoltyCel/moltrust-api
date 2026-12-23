@@ -234,6 +234,16 @@ def test_the_check_finds_a_proof_that_skips_the_chain(monkeypatch):
     assert "signed itself" in found and "another CA" in found and "without a bundle" in found
 
 
+def test_the_check_finds_the_wrong_side_being_blamed(monkeypatch):
+    """The state before ops FIX-SPIFFE-BUNDLE-ABLAUF-1223, both cases."""
+    monkeypatch.setattr(sp, "in_force", lambda *a: True)
+    monkeypatch.setattr(sp.errno, "ENAMETOOLONG", -1)
+    found = check.check_behaviour()
+    assert [f.split(": ", 1)[1] for f in found] == [
+        "403 svid_chain_invalid, expected 503 trust_bundle_unreadable",
+        "503 trust_bundle_unreadable, expected 422 trust_bundle_missing"]
+
+
 def test_the_check_leaves_the_bundle_directory_as_it_was():
     before = sp.BUNDLE_DIR
     check.check_behaviour()

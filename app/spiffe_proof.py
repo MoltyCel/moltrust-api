@@ -15,7 +15,8 @@ Trust bundles
     of one trust domain, PEM, one after the other. Only that file counts for
     that domain; a CA of one domain never vouches for an ID of another.
     No file means no binding: 422 trust_bundle_missing. A file that cannot be
-    used is 503 trust_bundle_unreadable. To add a domain, take the CA
+    used, or whose CAs are all outside their validity window, is 503
+    trust_bundle_unreadable. To add a domain, take the CA
     certificates from its operator over a channel that proves who they are and
     commit the file; scripts/check_spiffe_trust_bundles.py reads every one.
     This repository is public, so only a domain whose name may be public goes
@@ -35,6 +36,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime
+import errno
 import hashlib
 import hmac
 import pathlib
@@ -165,17 +167,29 @@ def _is_ca(cert: x509.Certificate) -> bool:
         return False
 
 
+def in_force(cert: x509.Certificate, at: datetime.datetime) -> bool:
+    return cert.not_valid_before_utc <= at <= cert.not_valid_after_utc
+
+
+def _unusable(trust_domain: str, exc: ValueError) -> TrustBundleUnreadable:
+    """The route sends this message: the reason goes to the log only."""
+    return TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used. "
+                                 f"{reference('spiffe/load_bundle', exc)}")
+
+
 def load_bundle(trust_domain: str) -> list[x509.Certificate]:
     """The CA certificates of one trust domain. Raises rather than return none."""
     if not _TRUST_DOMAIN.fullmatch(trust_domain):
         raise SpiffeProofError("spiffe_uri has no valid trust domain")
     try:
         pem = (BUNDLE_DIR / f"{trust_domain}{BUNDLE_SUFFIX}").read_bytes()
-    except FileNotFoundError:
-        raise TrustBundleMissing(
-            f"no trust bundle is configured for trust domain {trust_domain}; "
-            "an SVID is accepted only if it chains to a configured bundle")
     except OSError as exc:
+        # A trust domain may have 255 characters; with the suffix that is too
+        # long for a file name, so there is no bundle under it either.
+        if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+            raise TrustBundleMissing(
+                f"no trust bundle is configured for trust domain {trust_domain}; "
+                "an SVID is accepted only if it chains to a configured bundle")
         raise TrustBundleUnreadable(
             f"the trust bundle for {trust_domain} cannot be read ({type(exc).__name__})")
     try:
@@ -187,10 +201,8 @@ def load_bundle(trust_domain: str) -> list[x509.Certificate]:
                 raise ValueError("a certificate in it belongs to another trust domain")
             _check_key(cert, "bundle")
     except ValueError as exc:
-        # The route sends this message: the reason goes to the log and, as the
-        # cause, to scripts/check_spiffe_trust_bundles.py.
-        raise TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used. "
-                                    f"{reference('spiffe/load_bundle', exc)}") from exc
+        # The cause is what scripts/check_spiffe_trust_bundles.py prints.
+        raise _unusable(trust_domain, exc) from exc
     return certs
 
 
@@ -217,8 +229,12 @@ _LEAF_POLICY = (
 def verify_chain(leaf: x509.Certificate, intermediates: list[x509.Certificate],
                  trust_domain: str, at: datetime.datetime) -> x509.Certificate:
     """The bundle certificate the leaf chains to. Raises when there is none."""
+    bundle = load_bundle(trust_domain)
+    # Without a CA in force no SVID can chain, whoever issued it: ours to renew.
+    if not any(in_force(cert, at) for cert in bundle):
+        raise _unusable(trust_domain, ValueError(f"no CA in it is valid at {at:%Y-%m-%dT%H:%M:%SZ}"))
     verifier = (
-        PolicyBuilder().store(Store(load_bundle(trust_domain))).time(at)
+        PolicyBuilder().store(Store(bundle)).time(at)
         .extension_policies(ca_policy=ExtensionPolicy.webpki_defaults_ca(), ee_policy=_LEAF_POLICY)
         .build_client_verifier()
     )
