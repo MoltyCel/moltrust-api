@@ -133,8 +133,18 @@ def test_host_contract_open_gate_is_open(package):
     assert "r.trust_score" in text
     client.write_text(text.replace("r.trust_score", "99"))
     out = _verdict(package)
-    assert "before_tool_call lets score 10 through" in out
-    assert "before_dispatch lets score 10 through" in out
+    assert "; pay_send passes at score 10" in "; " + out.removeprefix("openclaw-host=OPEN ")
+    assert "a message passes at score 10" in out
+
+
+def test_host_contract_ungated_mcp_payment_tool_is_open(package):
+    hook = package / "dist" / "hooks" / "before-tool-call.js"
+    text = hook.read_text()
+    assert 'const MCP_SEPARATOR = "__"' in text
+    hook.write_text(text.replace('const MCP_SEPARATOR = "__"', 'const MCP_SEPARATOR = "~"'))
+    out = _verdict(package)
+    assert out.startswith("openclaw-host=OPEN wallet__pay_send passes at score 10; "
+                          "wallet__pay_send passes at a withheld score;"), out
 
 
 def test_host_contract_missing_package_is_unreadable(tmp_path):

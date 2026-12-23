@@ -14,7 +14,9 @@
 //   - a tool counts when it is listed in `contracts.tools` and has execute();
 //   - before_tool_call and before_dispatch run for every call and message,
 //     inbound_claim only for conversations bound to the plugin
-//     (docs/plugins/hooks/reference.md).
+//     (docs/plugins/hooks/reference.md);
+//   - a tool of an MCP server is called <server>__<tool>
+//     (docs/gateway/tools-invoke-http-api.md).
 //
 // Then it drives the two gates from register() against a 127.0.0.1 stub shaped
 // like GET /skill/trust-score: score 10 and withheld block, score 85 passes.
@@ -76,19 +78,21 @@ async function verdict(dir) {
     if (dropped.length) open.push(`the host drops ${dropped.join(", ")} (contracts.tools or execute() missing)`);
     if (!tools.length) open.push("no tool registered");
 
+    const call = (toolName) => (did) => ({ toolName, params: { to: did } });
     const gates = [
-      ["before_tool_call", (did) => ({ toolName: "pay_send", params: { to: did } }), (r) => r?.block === true],
-      ["before_dispatch", (did) => ({ content: "probe", senderId: did }), (r) => r?.handled === true && Boolean(r.text)],
+      ["pay_send", "before_tool_call", call("pay_send"), (r) => r?.block === true],
+      ["wallet__pay_send", "before_tool_call", call("wallet__pay_send"), (r) => r?.block === true],
+      ["a message", "before_dispatch", (did) => ({ content: "probe", senderId: did }), (r) => r?.handled === true && Boolean(r.text)],
     ];
-    for (const [name, event, blocks] of gates) {
-      if (!hooks[name]) {
-        open.push(`no ${name} hook`);
+    for (const [what, hook, event, blocks] of gates) {
+      if (!hooks[hook]) {
+        open.push(`no ${hook} hook`);
         continue;
       }
       for (const [label, did] of [["score 10", LOW], ["a withheld score", WITHHELD]]) {
-        if (!blocks(await hooks[name](event(did), {}))) open.push(`${name} lets ${label} through`);
+        if (!blocks(await hooks[hook](event(did), {}))) open.push(`${what} passes at ${label}`);
       }
-      if (blocks(await hooks[name](event(GOOD), {}))) open.push(`${name} blocks score 85`);
+      if (blocks(await hooks[hook](event(GOOD), {}))) open.push(`${what} is blocked at score 85`);
     }
     return open.length
       ? `openclaw-host=OPEN ${open.join("; ")}; ${pkg.version}`

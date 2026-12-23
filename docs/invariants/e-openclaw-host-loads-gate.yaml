@@ -29,7 +29,9 @@ herkunft: >
   with zero score lookups. The manifest lacked activation.onStartup, so the
   host never started the plugin; it lacked contracts.tools and the tools had
   handler() instead of execute(), so the host dropped all three; and
-  inbound_claim runs only for conversations bound to the plugin.
+  inbound_claim runs only for conversations bound to the plugin. With the
+  manifest repaired, a payment tool of an MCP server (wallet__pay_send) still
+  passed, because the prefixes were compared with the whole name.
   e-openclaw-gate-blocks-withheld was green throughout, because it calls the
   hook functions itself. Fixed in 2.0.0-alpha.4. This check is warn until that
   version is `latest` on npm and becomes fail with it, as its sibling did
