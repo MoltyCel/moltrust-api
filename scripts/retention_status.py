@@ -36,13 +36,14 @@ def state_path() -> str:
 
 
 def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
-           days: int = 0, error: str = "", now: dt.datetime | None = None,
-           path: str | None = None) -> None:
+           known_callers: int | None = None, days: int = 0, error: str = "",
+           now: dt.datetime | None = None, path: str | None = None) -> None:
     """Das Ergebnis eines Laufs festhalten. Ueberschreibt den vorigen Stand."""
     now = now or dt.datetime.now(dt.timezone.utc)
     path = path or state_path()
     doc = {"ts": now.isoformat(timespec="seconds"), "ok": bool(ok),
            "request_log": int(request_log), "contact_inbox": int(contact_inbox),
+           "known_callers": None if known_callers is None else int(known_callers),
            "days": int(days), "error": error}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -70,8 +71,13 @@ def lines(now: dt.datetime | None = None, path: str | None = None) -> list[str]:
     if not doc.get("ok"):
         return [f"DSGVO Retention: abgebrochen ({doc.get('error') or '?'}), "
                 f"request_log nicht bereinigt (Lauf {ts:%d.%m. %H:%M}Z)"]
+    # Ohne Zahl hat der Lauf die Tabelle nicht bereinigt; eine 0 saehe aus wie
+    # ein ruhiger Tag (ops KNOWN-CALLERS-FRIST-1223).
+    known = doc.get("known_callers")
+    geloescht = "" if known is None else f", {known} known_callers"
+    offen = "known_callers NICHT bereinigt, " if known is None else ""
     return [f"DSGVO Retention: {doc.get('request_log', 0)} request_log, "
-            f"{doc.get('contact_inbox', 0)} contact_inbox gelöscht, "
+            f"{doc.get('contact_inbox', 0)} contact_inbox{geloescht} gelöscht, {offen}"
             f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"]
 
 

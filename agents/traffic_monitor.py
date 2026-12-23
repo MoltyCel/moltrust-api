@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """
-Traffic Monitor v3 — Authoritative known_callers ledger
+Traffic Monitor v3 — new and recurring callers from request_log
 
-"Truly new" = an IP whose first_seen in the known_callers ledger is within the
-last NEW_WINDOW_HOURS. The ledger is the single source of truth: it is backfilled
-once from request_log MIN(ts) and self-heals — every run upserts active IPs
-(full IP, never /24-masked) with their true first-seen.
+"Truly new" = a network whose first request in request_log is within the last
+NEW_WINDOW_HOURS. request_log keeps 30 days of shortened addresses (/24, /64),
+so a caller that comes back after a longer break counts as new again.
 
-Replaces v2's flat-file (known_ips.txt) heuristic, which mislabeled every active
-IP as "new" on first run / after any state-file reset (the "25-30 new callers"
-noise). known_callers is now full-IP keyed; curated rows (label/category) are
-left untouched via ON CONFLICT DO NOTHING.
+Until 23.12.2026 a ledger table, known_callers, remembered every caller without
+an end date (ops KNOWN-CALLERS-FRIST-1223). This job keeps no address table.
 """
 
 import psycopg2
@@ -58,9 +55,7 @@ def is_trusted_ip(ip):
 
 def get_external_callers(conn):
     """Active external callers (> MIN_REQUESTS in ACTIVE_WINDOW_HOURS), each
-    annotated with its authoritative first_seen: the known_callers ledger value,
-    falling back to request_log MIN(ts) for IPs not yet in the ledger (so a
-    brand-new IP is classified correctly even before its upsert lands)."""
+    with first_seen, its first request in the 30 days request_log keeps."""
     query = """
     WITH active AS (
         SELECT ip,
@@ -76,7 +71,7 @@ def get_external_callers(conn):
         HAVING COUNT(*) > %s
     ),
     firstseen AS (
-        SELECT a.ip, MIN(rl.ts) AS first_ever
+        SELECT a.ip, MIN(rl.ts) AS first_seen
         FROM active a JOIN request_log rl USING (ip)
         GROUP BY a.ip
     )
@@ -87,11 +82,9 @@ def get_external_callers(conn):
            a.ip_org,
            a.auth_requests,
            a.auth_dids,
-           COALESCE(kc.first_seen, f.first_ever) AS first_seen,
-           (kc.ip IS NOT NULL)                   AS in_ledger
+           f.first_seen
     FROM active a
     JOIN firstseen f USING (ip)
-    LEFT JOIN known_callers kc ON kc.ip = a.ip
     ORDER BY a.request_count DESC
     """
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -107,7 +100,6 @@ def get_external_callers(conn):
             'count': r['request_count'],
             'last_seen': r['last_seen'],
             'first_seen': r['first_seen'],
-            'in_ledger': r['in_ledger'],
             'user_agent': r['user_agent'] or 'Unknown',
             'ip_org': r['ip_org'] or '',
             'auth_requests': r['auth_requests'],
@@ -192,28 +184,6 @@ def active_dids(conn, days=7):
         )
         by_key, by_gate, combined = cur.fetchone()
     return {"key": by_key, "gate": by_gate, "total": combined}
-
-
-def upsert_known_callers(conn, callers):
-    """Persist active IPs into the known_callers ledger (full IP + true first_seen).
-    ON CONFLICT DO NOTHING keeps any existing/curated first_seen, label and
-    category untouched — we never overwrite hand-curated rows."""
-    if not callers:
-        return 0
-    rows = []
-    for c in callers:
-        label = f"{c['ip_org']} — {c['user_agent']}".strip(' —') or None
-        rows.append((c['ip'], c['first_seen'], (label or '')[:128] or None, 'auto'))
-    with conn.cursor() as cur:
-        psycopg2.extras.execute_values(
-            cur,
-            "INSERT INTO known_callers (ip, first_seen, label, category) VALUES %s "
-            "ON CONFLICT (ip) DO NOTHING",
-            rows,
-        )
-        inserted = cur.rowcount
-    conn.commit()
-    return inserted
 
 
 def categorize_callers(callers):
@@ -332,7 +302,7 @@ def save_last_signature(sig):
 
 
 def main():
-    """Main traffic monitor — known_callers ledger as source of truth"""
+    """Main traffic monitor — request_log as source of truth"""
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] Traffic Monitor v3 starting")
 
     conn = db_connect()
@@ -342,9 +312,6 @@ def main():
 
         new_callers, recurring_callers = categorize_callers(current_callers)
         print(f"  Truly new (<{NEW_WINDOW_HOURS}h): {len(new_callers)}, Recurring: {len(recurring_callers)}")
-
-        inserted = upsert_known_callers(conn, current_callers)
-        print(f"  Ledger upsert: {inserted} new IP(s) added to known_callers")
 
         dids = active_dids(conn)
         print(f"  Active DIDs (7d): {dids['total']} "
