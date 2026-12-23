@@ -57,7 +57,7 @@ class Archive:
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     pool = Pool()
 
     async def none(*a, **k):
@@ -70,7 +70,7 @@ def env(monkeypatch):
     monkeypatch.setattr(m, "anchor_registration", anchor)
     monkeypatch.setattr(m, "erc8004_register_for_platform", lambda platform, did: {})
     monkeypatch.setattr(m, "issue_credential",
-                        lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
+                        lambda did, typ, claims, **kw: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "_vc_archive", Archive())
     monkeypatch.setattr(m, "link_api_key_to_did", none)
     monkeypatch.setattr(m, "ensure_balance_row", none)
