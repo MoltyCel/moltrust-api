@@ -24,6 +24,10 @@ app.use(ledger({
 }));
 ```
 
+The gateway service, `moltrust-ledger serve` ([gateway.md](gateway.md)), takes a
+file path only. Its rows reach a SIEM through that file, the first way in the
+table.
+
 ## Field mapping
 
 The first backticked name in each cell is what the code writes; a test compares
@@ -117,9 +121,9 @@ read 2026-12-22). CI validates every test event against 1.3.0 and 1.10.0.
 - OCSF 1.3 names eight HTTP methods. Any other method, PATCH included, is
   activity 99 with the method in `activity_name` and `unmapped.method`.
 - `http_response.code` is required in 1.3. A row has no status when the client
-  left before a response, and never has one when it comes from
-  `moltrust-ledger serve`. The event then carries code 0 and `status_id` 0
-  (Unknown).
+  left before a response, or when it comes from `moltrust-ledger serve` (the
+  gateway's log has it, see [gateway.md](gateway.md#status-and-ms)). The event
+  then carries code 0 and `status_id` 0 (Unknown).
 - Security Lake wants Parquet files in its own S3 layout. The ledger writes
   JSON lines; the conversion is a step on your side.
 - `siemFileSink` does not rotate. It opens the file for each batch, so logrotate

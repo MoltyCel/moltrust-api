@@ -195,8 +195,7 @@ receives none.
 
 ## Not in 0.1.0
 
-CEF/syslog, OCSF, the local view, retention and erasure, the hash chain, Hono
-and Python ports.
+The local view, retention and erasure, the hash chain, Hono and Python ports.
 
 ## Tests
 
