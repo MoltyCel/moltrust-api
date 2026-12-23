@@ -495,25 +495,26 @@ def test_trust_list_shape():
 #
 # 2026-10-20: about one event in eight came back from /canary/events with
 # `[REDACTED]` inside a DSSE `payload` or `sig`. The 40-character pattern in
-# app.main.SENSITIVE_PATTERNS matches any such run between two `/` or `+`.
+# app.main.SENSITIVE_PATTERNS matched any such run between two `/` or `+`; since
+# ops OPENAPI-FILTER-1209 it matches a value of exactly 40 characters only.
 
-_RUN = "/" + "A1b2C3d4E5" * 4 + "/"   # 40 characters between two slashes
+_RUN = "A1b2C3d4E5" * 4   # 40 characters, the shape of an AWS secret
 
 
 def test_scrub_passes_an_aer_envelope_whole():
     from app.main import scrub_secrets
-    envelope = {"payload": "QUFB" + _RUN + "QUFB",
+    envelope = {"payload": _RUN,
                 "payloadType": "application/vnd.moltrust.aer-evidence+json",
-                "signatures": [{"keyid": "k", "sig": "QUFB" + _RUN + "QUFB"}]}
+                "signatures": [{"keyid": "k", "sig": _RUN}]}
     assert scrub_secrets({"items": [envelope]}) == {"items": [envelope]}
 
 
 def test_scrub_still_redacts_the_same_run_elsewhere():
     from app.main import scrub_secrets
-    assert "[REDACTED]" in scrub_secrets({"payload": "QUFB" + _RUN + "QUFB"})["payload"]
-    wrong_type = {"payload": "QUFB" + _RUN, "payloadType": "application/json", "signatures": []}
+    assert "[REDACTED]" in scrub_secrets({"payload": _RUN})["payload"]
+    wrong_type = {"payload": _RUN, "payloadType": "application/json", "signatures": []}
     assert "[REDACTED]" in scrub_secrets(wrong_type)["payload"]
-    extra_field = {"payload": "QUFB" + _RUN, "signatures": [], "note": "x",
+    extra_field = {"payload": _RUN, "signatures": [], "note": "x",
                    "payloadType": "application/vnd.moltrust.aer-evidence+json"}
     assert "[REDACTED]" in scrub_secrets(extra_field)["payload"]
 
