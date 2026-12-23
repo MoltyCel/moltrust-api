@@ -1,0 +1,30 @@
+id: c-offsite-retention
+titel: The off-site repository holds no more snapshots than the retention allows
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    python3 -I scripts/check_offsite_retention.py
+erwartung:
+  operator: eq
+  wert: 0
+# Numbers, tags and dates; no address of the storage and no path.
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223). restic applies a retention
+  per group, and by default a group is a host with one list of paths. The name
+  of the database dump carried the date, so every day was a group of its own
+  and `restic forget` ended without an error and without removing anything.
+  The run was green every night; nobody asked how many snapshots there were.
+  offsite_backup.sh groups by host since this job. This check counts in the
+  repository itself: per tag at most 7 daily, 4 weekly and 6 monthly, none
+  older than six months, and none that no rule applies to.
+  Daily at 04:00 UTC, after the run of 03:30. Removing a snapshot cannot be
+  undone, therefore no autofix.
+  Red and silent case: tests/test_check_offsite_retention.py; the real restic
+  in tests/test_backup_db.py.

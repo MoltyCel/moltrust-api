@@ -27,7 +27,8 @@
 # The password file lies on this host only, never in the target; a second copy
 # is kept by Lars outside the server. Without it the backup cannot be read.
 #
-# Retention: 7 daily, 4 weekly, 6 monthly snapshots.
+# Retention: 7 daily, 4 weekly, 6 monthly snapshots per tag. The invariant
+# c-offsite-retention (scripts/check_offsite_retention.py) counts them.
 #
 # On success it writes the snapshot time to $STATE/last-success, which
 # offsite_backup_check.sh compares against the repository.
@@ -104,12 +105,12 @@ crontab -l > "$STATE/crontab.txt"
   "$STATE/crontab.txt" \
   "${HOME}/moltstack" "${HOME}/moltguard" /var/www/html
 
-# restic counts per list of paths. Both lists are the same every day, so the
-# policy applies; a dump name with a date in it would make every day a list of
-# its own, and nothing would ever leave.
-"$RESTIC" forget --tag daily-db --host moltstack \
+# --group-by host: by default restic applies the policy per list of paths, and
+# a snapshot whose list no longer occurs is then the only one of its group and
+# never leaves (ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223). The tag alone decides.
+"$RESTIC" forget --tag daily-db --host moltstack --group-by host \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6
-"$RESTIC" forget --tag daily --host moltstack \
+"$RESTIC" forget --tag daily --host moltstack --group-by host \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 
 "$RESTIC" check
