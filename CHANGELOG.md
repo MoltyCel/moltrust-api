@@ -4,6 +4,30 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops STATUSLISTE-1223 — credentials carry their revocation status
+
+- Live since 23.12.2026. Every newly signed credential has a `credentialStatus`
+  after [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/),
+  with two entries: `revocation` (this credential was revoked) and `suspension`
+  (the subject's DID is revoked; `POST /identity/unrevoke/{did}` clears it). A
+  credential with either bit set should be refused.
+- `GET /status-lists/{purpose}/{list_no}` is new and needs no API key. It returns
+  the signed list as `application/vc` with an `eddsa-jcs-2022` proof; the key is
+  in `/.well-known/did.json`. A revocation is in the next fetch. A kept copy is
+  valid for at most 24 hours (`validUntil`).
+- Credentials issued before this date do not change and name no status list. For
+  them, `POST /credentials/verify` remains the way to learn of a revocation.
+  `POST /credentials/renew` (from 30 days before expiry) and
+  `POST /credentials/issue` return credentials with the field.
+- Issuing routes answer 503 `credential_status_unavailable` if no list position
+  can be reserved. Nothing is signed, stored or charged then. On the
+  registration routes the DID already exists at that point.
+- The proof on the credential itself keeps its current format.
+- In an endorsement credential the issuer is the endorsing agent, while the
+  status list is issued by MolTrust. A verifier library that requires both
+  issuers to match has to allow this for these credentials.
+- Credentials issued under `/guard` do not carry the field yet.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and
