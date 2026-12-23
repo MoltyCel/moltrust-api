@@ -230,10 +230,27 @@ async def _no_token(client, root, root_key, child, key, other):
     return "not-a-token"
 
 
+def _unsigned(payload: bytes) -> str:
+    return ".".join([ucan._b64url_encode(b'{"alg":"EdDSA","typ":"JWT"}'),
+                     ucan._b64url_encode(payload), ucan._b64url_encode(b"\x00" * 64)])
+
+
+async def _payload_is_a_list(client, root, root_key, child, key, other):
+    return _unsigned(b"[]")
+
+
+async def _fields_of_the_wrong_type(client, root, root_key, child, key, other):
+    return _unsigned(b'{"exp": "x", "nbf": "x", "prf": 1, "fct": 1, "cap": 1}')
+
+
+async def _nested_without_end(client, root, root_key, child, key, other):
+    return _unsigned(b"[" * 60000)
+
+
 @pytest.mark.parametrize("make", [
     _by_child, _by_third_party, _for_someone_else, _for_another_purpose, _with_a_condition,
     _capability_switched_off, _malformed_capability, _expired, _other_payload_same_signature,
-    _no_token,
+    _no_token, _payload_is_a_list, _fields_of_the_wrong_type, _nested_without_end,
 ])
 async def test_proof_that_does_not_fit_is_refused(async_client, agents, make):
     root, root_key = await agents(permitted=True)

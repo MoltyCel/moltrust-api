@@ -29,8 +29,7 @@ import os
 import re
 import sys
 
-ROOT = os.environ.get("MOLTRUST_ROOT",
-                      os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN, DELEGATION, STORE = "app/main.py", "app/delegation.py", "app/enforcement/envelope_store.py"
 WRITERS = {(MAIN, "issue_and_store_vc"), (STORE, "persist_with_delegation")}
 INSERT = re.compile(r"\binsert\s+into\s+(?:public\.)?agent_delegations\b", re.I)
