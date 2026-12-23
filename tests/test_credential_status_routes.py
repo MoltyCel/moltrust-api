@@ -120,3 +120,64 @@ async def test_renewal_gives_an_older_credential_its_status(async_client, credit
     vc = r.json()["credential"]
     assert await _bits(async_client, vc) == {"revocation": 0, "suspension": 0}
     assert "credentialStatus" not in vc["credentialSubject"]
+
+
+# ── what the route and the issuers do when something is missing ─────────────
+
+LIST = "/status-lists/suspension/1"
+DECLARATION = {
+    "ai_system_name": "x", "ai_system_reference": "x", "provider_name": "x", "provider_address": "x",
+    "conformity_with_other_union_law": "none", "processes_personal_data": False,
+    "place_of_issue": "x", "signatory_name": "x", "signatory_function": "x", "on_behalf_of": "x",
+}
+
+
+async def test_without_a_position_nothing_is_issued_and_nothing_is_charged(
+        async_client, credit_test_agent, monkeypatch):
+    from app import status_list
+    from app.main import db_pool
+    did, key = await credit_test_agent()
+    await _issue(async_client, key, did)  # the first one is free
+
+    async def state():
+        async with db_pool.acquire() as conn:
+            return (await conn.fetchval("SELECT count(*) FROM credentials WHERE subject_did = $1", did),
+                    await conn.fetchval("SELECT balance FROM credit_balances WHERE did = $1", did))
+    before = await state()
+
+    async def none_left(conn, subject_did):
+        raise status_list.StatusUnavailable("no free position")
+    monkeypatch.setattr(status_list, "reserve", none_left)
+    for path, body in (("/credentials/issue", {}), ("/compliance/declaration", DECLARATION)):
+        r = await async_client.post(path, json={"subject_did": did, **body}, headers={"X-API-Key": key})
+        assert r.status_code == 503, (path, r.text)
+        assert r.json()["code"] == "credential_status_unavailable"
+    assert await state() == before
+
+
+async def test_a_list_is_never_served_from_memory_when_the_register_is_gone(async_client, monkeypatch):
+    import app.main as m
+    assert (await async_client.get(LIST)).status_code == 200
+
+    class Gone:
+        def acquire(self):
+            raise OSError("connection refused")
+    monkeypatch.setattr(m, "CREDITS_ENABLED", False)
+    monkeypatch.setattr(m, "db_pool", Gone())
+    r = await async_client.get(LIST)
+    assert r.status_code == 503 and "encodedList" not in r.text
+
+
+async def test_the_list_reaches_the_caller_as_signed(async_client):
+    r = await async_client.get(LIST)
+    assert r.headers["content-type"].startswith("application/vc")
+    assert "[REDACTED]" not in r.text and "renew_at" not in r.json()
+    assert r.headers["cache-control"] == "public, no-cache"
+    again = await async_client.get(LIST, headers={"If-None-Match": r.headers["etag"]})
+    assert again.status_code == 304
+
+
+async def test_only_lists_that_exist_answer(async_client):
+    for path, status in (("/status-lists/suspension/999999", 404), ("/status-lists/message/1", 422),
+                         ("/status-lists/suspension/0", 422)):
+        assert (await async_client.get(path)).status_code == status, path

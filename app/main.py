@@ -41,6 +41,7 @@ from app import referral as _referral
 from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
+from app import status_list as _status_list
 from app import board as _board
 from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
@@ -317,6 +318,14 @@ async def startup():
                 await ensure_parties_table(conn)
         except Exception as e:
             print(f"Interaction proof parties table warning: {e}")
+        # Positions in the published status lists (ops STATUSLISTE-1223).
+        # Without the table nothing is issued: reserve() answers 503.
+        try:
+            async with db_pool.acquire() as conn:
+                await _status_list.ensure_table(conn)
+            print("Credential status table ready")
+        except Exception as e:
+            print(f"Credential status table warning: {e}")
         try:
             async with db_pool.acquire() as conn:
                 await ensure_anchor_budget_table(conn)
@@ -526,6 +535,18 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 # Registered ahead of the catch-all so payment-provider errors keep their real
 # status code instead of collapsing into 500. See app/billing.py.
 app.add_exception_handler(_StripeError, _stripe_error_handler)
+
+
+@app.exception_handler(_status_list.StatusUnavailable)
+async def status_unavailable_handler(request: Request, exc: _status_list.StatusUnavailable):
+    # No position in the status list, no credential; no register, no list.
+    logger.warning("credential status unavailable on %s %s: %s",
+                   request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={
+        "detail": "the credential status list could not be read or written; "
+                  "nothing was issued",
+        "code": "credential_status_unavailable",
+    })
 
 # --- Global Exception Handler ---
 @app.exception_handler(Exception)
@@ -2168,7 +2189,10 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     if tx_hash and db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute("UPDATE agents SET base_tx_hash = $1 WHERE did = $2", tx_hash, agent_did)
-    auto_vc = issue_credential(agent_did, "AgentTrustCredential", {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True})
+    auto_vc = issue_credential(
+        agent_did, "AgentTrustCredential",
+        {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True},
+        credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -2476,7 +2500,7 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
         "reputation": {"score": 0.0, "total_ratings": 0},
         "verified": True,
         "keyBinding": {"type": "Ed25519", "publicKeyHex": pub_hex},
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -3215,7 +3239,9 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
             return vc
         except _hybrid.HybridUnavailable as e:
             return _hybrid_unavailable_response(e.reason)
-        # The order of these two handlers is load-bearing, not cosmetic.
+        except _status_list.StatusUnavailable:
+            raise  # its own handler answers 503
+        # The order of the next two handlers is load-bearing, not cosmetic.
         # issue_endorsement reaches jcs.canonicalize through dual_sign, and jcs
         # refuses a lone surrogate with UnicodeEncodeError and NaN or an infinity
         # with ValueError. UnicodeEncodeError is caught here only because it
@@ -4087,6 +4113,30 @@ async def did_web_document(request: Request):
     # Rebuild on each request so a Dilithium key enabled after startup is
     # reflected without a restart. Cheap: one env read + optional KMS cache.
     return _build_issuer_did_document()
+
+
+@app.get(_status_list.ROUTE_PREFIX + "/{purpose}/{list_no}", responses={
+    200: {"content": {_status_list.MEDIA_TYPE: {}},
+          "description": "BitstringStatusListCredential, signed with eddsa-jcs-2022"},
+    503: {"description": "the register could not be read; no older list is served"}})
+@limiter.limit("60/minute")
+async def credential_status_list(
+    request: Request,
+    purpose: str = Path(pattern="^(revocation|suspension)$",
+                        description="revocation: the credential is revoked. "
+                                    "suspension: the subject's DID is revoked."),
+    list_no: int = Path(ge=1, le=1_000_000),
+):
+    """A W3C Bitstring Status List of our credentials.
+
+    `credentialStatus` in a credential names its position in the two lists; a
+    bit of 1 means the credential must not be accepted. No API key. The bits are
+    read from the register on every request.
+    """
+    body = await _status_list.current_list_from(db_pool, purpose, list_no)
+    if body is None:
+        raise HTTPException(404, "No such status list")
+    return revalidated_response(request, body, _status_list.MEDIA_TYPE)
 
 
 # SELECT clause used by both /identity/resolve and /identity/resolve-external
@@ -5670,7 +5720,8 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
         "reputation": reputation,
         "verified": True
     }
-    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid)
+    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -5849,7 +5900,8 @@ async def issue_track_record(
             if same:
                 return _reused_track_record_response(existing, prior, measurement)
 
-        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement))
+        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement),
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -5963,7 +6015,9 @@ async def renew_credential(
         # on should be able to show which credential it continues.
         claims["renewed_from"] = str(due["id"])
 
-        vc = issue_credential(did, due["credential_type"], claims)
+        # A credential from before the status lists gets its entry here.
+        vc = issue_credential(did, due["credential_type"], claims,
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -6187,7 +6241,8 @@ async def compliance_declaration(request: Request, body: ComplianceDeclarationRe
         signatory_function=body.signatory_function,
         on_behalf_of=body.on_behalf_of,
     )
-    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims)
+    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, body.subject_did))
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -8024,7 +8079,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 
     auto_vc = issue_credential(agent_did, "AgentTrustCredential", {
         "trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     async with db_pool.acquire() as conn:
         await _vc_archive.archive(conn, auto_vc, "erc8004/dual-register")
 
@@ -8142,7 +8197,8 @@ async def erc8004_validate(request: Request, body: ERC8004ValidateRequest, api_k
         "validatedAt": datetime.datetime.utcnow().isoformat() + "Z",
     }
     subject_did = moltrust_did or f"did:erc8004:{body.erc8004_agent_id}"
-    vc = issue_credential(subject_did, "AgentValidationCredential", claims)
+    vc = issue_credential(subject_did, "AgentValidationCredential", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
 
     # The caller and the subject: a test agent on either side, no on-chain feedback.
     async with db_pool.acquire() as conn:
@@ -8729,7 +8785,7 @@ async def fantasy_lineup_commit(request: Request, body: FantasyLineupCommitReque
             "projected_score": body.projected_score,
             "confidence": body.confidence,
             "tx_hash": tx_hash,
-        })
+        }, credential_status=await _status_list.reserve(conn, body.agent_did))
 
         try:
             row = await insert_lineup(

@@ -67,7 +67,8 @@ def compute_fantasy_commitment_hash(agent_did: str, contest_id: str,
 
 
 
-def issue_fantasy_lineup_credential(agent_did: str, commit_data: dict) -> dict:
+def issue_fantasy_lineup_credential(agent_did: str, commit_data: dict,
+                                    *, credential_status: list) -> dict:
     """Issue a FantasyLineupCredential W3C VC for a committed lineup."""
     claims = {
         "contestId": commit_data["contest_id"],
@@ -80,7 +81,8 @@ def issue_fantasy_lineup_credential(agent_did: str, commit_data: dict) -> dict:
         "confidence": commit_data.get("confidence"),
         "baseAnchor": commit_data.get("tx_hash"),
     }
-    return issue_credential(agent_did, "FantasyLineupCredential", claims)
+    return issue_credential(agent_did, "FantasyLineupCredential", claims,
+                            credential_status=credential_status)
 
 
 # --- DB Operations ---
