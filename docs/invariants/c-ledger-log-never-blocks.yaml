@@ -20,13 +20,15 @@ abfrage:
   # Anfragen ohne erkennbaren Aufruf, kaputtes HTTP, Senke ohne Verzeichnis.
   # Jede Antwort muss 200 sein, die Ueberschreitung des Zeitlimits gezaehlt.
   # Kein Netz ausser npm ci gegen die Registry; nichts an api.moltrust.ch.
-  # node:sqlite braucht Node 22.13 oder neuer; aelteres Node ist UNREADABLE,
-  # nicht gruen.
+  # node:sqlite braucht Node 22.13 oder neuer. Hat der Host ein aelteres,
+  # holt scripts/node_for_ledger.sh eine festgelegte Fassung mit Pruefsumme
+  # nach $d. Gelingt das nicht, ist das UNREADABLE, nicht gruen.
   wert: |
     d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
     trap 'rm -rf "$d"' EXIT
-    node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)" \
-      || { echo "UNREADABLE: node $(node --version 2>/dev/null) ist aelter als 22.13"; exit 0; }
+    bin=$(sh /home/moltstack/moltstack/scripts/node_for_ledger.sh "$d") \
+      || { echo "UNREADABLE: kein Node ab 22.13 (host $(node --version 2>/dev/null), Nachladen gescheitert)"; exit 0; }
+    PATH="$bin:$PATH"
     mkdir -p "$d/packages" && \
     cp -R /home/moltstack/moltstack/packages/x402 "$d/packages/x402" && \
     cp -R /home/moltstack/moltstack/packages/ledger "$d/packages/ledger" && \
@@ -69,3 +71,6 @@ herkunft: >
   22.12.2026, Job LEDGER-GATEWAY-1221: um den Gateway-Dienst erweitert. Er steht
   vor jedem Aufruf der API des Kunden; nginx macht aus jeder Antwort ausser 2xx,
   401 und 403 einen Fehler 500 fuer den Aufrufer.
+  23.12.2026, Job LEDGER-DATENSCHUTZ-1221: der Server hat Node 20.20.2, die
+  Pruefung gab dort nur UNREADABLE aus. Seitdem bringt sie ihr Node selbst mit,
+  und der Workflow ledger-invariants faehrt sie unter der Version des Servers.
