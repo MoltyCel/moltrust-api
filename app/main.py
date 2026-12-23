@@ -4701,19 +4701,22 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
             "verified": False,
             "payment_ready": False,
             "trust_score": None,
+            "withheld": False,
             "reason": "revoked",
             "revoked": revoked,
         }
 
-    # Get trust score
-    trust_score = 0.0
+    # None for a withheld score, and no answer when it cannot be read. Until ops
+    # DEFEKT-SCORE-NULL-1223 both were 0.0, the worst score there is.
+    from app.swarm.trust_score import compute_phase2_score
     try:
-        from app.swarm.trust_score import compute_phase2_score, score_to_grade
         async with db_pool.acquire() as conn:
             score_data = await compute_phase2_score(did, conn)
-            trust_score = score_data.get("score", 0.0) or 0.0
-    except Exception:
-        pass
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as e:
+        logger.warning("x402/verify: trust score not readable: %s", type(e).__name__)
+        raise HTTPException(503, "Trust score unavailable")
+    trust_score = score_data["score"]
+    withheld = score_data["withheld"]
 
     # Log x402/verify call
     try:
@@ -4735,6 +4738,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
             "verified": True,
             "payment_ready": False,
             "trust_score": trust_score,
+            "withheld": withheld,
             "reason": "no_wallet_bound",
         }
 
@@ -4752,6 +4756,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
         "wallet": row["wallet_address"],
         "chain": row["wallet_chain"],
         "trust_score": trust_score,
+        "withheld": withheld,
         "verified": True,
         "payment_ready": True,
         "bound_at": row["wallet_bound_at"].isoformat() + "Z" if row["wallet_bound_at"] else None,
@@ -7584,14 +7589,17 @@ async def a2a_trust_card(request: Request, did: str = Path(max_length=128)):
                 source="agent-card-404"))
         # Trust score: Phase-2 swarm score (same source as /skill/trust-score),
         # not the legacy ratings average. Revoked agents score 0 — consistent
-        # with /skill/trust-score, which short-circuits revoked agents.
+        # with /skill/trust-score, which short-circuits revoked agents. A
+        # withheld score is None, not 0 (ops DEFEKT-SCORE-NULL-1223).
         revoked = revocation_of(agent)
         if revoked:
             trust_score = 0.0
+            withheld = False
         else:
             from app.swarm.trust_score import compute_phase2_score
             phase2 = await compute_phase2_score(did, conn)
-            trust_score = round(float(phase2["score"] or 0), 2)
+            withheld = phase2["withheld"]
+            trust_score = None if phase2["score"] is None else round(float(phase2["score"]), 2)
         rating_count = await conn.fetchval("SELECT COUNT(*) FROM ratings WHERE to_did=$1", did)
         cred_count = await conn.fetchval("SELECT COUNT(*) FROM credentials WHERE subject_did=$1", did)
         cred = {"total": cred_count}
@@ -7602,6 +7610,7 @@ async def a2a_trust_card(request: Request, did: str = Path(max_length=128)):
         "url": f"https://api.moltrust.ch/identity/verify/{did}",
         "trust": {
             "score": trust_score,
+            "withheld": withheld,
             "totalRatings": int(rating_count),
             "credentials": int(cred["total"]),
             "verified": not revoked,
