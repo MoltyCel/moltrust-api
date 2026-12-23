@@ -221,3 +221,124 @@ async def test_github_callback_from_another_browser_is_403(async_client, github)
                                params={"code": "c0de", "state": q["state"]})
     assert r.status_code == 403, r.text
     assert github == [], "the code reached GitHub"
+
+
+# --- the LinkedIn flow as it is meant to run -------------------------------
+
+async def test_the_expected_member_in_the_same_browser_is_stored(async_client, linkedin, admin):
+    q, cookie = await _start(async_client, admin)
+    r = await _callback(async_client, q["state"], cookie)
+    assert r.status_code == 200, r.text
+    assert r.json()["member_sub"] == EXPECTED and "new-token" not in r.text
+    assert linkedin.token_writes == 1
+    assert _stored()["access_token"] == "new-token"
+    # Single use.
+    r = await _callback(async_client, q["state"], cookie)
+    assert r.status_code == 403 and linkedin.token_writes == 1
+
+
+async def test_linkedin_gets_no_pkce_parameters(async_client, linkedin, admin):
+    """The web flow has none, and its token endpoint refuses a verifier."""
+    q, cookie = await _start(async_client, admin)
+    assert not [k for k in q if k.startswith("code_challenge")]
+    await _callback(async_client, q["state"], cookie)
+    assert sorted(linkedin.token_forms[0]) == [
+        "client_id", "client_secret", "code", "grant_type", "redirect_uri"]
+
+
+async def test_without_an_expected_member_nothing_is_stored(async_client, linkedin, admin,
+                                                            monkeypatch):
+    monkeypatch.delenv("LINKEDIN_EXPECTED_MEMBER_SUB")
+    q, cookie = await _start(async_client, admin)
+    linkedin.member = STRANGER
+    r = await _callback(async_client, q["state"], cookie)
+    assert r.status_code == 403
+    assert STRANGER in r.text and "LINKEDIN_EXPECTED_MEMBER_SUB" in r.text
+    assert linkedin.token_writes == 0
+
+
+async def test_the_admin_page_cookie_starts_the_flow_under_admin(async_client, linkedin, admin):
+    web = {"X-Admin-Client": "web", "Origin": "https://moltrust.ch",
+           "Cookie": f"admin_token={admin}"}
+    r = await async_client.get("/admin/oauth/linkedin/start", headers=web)
+    assert r.status_code == 200, r.text
+    cookies = r.headers.get_list("set-cookie")
+    assert len(cookies) == 1
+    attrs = [a.strip().lower() for a in cookies[0].split(";")[1:]]
+    assert {"httponly", "secure", "samesite=lax", "path=/oauth/linkedin"} <= set(attrs)
+    assert admin not in r.text and admin not in cookies[0]
+
+
+async def test_a_flow_ends_with_the_admin_session(async_client, linkedin, admin):
+    import app.main as m
+    q, cookie = await _start(async_client, admin)
+    m.invalidate_session(admin)
+    r = await _callback(async_client, q["state"], cookie)
+    assert r.status_code == 403
+    assert linkedin.token_forms == []
+
+
+async def test_a_wrong_cookie_does_not_end_the_flow(async_client, linkedin, admin):
+    q, cookie = await _start(async_client, admin)
+    name = cookie.split("=", 1)[0]
+    r = await _callback(async_client, q["state"], f"{name}=guessed")
+    assert r.status_code == 403
+    r = await _callback(async_client, q["state"], cookie)
+    assert r.status_code == 200, r.text
+
+
+# --- a token that was already replaced -------------------------------------
+
+def _put(row, member):
+    from app import linkedin_oauth as li
+    row.token_enc = li._fernet().encrypt(json.dumps({
+        "access_token": "t", "refresh_token": "r", "refreshable": True,
+        "member_sub": member, "author_urn": f"urn:li:person:{member}"}).encode())
+
+
+def test_a_stored_token_of_another_member_is_named_and_not_used(linkedin):
+    from agents import linkedin_post, supervision
+    from app import linkedin_oauth as li
+    _put(linkedin, STRANGER)
+    assert li.status()["state"] == "wrong_member"
+    finding = supervision.check_linkedin_token(supervision.now_utc())
+    assert supervision.RED in finding.values()
+    with pytest.raises(li.MemberRefused):
+        li.refresh()
+    with pytest.raises(RuntimeError, match="nicht dem erwarteten"):
+        linkedin_post.post_share("hello")
+    assert linkedin.token_forms == []
+
+
+def test_the_expected_members_token_is_ok_and_renews(linkedin):
+    from app import linkedin_oauth as li
+    _put(linkedin, EXPECTED)
+    assert li.status()["state"] == "ok"
+    assert li.refresh()["member_sub"] == EXPECTED
+    assert _stored()["access_token"] == "new-token"
+
+
+# --- the GitHub flow -------------------------------------------------------
+
+async def test_github_in_the_same_browser_works_once_with_pkce(async_client, github):
+    from app.oauth_flow import challenge_of
+    q, cookie = await _gh_start(async_client)
+    assert q["code_challenge_method"] == "S256"
+    async_client.cookies.clear()
+    ask = dict(params={"code": "c0de", "state": q["state"]}, headers={"Cookie": cookie})
+    r = await async_client.get("/auth/github/callback", **ask)
+    assert r.status_code == 200, r.text
+    assert challenge_of(github[0]["code_verifier"]) == q["code_challenge"]
+    r = await async_client.get("/auth/github/callback", **ask)
+    assert r.status_code == 403 and len(github) == 1
+
+
+def test_open_flows_are_bounded(monkeypatch):
+    from app import oauth_flow
+    monkeypatch.setattr(oauth_flow, "MAX_FLOWS", 3)
+    flows = oauth_flow.Flows("c", "/", 600)
+    first = flows.begin()
+    rest = [flows.begin() for _ in range(3)]
+    with pytest.raises(PermissionError):
+        flows.claim(first.state, first.cookie)
+    assert flows.claim(rest[-1].state, rest[-1].cookie) == rest[-1]

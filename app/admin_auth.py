@@ -1,4 +1,5 @@
 """MolTrust Admin Dashboard — Auth Module"""
+import hashlib
 import os
 import secrets
 from datetime import datetime, timezone, timedelta
@@ -73,6 +74,17 @@ def verify_session(token: str) -> dict | None:
 
 def invalidate_session(token: str):
     SESSIONS.pop(token, None)
+
+
+def session_ref(token: str) -> str:
+    """A name for a session that is not the session token (app/oauth_flow.py)."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def session_ref_live(ref: str | None) -> bool:
+    """Is the session behind this reference still logged in and not expired?"""
+    return bool(ref) and any(session_ref(t) == ref and verify_session(t)
+                             for t in list(SESSIONS))
 
 
 # ---------------------------------------------------------------------------

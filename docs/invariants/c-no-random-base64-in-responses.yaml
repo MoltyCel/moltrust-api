@@ -7,8 +7,9 @@ abfrage:
   wert: |
     # Zaehlt token_urlsafe-Aufrufe im Code (Kommentare mit dem Wort zaehlen
     # nicht). Bekannt sind zwei, beide ohne Antwortkoerper-Wirkung: der PKCE
-    # Verifier in app/x_lars_oauth2.py (geht an den Token-Endpunkt) und der
-    # LinkedIn-State in app/linkedin_oauth.py (32 Zeichen, unter der 40er Schwelle).
+    # Verifier in app/x_lars_oauth2.py (geht an den Token-Endpunkt) und das
+    # Bestaetigungstoken in app/subscriptions.py (geht per Mail). Der
+    # LinkedIn-State ist seit ops FIX-ASVS-5 Hex (app/oauth_flow.py).
     cd /home/moltstack/moltstack && grep -rnE "^[^#]*token_urlsafe\(" app --include='*.py' | wc -l
 erwartung:
   operator: eq
