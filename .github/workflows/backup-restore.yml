@@ -88,7 +88,7 @@ jobs:
           before=$(psql -h "$W" -U moltstack -d moltstack -AtXc "select (select count(*) from agents)||' '||(select count(*) from request_log)||' '||(select count(*) from credentials)||' '||pg_database_size('moltstack')")
           echo "source: agents request_log credentials bytes = $before"
           s=$(date +%s.%N)
-          PGHOST="$W" scripts/backup_db.sh > "$W/path"
+          PGHOST="$W" PGUSER=moltstack scripts/backup_db.sh > "$W/path"
           e=$(date +%s.%N)
           awk -v a="$s" -v b="$e" 'BEGIN {printf "dump, encrypt and check: %.1f s\n", b - a}'
           head -c 21 "$(cat "$W/path")"; echo; stat -c '%a %s %n' "$(cat "$W/path")"

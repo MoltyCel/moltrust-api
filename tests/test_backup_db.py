@@ -23,7 +23,6 @@ MARK = "customer@example.org"
 LAST = "PostgreSQL database dump complete"
 
 PG_DUMP_STUB = r'''#!/usr/bin/env bash
-echo "$PGPASSWORD" > "$STUB/pg_dump.password"
 echo run >> "$STUB/pg_dump.calls"
 printf -- '--\n-- PostgreSQL database dump\n--\nCOPY public.agents (mail) FROM stdin;\ncustomer@example.org\n\\.\n'
 if [ -n "${PG_DUMP_STUB_FAIL:-}" ]; then echo "pg_dump: error: server closed the connection" >&2; exit 1; fi
@@ -60,8 +59,6 @@ def box(tmp_path):
     }
     subprocess.run(["age-keygen", "-o", str(tmp_path / "id.key")], env=env, check=True,
                    capture_output=True)
-    (tmp_path / ".moltrust_secrets").write_text(
-        "OTHER_KEY=not-for-pg-dump\nMOLTSTACK_DB_PW='pw-from-file'\n")
     return {"tmp": tmp_path, "dumps": tmp_path / "backups", "stub": stub, "env": env}
 
 
@@ -123,13 +120,6 @@ def test_no_readable_byte_reaches_the_disk_while_pg_dump_runs(box):
             assert stat.S_IMODE(f.stat().st_mode) == 0o600
     finally:
         assert p.wait(timeout=30) == 0
-
-
-def test_only_the_database_password_reaches_pg_dump(box):
-    assert run(box).returncode == 0
-    assert (box["stub"] / "pg_dump.password").read_text() == "pw-from-file\n"
-    assert run(box, MOLTSTACK_DB_PW="from-env").returncode == 0
-    assert (box["stub"] / "pg_dump.password").read_text() == "from-env\n"
 
 
 @pytest.mark.parametrize("how", ["PG_DUMP_STUB_FAIL", "PG_DUMP_STUB_SHORT"])

@@ -39,7 +39,6 @@ DUMPS="${OFFSITE_DUMP_DIR:-${HOME}/backups}"
 STATE="${OFFSITE_STATE_DIR:-${HOME}/.local/state/offsite-backup}"
 IDENT="${DB_BACKUP_IDENTITY:-${HOME}/.config/age/secrets.key}"
 RECIPIENT="${DB_BACKUP_RECIPIENT:-}"
-SECRETS="${DB_BACKUP_SECRETS:-${HOME}/.moltrust_secrets}"
 KEEP_DAYS=7
 LAST_LINE='PostgreSQL database dump complete'
 
@@ -78,16 +77,8 @@ PARTIAL=""
 cleanup() { if [ -n "$PARTIAL" ]; then rm -f -- "$PARTIAL"; fi; }
 trap cleanup EXIT
 
-db_password() {
-  # Only this one value, so pg_dump does not inherit every secret of the host.
-  if [ -n "${MOLTSTACK_DB_PW:-}" ]; then printf '%s' "$MOLTSTACK_DB_PW"; return; fi
-  [ -r "$SECRETS" ] || return 0
-  sed -n -E "s/^(export )?MOLTSTACK_DB_PW=//p" "$SECRETS" | tail -1 \
-    | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/" | tr -d '\r\n'
-}
-
 dump() {
-  local out pw
+  local out
   need_age
   [ -d "$DUMPS" ] || mkdir -p -m 700 "$DUMPS"
   mkdir -p -m 700 "$STATE"
@@ -102,9 +93,8 @@ dump() {
   fi
   out="$DUMPS/moltstack_$(date -u +%Y%m%d_%H%M%S).sql.age"
   PARTIAL="$out.partial"
-  pw=$(db_password)
-  if [ -n "$pw" ]; then export PGPASSWORD="$pw"; fi
-  pg_dump -h "${PGHOST:-localhost}" -U "${PGUSER:-moltstack}" -d "${PGDATABASE:-moltstack}" 7>&- \
+  # Over the local socket as the user of the crontab, no password needed.
+  pg_dump "${PGDATABASE:-moltstack}" 7>&- \
     | encrypt_to "$PARTIAL" || die "pg_dump oder age ist gescheitert, kein Dump geschrieben"
   complete "$PARTIAL" || die "der neue Dump ist unvollstaendig oder nicht entschluesselbar, verworfen"
   mv -- "$PARTIAL" "$out"
