@@ -1,0 +1,31 @@
+id: c-internal-ports-loopback
+titel: The API, MoltGuard and MolCheck listen on loopback only
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # 8000 moltrust-api, 3003 moltguard, 3006 molcheck. The last line is the number
+  # of listeners outside loopback, the lines before name them. A deploy restarts a
+  # service for a few seconds, so a silent port is asked again before it is reported.
+  wert: |
+    for i in 1 2 3; do
+      out=$(ss -tlnH 2>/dev/null | python3 -I /home/moltstack/moltstack/scripts/public_ports.py --loopback 8000 3003 3006)
+      case "$out" in UNREADABLE*) sleep 10 ;; *) break ;; esac
+    done
+    printf '%s\n' "$out"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-11, ASVS 5.0 V12.3.3 and V13.2.1). These services call
+  each other in plain HTTP, and some calls carry API keys, payment headers or the
+  internal quota token. That is acceptable only while the traffic stays on the
+  loopback interface. MoltGuard binds 127.0.0.1 in its code; the API gets its
+  address from the systemd unit, which is not in a repo, so only the host can
+  answer. c-public-ports-expected does not cover this: it accepts the tailnet and
+  does not notice when a port has no listener. Rotation of the token and the end
+  of the exception: config/key_purposes.json, purpose internal-quota-token.

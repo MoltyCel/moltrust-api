@@ -119,7 +119,7 @@ def read_owner_onchain(agent_id: int) -> str:
     except Exception as exc:  # noqa: BLE001 - classified below; never read as an owner
         if _is_transport_error(exc):
             raise OwnerUnreadable(type(exc).__name__) from exc
-        raise TokenAbsent(str(exc)[:120]) from exc
+        raise TokenAbsent(type(exc).__name__) from exc
 
 
 async def recheck(conn, read_owner: Callable[[int], str] = read_owner_onchain,

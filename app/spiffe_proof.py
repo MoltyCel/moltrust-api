@@ -54,6 +54,8 @@ from cryptography.x509.verification import (
     VerificationError,
 )
 
+from app.error_log import reference
+
 NONCE_MAX_AGE = 300
 MAX_PEM_BYTES = 16 * 1024
 BUNDLE_DIR = pathlib.Path(__file__).resolve().parents[1] / "config" / "spiffe_trust_bundles"
@@ -185,7 +187,10 @@ def load_bundle(trust_domain: str) -> list[x509.Certificate]:
                 raise ValueError("a certificate in it belongs to another trust domain")
             _check_key(cert, "bundle")
     except ValueError as exc:
-        raise TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used: {exc}")
+        # The route sends this message: the reason goes to the log and, as the
+        # cause, to scripts/check_spiffe_trust_bundles.py.
+        raise TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used. "
+                                    f"{reference('spiffe/load_bundle', exc)}") from exc
     return certs
 
 

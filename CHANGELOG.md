@@ -17,6 +17,43 @@ deprecated field goes away.
   `/sports/signals/badge/{provider_id}.svg`) are sent as
   `image/svg+xml; charset=utf-8`. The `charset` is new; the images are the same.
 
+## Live with the deploy of ops FIX-ASVS-8 — a SPIFFE ID is bound only with an SVID from its trust domain
+
+- `POST /identity/spiffe/bind` accepts an SVID only if it chains to the CA
+  certificates configured for its trust domain. Until now a certificate the
+  caller had signed itself was enough. New answers: 422 `trust_bundle_missing`
+  when no CA certificates are configured for the trust domain, 403
+  `svid_chain_invalid` when the SVID does not chain to them, 503
+  `trust_bundle_unreadable` when they cannot be used. No trust domain is
+  configured at the time of this change.
+- Accepted keys: EC P-256 and P-384, RSA with 2048, 3072 or 4096 bits. The
+  challenge message is signed with ECDSA/SHA-256 (P-256), ECDSA/SHA-384 (P-384)
+  or RSA-PSS/SHA-256. Ed25519 and RSA with PKCS#1 v1.5 are no longer accepted.
+- `svid` may carry intermediate certificates after the leaf.
+- `GET /identity/spiffe/{spiffe_uri}` and `GET /identity/spiffe` carry
+  `svid_chain`: `verified`, or `not_checked` for a binding made before this
+  change.
+
+## Live with the deploy of ops ENFORCE-ECHTHEIT-1222 — a signed mandate is verified, an unsigned one is marked
+
+- `POST /enforce/check` and `POST /enforce/check-with-evidence` accept the signed
+  envelope as `aae_jws` instead of a bare `mandate`, with `ancestor_jws` for a
+  delegated one and `expected_issuer` to pin who may grant. Signature, key in force,
+  issuer, delegation chain, validity window and revocation are verified. What does not
+  hold, or cannot be determined, is `200` with `"verdict": "DENY"`, the reason, and a
+  stable code in `authenticity.code`.
+- Every answer of both endpoints, and every receipt, carries `authenticity`. For a bare
+  `mandate` its `status` is `not_checked`: the mandate is decided as before and its
+  origin was not verified. Verdicts, `record` and `core_digest` are unchanged.
+- Until now an `aae_jws` next to a `mandate` on `/enforce/check` was ignored. A
+  `mandate` that differs from the signed one is now a DENY.
+- `503` with `registry_unavailable` when the signing keys cannot be read.
+- `POST /vc/aae/evaluate`: `validity.revocation_check` is looked up. Until now an
+  envelope that carries it was always denied. An answer that names another `id`, any
+  error and a timeout are a DENY.
+- `moltrust-verify` repeats the signature check from the receipt (V5), from
+  moltrust-enforce 0.12.0.
+
 ## Live with the deploy of ops FIX-WIDERRUF-REST-1217 — more routes refuse a revoked DID
 
 - `POST /vc/aae/submit`, `POST /compliance/assess` and
