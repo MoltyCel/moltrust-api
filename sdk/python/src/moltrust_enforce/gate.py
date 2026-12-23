@@ -43,7 +43,8 @@ On replay
 The proof is fresh within ``max_age_seconds`` (default 300). Inside that window
 the same proof can be presented more than once unless the caller supplies
 ``seen``, a callable that records a proof and returns False if it has been
-recorded before. Without it the gate is replay-resistant, not replay-proof, and
+recorded before. It is called with the verified signature as unpadded
+base64url, so one proof has one key however the header spelled it. Without it the gate is replay-resistant, not replay-proof, and
 that is stated here rather than implied by silence.
 """
 from __future__ import annotations
@@ -365,6 +366,17 @@ def _verify_proof(att: GateAttestation, method: str, path: str,
     return None
 
 
+def _replay_key(proof_b64: str) -> str:
+    """The key a proof has in the replay store: its bytes, in one spelling.
+
+    The header is text and the decoder is lenient: spare bits in the last
+    character, padding, ``+/`` for ``-_`` and characters outside the alphabet
+    all decode to the same 64 bytes. A store asked about the text would let a
+    used proof through again under another spelling.
+    """
+    return base64.urlsafe_b64encode(_b64url_decode(proof_b64)).rstrip(b"=").decode("ascii")
+
+
 # ---------------------------------------------------------------------------
 # The gate
 # ---------------------------------------------------------------------------
@@ -412,8 +424,9 @@ def require_moltrust(
                     compare. The registry only emits the field for a DID that
                     has bound a wallet on Base whose history clears the
                     published threshold.
-    ``seen``        optional replay store. Called with the proof; return False
-                    if it has been presented before.
+    ``seen``        optional replay store. Called with the verified proof as
+                    unpadded base64url, the same key for every spelling of the
+                    header; return False if it has been presented before.
     """
     jwks = load_jwks(jwks)
     wanted = list(required_credentials or ())
@@ -444,7 +457,7 @@ def require_moltrust(
         if problem:
             return Decision(False, "proof_invalid", problem, did=att.did)
 
-        if seen is not None and not seen(proof):
+        if seen is not None and not seen(_replay_key(proof)):
             return Decision(False, "proof_replayed",
                             "this proof has been presented before", did=att.did)
 

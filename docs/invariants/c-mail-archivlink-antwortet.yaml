@@ -1,0 +1,31 @@
+id: c-mail-archivlink-antwortet
+titel: Every archive link the mail agent's thread check showed answered HTTP 200 in its run
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-archivlink
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  20.12.2026 (ops MAILAGENT-ARCHIVLINK-1220). A reply on the IETF list
+  agentproto got no draft because the thread walk on mailarchive.ietf.org
+  failed on one page. The report to Lars named
+  ".../arch/msg/agentproto/2RslBPwbYAzEWnYH2hr", an address that answers 404:
+  the error text was cut at 80 characters, after 19 of the 27 hash characters
+  and before the status code. The full address answered 200; the failing
+  request was most likely one of the 429s the archive sends after about fifty
+  pages a minute. No link to the thread was shown at all. Since then the
+  error names the full address and its status, the check falls back to the
+  list's thread overview, and the link that is shown is fetched and its
+  status stored in the thread record (archiv_url, archiv_status). This check
+  reads the stored proposals: every shown link must have answered 200, and
+  from 2026-12-22 on a record that shows a link without a stored status is a
+  finding too. Exit 1 lists proposal, link and status. Red class: it only
+  reports, no autofix.

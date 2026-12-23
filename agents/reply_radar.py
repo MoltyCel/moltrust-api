@@ -1401,6 +1401,12 @@ def strip_html(body: str) -> str:
 
 
 def fetch_one(url: str) -> str | None:
+    body = fetch_raw(url)
+    return None if body is None else strip_html(body)
+
+
+def fetch_raw(url: str) -> str | None:
+    """The page as served, for a reader that needs its markup."""
     try:
         r = httpx.get(url, timeout=25, follow_redirects=True,
                       headers={"User-Agent": "MolTrust-ReplyRadar/0.1 (+https://moltrust.ch)"})
@@ -1410,7 +1416,7 @@ def fetch_one(url: str) -> str | None:
     if r.status_code != 200:
         log.warning(f"  {url} -> HTTP {r.status_code}")
         return None
-    return strip_html(r.text[:MAX_SOURCE_BYTES])
+    return r.text[:MAX_SOURCE_BYTES]
 
 
 def load_kb() -> dict[str, str]:

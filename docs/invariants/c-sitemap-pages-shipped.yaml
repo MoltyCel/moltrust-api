@@ -1,0 +1,32 @@
+id: c-sitemap-pages-shipped
+titel: Jede Seite aus sitemap.xml des deployten moltrust-web-Commits steht in WEB_ALLOW von deploy.sh
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    [ -f /home/moltstack/moltrust-web/sitemap.xml ] || { echo "UNREADABLE keine sitemap.xml im Web-Checkout"; exit 0; }
+    grep -q '^sitemap_unshipped()' /home/moltstack/bin/deploy.sh || { echo "UNREADABLE sitemap_unshipped nicht in deploy.sh"; exit 0; }
+    miss=$(DEPLOY_SH_FUNCTIONS_ONLY=1 bash -c 'source /home/moltstack/bin/deploy.sh; cd /home/moltstack/moltrust-web && sitemap_unshipped' 2>/dev/null)
+    rc=$?
+    [ "$rc" -eq 0 ] || { echo "UNREADABLE sitemap_unshipped exit $rc"; exit 0; }
+    n=$(grep -c '<loc>' /home/moltstack/moltrust-web/sitemap.xml)
+    if [ -n "$miss" ]; then echo "FEHLT $(echo $miss)"; else echo "vollstaendig $n URLs"; fi
+erwartung:
+  operator: contains
+  wert: "vollstaendig "
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026 (ops NACHWEIS-SEITE): moltrust-web#475 brachte /security/ und
+  /security/de/. Der Deploy-Lauf 51010090664 war gruen und lieferte
+  sitemap.xml, llms.txt und vier Seiten mit Fusszeilen-Link auf /security/
+  aus, die Seite selbst nicht: WEB_ALLOW in deploy.sh nannte security/ nicht,
+  und /security/ blieb ein 404. Derselbe Fall vorher bei billing/
+  (moltrust-web#399, 04.11.), blog/data/ (#428, 16.12.) und participation/
+  (#456, 15.12.); jedes Mal fiel er erst einem Menschen auf. Diese Pruefung
+  liest die Sitemap des deployten Commits und fragt deploy.sh selbst
+  (sitemap_unshipped), ob ein Web-Deploy jede gelistete Seite ausliefert.
+  Abhilfe ist ein PR an WEB_ALLOW und WEB_SYNC_DIRS in moltrust-api, kein
+  Handgriff am Server.

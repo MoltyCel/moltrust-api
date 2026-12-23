@@ -1,0 +1,65 @@
+id: c-ledger-chain-verifiable
+titel: Eingangsbuch - geloeschte Zeilen stehen als Loeschung in der Kette, jede andere Aenderung macht verify-chain rot, keine Rohwerte auf der Platte
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # packages/ledger/test/{chain,retention,privacy-defaults}.test.js gegen den
+  # deployten Checkout, in einer Kopie unter mktemp wie bei
+  # c-ledger-log-never-blocks. Geprueft wird je Senke (NDJSON, SQLite):
+  # Ausloeser: geaenderte, geloeschte, vertauschte, eingeschobene Zeile,
+  # vorgetaeuschte Loeschung, geleerter Loeschvermerk, fehlender Anfang ohne
+  # Vermerk - jeder Fall muss rot sein. Schweigeprobe: nach erase, nach dem
+  # Loeschlauf, nach Neustart und bei gleichzeitigem Schreiben aus drei
+  # Prozessen bleibt die Kette gruen und keine Zeile fehlt. Dazu die Bytes im
+  # Verzeichnis: keine volle IP, kein Query-Text, keine behauptete DID, kein
+  # Kopfzeilen- oder Bodyinhalt, und nach erase nichts mehr von der Zeile.
+  # Kein Netz ausser npm ci gegen die Registry; nichts an api.moltrust.ch.
+  # node:sqlite braucht Node 22.13 oder neuer. Hat der Host ein aelteres,
+  # holt scripts/node_for_ledger.sh eine festgelegte Fassung mit Pruefsumme
+  # nach $d. Gelingt das nicht, ist das UNREADABLE, nicht gruen.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    bin=$(sh /home/moltstack/moltstack/scripts/node_for_ledger.sh "$d") \
+      || { echo "UNREADABLE: kein Node ab 22.13 (host $(node --version 2>/dev/null), Nachladen gescheitert)"; exit 0; }
+    PATH="$bin:$PATH"
+    mkdir -p "$d/packages" && \
+    cp -R /home/moltstack/moltstack/packages/x402 "$d/packages/x402" && \
+    cp -R /home/moltstack/moltstack/packages/ledger "$d/packages/ledger" && \
+    rm -rf "$d/packages/ledger/node_modules" "$d/packages/x402/node_modules" \
+      || { echo "UNREADABLE: packages/ledger oder packages/x402 fehlt im Checkout"; exit 0; }
+    cd "$d/packages/ledger" && \
+    npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 \
+      || { echo "UNREADABLE: npm ci in packages/ledger"; exit 0; }
+    MOLTRUST_NO_AUTO_REGISTER=1 node --test test/chain.test.js test/retention.test.js \
+      test/privacy-defaults.test.js >"$d/out" 2>&1; rc=$?
+    pass=$(grep -E '^# pass|^ℹ pass' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    fail=$(grep -E '^# fail|^ℹ fail' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    skip=$(grep -E '^# skipped|^ℹ skipped' "$d/out" | grep -oE '[0-9]+' | tail -1)
+    echo "tests-rc=$rc pass=$pass fail=$fail skipped=$skip"
+    [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$skip" = 0 ] && [ "${pass:-0}" -ge 35 ] \
+      && echo "ledger-chain-verifiable=ok"
+erwartung:
+  operator: contains
+  wert: "ledger-chain-verifiable=ok"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, Job LEDGER-DATENSCHUTZ-1221 (Entscheidung Lars im Chat, 21.12.2026
+  14:43 MEZ; Spezifikation Eingangsbuch, Abschnitt 2.9). Das Eingangsbuch loescht
+  Zeilen nach retentionDays und auf Verlangen (erase) und sagt zugleich zu, dass
+  jede andere Aenderung auffaellt. Die beiden Zusagen ziehen gegeneinander: Eine
+  Loeschung, die die Kette bricht, macht jede Pruefung danach wertlos, und eine
+  Pruefung, die Luecken hinnimmt, sieht auch die unerlaubte nicht. Kein Vorfall;
+  die Pruefung haelt fest, was der Kunde seiner Aufsicht damit vorlegt.
+  Gegenproben am 22.12.2026, je eine Aenderung im Code: 13 von 13 machten die
+  Tests rot, darunter: Verkettung nicht verglichen, Loeschung ohne Vermerk
+  angenommen, Loeschlauf aus, SQLite ohne secure_delete (geloeschter Inhalt
+  stand weiter in der Datei), Schreiben ohne Sperre, volle IPv4, Query im Pfad.
+  23.12.2026: der Server hat Node 20.20.2, die Pruefung gab dort nur UNREADABLE
+  aus. Seitdem bringt sie ihr Node selbst mit, und der Workflow
+  ledger-invariants faehrt sie unter der Version des Servers.

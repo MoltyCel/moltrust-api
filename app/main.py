@@ -25,6 +25,7 @@ from app.sports import (
 from app.prediction_count import event_id_date_error
 from app import egress as _egress
 from app.did_web_identity import require_document_for as require_did_web_document_for
+from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import usage_register as _usage_register
 from app import renewal as _renewal
@@ -861,19 +862,10 @@ def _spawn_warm(raw_ip: str, prefix: str):
 
 
 def _anonymize_ip(ip: str) -> str:
-    """DSGVO: zero last octet (IPv4) or last 64 bits (IPv6)."""
-    if not ip or ip in ("unknown", "localhost", "127.0.0.1", "::1"):
-        return ip
-    try:
-        if ":" in ip:
-            parts = ip.split(":")
-            return ":".join(parts[:4]) + "::0"
-        parts = ip.split(".")
-        if len(parts) == 4:
-            return f"{parts[0]}.{parts[1]}.{parts[2]}.0"
-    except Exception:
-        pass
-    return ip
+    """DSGVO: the /24 (IPv4) or /64 (IPv6) network address, parsed with
+    ipaddress (app/ip_anon.py, ops TRUST-RING-LONG-1216). The per-network
+    registration limit below compares these values."""
+    return _ip_anon.anonymize_ip(ip)
 
 
 async def update_last_seen(did: str):
@@ -1653,7 +1645,7 @@ def check_registration_rate(api_key: str, max_per_hour: int = 2):
 # so it carries its own cost: a per-/24-IP DID cap, a per-email-domain DID cap
 # (non-public providers only), normalized-email dedup, and the per-key backoff
 # above. Tunable ceilings:
-EMAIL_PATH_MAX_DIDS_PER_IP_24H = 2       # per anonymized /24 (Option B)
+EMAIL_PATH_MAX_DIDS_PER_IP_24H = 2       # per anonymized IPv4 /24 or IPv6 /64 (Option B)
 EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H = 2   # per non-public email domain (Option A)
 
 # Major public mailbox providers: one shared domain = millions of unrelated
@@ -2049,7 +2041,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
             # free DID/credit faucet. Two independent DID-count gates over the
             # indexed columns stored at registration; the keyless PoP funnel
             # (0 credits) is deliberately left untouched.
-            #  (B) per anonymized /24 IP
+            #  (B) per anonymized network: IPv4 /24, IPv6 /64 (app/ip_anon.py)
             if reg_ip and reg_ip not in ("unknown", "localhost", "127.0.0.1", "::1"):
                 ip_count = await conn.fetchval(
                     "SELECT COUNT(*) FROM agents WHERE registration_ip = $1 AND created_at > now() - interval '24 hours'",
@@ -2058,7 +2050,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 if ip_count >= EMAIL_PATH_MAX_DIDS_PER_IP_24H:
                     raise HTTPException(429, (
                         f"Registration limit for this network reached (max "
-                        f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per /24 per 24h). "
+                        f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per IPv4 /24 or IPv6 /64 per 24h). "
                         f"For higher volume use keyless registration, which is gated by "
                         f"proof-of-work rather than by your network: "
                         f"GET /identity/register-challenge, then POST /identity/register-pop, "
@@ -4706,7 +4698,11 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
 
 # --- x402 Stats ---
 
-@app.get("/x402/stats")
+# Last week's figures next to the current ones (ops STATS-DELTA-1222).
+from app import stats_history  # noqa: E402
+
+
+@app.get("/x402/stats", responses={200: {"model": stats_history.X402Stats}})
 @limiter.limit("30/minute")
 async def x402_stats(request: Request, did: str = Query(default=None, max_length=128)):
     """Stats on /x402/verify usage. Optional: filter by DID."""
@@ -4760,6 +4756,8 @@ async def x402_stats(request: Request, did: str = Query(default=None, max_length
                     }
                     for r in rows
                 ],
+                "seven_days_ago": await stats_history.seven_days_ago(
+                    conn, stats_history.X402_FIELDS),
             }
 
 
@@ -7591,12 +7589,13 @@ with open(os.path.join(os.path.dirname(__file__), "sql", "agent_counts.sql")) as
     AGENT_COUNTS_SQL = _f.read()
 
 
-@app.get("/stats")
+@app.get("/stats", responses={200: {"model": stats_history.PublicStats}})
 @limiter.limit("60/minute")
 async def public_stats(request: Request):
     stats = {"agents": 0, "agents_total": 0, "agents_external": 0, "ratings": 0, "credentials": 0,
              "agents_registered": 0, "agents_active": 0, "agents_active_window_days": 0,
-             "agents_test": 0, "agents_partner_test": 0, "agents_usage": 0}
+             "agents_test": 0, "agents_partner_test": 0, "agents_usage": 0,
+             "seven_days_ago": stats_history.empty(stats_history.STATS_FIELDS)}
     if db_pool:
         async with db_pool.acquire() as conn:
             ext = await conn.fetchval("SELECT COUNT(*) FROM agents WHERE agent_type = 'external'") or 0
@@ -7621,6 +7620,8 @@ async def public_stats(request: Request):
                 stats["agents_partner_test"] = counts["partner_test"]
                 # Origin group "usage": registered on first use (ops WM-3).
                 stats["agents_usage"] = counts["usage"]
+            stats["seven_days_ago"] = await stats_history.seven_days_ago(
+                conn, stats_history.STATS_FIELDS)
     return stats
 
 from fastapi.middleware.cors import CORSMiddleware
@@ -11222,7 +11223,8 @@ async def ipr_submit(request: Request, api_key: str = Depends(verify_api_key)):
     return result
 
 
-@app.get("/vc/ipr/stats", tags=["Output Provenance"])
+@app.get("/vc/ipr/stats", tags=["Output Provenance"],
+         responses={200: {"model": stats_history.IprStats}})
 async def ipr_stats_endpoint():
     """Get aggregate IPR statistics."""
     if not db_pool:
@@ -11230,6 +11232,8 @@ async def ipr_stats_endpoint():
 
     async with db_pool.acquire() as conn:
         stats = await get_ipr_stats(conn)
+        stats["seven_days_ago"] = await stats_history.seven_days_ago(
+            conn, stats_history.IPR_FIELDS)
     return stats
 
 
@@ -13701,6 +13705,9 @@ app.include_router(caep_router)
 # Change subscriptions on the key's own DID (ops ADOPT-1-WATCH), under /caep/.
 from app.agent_watch_routes import router as agent_watch_router
 app.include_router(agent_watch_router)
+# Public count of API calls, sums only (ops STATS-USAGE-1220). /stats unchanged.
+from app.public_usage import router as public_usage_router  # noqa: E402
+app.include_router(public_usage_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router

@@ -1,0 +1,25 @@
+id: c-moltbook-replies-published
+titel: Jede Antwort des Rueckstandslaufs ist bei Moltbook verifiziert, also veroeffentlicht
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/agents/moltbook_backlog.py --check-published
+erwartung:
+  operator: contains
+  wert: "ok=1"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026 (ops MOLTBOOK-ANTWORT-1210). Moltbook versteckt Inhalte, bis die
+  Rechenaufgabe dazu beantwortet ist. Bei einem Kommentar steht die Aufgabe
+  unter comment.verification, ambassador.solve_verification las nur
+  verification und post.verification und meldete Erfolg. Von Juni bis Dezember
+  2026 waren alle 401 Beitraege von moltrust-agent verified und keiner der 509
+  Kommentare, ohne eine Fehlerzeile. Die Laufdateien nannten die Antworten
+  gesendet. Deshalb fragt diese Pruefung Moltbooks oeffentliche Liste und nicht
+  die eigene Akte: jede seit dem 23.12.2026 als gesendet gefuehrte Antwort der
+  letzten sieben Laeufe muss dort verification_status verified tragen. Ein
+  Faden, der sich nicht vollstaendig lesen laesst, ist UNREADABLE und Exit 2.

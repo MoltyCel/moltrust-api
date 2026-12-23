@@ -99,3 +99,37 @@ def test_digest_in_rotated_copy_is_read(tmp_path, capsys):
         fh.write(digest(TODAY, DIRTY))
     assert chk.main([str(log)]) == 1
     assert "news-scout-off-filter=3" in capsys.readouterr().out
+
+
+# ops NEWS-SCOUT-BREITE-1220: Deals and DACH are read with their own filters.
+DEALS_CLEAN = {
+    "Deals": [("https://news.google.com/f",
+               "Palo Alto Networks to Acquire Clutch Security to Track Agent Credentials"
+               " - Security Boulevard")],
+    "DACH": [("https://news.google.com/g",
+              "Saviynt führt Identitätsanbieter für KI-Agenten mit Delegationskontrollen ein"
+              " - Unite.AI")],
+}
+DEALS_DIRTY = {
+    "Deals": [("https://news.google.com/h",
+               "Cohu expands thermal portfolio by acquiring Oasis Materials - TradingView")],
+    "DACH": [("https://news.google.com/i",
+              "Zürich: Neue Tramlinie ab Dezember - Tages-Anzeiger")],
+}
+
+
+def test_deals_and_dach_clean_digest_is_silent(tmp_path, capsys):
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(TODAY, DEALS_CLEAN))
+    assert chk.main([str(log)]) == 0
+    assert "news-scout-off-filter=0 items=2" in capsys.readouterr().out
+
+
+def test_deals_and_dach_off_filter_items_are_reported(tmp_path, capsys):
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(TODAY, DEALS_DIRTY))
+    assert chk.main([str(log)]) == 1
+    out = capsys.readouterr().out
+    assert "news-scout-off-filter=2 items=2" in out
+    assert "deals [Deals] Cohu" in out
+    assert "dach [DACH] Zürich" in out

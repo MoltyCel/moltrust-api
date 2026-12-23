@@ -10,13 +10,16 @@ Dilithium3) only when the caller asks for it (`hybrid=True`, ops PQC-LIVE-W2,
 decision "Weg 2", Lars 06.12.2026). JCS (RFC 8785) canonicalization.
 See app/crypto/hybrid.py for the composite-signature verification contract.
 """
-import os, json, datetime, hashlib
+import os, json, datetime, hashlib, re
 from nacl.signing import SigningKey
 from app.crypto.kms_signer import get_decrypted_signing_key_hex
 from app.crypto.hybrid import dual_sign, verify_proof
 from app.crypto.issuer_did import build_issuer_did_document
 
 ISSUER_DID = "did:web:api.moltrust.ch"
+
+#: The one accepted spelling of a proofValue: what signature.hex() writes.
+_LOWER_HEX = re.compile(r"(?:[0-9a-f]{2})+")
 
 VC_V2_CONTEXT = "https://www.w3.org/ns/credentials/v2"
 VC_V1_CONTEXT = "https://www.w3.org/2018/credentials/v1"
@@ -139,6 +142,14 @@ def _verify_signed(credential: dict) -> dict:
         vm = p.get("verificationMethod")
         if not isinstance(vm, str) or not vm.startswith(ISSUER_DID):
             return {"valid": False, "error": f"Unknown verification method: {vm!r}"}
+        # One spelling per signature (ops DEFEKT-API-1222). bytes.fromhex also
+        # reads upper case and whitespace, but revocation and the leak canary
+        # look the presented text up in proof_value, which holds the lower-case
+        # hex we issued. Anything else would be valid and found by neither.
+        pv = p.get("proofValue")
+        if isinstance(pv, str) and pv and not _LOWER_HEX.fullmatch(pv):
+            return {"valid": False, "error": "proofValue is not lower-case hex, "
+                                             "the form the credential was issued in"}
 
     try:
         signing_key = get_signing_key()
