@@ -7,7 +7,9 @@ Usage:
       --name "Ownify" --email billing@ownify.example [--payer-ref pyr_...]
 
 The password is read from the RESELLER_PW env var or prompted (getpass) — never
-passed on the command line, never printed, never logged.
+passed on the command line, never printed, never logged. It has to satisfy
+app/password_policy.py, and it is a start password: the reseller replaces it
+before the first session.
 """
 import argparse
 import asyncio
@@ -18,6 +20,7 @@ import sys
 import asyncpg
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.password_policy import ListUnavailable, WeakPassword  # noqa: E402
 from app.reseller import create_reseller, ensure_reseller_tables  # noqa: E402
 
 
@@ -54,7 +57,11 @@ def main():
     if not password:
         print("error: empty password", file=sys.stderr)
         sys.exit(2)
-    asyncio.run(_run(args, password))
+    try:
+        asyncio.run(_run(args, password))
+    except (WeakPassword, ListUnavailable) as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
