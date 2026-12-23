@@ -28,6 +28,19 @@ deprecated field goes away.
   issuers to match has to allow this for these credentials.
 - Credentials issued under `/guard` do not carry the field yet.
 
+## Live with the deploy of ops FIX-IMPORT-ENDORSER-1223 — a score import counts as no endorser
+
+- Live since 23.12.2026. The trust score no longer reads an imported score
+  (`POST /identity/import-score`, `POST /identity/register-batch`) as an
+  endorser: it counts neither toward the minimum of three endorsers nor in the
+  score. Until now two endorsers and an import met the minimum.
+- `endorser_count` no longer includes the import. An agent with an import and no
+  endorsements has `endorser_count: 0` and is treated like any agent without
+  endorsements, including the opt-in cold-start answer.
+- A low imported value no longer lowers a score either.
+- The import routes answer as before, and `GET /skill/endorsements/{did}` still
+  lists the row.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and
