@@ -4,6 +4,23 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-ASVS-8 — a SPIFFE ID is bound only with an SVID from its trust domain
+
+- `POST /identity/spiffe/bind` accepts an SVID only if it chains to the CA
+  certificates configured for its trust domain. Until now a certificate the
+  caller had signed itself was enough. New answers: 422 `trust_bundle_missing`
+  when no CA certificates are configured for the trust domain, 403
+  `svid_chain_invalid` when the SVID does not chain to them, 503
+  `trust_bundle_unreadable` when they cannot be used. No trust domain is
+  configured at the time of this change.
+- Accepted keys: EC P-256 and P-384, RSA with 2048, 3072 or 4096 bits. The
+  challenge message is signed with ECDSA/SHA-256 (P-256), ECDSA/SHA-384 (P-384)
+  or RSA-PSS/SHA-256. Ed25519 and RSA with PKCS#1 v1.5 are no longer accepted.
+- `svid` may carry intermediate certificates after the leaf.
+- `GET /identity/spiffe/{spiffe_uri}` and `GET /identity/spiffe` carry
+  `svid_chain`: `verified`, or `not_checked` for a binding made before this
+  change.
+
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
 - New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
