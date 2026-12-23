@@ -1,17 +1,16 @@
 id: c-spiffe-binding-has-chain
-titel: Every SPIFFE binding since the fix names the bundle CA its SVID chained to
+titel: Every SPIFFE binding names the bundle CA its SVID chained to
 kategorie: "C"
 tempo: daily
 abfrage:
   art: sql
-  # Rows from the first full day after the deploy. Older bindings were made
-  # without a chain check; the API shows them as svid_chain "not_checked".
+  # Every row, without a cutoff: the bindings from before the chain check are
+  # removed (ops ALTBINDUNGEN-1211). tests/test_unproven_rows_any_age.py.
   wert: |
     SELECT count(*) FROM spiffe_bindings b
       LEFT JOIN spiffe_binding_proofs p
         ON p.spiffe_uri = b.spiffe_uri AND p.did = b.did
-     WHERE b.created_at >= '2026-12-25T00:00:00Z'
-       AND p.trust_root_sha256 IS NULL
+     WHERE p.trust_root_sha256 IS NULL
 erwartung:
   operator: eq
   wert: 0
@@ -23,4 +22,5 @@ herkunft: >
   certificate was enough for a binding. The query finds a binding that reached
   the table past the route, also from outside this repository, where
   c-spiffe-svid-chains-to-bundle cannot look. Behaviour:
-  tests/test_spiffe_trust_bundle.py.
+  tests/test_spiffe_trust_bundle.py. Until ops ALTBINDUNGEN-1211 (23.12.2026)
+  only rows from 25.12.2026 on were counted.
