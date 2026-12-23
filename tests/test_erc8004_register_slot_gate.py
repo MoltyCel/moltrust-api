@@ -19,6 +19,7 @@ import pytest_asyncio
 
 import app.main as m
 from app import accounts
+from app.api_key_store import stored_form
 
 DUAL = "/identity/erc8004/register"
 PLAIN = "/identity/register"
@@ -58,7 +59,8 @@ async def env(app_with_lifespan, async_client, ephemeral_signing_key, monkeypatc
             email = f"tc{uuid.uuid4().hex[:10]}@gmail.com"
             pr = None
             async with m.db_pool.acquire() as conn:
-                await conn.execute("INSERT INTO api_keys (key, email) VALUES ($1, $2)", key, email)
+                await conn.execute("INSERT INTO api_keys (key, email) VALUES ($1, $2)",
+                                   stored_form(key), email)
                 if account:
                     pr = await accounts.create_account_for_key(conn, key, email)
                     payers.append(pr)
@@ -92,7 +94,7 @@ async def env(app_with_lifespan, async_client, ephemeral_signing_key, monkeypatc
             await conn.execute("DELETE FROM agent_payer WHERE payer_ref = $1", pr)
             await conn.execute("DELETE FROM billing_subscriptions WHERE payer_ref = $1", pr)
         for k in keys:
-            await conn.execute("DELETE FROM api_keys WHERE key = $1", k)
+            await conn.execute("DELETE FROM api_keys WHERE key = $1", stored_form(k))
             m.API_KEYS.discard(k)
         for pr in payers:
             await conn.execute("DELETE FROM accounts WHERE payer_ref = $1", pr)
