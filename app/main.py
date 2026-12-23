@@ -13089,7 +13089,7 @@ _site_search_cache: dict = {}
 
 @app.get("/api/search")
 @limiter.limit("30/minute")
-async def site_search(request: Request, q: str = Query("", min_length=2, max_length=80)):
+async def site_search(request: Request, q: str = Query(min_length=2, max_length=80)):
     """Public site-wide search over all HTML pages."""
     import time as _time
     from bs4 import BeautifulSoup
