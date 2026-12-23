@@ -15,7 +15,7 @@ information_schema.columns. Findings:
   - a table the database does not have;
   - a column its table does not have.
 A missing table that every writing file also creates (CREATE TABLE IF NOT
-EXISTS, as app/admin_totp.py does at the first login) is named and not counted.
+EXISTS, as app/totp.py does at the first login) is named and not counted.
 
 Not seen: a table or column name put together at run time, an INSERT without a
 column list, and SQL in .sql, .sh and .js files. The statements with a name put

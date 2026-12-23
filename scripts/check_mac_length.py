@@ -37,7 +37,7 @@ FOLDERS = ("agent", "agents", "app", "lib", "moltbook", "monitor", "operator", "
 SKIP = {"tests", "node_modules", "venv", ".venv"}
 MIN_BITS = 128
 EXEMPT = {
-    "app/reseller_admin.py::totp_at":
+    "app/totp.py::totp_at":
         "RFC 6238: a six-digit code is made from 31 bits of the HMAC",
 }
 PROBE_DID = "did:moltrust:0000000000000000"

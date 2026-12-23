@@ -22,8 +22,8 @@ import pytest_asyncio
 
 import app.main as _m
 from app import admin_auth
-from app import admin_totp
 from app import reseller_admin as RA
+from app import totp
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -61,7 +61,7 @@ async def admin_env(app_module):
 
     async with _pool().acquire() as conn:
         await RA.ensure_reseller_admin_tables(conn)
-        await admin_totp.ensure_table(conn)
+        await totp.ensure_table(conn)
         # clean any prior test state
         for u in (LISTED, UNLISTED):
             await conn.execute("DELETE FROM admin_totp_used WHERE username=$1", u)
@@ -535,3 +535,42 @@ async def test_a_wrong_code_is_still_403_and_spends_nothing(admin_env):
         r = await _elevate(admin_env, tok, bad)
         assert r.status_code == 403, (bad, r.text)
     assert (await _elevate(admin_env, tok, code)).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# scripts/enroll_admin_totp.py: the first secret of an admin, since the login
+# needs one.
+# ---------------------------------------------------------------------------
+async def _enroll_on_server(user, ask, replace=False):
+    from scripts.enroll_admin_totp import enroll
+    async with _pool().acquire() as conn:
+        result = await enroll(conn, user, TOTP_KEY, replace, ask)
+        return result, await RA._read_secret(conn, user, TOTP_KEY)
+
+
+async def test_an_admin_enrolled_on_the_server_can_log_in(admin_env, monkeypatch):
+    monkeypatch.setattr(_m.limiter, "enabled", False, raising=False)
+    monkeypatch.setattr(_m, "verify_password", lambda u, p: True)
+    body = {"username": UNLISTED, "password": "p"}
+    assert (await admin_env.req("POST", "/admin/login", json=body)).status_code == 401
+    result, (secret, confirmed) = await _enroll_on_server(
+        UNLISTED, lambda s: RA.totp_at(s, time.time()))
+    assert (result, confirmed) == ("ok", True)
+    r = await admin_env.req("POST", "/admin/login", json={**body, "code": _next_code(secret)})
+    assert r.status_code == 200, r.text
+    admin_auth.invalidate_session(r.json()["token"])
+
+
+async def test_the_server_enrollment_stores_nothing_without_a_good_code(admin_env):
+    result, state = await _enroll_on_server(LISTED, lambda s: "")
+    assert result != "ok" and state == (None, False)
+    assert (await _enroll_on_server("nobody-test", lambda s: RA.totp_at(s, time.time())))[1] == (None, False)
+
+    tok = admin_env.admin_token(LISTED)
+    secret = await _enroll_and_confirm(admin_env, tok)
+    result, state = await _enroll_on_server(LISTED, _next_code)
+    assert "--replace" in result and state == (secret, True)
+    result, state = await _enroll_on_server(LISTED, lambda s: "", replace=True)
+    assert result != "ok" and state == (secret, True)
+    result, state = await _enroll_on_server(LISTED, _next_code, replace=True)
+    assert result == "ok" and state[1] is True and state[0] != secret

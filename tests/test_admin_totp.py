@@ -6,23 +6,30 @@ import pytest
 
 from app import admin_totp as at
 from app import reseller_admin as ra
+from app import totp
 
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 NOW = 1_760_000_000.0
 
 
+def test_codes_match_the_rfc_6238_vectors():
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # "12345678901234567890"
+    for ts, code in ((59, "287082"), (1111111109, "081804"), (20000000000, "353130")):
+        assert totp.totp_at(secret, ts) == code
+
+
 def test_matching_step_finds_the_current_and_neighbour_steps():
     for w in (-1, 0, 1):
         code = ra.totp_at(SECRET, NOW + w * 30)
-        assert at.matching_step(SECRET, code, now=NOW) == int((NOW + w * 30) // 30)
+        assert totp.matching_step(SECRET, code, now=NOW) == int((NOW + w * 30) // 30)
 
 
 def test_matching_step_refuses_old_wrong_and_malformed_codes():
-    assert at.matching_step(SECRET, ra.totp_at(SECRET, NOW - 120), now=NOW) is None
-    assert at.matching_step(SECRET, "000000", now=NOW) in (None, int(NOW // 30) - 1,
+    assert totp.matching_step(SECRET, ra.totp_at(SECRET, NOW - 120), now=NOW) is None
+    assert totp.matching_step(SECRET, "000000", now=NOW) in (None, int(NOW // 30) - 1,
                                                            int(NOW // 30), int(NOW // 30) + 1)
     for bad in ("", None, "12345a", "1234567", " "):
-        assert at.matching_step(SECRET, bad, now=NOW) is None
+        assert totp.matching_step(SECRET, bad, now=NOW) is None
 
 
 class _Conn:

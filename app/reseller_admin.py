@@ -13,15 +13,18 @@ harder than any reseller login, on THREE independent factors:
      case-insensitive.
   3. A confirmed TOTP second factor, verified at a step-up (POST .../elevate) that
      mints a short-lived elevated token. The data/action endpoints require that
-     elevated token — there is NO path to reseller-admin data without TOTP. The
-     token works only while the admin session it was made from is live, so a
-     logout, an ended or an idle session takes it along.
+     elevated token — there is NO path to reseller-admin data without TOTP. A code
+     works once: used at /admin/login or on one of the routes here, it is refused
+     with 401 everywhere after that (app/totp.py). The elevated token works only
+     while the admin session it was made from is live, so a logout, an ended or an
+     idle session takes it along.
 
 Enrollment (first time, no secret yet) is protected by factors (1)+(2) only — the
-verified existing admin auth + allowlist — because TOTP cannot yet exist. This is
-built on the checked Ist-Stand (admin auth = username/password session), not a
-guess. RE-enrollment (a confirmed secret already exists) additionally requires a
-valid current TOTP code, so a password-only attacker cannot overwrite the secret.
+verified existing admin auth + allowlist — because TOTP cannot yet exist. Since
+23.12.2026 factor (1) itself needs a confirmed secret, so a new admin gets the
+first one on the server: scripts/enroll_admin_totp.py. RE-enrollment (a confirmed
+secret already exists) additionally requires a valid current TOTP code, so a
+password-only attacker cannot overwrite the secret.
 
 TOTP secret is encrypted at rest (pgcrypto pgp_sym_encrypt) under
 RESELLER_ADMIN_TOTP_KEY (env). **Fail-closed:** if that key is unset, enrollment
@@ -29,10 +32,7 @@ and verification are impossible → no reseller-admin access at all.
 """
 import os
 import re
-import hmac
-import time
 import base64
-import struct
 import hashlib
 import secrets
 import logging
@@ -46,6 +46,8 @@ from app import ignored_fields
 from app import password_policy
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
+from app import totp
+from app.totp import totp_at  # noqa: F401 - the test suites reach it through this module
 
 log = logging.getLogger("reseller_admin")
 
@@ -76,31 +78,10 @@ def _hash_token(token: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# TOTP (RFC 6238, SHA1, 30s, 6 digits) — pure stdlib, no new dependency
+# TOTP: codes are computed and accepted in app/totp.py, nowhere else
 # ---------------------------------------------------------------------------
 def _b32_secret() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-
-
-def totp_at(secret_b32: str, ts: float, step: int = 30, digits: int = 6) -> str:
-    pad = "=" * ((8 - len(secret_b32) % 8) % 8)
-    key = base64.b32decode(secret_b32.upper() + pad)
-    counter = int(ts // step)
-    mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
-    off = mac[-1] & 0x0F
-    code = (struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % (10 ** digits)
-    return str(code).zfill(digits)
-
-
-def totp_verify(secret_b32: str, code: str, window: int = 1) -> bool:
-    if not (code and str(code).isdigit()):
-        return False
-    code = str(code).zfill(6)
-    now = time.time()
-    for w in range(-window, window + 1):
-        if hmac.compare_digest(totp_at(secret_b32, now + w * 30), code):
-            return True
-    return False
 
 
 def otpauth_uri(username: str, secret_b32: str) -> str:
@@ -214,6 +195,16 @@ async def _read_secret(conn, username, key):
     return secret, bool(row["confirmed"])
 
 
+async def _spend_code(conn, username, secret, code, wrong="invalid TOTP code"):
+    """Use up a TOTP code or refuse: 401 when it was used before on any route,
+    403 when it is missing or wrong."""
+    result = await totp.spend(conn, username, secret, code)
+    if result == totp.REPLAYED:
+        raise HTTPException(401, "TOTP code already used, wait for the next one")
+    if result != totp.OK:
+        raise HTTPException(403, wrong)
+
+
 # ---------------------------------------------------------------------------
 # Auth dependencies
 # ---------------------------------------------------------------------------
@@ -320,8 +311,9 @@ async def totp_enroll(request: Request, username: str = Depends(require_listed_a
                 body = await request.json()
             except Exception:
                 body = {}
-            if not totp_verify(cur_secret or "", str(body.get("code", ""))):
-                raise HTTPException(403, "current TOTP code required to re-enroll")
+            code = body.get("code") if isinstance(body, dict) else None
+            await _spend_code(conn, username, cur_secret, code,
+                              wrong="current TOTP code required to re-enroll")
         new_secret = _b32_secret()
         await _store_secret(conn, username, new_secret, key)
         await _audit(conn, username, "2fa_enroll_start")
@@ -338,8 +330,7 @@ async def totp_confirm(body: CodeBody, username: str = Depends(require_listed_ad
         secret, _ = await _read_secret(conn, username, key)
         if not secret:
             raise HTTPException(400, "no enrollment in progress")
-        if not totp_verify(secret, body.code):
-            raise HTTPException(403, "invalid TOTP code")
+        await _spend_code(conn, username, secret, body.code)
         await conn.execute("UPDATE reseller_admin_2fa SET confirmed = true, updated_at = now() WHERE username = $1", username)
         await _audit(conn, username, "2fa_confirmed")
     return {"confirmed": True}
@@ -354,8 +345,7 @@ async def elevate(body: CodeBody, request: Request, username: str = Depends(requ
         secret, confirmed = await _read_secret(conn, username, key)
         if not (secret and confirmed):
             raise HTTPException(403, "TOTP enrollment required before elevation")
-        if not totp_verify(secret, body.code):
-            raise HTTPException(403, "invalid TOTP code")
+        await _spend_code(conn, username, secret, body.code)
         # Hex, not token_urlsafe: the response scrubber in app/main.py
         # (SENSITIVE_PATTERNS) redacts any run of exactly 40 base64 characters and
         # "sk-" followed by 20 alphanumerics. About 1.8 % of token_urlsafe(32)
