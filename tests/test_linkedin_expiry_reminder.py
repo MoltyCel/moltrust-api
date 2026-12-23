@@ -169,3 +169,92 @@ async def test_the_command_in_the_message_starts_the_flow(world, async_client, m
     r = await async_client.get(path, headers={**cookie, **headers})
     m.invalidate_session(session)
     assert r.status_code == 200 and "authorize_url" in r.json() and "authorize_url" in command
+
+
+# ── the sources of the warning ──
+
+def test_a_token_that_renews_itself_is_not_announced(world):
+    world.store(EXPIRY, refreshable=True, refresh_token="r")
+    assert world.warner.linkedin_zugang() is None
+
+
+def test_no_token_means_no_message(world):
+    world.token_enc = None
+    world.day(EXPIRY.date())
+    assert world.sent == [] and world.heartbeat()["status"] == "ok"
+
+
+@pytest.mark.parametrize("broken", ["ciphertext", "no date", "database"])
+def test_an_unreadable_store_is_partial_and_not_quiet(world, monkeypatch, capsys, broken):
+    if broken == "ciphertext":
+        world.token_enc = b"not a token"
+    elif broken == "no date":
+        world.store(None)
+    else:
+        def down():
+            raise OSError("no database")
+        monkeypatch.setattr(li, "_connect", down)
+    world.warner.main(["--secrets", str(world.tmp / "secrets"), "--daten", str(world.tmp / "data")],
+                      jetzt=EXPIRY)
+    assert world.heartbeat()["status"] == "partial"
+    assert "Ablauf nicht lesbar: LinkedIn-Token" in capsys.readouterr().out
+
+
+def test_the_dry_run_names_the_same_steps(world):
+    text = world.auth_check.report({"stored": {"state": "none"}})
+    assert "https://moltrust.ch/admin/" in text and "403" in text
+    assert "<code>fetch(" in text and "r=&gt;r.json()" in text
+    assert "GET https://" not in text
+
+
+# ── the guard, scripts/check_linkedin_expiry_warned.py ──
+
+@pytest.fixture
+def guard(world, monkeypatch):
+    mod = _script("check_linkedin_expiry_warned")
+    monkeypatch.setattr(mod.warner, "DATEN", str(world.tmp / "data"))
+    return mod
+
+
+def _judge(guard, left):
+    return guard.main([], today=EXPIRY.date() - dt.timedelta(days=left))
+
+
+def test_the_guard_is_quiet_while_the_messages_go_out(world, guard, capsys):
+    for left in range(40, -5, -1):
+        # 04:00 the invariants, 04:40 and 04:45 the two runs.
+        assert _judge(guard, left) == 0, (left, capsys.readouterr().out)
+        world.day(EXPIRY.date() - dt.timedelta(days=left))
+    assert capsys.readouterr().out.count("LINKEDIN EXPIRY WARNED") == 45
+
+
+def test_the_guard_finds_a_run_that_does_not_know_the_token(guard, monkeypatch, capsys):
+    """The state of 23.12.2026, found sixty days before the token ends."""
+    monkeypatch.setattr(guard.warner, "linkedin_zugang", lambda: None)
+    assert _judge(guard, 60) == 1
+    assert "does not list the LinkedIn token" in capsys.readouterr().out
+
+
+def test_the_guard_finds_a_message_that_never_went_out(world, guard):
+    assert [_judge(guard, left) for left in (8, 7, 6, 1)] == [0, 0, 1, 1]
+    world.day(EXPIRY.date() - dt.timedelta(days=1))
+    assert [_judge(guard, left) for left in (0, -1)] == [0, 1]
+
+
+@pytest.mark.parametrize("lead, word", [(3, "7 days before: quiet"),
+                                        (14, "8 days before: vorlauf")])
+def test_the_guard_finds_a_shifted_lead(guard, monkeypatch, capsys, lead, word):
+    monkeypatch.setattr(guard.warner, "VORLAUF_TAGE", lead)
+    assert _judge(guard, 60) == 1 and word in capsys.readouterr().out
+
+
+def test_the_guard_finds_steps_that_are_cut(guard, monkeypatch, capsys):
+    monkeypatch.setattr(li, "REAUTH_COMMAND", li.REAUTH_COMMAND + "\nmore")
+    assert _judge(guard, 60) == 1
+    assert "its steps are cut" in capsys.readouterr().out
+
+
+def test_the_guard_does_not_pass_an_unreadable_store(world, guard, capsys):
+    world.token_enc = b"not a token"
+    assert _judge(guard, 60) == 2
+    assert "WARNED" not in capsys.readouterr().out

@@ -1019,7 +1019,9 @@ def check_linkedin_token(now: datetime.datetime) -> dict:
     arrives with seven days' notice. The one that matters is `reauth_due`: this
     app is not a Marketing Developer Platform partner, so LinkedIn issues it no
     programmatic refresh token and the renewal is a manual step. Finding that
-    out on day sixty would be finding it out too late.
+    out on day sixty would be finding it out too late. The message to Lars, seven
+    days before and on the day, comes from scripts/zugang_ablauf.py; a yellow
+    here is not passed on by itself.
     """
     try:
         from app import linkedin_oauth
