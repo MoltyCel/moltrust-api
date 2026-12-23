@@ -146,15 +146,37 @@ async def test_verify_calls_keep_the_row_and_lose_the_address(conn, monkeypatch)
     assert await column(conn, "x402_verify_calls", "caller_ip") == [None, None, "203.0.113.0"]
 
 
-async def test_a_full_address_in_a_young_verify_call_is_cut_to_its_network(conn, monkeypatch):
+async def test_full_addresses_from_before_the_fix_are_cut_to_the_network(conn):
+    """Fixed dates, not ages: the statement ends at the day the route was fixed."""
+    from app.address_retention import SHORTEN
     from app.ip_anon import anonymize_ip
     full = ["203.0.113.77", "203.0.113.78", "2001:db8:12:7::a", "46.225.175.218",
             "127.0.0.1", "unknown", "198.51.100.0"]
     for ip in full:
-        await add(conn, "x402_verify_calls", 1, queried_did=ip, caller_ip=ip)
-    await run_job(monkeypatch, conn)
+        await conn.execute("INSERT INTO x402_verify_calls VALUES ($1, $1, '2026-12-25 23:59:59')", ip)
+    # Stored after the fix, so a defect of the route that has to stay visible.
+    await conn.execute("INSERT INTO x402_verify_calls VALUES ('late', '203.0.113.77', '2026-12-26 00:00:00')")
+    await conn.execute(SHORTEN)
     stored = {r["queried_did"]: r["caller_ip"] for r in await conn.fetch("SELECT * FROM x402_verify_calls")}
+    assert stored.pop("late") == "203.0.113.77"
     assert stored == {ip: ip if ip in ("127.0.0.1", "unknown") else anonymize_ip(ip) for ip in full}
+
+
+async def test_the_daily_job_runs_the_shortening_and_names_a_failure():
+    from app.address_retention import SHORTEN, clear_expired
+    sent = []
+
+    class Db:
+        async def execute(self, sql):
+            sent.append(sql)
+            if sql == SHORTEN:
+                raise RuntimeError("boom")
+            return "UPDATE 0"
+
+    result = await clear_expired(Db())
+    assert sent[0] == SHORTEN
+    assert result.pop("x402_verify_calls.caller_ip shortening") is None
+    assert set(result.values()) == {0}
 
 
 async def test_the_geo_cache_forgets_a_network_not_seen_for_30_days(conn, monkeypatch):

@@ -138,16 +138,20 @@ ELSEWHERE = (
 )
 
 # /x402/verify stored the full address until ops FIX-X402-VERIFY-IP-1223. The rows
-# younger than the limit are cut to the network here, as app/ip_anon.py cuts a new
-# one. Once none is left the statement matches nothing.
+# from that time that are younger than the limit are cut to the network here, as
+# app/ip_anon.py cuts a new one. The date is the one from which
+# c-ip-anonymized-per-network counts the column: a full address stored later is a
+# defect of the route, and cutting it here every night would hide it.
 SHORTEN = """
 UPDATE x402_verify_calls v SET caller_ip = n.net
   FROM (SELECT DISTINCT caller_ip, CASE WHEN pg_input_is_valid(caller_ip, 'inet') THEN
                host(network(set_masklen(caller_ip::inet,
                     CASE family(caller_ip::inet) WHEN 4 THEN 24 ELSE 64 END))) END AS net
           FROM x402_verify_calls
-         WHERE caller_ip IS NOT NULL AND caller_ip NOT IN ('127.0.0.1', '::1')) n
- WHERE v.caller_ip = n.caller_ip AND n.net <> n.caller_ip"""
+         WHERE called_at < timestamp '2026-12-26 00:00:00'
+           AND caller_ip IS NOT NULL AND caller_ip NOT IN ('127.0.0.1', '::1')) n
+ WHERE v.caller_ip = n.caller_ip AND n.net <> n.caller_ip
+   AND v.called_at < timestamp '2026-12-26 00:00:00'"""
 
 
 async def clear_expired(conn) -> dict[str, int | None]:
