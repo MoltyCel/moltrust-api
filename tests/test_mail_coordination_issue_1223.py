@@ -104,7 +104,7 @@ def test_defect_job_goes_to_the_labelled_issue_when_the_old_one_is_full(gemeldet
 
 
 def test_the_number_is_read_for_every_post(gemeldet):
-    """The Telegram bot is a long-running process: a move must reach it without a restart."""
+    """A run can take longer than 15 minutes (look-back), so a move can fall into it."""
     gh = GH([ALT, NEU], aktiv=[[4700], [4711]])
     MA.kommentar("Mail-Agent: vor dem Wechsel", gh)
     MA.kommentar("Mail-Agent: nach dem Wechsel", gh)
