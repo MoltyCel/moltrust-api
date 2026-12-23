@@ -9,7 +9,8 @@ The agent reports that score about itself, so it must not count here, as it
 does not count toward MIN_ENDORSERS (tests/test_score_import_is_no_endorser.py).
 
 The violation and the import are written by their routes, against Postgres, and
-the penalty is read from GET /skill/trust-score/{did}.
+the penalty is read from GET /skill/trust-score/{did}. Standing test for
+docs/invariants/c-violation-penalty-applies.yaml, whose script runs here too.
 
 Silence probe: a real new endorser reduces the penalty by a fifth, with and
 without an import next to it.
@@ -17,9 +18,12 @@ without an import next to it.
 import datetime
 import secrets
 import uuid
+from pathlib import Path
 
+import asyncpg
 import pytest
 import pytest_asyncio
+import yaml
 
 SEED_SCORE = 80.0
 IMPORTER = "did:moltrust:external_import"
@@ -171,3 +175,103 @@ async def test_silence_an_endorser_from_before_the_confirmation_does_not(
         did, datetime.datetime.now(UTC) - datetime.timedelta(hours=2))
     body = await _scored(async_client, did)
     assert _penalty(body) == 25.0, body["breakdown"]
+
+
+async def test_a_breached_constraint_still_counts_next_to_a_violation(
+        async_client, credit_test_agent, world, monkeypatch):
+    """The failed query for the violation also dropped this part of the penalty."""
+    from app.swarm import violation_penalty as vp
+
+    async def one_breach(conn, did):
+        return [{"type": "rate_limit", "decay": 0.0}]
+
+    did, _, _ = await _agent_with_violation(async_client, credit_test_agent, world)
+    monkeypatch.setattr(vp, "_constraint_breaches", one_breach)
+    body = await _scored(async_client, did)
+    assert _penalty(body) == 35.0, body["breakdown"]
+
+
+async def test_without_a_readable_confirmation_time_the_penalty_stays_whole(
+        async_client, credit_test_agent, world):
+    did, _ = await credit_test_agent()
+    past = datetime.datetime.now(UTC) - datetime.timedelta(days=2)
+    for _ in range(3):
+        await world.endorsed_by_new_seed(did, past)
+    await world.violated(async_client, did, confirmed_at="last Tuesday")
+    await world.endorsed_by_new_seed(did, datetime.datetime.now(UTC))
+    body = await _scored(async_client, did)
+    assert _penalty(body) == 25.0, body["breakdown"]
+
+
+@pytest.mark.parametrize("text, hour", [
+    ("2026-12-23T12:00:00Z", 12),
+    ("2026-12-23T12:00:00+02:00", 10),
+    ("2026-12-23T12:00:00.123456", 12),
+    ("2026-12-23", 0),
+])
+def test_confirmation_times_as_the_writers_spell_them(text, hour):
+    from app.swarm.violation_penalty import _confirmed_at
+    at = _confirmed_at(text)
+    assert at.astimezone(UTC).hour == hour and at.tzinfo is not None
+
+
+@pytest.mark.parametrize("value", ["last Tuesday", "", None])
+def test_a_confirmation_time_that_is_none(value):
+    from app.swarm.violation_penalty import _confirmed_at
+    assert _confirmed_at(value) is None
+
+
+# ------------------------------------------------------------------ invariant
+
+
+@pytest_asyncio.fixture
+async def checker(app_with_lifespan):
+    """The probe of the invariant script on a connection like its own."""
+    from app.db_login import db_login
+    from scripts import check_violation_penalty as script
+    conn = await asyncpg.connect(**db_login(), statement_cache_size=0)
+    yield script, conn
+    await conn.close()
+
+
+async def test_invariant_is_quiet_and_leaves_no_row(checker):
+    script, conn = checker
+    assert await script.probe(conn) == []
+    for table, column in (("violation_records", "agent_did"), ("endorsements", "endorsed_did")):
+        assert await conn.fetchval(
+            f"SELECT count(*) FROM public.{table} WHERE {column} = $1", script.PROBE_DID) == 0
+
+
+async def test_invariant_finds_an_import_that_counts(checker, monkeypatch):
+    script, conn = checker
+    monkeypatch.setattr("app.swarm.trust_score.IMPORT_ENDORSER", "did:moltrust:someone-else")
+    found = await script.probe(conn)
+    assert [f.split(":")[0] for f in found] == [
+        "after a score import", "after a real new endorser"], found
+
+
+async def test_invariant_finds_a_penalty_that_is_never_applied(checker, monkeypatch):
+    """The defect itself: the text of the column goes to asyncpg as it is."""
+    script, conn = checker
+    monkeypatch.setattr("app.swarm.violation_penalty._confirmed_at", lambda value: value)
+    found = await script.probe(conn)
+    assert len(found) == 3 and all("query failed" in f for f in found), found
+
+
+async def test_invariant_reads_the_records(async_client, credit_test_agent, world, checker):
+    script, conn = checker
+    base = await script.records(conn)
+    did, _ = await credit_test_agent()
+    await world.violated(async_client, did)
+    assert await script.records(conn) == base
+    record = await world.violated(async_client, did, confirmed_at="last Tuesday")
+    assert set(await script.records(conn)) - set(base) == {
+        f"record {record['id']}: confirmed_at is no time"}
+
+
+def test_invariant_file_runs_the_script():
+    path = (Path(__file__).resolve().parent.parent / "docs" / "invariants"
+            / "c-violation-penalty-applies.yaml")
+    inv = yaml.safe_load(path.read_text())
+    assert inv["id"] == path.stem
+    assert "scripts/check_violation_penalty.py" in inv["abfrage"]["wert"]
