@@ -35,6 +35,7 @@ from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
 from app import board as _board
+from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
 from app import agent_profile as _agent_profile
 from app import geo_lang as _geo_lang
@@ -6269,26 +6270,26 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
 # truthy check at the call sites is cleaner.
 GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
-_oauth_states: dict[str, float] = {}  # state -> timestamp
+# The flow belongs to the browser that started it (ops FIX-ASVS-5): the state
+# alone used to be enough, and anybody can ask for a state here.
+_github_flows = _oauth_flow.Flows(cookie_name="github_oauth_flow",
+                                  cookie_path="/auth/github", ttl_seconds=600)
 
 @app.get("/auth/github")
 @limiter.limit("10/minute")
 async def github_auth_start(request: Request):
-    """Redirect to GitHub OAuth"""
+    """Redirect to GitHub OAuth. The callback needs the cookie set here."""
     if not GITHUB_CLIENT_ID:
         raise HTTPException(503, "GitHub OAuth not yet configured")
-    # MEDIUM-1: CSRF protection via state parameter
-    import time as _time
-    # Hex, not token_urlsafe: this state travels in the JSON body, where the
-    # 40-character pattern in SENSITIVE_PATTERNS redacted about 2.9 % of them
-    # (ops SCRUB-SWEEP).
-    state = secrets.token_hex(32)
-    _oauth_states[state] = _time.time()
-    # Purge expired states (>10min)
-    cutoff = _time.time() - 600
-    for k in [k for k, v in _oauth_states.items() if v < cutoff]:
-        _oauth_states.pop(k, None)
-    return JSONResponse({"redirect_url": f"https://github.com/login/oauth/authorize?client_id={GITHUB_CLIENT_ID}&scope=read:user&state={state}"})
+    flow = _github_flows.begin()
+    # state, code_challenge and code_challenge_method as documented in
+    # docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
+    resp = JSONResponse({"redirect_url": (
+        f"https://github.com/login/oauth/authorize?client_id={GITHUB_CLIENT_ID}"
+        f"&scope=read:user&state={flow.state}"
+        f"&code_challenge={flow.challenge}&code_challenge_method=S256")})
+    _github_flows.set_cookie(resp, flow)
+    return resp
 
 @app.get("/auth/github/callback")
 @limiter.limit("10/minute")
@@ -6296,16 +6297,15 @@ async def github_auth_callback(request: Request, code: str = Query(max_length=12
                                state: str = Query(default="", max_length=64)):
     if not GITHUB_CLIENT_ID:
         raise HTTPException(503, "GitHub OAuth not yet configured")
-    # MEDIUM-1: Validate CSRF state parameter
-    import time as _time
-    if not state or state not in _oauth_states:
-        raise HTTPException(403, "Invalid or missing state parameter")
-    if _time.time() - _oauth_states.pop(state) > 600:
-        raise HTTPException(403, "State parameter expired")
+    try:
+        flow = _github_flows.claim(state, _github_flows.cookie_from(request))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     async with httpx.AsyncClient(timeout=10.0) as client:
         token_resp = await client.post(
             "https://github.com/login/oauth/access_token",
-            json={"client_id": GITHUB_CLIENT_ID, "client_secret": GITHUB_CLIENT_SECRET, "code": code},
+            json={"client_id": GITHUB_CLIENT_ID, "client_secret": GITHUB_CLIENT_SECRET, "code": code,
+                  "code_verifier": flow.verifier},
             headers={"Accept": "application/json"}
         )
         if token_resp.status_code != 200:
@@ -14253,26 +14253,33 @@ async def board_get(request: Request):
 # Authorise and confirm. **Nothing posts from here** — by instruction, the
 # decision about automatic posting comes after this flow has run once.
 #
-# Both endpoints are admin-only in effect: /start hands back a URL that only
-# helps somebody who can then log in as @moltrust, and /callback is useless
-# without the state this server issued seconds earlier. They are not in the
-# agent card and not in the public OpenAPI surface — an OAuth handshake for one
-# human is not a capability other agents consume (Discovery-Checklist gate).
+# /start needs an admin session, and /callback needs the flow that session
+# opened, from the same browser (app/oauth_flow.py). They are not in the agent
+# card and not in the public OpenAPI surface — an OAuth handshake for one human
+# is not a capability other agents consume (Discovery-Checklist gate).
+#
+# Two paths, one handler: the admin page's cookie is scoped to /admin, so the
+# browser sends it only to the second. A bearer token works on both.
 
 @app.get("/oauth/linkedin/start", include_in_schema=False)
+@app.get("/admin/oauth/linkedin/start", include_in_schema=False)
 @limiter.limit("6/minute")
 async def linkedin_oauth_start(request: Request):
+    _get_admin_session(request)
     from app import linkedin_oauth
+    from app.admin_auth import session_ref
     try:
-        out = linkedin_oauth.start()
+        out = linkedin_oauth.start(session_ref(admin_token_from(request)))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
-    # The state goes back so a caller can see it was issued; it is single-use
-    # and worthless without the browser round trip.
-    return {"authorize_url": out["url"], "scopes": out["scopes"],
-            "state_expires_at": out["expires_at"],
-            "note": "Im Browser öffnen, als @moltrust bestätigen. "
-                    "Danach bestätigt der Trockenlauf die Mitglieds-Kennung."}
+    resp = JSONResponse({
+        "authorize_url": out["url"], "scopes": out["scopes"],
+        "state_expires_at": out["expires_at"],
+        "note": "Im selben Browser öffnen, als @moltrust bestätigen. "
+                "Danach bestätigt der Trockenlauf die Mitglieds-Kennung."},
+        headers={"Cache-Control": "no-store"})
+    linkedin_oauth.FLOWS.set_cookie(resp, out["flow"])
+    return resp
 
 
 @app.get("/oauth/linkedin/callback", include_in_schema=False)
@@ -14293,12 +14300,12 @@ async def linkedin_oauth_callback(
     if not code:
         raise HTTPException(status_code=400, detail="no code in callback")
     try:
-        linkedin_oauth.check_state(state or "")
+        linkedin_oauth.claim(state or "", linkedin_oauth.FLOWS.cookie_from(request))
+        stored = linkedin_oauth.complete(code)
     except PermissionError as e:
+        # Not our flow, or not the expected member. Nothing was stored.
+        logger.warning("linkedin oauth callback refused: %s", e)
         raise HTTPException(status_code=403, detail=str(e))
-    try:
-        stored = linkedin_oauth.exchange(code)
-        member = linkedin_oauth.fetch_member(stored["access_token"])
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
     # The token itself never leaves the server. What comes back is what the
@@ -14309,8 +14316,8 @@ async def linkedin_oauth_callback(
             "access_expires_at": stored.get("access_expires_at"),
             "refreshable": stored.get("refreshable"),
             "refresh_expires_at": stored.get("refresh_expires_at"),
-            "member_sub": member["member_sub"],
-            "author_urn": member["author_urn"],
+            "member_sub": stored["member_sub"],
+            "author_urn": stored["author_urn"],
             "posting": "nicht aktiviert"}
 
 mount_a2a(app)
