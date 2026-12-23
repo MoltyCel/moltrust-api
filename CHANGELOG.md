@@ -4,6 +4,26 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops ENFORCE-ECHTHEIT-1222 — a signed mandate is verified, an unsigned one is marked
+
+- `POST /enforce/check` and `POST /enforce/check-with-evidence` accept the signed
+  envelope as `aae_jws` instead of a bare `mandate`, with `ancestor_jws` for a
+  delegated one and `expected_issuer` to pin who may grant. Signature, key in force,
+  issuer, delegation chain, validity window and revocation are verified. What does not
+  hold, or cannot be determined, is `200` with `"verdict": "DENY"`, the reason, and a
+  stable code in `authenticity.code`.
+- Every answer of both endpoints, and every receipt, carries `authenticity`. For a bare
+  `mandate` its `status` is `not_checked`: the mandate is decided as before and its
+  origin was not verified. Verdicts, `record` and `core_digest` are unchanged.
+- Until now an `aae_jws` next to a `mandate` on `/enforce/check` was ignored. A
+  `mandate` that differs from the signed one is now a DENY.
+- `503` with `registry_unavailable` when the signing keys cannot be read.
+- `POST /vc/aae/evaluate`: `validity.revocation_check` is looked up. Until now an
+  envelope that carries it was always denied. An answer that names another `id`, any
+  error and a timeout are a DENY.
+- `moltrust-verify` repeats the signature check from the receipt (V5), from
+  moltrust-enforce 0.12.0.
+
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
 - New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
