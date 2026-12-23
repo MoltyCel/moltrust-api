@@ -1,0 +1,45 @@
+{
+  "name": "@moltrust/ledger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent inbound ledger for Express: one row per inbound call, with or without a MolTrust identity, offline against the MolTrust JWKS",
+  "main": "index.js",
+  "bin": {
+    "moltrust-ledger": "cli.js"
+  },
+  "license": "MIT",
+  "author": "Lars Kroehl <lars@moltrust.ch>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MoltyCel/moltrust-api.git",
+    "directory": "packages/ledger"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "vectors": "node test/make-vectors.js > test/id-level-vectors.json",
+    "bench:export": "node bench/export-1m.js"
+  },
+  "files": [
+    "index.js", "schema.js", "values.js", "sinks.js", "rotate.js", "lock.js", "chain.js", "ndjson.js",
+    "sqlite.js", "export.js", "privacy.js", "purge-worker.js", "cli.js", "serve-cli.js",
+    "gateway.js", "gateway-worker.js", "siem.js", "syslog.js", "docs/", "examples/", "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@moltrust/x402": "file:../x402"
+  },
+  "devDependencies": {
+    "express": "^5.1.0"
+  },
+  "peerDependencies": {
+    "express": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "express": {
+      "optional": true
+    }
+  }
+}

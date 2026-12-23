@@ -1,0 +1,20 @@
+name: ledger-envoy
+include:
+  - ../services.yml
+services:
+  gateway:
+    image: envoyproxy/envoy:v1.39.6
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      ledger:
+        condition: service_healthy
+      app:
+        condition: service_started
+    healthcheck:
+      # Opens a connection and sends nothing, so it leaves no row in the ledger.
+      test: [CMD, bash, -c, "</dev/tcp/127.0.0.1/8080"]
+      interval: 2s
+      retries: 30

@@ -4,6 +4,18 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1222 — a signature is accepted only as issued
+
+- `POST /credentials/verify`: a `proofValue` that is not lower-case hex, the
+  form every credential is issued in, is answered `"valid": false` with the
+  reason in `error`. Until now upper case and whitespace were accepted, and a
+  revoked credential respelled that way was answered `"valid": true`.
+- `POST /delegation/verify`: the signature part of a token, and of every proof
+  inside it, must be unpadded base64url as issued. Any other spelling is
+  `"valid": false`.
+- Credentials and tokens presented as issued keep their answers.
+- Live since 22.12.2026, 16:56 UTC. Reported externally on 22.12.2026.
+
 ## Live with the deploy of ops DEFEKT-API-1219 — on-chain rating feedback counts against the daily anchor budget
 
 - `POST /reputation/rate` for an agent with an ERC-8004 ID: the rating is

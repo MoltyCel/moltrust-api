@@ -1,0 +1,31 @@
+id: c-one-signature-spelling
+titel: Die Pruefer nehmen eine Signatur nur in der ausgegebenen Schreibweise an
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && set -a && . /home/moltstack/.moltrust_secrets && set +a && \
+    PYTHONPATH=/home/moltstack/moltstack /home/moltstack/moltstack/venv/bin/python \
+      scripts/check_one_signature_spelling.py | tail -1
+erwartung:
+  operator: contains
+  wert: "geschlossen 3 von 3"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, externe Meldung vom selben Tag, Job DEFEKT-API-1222. POST
+  /credentials/verify las proofValue mit bytes.fromhex, das Grossbuchstaben
+  und Leerraum annimmt; Widerruf und Leak-Canary suchen den vorgelegten Text
+  in credentials.proof_value und leak_canaries.proof_value. Dieselbe Signatur
+  in anderer Schreibweise war gueltig und wurde von beiden nicht gefunden.
+  Beim Nachstellen dieselbe Bauform an POST /delegation/verify: base64url mit
+  freien Bits im letzten Zeichen, Fuellzeichen oder fremden Zeichen, gesucht
+  wird ueber den SHA-256 des Tokens. Seit dem Fix gilt nur die ausgegebene
+  Schreibweise (app/credentials.py, app/delegation.py). Die Pruefung nimmt das
+  neueste gespeicherte Credential und verlangt: wie gespeichert gueltig, in
+  keiner anderen Schreibweise gueltig, ein Token-Segment nur in der Form des
+  eigenen Kodierers lesbar, und kein gespeicherter proof_value ausserhalb der
+  kleinen Hex-Ziffern (Bestand bei Einfuehrung: 0). Test:
+  tests/test_one_signature_spelling.py.

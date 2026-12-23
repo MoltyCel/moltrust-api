@@ -250,5 +250,9 @@ async def test_record_deposit_stores_the_canonical_form():
         async def execute(self, sql, *a):
             seen.append(a[0])
 
+        async def fetchval(self, sql, *a):  # claim_transfer (K6-04)
+            seen.append(a[0])
+            return 1
+
     assert await record_deposit(_Conn(), "AB" * 32, "0x" + "11" * 20, "did:moltrust:x", 1.0, 100, 1)
-    assert seen == ["0x" + "ab" * 32]
+    assert seen == ["0x" + "ab" * 32, "0x" + "ab" * 32]

@@ -1,0 +1,33 @@
+id: c-mail-phishing-nur-nach-regel
+titel: The mail agent files "Phishing-Verdacht" only by rule, with a failed sender authentication plus pressure or a foreign sign-in link
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-phishing
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  20.12.2026 (ops MAIL-AGENT-1216, trial report). Lars ruled on 17.12.2026
+  22:15 MEZ (issue comment 7821211317): phishing only outside lists and only
+  with a failed sender authentication plus pressure or a link to a foreign
+  sign-in page. A read-only replay of all 421 trial mails with the rules of
+  51fc201 and the reporter list loaded left six mails as
+  "Phishing-Verdacht", none of which met that rule: four came from the model
+  alone with dmarc, spf and dkim passed (platform notices, outreach), one IETF
+  datatracker relay mail carried
+  dmarc=pass and was flagged for a second, broken DKIM signature, one had a
+  failed DMARC but neither pressure nor a sign-in link. The agent now takes
+  the receiving MX's verdict (DMARC decides), needs the second condition, and
+  files a model's suspicion as "Werbung" without a draft. This check reads
+  the stored proposals, independently of that code path: every proposal made
+  since the fix (it carries the key "phishing_regel") that stands as
+  "Phishing-Verdacht" has one of the rule's reasons, no model source, no list
+  and no draft. Exit 1 lists the finding. No autofix: a wrong category is a
+  finding about the classifier, not a state to repair.

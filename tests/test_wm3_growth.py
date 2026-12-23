@@ -14,7 +14,8 @@ BMAP = g.bucket_map((ROOT / "app" / "sql" / "registry_export.sql").read_text())
 TODAY = dt.date(2026, 11, 23)  # a Monday
 
 
-def runner(groups=(), registered=666, rate=14, cost="0", cohort=("0", "0", "0", "0")):
+def runner(groups=(), registered=666, rate=14, cost="0", cohort=("0", "0", "0", "0"),
+           round_cost="0", round_cohort=("0",) * 7):
     answers = {
         g.Q_GROUPS_7D: [list(r) for r in groups],
         g.Q_GROUPS_LAST_WEEK: [list(r) for r in groups],
@@ -22,6 +23,8 @@ def runner(groups=(), registered=666, rate=14, cost="0", cohort=("0", "0", "0", 
         g.Q_RATE: [[str(rate)]],
         g.Q_BOUNTY_COST: [[cost]],
         g.Q_BOUNTY_COHORT: [list(cohort)],
+        g.Q_ROUND_COST: [[round_cost]],
+        g.Q_ROUND_COHORT: [list(round_cohort)],
     }
     return lambda sql: answers[sql]
 
@@ -145,3 +148,68 @@ def test_the_group_queries_carry_every_own_agent():
         for did in own_agent_dids():
             assert f"'{did}'" in q
         assert "GROUP BY 1, 2, 3" in q
+
+
+# --- AGENTS-1000 round (ops AGENTS-1000-1221) ---------------------------------
+
+def test_round_before_any_registration_is_zero_and_na():
+    line = g.round_line(0.0, 0, 0, 0, {})
+    assert line == ("AGENTS-1000 round: cost 0.00 USDC, valid 0, cost/valid n/a, "
+                    "error rate n/a, failed by reason: revoked 0, test 0, "
+                    "no_credential 0, no_call 0, pending 0")
+
+
+def test_round_failed_reasons_add_up_to_the_error_rate():
+    line = g.round_line(4.0, 40, 50, 6, {"revoked": 1, "test": 2,
+                                          "no_credential": 3, "no_call": 4})
+    assert "cost/valid 0.1000 USDC" in line
+    assert "error rate 20% (10/50)" in line
+    assert "failed by reason: revoked 1, test 2, no_credential 3, no_call 4" in line
+    assert line.endswith("pending 6")
+
+
+def test_daily_lines_carry_the_round_as_fourth_line():
+    lines = g.daily_lines(run=runner(round_cost="2.5",
+                                     round_cohort=("25", "30", "4", "1", "0", "2", "2")),
+                          today=TODAY)
+    assert len(lines) == 4
+    assert lines[3] == ("AGENTS-1000 round: cost 2.50 USDC, valid 25, cost/valid 0.1000 USDC, "
+                        "error rate 17% (5/30), failed by reason: revoked 1, test 0, "
+                        "no_credential 2, no_call 2, pending 4")
+
+
+def test_a_failed_round_read_keeps_the_other_three_lines():
+    import subprocess
+    base = runner()
+
+    def run(sql):
+        if sql == g.Q_ROUND_COHORT:
+            raise subprocess.CalledProcessError(1, "psql")
+        return base(sql)
+    lines = g.daily_lines(run=run, today=TODAY)
+    assert len(lines) == 4
+    assert lines[2].startswith("WM-3 bounty: ")
+    assert lines[3] == "AGENTS-1000 round: not available (CalledProcessError)"
+
+
+def test_the_round_sql_matches_its_constants():
+    assert f"LIKE '{g.ROUND_PREFIX}%'" in g.Q_ROUND_COST
+    assert f"LIKE '{g.ROUND_PREFIX}%'" in g.Q_ROUND_COHORT
+    assert g.BOUNTY_PREFIX not in g.Q_ROUND_COHORT
+    # The reasons are tried in the documented order, and every one is counted.
+    case = g.Q_ROUND_COHORT.split("CASE", 1)[1].split("END AS reason", 1)[0]
+    pos = [case.index(f"THEN '{r}'") for r in g.ROUND_REASONS]
+    assert pos == sorted(pos)
+    for r in g.ROUND_REASONS:
+        assert f"reason = '{r}'" in g.Q_ROUND_COHORT
+
+
+def test_a_round_registration_needs_a_credential_and_a_call():
+    """The stricter rule: the WM-3 cohort asks for a call only, this one also
+    for a credential issued to the DID. Negative case: the WM-3 query has no
+    credential condition, so a register-usage DID can be valid there and not
+    here."""
+    assert "FROM credentials c" in g.Q_ROUND_COHORT
+    assert "c.subject_did = a.did" in g.Q_ROUND_COHORT
+    assert "FROM usage_daily_keys k" in g.Q_ROUND_COHORT
+    assert "credentials" not in g.Q_BOUNTY_COHORT
