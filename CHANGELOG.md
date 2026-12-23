@@ -4,6 +4,16 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-SLOT-DUAL-1219 — agent slots count on both register routes
+
+- `POST /identity/erc8004/register` now counts against the agent slots of a paid
+  plan. When all slots are in use the answer is `402 slot_limit_reached`, with
+  the same body as on `POST /identity/register`, and nothing is registered.
+- Agents registered there count for the account from now on. Agents registered
+  there earlier are not added.
+- Parallel registrations of one account can no longer share its last free slot.
+- Keys without a paid plan have no slot limit, as before.
+
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
 - New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
