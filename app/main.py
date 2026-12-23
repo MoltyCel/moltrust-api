@@ -9862,21 +9862,20 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
             did,
         )
 
-        # Fetch trust score from cache
-        trust_score = None
-        grade = None
+        # Through compute_phase2_score, never from trust_score_cache: the column
+        # holds -1.0 for a withheld score and outlives its validity. Until ops
+        # DEFEKT-SPIFFE-SCORE-1223 this route printed that as -1.0, grade F.
         revoked = revocation_of(agent)
         if revoked:
             trust_score = 0.0
             grade = REVOKED_GRADE
+            withheld = False
         else:
-            cached = await conn.fetchrow(
-                "SELECT score FROM trust_score_cache WHERE did = $1", did
-            )
-            if cached and cached["score"] is not None:
-                from app.swarm.trust_score import score_to_grade
-                trust_score = cached["score"]
-                grade = score_to_grade(trust_score)
+            from app.swarm.trust_score import compute_phase2_score, score_to_grade
+            result = await compute_phase2_score(did, conn)
+            trust_score = result["score"]
+            grade = score_to_grade(trust_score)
+            withheld = result["withheld"]
 
     ac = (agent["agent_class"] if agent else None) or "autonomous"
     return {
@@ -9885,6 +9884,7 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
         "display_name": agent["display_name"] if agent else None,
         "trust_score": trust_score,
         "grade": grade,
+        "withheld": withheld,
         "agent_classification": {
             "agent_class": ac,
             "agent_framework": agent["agent_framework"] if agent else None,
@@ -13851,47 +13851,61 @@ app.include_router(_leak_canary.router)
 # ── Attestations Endpoint ─────────────────────────────────────────────────────
 
 import uuid as _uuid
-from datetime import timedelta, timezone
+from datetime import timezone
 
 @app.get("/attestations/{attestation_id}")
 async def get_attestation(attestation_id: str, did: str = None):
     """
     Resolve a MolTrust behavioral_trust attestation by ID.
     Compatible with aeoess/agent-governance-vocabulary canonical signal format.
+    A withheld score has no value: `value` is null, `grade` N/A, `withheld` true.
     """
+    from app.swarm.trust_score import compute_phase2_score, score_to_grade
     target_did = did or f"did:moltrust:{attestation_id}"
 
+    result = validity = None
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT did, score, computed_at FROM trust_score_cache WHERE did = $1",
-            target_did
-        )
+        # Only a DID that was scored before has an attestation. Asked first, so
+        # an unknown DID is a 404 and gets no cache row.
+        known = await conn.fetchval(
+            "SELECT 1 FROM trust_score_cache WHERE did = $1", target_did)
         # Asked of agents, never of the cache: a revocation by hand
         # (UPDATE agents SET revoked_at = ...) leaves the trust_score_cache
         # row in place, and until 2026-10-20 this route printed its grade.
         revoked = await revocation_for_did(conn, target_did)
+        if known and not revoked:
+            # The score comes from compute_phase2_score. The column holds -1.0
+            # for a withheld score and outlives its validity; until ops
+            # DEFEKT-SPIFFE-SCORE-1223 both were handed out here as a value.
+            result = await compute_phase2_score(target_did, conn)
+            validity = await conn.fetchrow(
+                "SELECT computed_at, cache_valid_until FROM trust_score_cache WHERE did = $1",
+                target_did)
 
-    if not row:
+    if not known:
         raise HTTPException(404, f"No attestation found for {target_did}")
 
-    now = _dt.datetime.now(timezone.utc)
-    expires = now + timedelta(hours=1)
     if revoked:
         # No value, no grade, and nothing that expires into a valid state.
-        score, grade, issued_at, expires_at = None, REVOKED_GRADE, now.isoformat(), None
+        score, grade, withheld = None, REVOKED_GRADE, False
+        issued_at, expires_at = _dt.datetime.now(timezone.utc).isoformat(), None
     else:
-        score = float(row["score"])
-        grade = "S" if score >= 95 else "A" if score >= 80 else "B" if score >= 60 else "C" if score >= 40 else "D" if score >= 20 else "F"
-        issued_at = row["computed_at"].isoformat() if row["computed_at"] else now.isoformat()
-        expires_at = expires.isoformat()
+        score, withheld = result["score"], result["withheld"]
+        # This vocabulary has an S above the A of score_to_grade.
+        grade = "S" if score is not None and score >= 95 else score_to_grade(score)
+        # The attestation ends when the score it states does. The row can be
+        # gone again if the score was invalidated in between.
+        issued_at = validity["computed_at"].isoformat() if validity else None
+        expires_at = validity["cache_valid_until"].isoformat() if validity else None
 
     return {
         "id": attestation_id,
-        "did": row["did"],
+        "did": target_did,
         "canonical_signal": "behavioral_trust",
         "value": score,
         "scale": "0-100",
         "grade": grade,
+        "withheld": withheld,
         "revoked": revoked,
         "issued_at": issued_at,
         "expires_at": expires_at,
