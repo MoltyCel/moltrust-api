@@ -5,8 +5,9 @@
     python3 scripts/escrow_reconcile.py --apply    # abgeschlossene Zeilen fortschreiben
     python3 scripts/escrow_reconcile.py --json
 
-Exit 0 jede Escrow-Zeile zugeordnet, 1 eine Zeile ohne Zuordnung oder eine
-Teilauszahlung, 2 Datenbank, Markt oder Kette nicht lesbar.
+Exit 0 jede Escrow-Zeile zugeordnet, 1 eine Zeile ohne Zuordnung, eine
+Teilauszahlung oder ein geleertes Escrow ohne Beleg, 2 Datenbank, Markt oder
+Kette nicht lesbar.
 
 f-no-stale-escrow meldete am 16.10.2026 zwei Zeilen (#88, #89), und beide
 liegen wirklich. Danebenliegend standen drei weitere auf `escrowed`, die die
@@ -34,6 +35,11 @@ Geschrieben wird nur `spent` oder `refunded`, nur auf Zeilen, die noch
 Award-Transaktion existiert, ist erfolgreich, und sie bewegt mindestens den
 Escrow-Betrag in USDC. Eine Teilauszahlung wird gemeldet und nicht
 geschrieben — wie eine Praemie aufgeteilt wird, ist keine Buchhaltungsfrage.
+`refunded` braucht die Rueckzahlung selbst: den Eingang in voller Hoehe vom
+Escrow-Vertrag, in dessen Transaktion der Vertrag diese Aufgabe nennt. Bis zum
+23.12.2026 entschied der Status des Marktes. Der heisst nach dem Ablauf
+`expired`, und so standen 5,41 USDC aus Runde 2 fuenf Wochen nach ihrer
+Rueckkehr noch als „liegt wirklich" im Bericht.
 Nichts hier nimmt an, zahlt, erstattet, verlaengert oder loescht.
 """
 from __future__ import annotations
@@ -220,23 +226,131 @@ def abrechnung_gedeckt(task, receipts, mikro_soll):
                   f"tx {' '.join(h[:12] for h in txs)}")
 
 
-def befund(zeile, task, receipts):
-    """(neuer_zustand oder None, text) fuer eine Escrow-Zeile."""
+def transferverlauf(wallet):
+    """Alle Token-Transfers der Wallet auf Base, nachweislich vollstaendig.
+
+    Der Leser kommt aus wallet_reconcile.py, damit es nur einen gibt.
+    `chain_outflows` steht davor, weil es den Verlauf gegen den Kontostand haelt
+    und wirft, wenn der Index nachhaengt. Ohne diese Probe hiesse „noch nicht
+    indexiert" hier „nicht zurueckgezahlt".
+    """
+    import wallet_reconcile as wr  # erst hier: nur Zeilen ohne Award brauchen ihn
+    wr.chain_outflows(wallet)
+    return wr._ankr_transfers(wallet, wr.ankr_multichain_url())
+
+
+def _klein(wert):
+    return str(wert or "").lower()
+
+
+def _usdc_transfers(receipt):
+    """(von, an, mikro) je USDC-Transfer eines Receipts."""
+    for log in receipt.get("logs") or []:
+        topics = [_klein(t) for t in log.get("topics") or []]
+        if _klein(log.get("address")) == USDC and len(topics) == 3 and topics[0] == XFER:
+            yield "0x" + topics[1][-40:], "0x" + topics[2][-40:], int(log["data"], 16)
+
+
+def _vertrag_nennt(receipt, vertrag, task_id):
+    """Die Logs, in denen dieser Vertrag diese Aufgabe nennt."""
+    return [log for log in receipt.get("logs") or []
+            if _klein(log.get("address")) == vertrag
+            and len(log.get("topics") or []) > 1 and _klein(log["topics"][1]) == task_id]
+
+
+def rueckzahlung_zu(task, escrow_receipt, mikro_soll, hole_receipt, hole_verlauf):
+    """Die Transaktion, die dieses Escrow an den Auftraggeber zurueckgab, oder None.
+
+    Der Markt nennt keinen Hash der Rueckzahlung, und sein Status ist nur ein
+    Wort: ein abgelaufenes Escrow heisst dort `expired`, ob es zurueck ist oder
+    nicht. Gesucht wird deshalb im Verlauf der Wallet: ein USDC-Eingang in
+    voller Hoehe, von dem Vertrag, bei dem die Einzahlung ankam. Zwei gleich
+    hohe Escrows unterscheidet der Betrag nicht. Darum muss der Vertrag in
+    derselben Transaktion diese Aufgabe mit diesem Betrag und diesem Empfaenger
+    nennen.
+
+    Ein Eingang, dessen Receipt nicht lesbar ist, wirft: er kann die
+    Rueckzahlung sein, und „nicht gelesen" ist nicht „nicht zurueck".
+    """
+    task_id, wallet = _klein(task.get("id")), _klein(task.get("requester"))
+    vertraege = {an for _, an, _ in _usdc_transfers(escrow_receipt)
+                 if _vertrag_nennt(escrow_receipt, an, task_id)}
+    if not vertraege or not wallet:
+        raise RuntimeError("Escrow-Vertrag oder Auftraggeber nicht bestimmbar")
+    for t in hole_verlauf(wallet):
+        von = _klein(t.get("fromAddress"))
+        if (_klein(t.get("contractAddress")) != USDC or _klein(t.get("toAddress")) != wallet
+                or von not in vertraege or int(t.get("valueRawInteger") or 0) != mikro_soll):
+            continue
+        tx = t.get("transactionHash")
+        receipt = hole_receipt(tx)
+        if not receipt:
+            raise RuntimeError(f"kein Receipt zu {str(tx)[:12]}, Rueckzahlung nicht pruefbar")
+        if str(receipt.get("status")) != "0x1" or (von, wallet, mikro_soll) not in _usdc_transfers(receipt):
+            continue
+        for log in _vertrag_nennt(receipt, von, task_id):
+            empfaenger = {"0x" + _klein(x)[-40:] for x in log["topics"][2:]}
+            # Als Text verglichen: ein Ereignis ohne Daten traegt „0x", keine Zahl.
+            if wallet in empfaenger and _klein(log.get("data")) == f"0x{mikro_soll:064x}":
+                return tx
+    return None
+
+
+def markt_haelt_noch(task):
+    """Ob der Markt fuer diese Aufgabe noch Geld im Escrow fuehrt."""
+    if task.get("status") in ("cancelled", "canceled", "refunded"):
+        return False
+    return str((task.get("escrow") or {}).get("booked")) != "0"
+
+
+def befund(zeile, task, receipts, rueckzahlung=None):
+    """(neuer_zustand oder None, text) fuer eine Escrow-Zeile.
+
+    `rueckzahlung` ist die belegte Transaktion aus rueckzahlung_zu. Der Status
+    des Marktes allein setzt keine Zeile auf `refunded`.
+    """
     if task is None:
         return None, "keine Aufgabe zu dieser Escrow-Transaktion gefunden"
     ref = task.get("referenceCode") or "?"
     status = str(task.get("status") or "?")
     phase = str(task.get("phase") or "?")
     awards = task.get("awards") or []
-    if status in ("cancelled", "canceled", "refunded") and not awards:
-        return "refunded", f"{ref}: {status}, kein Award — Escrow zurueck"
     if awards:
         gedeckt, wie = abrechnung_gedeckt(task, receipts, zeile["mikro"])
         if gedeckt:
             return "spent", f"{ref}: {status}/{phase}, abgerechnet — {wie}"
         return None, f"{ref}: {status}/{phase}, Awards ohne volle Deckung — {wie}"
+    if rueckzahlung:
+        return "refunded", (f"{ref}: {status}/{phase}, kein Award — Escrow zurueck, "
+                            f"tx {rueckzahlung[:12]}")
+    if not markt_haelt_noch(task):
+        return None, (f"{ref}: {status}/{phase}, kein Award — der Markt fuehrt nichts mehr im "
+                      f"Escrow, auf der Kette steht keine volle Rueckzahlung")
     return None, (f"{ref}: {status}/{phase}, kein Award, {zeile['alter_tage']:.1f} "
                   f"Tage — Escrow liegt wirklich")
+
+
+def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None):
+    """(neuer_zustand oder None, text, task, ungeklaert) fuer eine Escrow-Zeile.
+
+    Der eine Weg fuer Abgleich und Wache (check_escrow_abschluss.py). Wirft,
+    wenn Markt, Knoten oder Verlauf keine Auskunft geben.
+    """
+    hole_receipt = hole_receipt or (lambda h: rpc("eth_getTransactionReceipt", [h]))
+    hole_verlauf = hole_verlauf or transferverlauf
+    task = aufgabe_zu(zeile["tx"], hole_receipt, hole_task)
+    receipts, zurueck = {}, None
+    awards = (task or {}).get("awards") or []
+    for a in awards:
+        h = a.get("settlementTxHash")
+        if h and h not in receipts:
+            receipts[h] = hole_receipt(h)
+    if task and not awards:
+        zurueck = rueckzahlung_zu(task, hole_receipt(zeile["tx"]) or {}, zeile["mikro"],
+                                  hole_receipt, hole_verlauf)
+    neu, text = befund(zeile, task, receipts, zurueck)
+    ungeklaert = neu is None and (task is None or bool(awards) or not markt_haelt_noch(task))
+    return neu, text, task, ungeklaert
 
 
 def main() -> int:
@@ -252,23 +366,20 @@ def main() -> int:
         print(f"Datenbank nicht lesbar: {exc}", file=sys.stderr)
         return 2
 
-    bericht, ungeklaert = [], 0
+    bericht = []
     for z in zeilen:
         if not z["tx"]:
-            bericht.append({**z, "neu": None, "text": "Zeile ohne tx_hash"})
-            ungeklaert += 1
+            bericht.append({**z, "neu": None, "text": "Zeile ohne tx_hash", "ungeklaert": True})
             continue
-        task = aufgabe_zu(z["tx"])
-        receipts = {}
-        for a in (task or {}).get("awards") or []:
-            h = a.get("settlementTxHash")
-            if h and h not in receipts:
-                receipts[h] = rpc("eth_getTransactionReceipt", [h])
-        neu, text = befund(z, task, receipts)
-        if neu is None and (task is None or (task.get("awards") or [])):
-            ungeklaert += 1
-        bericht.append({**z, "neu": neu, "text": text,
+        try:
+            neu, text, task, offen = beurteile(z)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt, Knoten oder Verlauf
+            # Vor dem ersten Schreiben: ein halb gelesener Lauf schreibt nichts.
+            print(f"#{z['id']} nicht lesbar: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        bericht.append({**z, "neu": neu, "text": text, "ungeklaert": offen,
                         "ref": (task or {}).get("referenceCode")})
+    ungeklaert = sum(b["ungeklaert"] for b in bericht)
 
     geschrieben = []
     if args.apply:
@@ -286,7 +397,7 @@ def main() -> int:
             print("Keine Escrow-Zeile in pool_spend.")
         for b in bericht:
             marke = {"spent": "ABGERECHNET", "refunded": "ERSTATTET"}.get(
-                b["neu"], "LIEGT" if b["neu"] is None else b["neu"])
+                b["neu"], "UNGEKLAERT" if b["ungeklaert"] else "LIEGT")
             print(f"[{marke}] #{b['id']} {b['usdc']} USDC — {b['text']}")
         if args.apply:
             print(f"\nFortgeschrieben: {len(geschrieben)} Zeile(n) "
