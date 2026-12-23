@@ -3418,7 +3418,9 @@ async def get_trust_score(request: Request, did: str):
 #   3. SDK is Python-first (`app/sdk/trust_gate.py`). TypeScript ships as
 #      a doc snippet; no npm package until the endpoint is verified live.
 
-GATE_REGISTER_URL = "https://moltrust.ch/register"
+# The same address as invite.register_url in the agent card. Checked by
+# scripts/check_register_urls.py: it has to be a POST route of this app.
+REGISTER_URL = "https://api.moltrust.ch/identity/register-pop"
 
 
 async def _log_gate_event(
@@ -3501,7 +3503,7 @@ async def trust_gate(
                 "reason": "agent_not_found",
                 "trust_score": None,
                 "min_score_required": min_score,
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         # A revoked DID is denied whatever its score. This query selected
@@ -3553,7 +3555,7 @@ async def trust_gate(
                 "trust_score": float(score),
                 "min_score_required": min_score,
                 "score_source": "behavioral",
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         # Path 3 — withheld. Cold-start is opt-in, and only for a DID without
@@ -3570,7 +3572,7 @@ async def trust_gate(
                 "reason": "score_withheld",
                 "trust_score": None,
                 "min_score_required": min_score,
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         from app.cold_start import get_cold_start_score
@@ -3590,7 +3592,7 @@ async def trust_gate(
                 "min_score_required": min_score,
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         if cs_score >= min_score:
@@ -3620,7 +3622,7 @@ async def trust_gate(
             "min_score_required": min_score,
             "score_source": "cold_start",
             "cold_start_basis": cold.get("cold_start_basis"),
-            "register_url": GATE_REGISTER_URL,
+            "register_url": REGISTER_URL,
         }
 
 
@@ -13804,7 +13806,7 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
         "revoked": revoked,
         "trust_score": trust_score,
         "grade": grade,
-        "register_url": f"https://moltrust.ch/register?wallet={address}" if not agent else None,
+        "register_url": REGISTER_URL if not agent else None,
     }
 
 # ── Billing Router ──
