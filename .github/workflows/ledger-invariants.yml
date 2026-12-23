@@ -41,6 +41,19 @@ jobs:
         with:
           node-version: '20.20.2'
 
+      # A guard that cannot fetch its node must say so, never pass.
+      - name: a wrong checksum or no download is not ok
+        run: |
+          dir=$(mktemp -d)
+          sed -E 's/sum=[0-9a-f]{64}/sum=0000000000000000000000000000000000000000000000000000000000000000/' \
+            scripts/node_for_ledger.sh > "$dir/wrong-sum.sh"
+          if sh "$dir/wrong-sum.sh" "$dir"; then
+            echo "::error::a wrong checksum was accepted"; exit 1
+          fi
+          if https_proxy=http://127.0.0.1:9 sh scripts/node_for_ledger.sh "$dir"; then
+            echo "::error::no download, yet a node was reported"; exit 1
+          fi
+
       - name: every ledger invariant is ok
         run: |
           python3 - <<'EOF'
