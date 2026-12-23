@@ -40,6 +40,40 @@ def c(cid, author, text="Does the anchor survive a key rotation?", when=OLD, rep
                  "created_at": when, "replies": replies or []}, **kw)
 
 
+SHIPPED = mb.ENABLED
+
+
+@pytest.fixture(autouse=True)
+def _backlog_on(monkeypatch):
+    """The rules below are tested with the backlog on; it is off in production."""
+    monkeypatch.setattr(mb, "ENABLED", True)
+
+
+# ── switched off (Lars, 23.12.2026) ──
+
+def test_backlog_is_off_and_never_due(monkeypatch):
+    assert SHIPPED is False
+    monkeypatch.setattr(mb, "ENABLED", SHIPPED)
+    assert not mb.due({}, NOW)
+    assert not mb.due({}, NOW, force=True)
+
+
+def test_switched_off_backlog_reads_nothing_and_writes_no_run_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(ambassador, "DRY_RUN", False)
+    monkeypatch.setattr(mb, "ENABLED", SHIPPED)
+    monkeypatch.setattr(mb, "OUT_DIR", tmp_path)
+
+    def touched(*a, **k):
+        raise AssertionError("the switched-off backlog went on")
+
+    monkeypatch.setattr(mb, "new_record", touched)
+    monkeypatch.setattr(mb, "collect", touched)
+    state = {}
+    ambassador.cmd_backlog(state, force=True)
+    assert state == {}
+    assert list(tmp_path.iterdir()) == []
+
+
 # ── which comment is ours to answer ──
 
 def test_addressed_and_answered():
