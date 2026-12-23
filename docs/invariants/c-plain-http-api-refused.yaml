@@ -1,0 +1,26 @@
+id: c-plain-http-api-refused
+titel: Port 80 of api.moltrust.ch refuses API paths and redirects only the pages opened in a browser
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The nginx change is a manual step on the server. Until the date below an API
+  # path that still redirects is a HINWEIS in the report; afterwards it is red.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_plain_http.py --pending-until 2027-01-15
+erwartung:
+  operator: contains
+  wert: "PORT 80 AS EXPECTED"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-10, from the ASVS 5.0 self-assessment of
+  21.12.2026, V4.1.2). http://api.moltrust.ch answered every path with a 301 to
+  HTTPS, POST /identity/register included. A client configured with http://
+  works that way and sends its API key in clear text on every call before it is
+  redirected; nobody notices. nginx is not managed in this repo, so only a probe
+  from outside can tell whether the refusal is still there after the next edit
+  of its configuration. The probe sends no credentials and follows nothing.
