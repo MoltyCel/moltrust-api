@@ -90,11 +90,13 @@ def test_an_svid_cannot_issue_an_svid(ca):
         prove(k2, forged + svid)
 
 
-def test_an_expired_ca_vouches_for_nothing(monkeypatch, tmp_path):
-    old = CA(days=1, start_days=-10)
-    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [old]})
+def test_an_expired_ca_beside_a_valid_one_vouches_for_nothing(monkeypatch, tmp_path):
+    """One CA is in force, so the SVID of the other one is the caller's to renew."""
+    old, new = CA(name="old", days=1, start_days=-10), CA(name="new")
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [old, new]})
     with pytest.raises(sp.ChainInvalid):
         prove(*make_svid(URI, ca=old))
+    assert prove(*make_svid(URI, ca=new))["trust_root_sha256"] == sp._fingerprint(new.cert)
 
 
 @pytest.mark.parametrize("kw", [{"ca_flag": True}, {"key_usage": False}], ids=["is-a-ca", "no-key-usage"])
@@ -176,6 +178,40 @@ def test_a_broken_bundle_answers_with_an_id_and_logs_the_reason(monkeypatch, tmp
     assert reason in line
     # The operator's check still names the reason.
     assert check.check_bundles(tmp_path) == [f"{TRUST_DOMAIN}.crt: {reason}"]
+
+
+@pytest.mark.parametrize("window", [{"days": 1, "start_days": -10}, {"days": 30, "start_days": 5}],
+                         ids=["expired", "not-yet-valid"])
+def test_a_bundle_without_a_ca_in_force_is_503(window, monkeypatch, tmp_path, caplog):
+    """Whoever asks: the SVID of that CA and one that signed itself."""
+    ca = CA(**window)
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [ca]})
+    for svid in (make_svid(URI, ca=ca), make_svid(URI)):
+        caplog.clear()
+        with pytest.raises(sp.TrustBundleUnreadable) as e:
+            prove(*svid)
+        assert (e.value.status, e.value.code) == (503, "trust_bundle_unreadable")
+        error_id = re.search(r"Reference: (err_[0-9a-f]{16})$", str(e.value)).group(1)
+        assert any(error_id in r.getMessage() and "no CA in it is valid" in r.getMessage()
+                   for r in caplog.records)
+
+
+@pytest.mark.parametrize("length", [251, 252, 255])
+def test_a_long_trust_domain_without_a_bundle_is_422(length, monkeypatch, tmp_path):
+    """From 252 characters on, the name with .crt is longer than a file name may be."""
+    configure(monkeypatch, tmp_path, {})
+    uri = f"spiffe://{'a' * length}/w"
+    with pytest.raises(sp.TrustBundleMissing) as e:
+        prove(*make_svid(uri), uri=uri)
+    assert e.value.status == 422
+
+
+def test_a_trust_domain_over_255_characters_is_403(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path, {})
+    uri = f"spiffe://{'a' * 256}/w"
+    with pytest.raises(sp.SpiffeProofError, match="valid trust domain") as e:
+        prove(*make_svid(uri), uri=uri)
+    assert e.value.status == 403
 
 
 def test_a_trust_domain_never_names_a_path():
