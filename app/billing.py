@@ -340,11 +340,12 @@ def _pool():
 async def _account_for_key(conn, api_key: str):
     """(payer_ref, stripe_customer_id, email) for the key; payer_ref None for a key
     that has no account (env keys, keys from before 2026-07)."""
+    from app.api_key_store import lookup_forms
     row = await conn.fetchrow(
         "SELECT k.payer_ref, a.stripe_customer_id, COALESCE(a.email, k.email) AS email "
         "FROM api_keys k LEFT JOIN accounts a ON a.payer_ref = k.payer_ref "
-        "WHERE k.key = $1",
-        api_key,
+        "WHERE k.key = ANY($1::text[])",
+        lookup_forms(api_key),
     )
     if not row:
         return None, None, None

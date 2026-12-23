@@ -57,10 +57,12 @@ def test_the_registry_signature_is_exempt_by_name():
         assert scrub_secrets({"registry_signature": sig}) == {"registry_signature": sig}
 
 
-def test_the_github_state_is_hex():
-    src = (ROOT / "app" / "main.py").read_text()
-    m = re.search(r"async def github_auth_start.*?state = (secrets\.\w+\(\d+\))", src, re.S)
-    assert m and m.group(1) == "secrets.token_hex(32)"
+def test_the_github_redirect_url_is_never_redacted():
+    """State and PKCE challenge travel in the body (app/oauth_flow.py)."""
+    from app.oauth_flow import Flow, new_verifier
     for _ in range(N):
-        url = "https://github.com/login/oauth/authorize?client_id=x&scope=read:user&state=" + secrets.token_hex(32)
+        flow = Flow(state=secrets.token_hex(32), cookie="", verifier=new_verifier(),
+                    session_ref=None, started=0.0)
+        url = ("https://github.com/login/oauth/authorize?client_id=x&scope=read:user"
+               f"&state={flow.state}&code_challenge={flow.challenge}&code_challenge_method=S256")
         assert scrub_secrets({"redirect_url": url}) == {"redirect_url": url}

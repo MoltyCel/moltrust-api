@@ -24,6 +24,28 @@ deprecated field goes away.
 - `moltrust-verify` repeats the signature check from the receipt (V5), from
   moltrust-enforce 0.12.0.
 
+## Live with the deploy of ops FIX-WIDERRUF-REST-1217 — more routes refuse a revoked DID
+
+- `POST /vc/aae/submit`, `POST /compliance/assess` and
+  `POST /compliance/incident`: the API key of a revoked DID is answered 403
+  `did_revoked` with `revoked: {at, reason}`. `/compliance/assess` also refuses
+  a revoked DID named in `did`.
+- `POST /vc/aae/evaluate`: an envelope whose issuer has been revoked is answered
+  403 `did_revoked` with `role: "issuer"`. Until now it was evaluated.
+- `GET /music/verify/{credential_id}`: `valid` is `false` when the agent's DID
+  has been revoked, and `subject_revoked` names when and why. The field is
+  `null` for a live DID.
+- All five answer 503 `revocation_status_unavailable` when the status cannot be
+  read.
+- `/guard` (MoltyCel/moltguard): a signature with the key of a revoked DID no
+  longer counts as holder binding.
+  `/guard/vc/{skill,prediction,buyer-agent,travel-agent}/issue`,
+  `/guard/prediction/wallet-link`, `/guard/api/wallet/attest`,
+  `/guard/vc/register-key` and `/guard/vc/verify-binding` answer 403
+  `did_revoked`. `GET /guard/skill/verify/{skillHash}` answers
+  `verified: false` with `authorRevoked: {at, reason}` for a revoked author, and
+  503 when the status cannot be read.
+
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
 - New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID

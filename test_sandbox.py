@@ -390,7 +390,7 @@ def test_interaction_proof_deterministic_hash():
 async def _get_two_api_keys(conn):
     rows = await conn.fetch(
         "SELECT key, owner_did FROM api_keys "
-        "WHERE active = true AND owner_did IS NOT NULL AND owner_did != '' "
+        "WHERE key NOT LIKE 'sha256:%' AND active = true AND owner_did IS NOT NULL AND owner_did != '' "
         "LIMIT 2"
     )
     if len(rows) < 2:
@@ -512,7 +512,7 @@ def test_endorse_unknown_endorsed_did():
         conn = await _sandbox_conn()
         rows = await conn.fetch(
             "SELECT key FROM api_keys "
-            "WHERE active = true AND owner_did IS NOT NULL AND owner_did != '' "
+            "WHERE key NOT LIKE 'sha256:%' AND active = true AND owner_did IS NOT NULL AND owner_did != '' "
             "LIMIT 1"
         )
         await conn.close()

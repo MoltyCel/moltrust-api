@@ -14,6 +14,8 @@ const test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
 
 const { erase, purge, verifyChain } = require('..');
+const { exportCsv } = require('../export');
+const { rotatedPath } = require('../rotate');
 const {
   CLI, NOW, KINDS, at, row, write, book, stored, bytes, cli,
 } = require('./book');
@@ -247,6 +249,106 @@ test('processes write while others erase and purge: no row lost, the chain holds
     assert.equal(r.rows + r.erased, 451, `${kind}: 450 written, 1 kept, 1 past its time`);
     assert.equal((await stored(file)).filter((x) => x.id && /^[pqr]\d/.test(x.id) && !x.did).length, 405);
   }
+});
+
+/**
+ * Run `fn` and call `hook(n)` after its n-th look at a file or directory, the
+ * moments at which another process can get in between.
+ */
+async function interrupted(fn, hook) {
+  const names = ['stat', 'access', 'open', 'readdir'];
+  const real = names.map((name) => fs.promises[name]);
+  let n = 0;
+  let busy = false;
+  names.forEach((name, i) => {
+    fs.promises[name] = async (...args) => {
+      const settled = await real[i].apply(fs.promises, args).then((value) => ({ value }), (err) => ({ err }));
+      if (!busy) {
+        busy = true;
+        n += 1;
+        await hook(n, name);
+        busy = false;
+      }
+      if (settled.err) throw settled.err;
+      return settled.value;
+    };
+  });
+  try {
+    return await fn();
+  } finally {
+    names.forEach((name, i) => { fs.promises[name] = real[i]; });
+  }
+}
+
+/** Rename the current file as a writer does: only while the lock is free. */
+function rotateIfFree(file) {
+  const db = new DatabaseSync(`${file}.lock`);
+  try {
+    db.exec('BEGIN EXCLUSIVE');
+    fs.renameSync(file, rotatedPath(file, '2026-12-22', 9));
+    return true;
+  } catch (err) {
+    if ((err.errcode & 0xff) !== 5) throw err; // SQLITE_BUSY
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+test('a rotation at any moment before the lock hides the ledger from neither erase nor purge', async () => {
+  const runs = {
+    erase: (file) => erase({ ledger: file, did: DID, now: NOW }),
+    purge: (file) => purge({ ledger: file, now: NOW }),
+  };
+  for (const [name, run] of Object.entries(runs)) {
+    let moments = 0;
+    for (let rotated = true; rotated;) {
+      const file = await book('ndjson', [row({ ts: at(name === 'purge' ? 100 : 0), did: DID })]);
+      rotated = false;
+      const { rows: gone } = await interrupted(() => run(file), (n) => {
+        if (n === moments + 1) rotated = rotateIfFree(file);
+      });
+      assert.equal(gone, 1, `${name}, rotation after look ${moments + 1}`);
+      assert.equal((await verifyChain({ ledger: file })).ok, true);
+      if (rotated) moments += 1;
+    }
+    assert.ok(moments >= 2, `${name}: ${moments} moments tried`);
+  }
+});
+
+/** Run `fn` with a whole retention run right after it has listed the directory. */
+function duringPurge(file, fn) {
+  let done = false;
+  return interrupted(fn, async (n, name) => {
+    if (done || name !== 'readdir') return;
+    done = true;
+    assert.equal((await purge({ ledger: file, now: NOW })).rows, 1);
+  });
+}
+
+test('a file that a retention run deletes meanwhile does not hide the ledger from erase', async () => {
+  // Right after a rotation: two rotated files, no current one.
+  const file = await book('ndjson', [row({ ts: at(100) }), row({ did: DID })]);
+  assert.equal(rotateIfFree(file), true);
+  assert.equal((await duringPurge(file, () => erase({ ledger: file, did: DID, now: NOW }))).rows, 1);
+  assert.equal((await verifyChain({ ledger: file })).ok, true);
+
+  // Nothing but the record of the retention run is left.
+  const last = await book('ndjson', [row({ ts: at(100), did: DID })]);
+  assert.equal(rotateIfFree(last), true);
+  assert.equal((await duringPurge(last, () => erase({ ledger: last, did: DID, now: NOW }))).rows, 0);
+  assert.equal((await verifyChain({ ledger: last })).ok, true);
+});
+
+test('a file that a retention run deletes meanwhile does not stop an export', async () => {
+  const old = row({ ts: at(100) });
+  const file = await book('ndjson', [old, row({ did: DID })]);
+  let csv = '';
+  const out = { write: (text, _, done) => { csv += text; done(); } };
+  const report = await duringPurge(file,
+    () => exportCsv({ ledger: file, from: '2026-01-01', to: '2026-12-31', out }));
+  assert.deepEqual([report.rows, report.unreadable], [1, 0]);
+  assert.ok(csv.includes(DID) && !csv.includes(old.id));
 });
 
 test('a DID with characters that JSON or a pattern would change is found', async () => {

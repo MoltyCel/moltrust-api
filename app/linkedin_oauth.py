@@ -54,6 +54,22 @@ callback writes it and the daily renewal cron reads and writes it, and a file
 with two writers is the shape that has already cost us three incidents. The
 column is `bytea` and holds Fernet ciphertext: a dump or a replica carries no
 clear token, and the key stays in ~/.moltrust_secrets.
+
+**Who may finish a flow, and whose token is kept (ops FIX-ASVS-5).** Only an
+admin session starts a flow, the callback has to come from the browser that
+started it (app/oauth_flow.py), and `save_tokens` keeps a token only when the
+consenting member is LINKEDIN_EXPECTED_MEMBER_SUB. Without that value nothing
+is stored: the refusal names the member who consented, which is how the value
+is found the first time.
+
+**No PKCE here, on purpose.** LinkedIn documents PKCE only for native clients:
+another authorization endpoint, loopback redirects, enabled per app by LinkedIn
+(learn.microsoft.com/linkedin/shared/authentication/authorization-code-flow-native).
+The web flow's parameter tables (…/authorization-code-flow, updated 2026-05-15)
+have neither code_challenge nor code_verifier, and the token endpoint has been
+measured to answer 401 invalid_client when a verifier accompanies the client
+secret (UsefulSoftwareCo/executor#2087, 2026-09-21). What PKCE would stop here,
+a code from another account slipped into our callback, fails at the member check.
 """
 from __future__ import annotations
 
@@ -67,6 +83,8 @@ import secrets
 import urllib.parse
 
 import httpx
+
+from app import admin_auth, oauth_flow
 
 log = logging.getLogger("linkedin_oauth")
 
@@ -85,6 +103,16 @@ SCOPES = ("openid", "profile", "w_member_social")
 RENEW_BEFORE = datetime.timedelta(days=7)
 STATE_TTL = datetime.timedelta(minutes=15)
 
+FLOWS = oauth_flow.Flows(cookie_name="linkedin_oauth_flow",
+                         cookie_path="/oauth/linkedin",
+                         ttl_seconds=int(STATE_TTL.total_seconds()))
+
+EXPECTED_MEMBER_VAR = "LINKEDIN_EXPECTED_MEMBER_SUB"
+
+
+class MemberRefused(PermissionError):
+    """The token belongs to somebody else, or nobody said whose it must be."""
+
 
 def _connect():
     """A short-lived connection. psycopg2 and not the async pool on purpose.
@@ -100,17 +128,32 @@ def _connect():
         user=os.getenv("DB_USER", "moltstack"))
 
 
-def _row() -> tuple:
+def _token_blob():
+    # The row's state and state_at columns are unused since FIX-ASVS-5: a flow
+    # lives with the admin session that started it, in this process.
     with _connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT state, state_at, token_enc FROM linkedin_oauth "
-                    "WHERE id = 1")
-        return cur.fetchone() or (None, None, None)
+        cur.execute("SELECT token_enc FROM linkedin_oauth WHERE id = 1")
+        row = cur.fetchone()
+        return row[0] if row else None
 
 
 def client() -> tuple[str, str]:
     cid = os.getenv("LINKEDIN_CLIENT_ID", "").strip()
     secret = os.getenv("LINKEDIN_CLIENT_SECRET", "").strip()
     return cid, secret
+
+
+def expected_member() -> str:
+    return os.getenv(EXPECTED_MEMBER_VAR, "").strip()
+
+
+def member_check(tokens: dict | None) -> str:
+    """ok, mismatch, or not_configured when no expected member is on record."""
+    want = expected_member()
+    if not want:
+        return "not_configured"
+    got = str((tokens or {}).get("member_sub") or "")
+    return "ok" if secrets.compare_digest(got.encode(), want.encode()) else "mismatch"
 
 
 def redirect_uri() -> str:
@@ -142,6 +185,14 @@ def _fernet():
 
 
 def save_tokens(payload: dict) -> None:
+    """The only write of a token. Refuses any member but the expected one."""
+    found = member_check(payload)
+    if found == "not_configured":
+        raise MemberRefused(f"{EXPECTED_MEMBER_VAR} is not set; the consenting member is "
+                            f"{payload.get('member_sub')}; nothing stored")
+    if found != "ok":
+        raise MemberRefused(f"the consent came from member {payload.get('member_sub')}, "
+                            "not from the expected one; nothing stored")
     blob = _fernet().encrypt(json.dumps(payload, sort_keys=True).encode())
     with _connect() as conn, conn.cursor() as cur:
         cur.execute("INSERT INTO linkedin_oauth (id, token_enc, updated_at) "
@@ -152,7 +203,7 @@ def save_tokens(payload: dict) -> None:
 
 
 def load_tokens() -> dict | None:
-    _, _, blob = _row()
+    blob = _token_blob()
     if not blob:
         return None
     try:
@@ -166,53 +217,51 @@ def load_tokens() -> dict | None:
 
 # ── the flow ──
 
-def start() -> dict:
-    """The authorisation URL, with a random state recorded for the callback."""
+def start(session_ref: str) -> dict:
+    """The authorisation URL for a flow that belongs to this admin session."""
     cid, secret = client()
     if not cid or not secret:
         raise RuntimeError("LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET not set")
-    state = secrets.token_urlsafe(24)
     now = datetime.datetime.now(datetime.timezone.utc)
-    with _connect() as conn, conn.cursor() as cur:
-        cur.execute("INSERT INTO linkedin_oauth (id, state, state_at, updated_at) "
-                    "VALUES (1, %s, %s, now()) ON CONFLICT (id) DO UPDATE "
-                    "SET state = EXCLUDED.state, state_at = EXCLUDED.state_at, "
-                    "updated_at = now()", (state, now))
+    flow = FLOWS.begin(session_ref)
     params = {
         "response_type": "code",
         "client_id": cid,
         "redirect_uri": redirect_uri(),
-        "state": state,
+        "state": flow.state,
         "scope": " ".join(SCOPES),
     }
     return {"url": f"{AUTHORIZE}?{urllib.parse.urlencode(params)}",
-            "scopes": list(SCOPES), "state": state,
+            "scopes": list(SCOPES), "flow": flow,
             "expires_at": (now + STATE_TTL).isoformat()}
 
 
-def check_state(given: str) -> None:
-    """The state is ours and fresh, or the callback is refused.
+def claim(state: str, cookie: str) -> None:
+    """The callback belongs to a flow of a live admin session, or is refused.
 
     LinkedIn documents `state` as optional. It is required here: the parameter
     exists to stop a third party replaying a callback at us, and optional is a
     statement about their API, not about our risk.
     """
-    state, at, _ = _row()
-    if not state or not at:
-        raise PermissionError("no authorisation in progress")
-    if not given or not secrets.compare_digest(str(state), given):
-        raise PermissionError("state does not match the one we issued")
-    if datetime.datetime.now(datetime.timezone.utc) - at > STATE_TTL:
-        raise PermissionError(f"state older than {STATE_TTL}")
-    # Single use, and cleared in the same statement that checked it — a second
-    # callback with the same state finds nothing in progress.
-    with _connect() as conn, conn.cursor() as cur:
-        cur.execute("UPDATE linkedin_oauth SET state = NULL, state_at = NULL, "
-                    "updated_at = now() WHERE id = 1")
+    flow = FLOWS.claim(state, cookie)
+    if not admin_auth.session_ref_live(flow.session_ref):
+        raise PermissionError("the admin session that started this has ended")
 
 
-def exchange(code: str) -> dict:
-    """Authorization code for tokens, and record what actually came back."""
+def complete(code: str) -> dict:
+    """Code for token, token for member, and one write at the end or none.
+
+    The member is asked before anything is stored. Until FIX-ASVS-5 the token
+    was written first and the member looked up afterwards, so the token of
+    whoever consented was already in the row.
+    """
+    body = _exchange(code)
+    member = fetch_member(body.get("access_token") or "")
+    return _record(body, member)
+
+
+def _exchange(code: str) -> dict:
+    """Authorization code for tokens. Nothing is stored here."""
     cid, secret = client()
     r = httpx.post(TOKEN, data={
         "grant_type": "authorization_code", "code": code,
@@ -222,10 +271,10 @@ def exchange(code: str) -> dict:
         timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"token exchange HTTP {r.status_code}: {r.text[:200]}")
-    return _record(r.json())
+    return r.json()
 
 
-def _record(body: dict) -> dict:
+def _record(body: dict, member: dict) -> dict:
     now = datetime.datetime.now(datetime.timezone.utc)
     access_ttl = int(body.get("expires_in") or 0)
     refresh_ttl = body.get("refresh_token_expires_in")
@@ -242,7 +291,8 @@ def _record(body: dict) -> dict:
         # nothing to renew and re-authorisation is a manual step every 60 days.
         "refreshable": bool(body.get("refresh_token")),
     }
-    save_tokens({**(load_tokens_safe() or {}), **stored})
+    stored = {**(load_tokens_safe() or {}), **stored, **member}
+    save_tokens(stored)
     return stored
 
 
@@ -254,7 +304,10 @@ def load_tokens_safe() -> dict | None:
 
 
 def fetch_member(access_token: str) -> dict:
-    """The `sub` claim is the member id w_member_social needs as author."""
+    """The `sub` claim is the member id w_member_social needs as author.
+
+    Reads only. The caller decides whether this member's token is kept.
+    """
     r = httpx.get(USERINFO,
                   headers={"Authorization": f"Bearer {access_token}"},
                   timeout=30)
@@ -264,11 +317,8 @@ def fetch_member(access_token: str) -> dict:
     sub = body.get("sub")
     if not sub:
         raise RuntimeError("userinfo returned no sub claim")
-    out = {"member_sub": sub, "author_urn": f"urn:li:person:{sub}",
-           "name": body.get("name"), "locale": body.get("locale")}
-    tokens = load_tokens_safe() or {}
-    save_tokens({**tokens, **out})
-    return out
+    return {"member_sub": sub, "author_urn": f"urn:li:person:{sub}",
+            "name": body.get("name"), "locale": body.get("locale")}
 
 
 def refresh() -> dict:
@@ -282,6 +332,11 @@ def refresh() -> dict:
             "no refresh token: this app is not an approved Marketing Developer "
             "Platform partner, and LinkedIn issues programmatic refresh tokens "
             "only to those. Re-authorisation is manual every 60 days.")
+    if member_check(tokens) != "ok":
+        # Asked before the request: a renewal would spend the refresh token
+        # and then have nowhere to put the answer.
+        raise MemberRefused("the stored token is not confirmed as the expected "
+                            f"member's ({EXPECTED_MEMBER_VAR}); not renewed")
     cid, secret = client()
     r = httpx.post(TOKEN, data={
         "grant_type": "refresh_token", "refresh_token": rt,
@@ -290,7 +345,8 @@ def refresh() -> dict:
         timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"refresh HTTP {r.status_code}: {r.text[:200]}")
-    return _record(r.json())
+    return _record(r.json(), {k: tokens.get(k) for k in
+                              ("member_sub", "author_urn", "name", "locale")})
 
 
 def status(now: datetime.datetime | None = None) -> dict:
@@ -311,6 +367,7 @@ def status(now: datetime.datetime | None = None) -> dict:
            "member_sub": t.get("member_sub"),
            "author_urn": t.get("author_urn"),
            "refreshable": t.get("refreshable"),
+           "member_check": member_check(t),
            "access_expires_at": t.get("access_expires_at"),
            "refresh_expires_at": t.get("refresh_expires_at")}
     exp = t.get("access_expires_at")
@@ -321,4 +378,8 @@ def status(now: datetime.datetime | None = None) -> dict:
             out["state"] = "expired"
         elif left <= RENEW_BEFORE:
             out["state"] = "renew_due" if t.get("refreshable") else "reauth_due"
+    if out["member_check"] == "mismatch":
+        # Ahead of every expiry state: a token of the wrong account is not
+        # good for any number of days.
+        out["state"] = "wrong_member"
     return out
