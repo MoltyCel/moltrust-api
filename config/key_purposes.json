@@ -1,6 +1,9 @@
 {
   "herkunft": "Ops-Job S5, 14.10.2026. BASE_WALLET_KEY und BASE_WRITE_KEY trugen dasselbe Schlüsselmaterial unter zwei Namen, BASE_KEY stand als Rückfall dahinter, und MOLTRUST_REGISTRY_PRIVATE_KEY diente neben der Agent-Card-Signatur zweimal als HMAC-Saat. Wer die Leser eines Schlüssels nicht aufzählen kann, kann ihn für einen Zweck nicht tauschen und für den anderen behalten.",
   "regel": "Je Zweck ein Schlüssel, je Schlüssel eine Lesestelle. Ein Rohzugriff auf eine dieser Variablen gilt nur aus den hier genannten Dateien, jede mit Grund. Die Liste kann kürzer werden, nicht länger: scripts/key_purposes_check.py meldet einen neuen Leser und auch einen Eintrag, der nicht mehr liest.",
+  "weitere_register": {
+    "moltguard": "MoltyCel/moltguard:config/key_purposes.json lists the keys MoltGuard reads (credential signature, JWT_SECRET, CDP key and others). It is kept beside that code, where src/invariants/key-register.test.ts compares the two on every pull request."
+  },
   "zwecke": {
     "vc-anker": {
       "beschreibung": "Credential- und Publikations-Anker, Namensraum MolTrust/VC/v1",
