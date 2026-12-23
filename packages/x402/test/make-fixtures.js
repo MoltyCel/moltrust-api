@@ -178,6 +178,42 @@ for (const [name, h] of PROOF_CASES) {
                  expected: { allowed: decision.allowed, reason: decision.reason } });
 }
 
+// The replay store. A signature is 64 bytes and the header is text: the same
+// bytes can be written in several ways, and the decoder reads them all. `seen`
+// has to be asked about the bytes, so that a proof which was used once is
+// refused in every spelling (ops DEFEKT-SEEN-1222).
+//
+// `expected` is written down here, not taken from the reference: these vectors
+// say what a gate must do, and the reference is one of the gates they test.
+// `seen` lists the keys the store is called with, in order.
+const PROOF = headers(good)['x-moltrust-proof'];
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const spareBits = (p) => p.slice(0, -1) + B64URL[B64URL.indexOf(p[p.length - 1]) ^ 1];
+const flipFirst = (p) => (p[0] === 'A' ? 'B' : 'A') + p.slice(1);
+const respelled = (proof) => Object.assign(headers(good), { 'x-moltrust-proof': proof });
+const OWN = headers(good, { timestamp: NOW_S - 1 });
+
+const REPLAYED = { first: 'ok', second: 'proof_replayed', seen: [PROOF, PROOF] };
+const replayVectors = [
+  ['same spelling again', headers(good), headers(good), REPLAYED],
+  ['spare bits of the last character', headers(good), respelled(spareBits(PROOF)), REPLAYED],
+  ['padding', headers(good), respelled(`${PROOF}==`), REPLAYED],
+  ['+ and / for - and _', headers(good),
+    respelled(PROOF.replace(/-/g, '+').replace(/_/g, '/')), REPLAYED],
+  ['foreign characters inside', headers(good),
+    respelled(`${PROOF.slice(0, 8)}!!!!${PROOF.slice(8)}`), REPLAYED],
+  ['spaces inside', headers(good),
+    respelled(`${PROOF.slice(0, 8)}    ${PROOF.slice(8)}`), REPLAYED],
+  ['padded first, as issued second', respelled(`${PROOF}==`), headers(good), REPLAYED],
+  // The two that must not be called a replay.
+  ['another signature is invalid and not asked about', headers(good),
+    respelled(flipFirst(PROOF)), { first: 'ok', second: 'proof_invalid', seen: [PROOF] }],
+  ['a second proof of the same agent', headers(good), OWN,
+    { first: 'ok', second: 'ok', seen: [PROOF, OWN['x-moltrust-proof']] }],
+].map(([name, first, second, expected]) => ({
+  name, method: METHOD, path: PATH, options: DISCOUNT_OPTS, first, second, expected,
+}));
+
 process.stdout.write(JSON.stringify({
   generated_by: '@moltrust/x402 test/make-fixtures.js',
   note: 'Pinned clock and constant key seeds. Regenerate only when behaviour '
@@ -185,4 +221,5 @@ process.stdout.write(JSON.stringify({
   now_ms: NOW_MS,
   jwks,
   vectors,
+  replay_vectors: replayVectors,
 }, null, 1) + '\n');

@@ -9,13 +9,16 @@
  *     itself looks like a did:* string
  *   - if cfg.minTrustScore <= 0 → no-op
  *   - fetch trust score; if below threshold → return handled+warn-reply
+ *   - a withheld, missing or non-numeric score counts as below threshold,
+ *     whatever cfg.failOpen says (gateScore() in client.ts; 2.0.0-alpha.2
+ *     read `.score` and let every sender through, report 19.12.2026)
  *
  * Failure mode (lookup errors): controlled by cfg.failOpen. Default
  * cfg.failOpen=false → fail-CLOSED: block the inbound claim with a warn-reply
  * (handled: true). Opt-in cfg.failOpen=true → warn-log and pass through.
  * See ADR 0001 + README "Security Posture & Roadmap".
  */
-import type { MolTrustClient } from "../client.js";
+import { gateScore, type MolTrustClient } from "../client.js";
 import type {
   InboundClaimContext,
   InboundClaimEvent,
@@ -47,9 +50,9 @@ export function makeInboundClaimHandler(deps: InboundClaimDeps) {
     if (!senderDid) return undefined;
 
     try {
-      const result = await client.getTrustScore(senderDid);
-      if (result.score < cfg.minTrustScore) {
-        const reason = `Inbound message from ${senderDid} blocked: trust score ${result.score} < ${cfg.minTrustScore}`;
+      const score = gateScore(await client.getTrustScore(senderDid));
+      if (score === null || score < cfg.minTrustScore) {
+        const reason = `Inbound message from ${senderDid} blocked: trust score ${score ?? "withheld/none"} < ${cfg.minTrustScore}`;
         logger.warn(`[moltrust] ${reason}`);
         return { handled: true, reply: { content: `⚠️ ${reason}` } };
       }

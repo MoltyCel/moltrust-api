@@ -1,5 +1,7 @@
 # MolTrust API
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18494/badge)](https://www.bestpractices.dev/projects/18494)
+
 Reference implementation of the [MolTrust Protocol](https://moltrust.ch) —
 W3C DID + Verifiable Credential trust infrastructure for AI agents.
 
@@ -49,8 +51,26 @@ Live at: `https://api.moltrust.ch` · [API Docs](https://api.moltrust.ch/docs)
 - [@moltrust/aae](https://www.npmjs.com/package/@moltrust/aae) — Authorization Envelope
 - [moltrust-mcp-server](https://github.com/MoltyCel/moltrust-mcp-server) — MCP server (48 tools)
 
+## Run it yourself
+Python 3.12 and PostgreSQL 16. `pip install -r requirements.txt`, set the
+environment (`.env.example` lists the variable names; the ones `app.main`
+refuses to start without are in the `import smoke test` job of
+`.github/workflows/fork-ci.yml`), then
+`uvicorn app.main:app --host 0.0.0.0 --port 8000`. The `Dockerfile` does the
+same in a container.
+
+## Contributing
+Bug reports and feature requests: [issues](https://github.com/MoltyCel/moltrust-api/issues).
+Pull requests, tests and checks: [CONTRIBUTING.md](CONTRIBUTING.md).
+Changes to the public HTTP contract: [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+Report vulnerabilities privately to the contact in
+[security.txt](https://moltrust.ch/.well-known/security.txt), not in a public
+issue.
+
 ## License
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+[Apache License 2.0](LICENSE)
 
 ## Contact
 hello@moltrust.ch

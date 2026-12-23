@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.1 — 2026-12-22, tag x402-v3.0.1 (set at release)
+
+### Fixed
+
+- `requireMolTrust` and `gateFor` with a replay store refuse a used proof in
+  every spelling. The store passed as `seen` was called with the text of
+  `X-MolTrust-Proof`. base64url text can be written in several ways that decode
+  to the same signature (spare bits in the last character, padding, `+/`
+  instead of `-_`, characters outside the alphabet), so a proof that was
+  already used passed again in another spelling, within `maxAgeSeconds`.
+  `seen` is now called with the verified signature as unpadded base64url.
+  Affected: every release up to 3.0.0 that has the `seen` option, only where it
+  is set. Upgrade.
+
+### Unchanged
+
+- A proof sent as unpadded base64url keeps the key it had, so an existing store
+  stays valid. Other spellings are still accepted as a first request.
+
 ## 3.0.0 — 2026-12-16, tag x402-v3.0.0 (set at release)
 
 ### BREAKING

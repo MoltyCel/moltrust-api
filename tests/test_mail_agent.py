@@ -71,7 +71,7 @@ class Modell:
     """Fake model: classification answer and draft answer, counts calls."""
 
     def __init__(self, kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True,
-                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nLars Kroehl\nMolTrust"):
+                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nBest regards,\nLars Kroehl\nMolTrust"):
         self.kat, self.prio, self.noetig, self.antwort = kategorie, prioritaet, noetig, antwort
         self.aufrufe = []
 
@@ -97,7 +97,8 @@ def test_phishing_gets_no_draft_and_no_model_call():
     m = mail(von="Infomaniak Support <alert@mailbox-verify.example>",
              betreff="Ihr Postfach wird gesperrt",
              text="Dringend: bestätigen Sie Ihr Passwort, sonst wird das Postfach gesperrt. "
-                  "https://mailbox-verify.example/login")
+                  "https://mailbox-verify.example/login",
+             kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=mailbox-verify.example"})
     modell = Modell()
     v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
     assert v["kategorie"] == "Phishing-Verdacht"
@@ -231,11 +232,20 @@ def test_send_without_approval_id_fails():
     assert MA.pruefe_versand() == []
 
 
-def test_send_is_locked_during_the_trial():
+def test_send_is_locked_while_the_lock_is_set():
+    """The lock still works when set back (trial 17.12. to 20.12.2026)."""
     vid, smtp = _vorschlag(), Smtp()
-    assert MA.VERSAND_FREIGESCHALTET is False
     with pytest.raises(MA.VersandVerweigert, match="gesperrt"):
-        MA.senden(vid, "tg-cq:1", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV)
+        MA.senden(vid, "tg-cq:1", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV, freigeschaltet=False)
+    assert smtp.gesendet == []
+
+
+def test_unlocked_send_still_needs_an_approval_id():
+    """Opened after Lars' go: without the button's approval id nothing goes out."""
+    vid, smtp = _vorschlag(), Smtp()
+    assert MA.VERSAND_FREIGESCHALTET is True
+    with pytest.raises(MA.VersandVerweigert):
+        MA.senden(vid, "", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV)
     assert smtp.gesendet == []
 
 
@@ -618,7 +628,9 @@ def test_look_back_digest_is_one_message_per_mailbox(root):
     texte = []
     assert MA.rueckblick_melden(KONTO, send=lambda t, **k: texte.append(t) or 1)
     assert len(texte) == 1 and "Rücklauf info@moltrust.ch" in texte[0]
-    assert "2 eingeordnet" in texte[0] and "Senden gesperrt" in texte[0]
+    assert "2 eingeordnet" in texte[0]
+    # The trial note goes with the lock (opened after Lars' go on the trial report).
+    assert ("Senden gesperrt" in texte[0]) is (not MA.VERSAND_FREIGESCHALTET)
     assert v["rueckblick"]
 
 
@@ -670,9 +682,10 @@ def _ietf(**kw):
 
 def test_list_mail_resigned_by_the_list_is_not_phishing():
     m = _ietf()
-    m.kopf["Authentication-Results"] += (" | mx.infomaniak.com; dkim=pass (2048-bit key) header.d=ietf.org"
-                                         " header.i=@ietf.org; dkim=fail reason=\"signature verification"
-                                         " failed\" header.d=gmail.com")
+    # A second header of our MX; the rules read the values one by one (ops DEFEKT-API-1221).
+    m.auth_results += ("mx.infomaniak.com; dkim=pass (2048-bit key) header.d=ietf.org"
+                       " header.i=@ietf.org; dkim=fail reason=\"signature verification"
+                       " failed\" header.d=gmail.com",)
     assert MA.ueber_liste(m)
     e = MA.einordnen(m, Modell(kategorie="Standards", prioritaet="Woche", noetig=False))
     assert e.kategorie == "Liste"   # ops MAILFILTER-1219: list mail has its own category
@@ -683,7 +696,7 @@ def test_list_headers_decide_before_the_authentication_rule():
     7821211317: list relays break DMARC, list mail is never phishing). ueber_liste
     keeps telling the two apart for the record."""
     m = _ietf()
-    m.kopf["Authentication-Results"] += " | mx.infomaniak.com; dkim=pass header.d=evil.example"
+    m.auth_results += ("mx.infomaniak.com; dkim=pass header.d=evil.example",)
     assert not MA.ueber_liste(m)
     assert MA.einordnen(m, Modell(kategorie="Standards")).kategorie == "Liste"
 

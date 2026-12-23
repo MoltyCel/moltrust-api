@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from app.foreign_proof import ack_id, ap2, erc8004, x401
-from app.foreign_proof.common import INVALID, ProofError, Report, now_utc
+from app.foreign_proof.common import INVALID, ProofError, Report, now_utc, printable
 
 FORMATS = {
     "x401": x401,
@@ -29,6 +29,9 @@ def check(fmt: str, proof: Any, context: dict, now: Optional[float] = None) -> d
     except ProofError as e:
         report.fail("structure", str(e))
     verdict = report.verdict()
+    report.facts = {k: printable(v) for k, v in report.facts.items()}
+    for c in report.checks:
+        c["check"], c["reason"] = printable(c["check"]), printable(c["reason"])
     return {
         "format": fmt,
         "spec": module.SPEC,

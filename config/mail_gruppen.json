@@ -1,0 +1,15 @@
+{
+  "_herkunft": "ops MAILAGENT-SIGNATUR-1221, 21.12.2026. A draft of the mail agent to bill.wu@huawei.com with icon@ietf.org in Cc (thread 'Call for review on ICON Draft Charter Proposal') ended with 'Best regards, Lars Kroehl, MolTrust'; in IETF and W3C groups Lars signs 'Lars, MolTrust' (ops/sprachregeln.md, entry 2026-12-17). A draft is addressed to a group when one of its target addresses (sender, To and Cc of the mail answered, our own addresses left out) is listed under 'adressen' or matches a pattern under 'muster' (fnmatch, lower case). Read on every draft and every scan: a new list is one line here, no code change. An unreadable file blocks the draft, it never falls back to either form.",
+  "adressen": [
+    "icon@ietf.org",
+    "agentproto@ietf.org",
+    "dawn@ietf.org",
+    "web-bot-auth@ietf.org",
+    "public-agent-conformance@w3.org",
+    "public-adacg@w3.org"
+  ],
+  "muster": [
+    "*@ietf.org",
+    "public-*@w3.org"
+  ]
+}

@@ -851,7 +851,7 @@ def ungrounded_numbers(parts: list[str], source_text: str,
 MODES = ("thread", "post", "reply", "article")
 
 
-def _today() -> "datetime.date":
+def _today() -> "datetime.date":  # noqa: F821 -- names the local import below
     import datetime
     return datetime.datetime.now(datetime.timezone.utc).date()
 
@@ -975,6 +975,148 @@ def faden_pruefen(faden: dict | None) -> tuple[str, str]:
     if not (faden.get("kopfzeile") and faden.get("juengste_datum") and faden.get("juengste_absender")
             and faden.get("archiv")):
         return "fail", "Kopfzeile des Fadenabgleichs unvollständig"
+    return "pass", ""
+
+
+# ── Rule (u), echo: a mail reply says only what the recipient did not know ──
+#
+# ops/sprachregeln.md, entry (u) of 21.12.2026 (ops VOICEGATE-ECHO-1221). A
+# draft of the mail agent to a Dealroom contact passed this scan although it
+# handed the sender back his own mail ("It covers agent trust, AI governance and
+# agentic payments, which is the area I asked about"), announced its own reading
+# without date or result ("I will read through the profiles ... and come back to
+# you") and closed with a channel coda ("Mail remains the easiest way to reach
+# me"). Lars: naive and purely mechanical. What stays is what is new to the
+# recipient: a decision, a date, a concrete request. The check needs the mail
+# being answered; without it the rule fails, it never passes on a missing input.
+
+ECHO_REGEL = "g_echo"
+
+# A run of this many words taken over from the incoming mail, at least
+# ECHO_INHALT of them content words, is an echo.
+ECHO_LAUF = 4
+ECHO_INHALT = 3
+
+_STOPP = frozenset("""
+a an and are as at be been but by for from had has have i if in into is it its
+me my of on or our so than that the their them then there these they this to
+us was we were what which who will with would you your
+der die das den dem des ein eine einen einem einer und oder aber auch ich wir
+sie ihr ihnen mir mich uns ist sind war waren mit von zu zum zur im in an auf
+für fuer bei aus dass als wie es so noch nur
+""".split())
+
+_WORT = re.compile(r"[\w']+", re.U)
+
+_MONATE = (r"jan(uary|uar)?|feb(ruary|ruar)?|mar(ch)?|märz|maerz|apr(il)?|may|mai|"
+           r"june?|juni|july?|juli|aug(ust)?|sep(t(ember)?)?|oct(ober)?|okt(ober)?|"
+           r"nov(ember)?|dec(ember)?|dez(ember)?")
+_TAGE = (r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+         r"montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag")
+# A date the recipient can hold us to. "soon", "next week" and "shortly" are not.
+_DATUM = re.compile(
+    rf"(?i)\b\d{{1,2}}\.\s?\d{{1,2}}\.(\d{{2,4}})?|\b\d{{4}}-\d{{2}}-\d{{2}}\b"
+    rf"|\b\d{{1,2}}(st|nd|rd|th)?\.?\s+({_MONATE})\b|\b({_MONATE})\s+\d{{1,2}}(st|nd|rd|th)?\b"
+    rf"|\b({_TAGE})\b|\b(tomorrow|today|tonight|morgen|heute)\b"
+    rf"|\b\d{{1,2}}(:\d{{2}})?\s?(am|pm|uhr)\b|\b\d{{1,2}}:\d{{2}}\b")
+
+# A request: the sentence asks the recipient for something.
+_BITTE = re.compile(
+    r"(?i)\?\s*$|^(please|could you|would you|can you|could we|can we|would it be possible"
+    r"|könnten sie|koennten sie|können sie|koennen sie|würden sie|wuerden sie|bitte)\b")
+
+# Announcing one's own reading, thinking or coming back, without date or result.
+_ANKUENDIGUNG = re.compile(
+    r"(?i)\b(i|we)\s*(will|'ll|shall|am going to|are going to|plan to|intend to)\s+"
+    r"(\w+\s+){0,3}?(read|go through|look (at|into|over|through)|review|check|think|consider"
+    r"|reflect|digest|study|evaluate|assess|come back|get back|revert|follow up|circle back)\b"
+    r"|\b(come|get|circle)\s+back\s+to\s+you\b|\brevert\s+to\s+you\b"
+    r"|\b(ich|wir)\s+(werde|werden)\s+(\w+\s+){0,5}?(lesen|durchlesen|durchsehen|ansehen|anschauen"
+    r"|prüfen|pruefen|sichten|melden|zurückkommen|zurueckkommen)\b"
+    r"|\b(melde|melden)\s+(mich|uns)\s+(\w+\s+){0,3}?(wieder|zurück|zurueck|dann|danach)\b"
+    r"|\b(komme|kommen)\s+(\w+\s+){0,4}?(auf sie|auf dich|darauf)\s+zurück\b")
+
+# A coda that confirms the channel the two are already writing on.
+_KANAL = re.compile(
+    r"(?i)\b(easiest|best|quickest|simplest|fastest)\s+way\s+to\s+(reach|contact|get hold of)\b"
+    r"|\b(feel free|don't hesitate|do not hesitate)\s+to\s+(reach out|contact|get in touch|write|ask)\b"
+    r"|\byou\s+can\s+(always\s+)?(reach|contact|email|mail|write to)\s+(me|us)\b"
+    r"|\b(e-?mail|mail)\s+(remains|is still|stays)\b"
+    r"|\banything\s+(further|else)\s+is\s+welcome\b"
+    r"|\b(let me know|reach out)\s+if\s+you\s+have\s+any\s+(further\s+|other\s+)?questions\b"
+    r"|\bhappy\s+to\s+(hear from you|help further|answer any)\b"
+    r"|\b(erreichen|erreichst)\s+(sie|du)\s+mich\b|\bstehe\s+(ihnen\s+|dir\s+)?(gern|gerne)\b"
+    r"|\bmelden\s+sie\s+sich\s+(gern|gerne)\b|\bper\s+mail\s+erreichbar\b")
+
+
+def _woerter(text: str) -> list[str]:
+    return [w.lower().strip("'") for w in _WORT.findall(normalise(text))]
+
+
+def _echo_lauf(satz: str, eingang_woerter: list[str]) -> str | None:
+    """The longest run of the sentence's words that the incoming mail carries
+    word for word, if it is at least ECHO_LAUF long with ECHO_INHALT content
+    words. Returns the run as text, or None."""
+    s = _woerter(satz)
+    if len(s) < ECHO_LAUF or not eingang_woerter:
+        return None
+    laeufe = {" ".join(eingang_woerter[i:i + ECHO_LAUF])
+              for i in range(len(eingang_woerter) - ECHO_LAUF + 1)}
+    best = None
+    i = 0
+    while i <= len(s) - ECHO_LAUF:
+        if " ".join(s[i:i + ECHO_LAUF]) not in laeufe:
+            i += 1
+            continue
+        j = i + ECHO_LAUF
+        while j < len(s) and " ".join(s[j - ECHO_LAUF + 1:j + 1]) in laeufe:
+            j += 1
+        lauf = s[i:j]
+        if sum(1 for w in lauf if w not in _STOPP) >= ECHO_INHALT and (
+                best is None or len(lauf) > len(best)):
+            best = lauf
+        i = j
+    return " ".join(best) if best else None
+
+
+def _neu(satz: str) -> bool:
+    """A date or a request: the two forms of 'new' the check can see in the text."""
+    return bool(_DATUM.search(satz) or _BITTE.search(satz.strip()))
+
+
+def echo_muster(text: str) -> list[str]:
+    """The parts of rule (u) that need no incoming mail: announcement without
+    a date, and the channel coda. One finding per sentence."""
+    befunde = []
+    for satz in sentences(strip_quotes(text or "")):
+        if _KANAL.search(satz):
+            befunde.append(f"Kanal-Koda: „{satz[:120]}“")
+        elif _ANKUENDIGUNG.search(satz) and not _DATUM.search(satz):
+            befunde.append(f"Ankündigung ohne Datum: „{satz[:120]}“")
+    return befunde
+
+
+def echo_pruefen(text: str, eingang: str | None) -> tuple[str, str]:
+    """Rule (u) over a mail reply: ("pass"|"fail", reason).
+
+    `text` is the draft without closing and signature (mail_agent.scan_text),
+    `eingang` the text of the mail being answered. A sentence fails when it
+    hands back four or more words of the incoming mail in a row (three of them
+    content words) and carries neither a date nor a request; when it announces
+    reading, thinking or coming back without a date; or when it confirms the
+    channel. A missing incoming mail fails.
+    """
+    if not (eingang or "").strip():
+        return "fail", "eingehende Mail fehlt, Echo nicht prüfbar"
+    ew = _woerter(eingang)
+    befunde = []
+    for satz in sentences(strip_quotes(text or "")):
+        lauf = _echo_lauf(satz, ew)
+        if lauf and not _neu(satz):
+            befunde.append(f"Echo der eingehenden Mail („{lauf}“): „{satz[:120]}“")
+    befunde += echo_muster(text)
+    if befunde:
+        return "fail", "; ".join(befunde)
     return "pass", ""
 
 
