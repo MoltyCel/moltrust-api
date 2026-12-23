@@ -11602,6 +11602,7 @@ from app.admin_auth import (
 )
 from app.admin_auth import (
     admin_token_from, is_web_client, set_admin_cookie, clear_admin_cookie,
+    session_from, list_sessions, end_sessions,
 )
 
 
@@ -11614,8 +11615,7 @@ class AdminLoginRequest(BaseModel):
 def _get_admin_session(request: Request) -> dict:
     # Bearer header, else the HttpOnly cookie of the admin page (403 without
     # the web client header and origin, see app/admin_auth.py).
-    token = admin_token_from(request)
-    session = verify_session(token)
+    session = session_from(request)
     if not session:
         raise HTTPException(401, "Not authenticated")
     return session
@@ -11665,6 +11665,37 @@ async def admin_logout(request: Request):
     resp = JSONResponse({"status": "logged_out"})
     clear_admin_cookie(resp)
     return resp
+
+
+class AdminEndSessionsRequest(BaseModel):
+    password: str = Field(max_length=128)
+    session: str = Field(max_length=32)  # an id from GET /admin/sessions, or "all"
+
+
+@app.get("/admin/sessions", include_in_schema=False)
+async def admin_sessions(request: Request):
+    """The caller's own live sessions, never those of another admin."""
+    from app.session_policy import IDLE_MINUTES
+    session = _get_admin_session(request)
+    return {"sessions": list_sessions(session["username"], admin_token_from(request)),
+            "idle_minutes": IDLE_MINUTES}
+
+
+@app.post("/admin/sessions/end", include_in_schema=False)
+@limiter.limit("5/minute")
+async def admin_sessions_end(request: Request, body: AdminEndSessionsRequest):
+    """End one of the caller's own sessions, or all, with their password. A wrong
+    password is 403: the admin page takes 401 as the end of its own session."""
+    username = _get_admin_session(request)["username"]
+    if not verify_password(username, body.password):
+        logger.warning("admin sessions end refused: user=%s ip=%s reason=password",
+                       username, get_remote_address(request))
+        raise HTTPException(403, "password does not match")
+    ended = end_sessions(username, body.session)
+    if not ended:
+        raise HTTPException(404, "no such session")
+    logger.info("admin sessions ended: user=%s count=%s", username, ended)
+    return {"ended_sessions": ended}
 
 
 # The Plausible share link for the admin dashboard's analytics tab. Until

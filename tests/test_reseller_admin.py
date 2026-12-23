@@ -24,6 +24,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 LISTED = "lars-test"
 UNLISTED = "other-admin-test"
 TOTP_KEY = "test-totp-key-xyz"
+START_PW = "harbour crane lifts nine crates"
 
 
 def _pool():
@@ -165,8 +166,11 @@ async def test_totp_flow_and_admin_actions(admin_env):
 
     # cross-tenant: create a reseller, see it in /list, drill down
     login = f"tcadm_{uuid.uuid4().hex[:8]}"
+    weak = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
+                               json={"login": login, "password": "pw", "wholesale_price_cents": 400})
+    assert weak.status_code == 422 and "15 characters" in weak.json()["detail"]
     cr = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-                             json={"login": login, "password": "pw", "wholesale_price_cents": 400,
+                             json={"login": login, "password": START_PW, "wholesale_price_cents": 400,
                                    "display_name": login.upper(), "email": f"{login}@t.local", "vat_id": "DE811569869"})
     assert cr.status_code == 200, cr.text
     pr = cr.json()["payer_ref"]; admin_env.made_payers.append(pr)
@@ -192,6 +196,11 @@ async def test_totp_flow_and_admin_actions(admin_env):
         actions = {r["action"] for r in await conn.fetch(
             "SELECT action FROM reseller_admin_audit WHERE actor=$1", LISTED)}
     assert {"2fa_confirmed", "elevate", "create_reseller", "assign_agent"} <= actions
+
+    # the elevation ends with the admin session it was made from
+    admin_auth.invalidate_session(tok)
+    gone = await admin_env.req("GET", "/admin/reseller/list", elevated=elev)
+    assert gone.status_code == 401
 
 
 # 5 — re-enroll of a confirmed secret requires the current code
@@ -239,7 +248,7 @@ async def test_admin_active_pending_counts(admin_env):
     elev = (await admin_env.req("POST", "/admin/reseller/elevate", admin_tok=tok, json={"code": RA.totp_at(secret, time.time())})).json()["token"]
     login = f"tcadm_{uuid.uuid4().hex[:8]}"
     pr = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-          json={"login": login, "password": "pw", "wholesale_price_cents": 400})).json()["payer_ref"]
+          json={"login": login, "password": START_PW, "wholesale_price_cents": 400})).json()["payer_ref"]
     admin_env.made_payers.append(pr)
     did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/agents", elevated=elev, json={"did": did})
@@ -270,7 +279,7 @@ async def test_admin_suspend_reactivate(admin_env):
     elev = (await admin_env.req("POST", "/admin/reseller/elevate", admin_tok=tok,
                                 json={"code": RA.totp_at(secret, time.time())})).json()["token"]
     pr = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-          json={"login": login, "password": "pw-adm-susp", "wholesale_price_cents": 400})).json()["payer_ref"]
+          json={"login": login, "password": START_PW, "wholesale_price_cents": 400})).json()["payer_ref"]
     admin_env.made_payers.append(pr)
     did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/agents", elevated=elev, json={"did": did})
@@ -301,13 +310,14 @@ async def test_admin_suspend_reactivate(admin_env):
         assert after[k] == before[k], k
 
     # reseller login is now 403
-    lg = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": "pw-adm-susp"})
-    assert lg.status_code == 403
+    lg = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": START_PW})
+    assert lg.status_code == 403 and lg.json()["detail"] == "reseller account suspended"
 
     re_ = await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/reactivate", elevated=elev, json={"reason": "test done"})
     assert re_.status_code == 200 and re_.json()["status"] == "active"
-    lg2 = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": "pw-adm-susp"})
-    assert lg2.status_code == 200
+    lg2 = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": START_PW})
+    # no longer suspended; the start password still opens no session
+    assert lg2.status_code == 403 and lg2.json()["detail"] == "password change required"
 
     async with _pool().acquire() as conn:
         rows = await conn.fetch(
