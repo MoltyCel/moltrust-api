@@ -72,7 +72,8 @@ def _render(result: AerVerifyResult) -> str:
     lines.append("")
     lines.append("PASS" if result.ok else "FAIL")
     if result.ok and result.recomputed_verdict:
-        lines[-1] = f"PASS — recomputed verdict {result.recomputed_verdict}"    return "\n".join(lines)
+        lines[-1] = f"PASS — recomputed verdict {result.recomputed_verdict}"
+    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
