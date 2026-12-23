@@ -17,6 +17,13 @@
  * a payer or a claimed DID is something the request said about itself; it goes
  * into labelled custom fields, so a SIEM rule on "user" never matches a name
  * the caller made up.
+ *
+ * Retention and `erase` work on the NDJSON and SQLite ledgers. A row that went
+ * to a SIEM, or into a file of `siemFileSink`, stays there until it is deleted
+ * there. The hash chain also belongs to those two sinks: each fills in `prev`
+ * itself, so an event that comes straight from the middleware has none. When
+ * converting rows read back from a ledger, leave out its control rows (the
+ * ones with a `chain` key); they are no requests.
  */
 
 const fs = require('fs');

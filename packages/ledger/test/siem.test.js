@@ -6,10 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { FIELDS } = require('..');
+const { ledger, FIELDS } = require('..');
 const { toCef, toOcsf, formatOf, siemFileSink, syslogSink, MAPPING, OCSF_VERSION } = require('../siem');
 const { row, FULL, allRows, HOSTILE_UA, HOSTILE_PATH } = require('./siem-rows');
-const { tmpdir } = require('./helpers');
+const { startApp, request, tmpdir, readNdjson, settle } = require('./helpers');
+const f = require('./fixtures');
 
 /** A strict CEF reader: header split on unescaped pipes, then key=value. */
 function parseCef(line) {
@@ -179,4 +180,37 @@ test('file sink: one line per row, both formats; a path that cannot be written i
   assert.equal(bad.stats().errors, 1);
   assert.throws(() => siemFileSink(path.join(dir, 'x'), { format: 'leef' }), /format/);
   assert.equal(typeof syslogSink, 'function');
+});
+
+test('next to a ledger file: no prev in the event, and retention leaves the SIEM file alone', async () => {
+  const dir = tmpdir();
+  const book = path.join(dir, 'ledger.ndjson');
+  const events = path.join(dir, 'ocsf.ndjson');
+  let now = f.NOW_MS;
+  const mw = ledger({
+    sink: [book, siemFileSink(events, { format: 'ocsf' })], site: 'shop-eu', jwks: f.JWKS, now: () => now,
+  });
+  const app = await startApp(mw);
+  try {
+    await request(app.port, 'GET', '/a');
+    await request(app.port, 'GET', '/b');
+    await settle();
+    await mw.flush();
+    const rows = readNdjson(book);
+    const before = fs.readFileSync(events, 'utf8');
+    assert.equal(rows[0].prev, null);
+    assert.match(rows[1].prev, /^[0-9a-f]{64}$/);
+    assert.deepEqual(readNdjson(events).map((e) => e.metadata.uid), rows.map((r) => r.id));
+    for (const e of readNdjson(events)) assert.equal('prev' in e.unmapped, false);
+
+    now += 100 * 24 * 3600 * 1000;
+    await mw.purge(); // may be the run from the start, with the old time
+    await mw.purge();
+    assert.deepEqual(readNdjson(book).filter((r) => r.chain === undefined), []);
+    assert.equal(mw.stats().purged, 2);
+    assert.equal(fs.readFileSync(events, 'utf8'), before);
+  } finally {
+    await app.close();
+    await mw.close();
+  }
 });
