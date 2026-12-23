@@ -4629,7 +4629,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
         # a payee most needs to see in the stats. The log line names the DID
         # by hash only.
         try:
-            caller_ip = _get_client_ip(request)
+            caller_ip = _anonymize_ip(_get_client_ip(request))
         except Exception:
             caller_ip = None
         called_at = datetime.datetime.utcnow()
@@ -4667,7 +4667,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
 
     # Log x402/verify call
     try:
-        caller_ip = _get_client_ip(request)
+        caller_ip = _anonymize_ip(_get_client_ip(request))
     except Exception:
         caller_ip = None
 
