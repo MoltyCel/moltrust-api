@@ -91,7 +91,7 @@ def parse(raw: bytes) -> dict:
     except JsonIntakeError:
         raise
     except ValueError as e:
-        raise JsonIntakeError("not-json", f"body is not a JSON text ({e.msg})") from None
+        raise JsonIntakeError("not-json", f"body is not a JSON text ({getattr(e, 'msg', 'number too long')})") from None
     if not isinstance(doc, dict):
         raise JsonIntakeError("not-an-object", "the top level must be a JSON object")
     return doc

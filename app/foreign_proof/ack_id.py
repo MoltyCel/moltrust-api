@@ -16,8 +16,11 @@ Input (`proof`): the VC-JWT string, or
 `context` (the verifier's inputs, never taken from the proof):
   issuer_jwk           key for an issuer DID that is not did:key / did:jwk
   trusted_issuers      list of issuer DIDs this verifier accepts
-  agent_did_document   the agent's DID document as the verifier resolved it
+  agent_did_document   the agent's DID document as the verifier resolved it; for an
+                       agent that is not did:key / did:jwk its handshake key is
+                       read from there (listed under `authentication`)
   audience, nonce      what the handshake JWT must carry
+  agent                the agent that made the request (optional here)
 """
 from __future__ import annotations
 
@@ -25,8 +28,9 @@ import datetime as _dt
 from typing import Any
 
 from app.foreign_proof.common import (
-    ProofError, Report, check_window, key_from_jwk, key_from_offline_did, parse_jws,
-    parse_time, verify_jws_signature,
+    ProofError, Report, check_agent, check_not_future, check_window, key_from_did_key,
+    key_from_jwk,
+    key_from_offline_did, parse_jws, parse_time, verify_jws_signature,
 )
 
 SPEC = {
@@ -57,6 +61,75 @@ def _key_for(did: Any, context_jwk: Any, report: Report, what: str):
     return None
 
 
+HANDSHAKE_MAX_AGE = 300  # expiresIn default of the ACK SDK (a2a/sign-message.ts)
+MAX_KEYS = 10
+
+
+def _handshake_keys(did: str, kid: Any, doc: Any, report: Report) -> list:
+    """Keys the agent may sign handshakes with. did:key and did:jwk carry it; for any
+    other method it comes from the DID document the verifier resolved, and only a
+    method listed under `authentication` counts. The ACK SDK sets no `kid`, so
+    without one every listed key is a candidate."""
+    if did.startswith(("did:key:", "did:jwk:")):
+        key = _key_for(did, None, report, "presenter_binding")
+        return [] if key is None else [key]
+    if not isinstance(doc, dict) or doc.get("id") != did:
+        report.skip("presenter_binding", f"key for {did!r} needs its DID document in "
+                                         f"context.agent_did_document")
+        return []
+
+    def full(ref: Any) -> Any:
+        return did + ref if isinstance(ref, str) and ref.startswith("#") else ref
+
+    def members(name: str) -> list:
+        return doc[name] if isinstance(doc.get(name), list) else []
+
+    methods, listed = [], set()
+    for m in members("verificationMethod"):
+        if isinstance(m, dict) and isinstance(m.get("id"), str):
+            methods.append(m)
+    for a in members("authentication"):
+        if isinstance(a, dict) and isinstance(a.get("id"), str):  # embedded method
+            methods.append(a)
+            listed.add(full(a["id"]))
+        elif isinstance(a, str):
+            listed.add(full(a))
+    hits = [m for m in methods
+            if full(m["id"]) in listed and (kid is None or full(m["id"]) == full(kid))]
+    keys = []
+    for m in hits[:MAX_KEYS]:
+        try:
+            keys.append(key_from_jwk(m["publicKeyJwk"]) if isinstance(m.get("publicKeyJwk"), dict)
+                        else key_from_did_key("did:key:" + str(m.get("publicKeyMultibase"))))
+        except ValueError:
+            continue  # a key type this check does not read; another one may fit
+    if not keys:
+        report.fail("presenter_binding", "the DID document names no readable authentication key "
+                                         "for this handshake")
+    report.facts["presenter_binding_key_source"] = "context.agent_did_document (verifier-resolved)"
+    return keys
+
+
+def _holds_under(jws, keys: list) -> str:
+    """Empty when the signature holds under one of the keys, else the last reason."""
+    reason = "no key"
+    for key in keys:
+        try:
+            verify_jws_signature(jws, key)
+            return ""
+        except ProofError as e:
+            reason = str(e)
+    return reason
+
+
+def _handshake_credential(vc: Any) -> Any:
+    """The credential a handshake names: the JWT, or the W3C credential object the
+    ACK SDK puts there, which carries its JWT in proof.jwt."""
+    if isinstance(vc, dict):
+        return vc["proof"].get("jwt") if isinstance(vc.get("proof"), dict) else None
+    return vc
+
+
 def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     if isinstance(proof, str):
         proof = {"credential": proof}
@@ -74,7 +147,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     problems = []
     if alg not in ALGS:
         problems.append(f"alg {alg!r} is not ES256, ES256K or EdDSA")
-    types = vc.get("type") or []
+    types = vc.get("type") if isinstance(vc.get("type"), list) else []
     if "ControllerCredential" not in types or "VerifiableCredential" not in types:
         problems.append("type is not [VerifiableCredential, ControllerCredential]")
     if "https://www.w3.org/2018/credentials/v1" not in (vc.get("@context") or []):
@@ -82,8 +155,16 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     for name, val in (("iss", iss), ("sub", sub), ("credentialSubject.controller", controller)):
         if not isinstance(val, str) or not val.startswith("did:"):
             problems.append(f"{name} is not a DID")
+    if "id" in subj and subj["id"] != sub:
+        problems.append("credentialSubject.id differs from the JWT sub")
     if isinstance(controller, str) and controller == sub:
         problems.append("controller equals the agent DID")
+    # Libraries merge the JWT claims with `vc`; a credential member beside it would
+    # be read by them and not here. credentialStatus is read in both places below.
+    beside = [m for m in ("@context", "type", "issuer", "credentialSubject", "issuanceDate",
+                          "expirationDate") if m in p]
+    if beside:
+        problems.append("credential members beside vc: " + ", ".join(beside))
     vc_issuer = vc.get("issuer")
     vc_issuer_id = vc_issuer.get("id") if isinstance(vc_issuer, dict) else vc_issuer
     if vc_issuer_id is not None and vc_issuer_id != iss:
@@ -92,6 +173,7 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
         report.fail("structure", "; ".join(problems))
         return
     report.ok("structure", "ControllerCredential, VCDM 1.1, JWT claims consistent")
+    check_agent(report, context, did=sub)
 
     key = _key_for(iss, context.get("issuer_jwk"), report, "issuer_signature")
     if key is not None:
@@ -108,6 +190,17 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
         report.fail("lifetime", "nbf or exp is not parseable")
     else:
         check_window(report, "lifetime", nbf, exp, at)
+        check_not_future(report, "lifetime", p, at)
+
+    if "expirationDate" in vc or "issuanceDate" in vc:
+        # The VCDM dates beside the JWT ones; both bind.
+        ends, starts = parse_time(vc.get("expirationDate")), parse_time(vc.get("issuanceDate"))
+        if ("expirationDate" in vc and ends is None) or ("issuanceDate" in vc and starts is None):
+            report.fail("vc_lifetime", "issuanceDate or expirationDate is not parseable")
+        elif ends is not None:
+            check_window(report, "vc_lifetime", starts, ends, at)
+        else:
+            check_not_future(report, "vc_lifetime", {"iat": vc["issuanceDate"]}, at)
 
     trusted = context.get("trusted_issuers")
     if not isinstance(trusted, list):
@@ -117,7 +210,9 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     else:
         report.fail("issuer_trust", "issuer is not on the verifier's list")
 
-    status = vc.get("credentialStatus")
+    # In vc, or beside it, where did-jwt-vc also reads it.
+    stated = [s["credentialStatus"] for s in (vc, p) if s.get("credentialStatus") is not None]
+    status = stated[0] if stated else None
     if status is None:
         report.ok("revocation", "no credentialStatus; the credential is not revocable")
     elif not isinstance(status, dict) or status.get("type") != "BitstringStatusListEntry":
@@ -152,21 +247,26 @@ def verify(proof: Any, context: dict, at: _dt.datetime, report: Report) -> None:
     if hp.get("iss") != sub:
         report.fail("presenter_binding", "handshake iss is not the credential's agent DID")
         return
-    hkey = _key_for(sub, None, report, "presenter_binding")
-    if hkey is None:
+    hkeys = _handshake_keys(sub, h.header.get("kid"), doc, report)
+    if not hkeys:
         return
-    try:
-        verify_jws_signature(h, hkey)
-    except ProofError as e:
-        report.fail("presenter_binding", str(e))
+    problem = _holds_under(h, hkeys)
+    if problem:
+        report.fail("presenter_binding", problem)
         return
-    if hp.get("vc") is not None and hp.get("vc") != proof.get("credential"):
+    if "vc" in hp and _handshake_credential(hp["vc"]) != proof.get("credential"):
         report.fail("presenter_binding", "handshake carries a different credential")
         return
     report.ok("presenter_binding", "handshake signed by the agent DID")
     hexp = parse_time(hp.get("exp")) if hp.get("exp") is not None else None
-    check_window(report, "handshake_lifetime",
-                 parse_time(hp.get("iat")) if hp.get("iat") is not None else None, hexp, at)
+    check_window(report, "handshake_lifetime", None, hexp, at)
+    check_not_future(report, "handshake_lifetime", hp, at)
+    iat = parse_time(hp.get("iat"))
+    if iat is None or (at - iat).total_seconds() > HANDSHAKE_MAX_AGE:
+        report.fail("handshake_freshness", f"no readable iat within {HANDSHAKE_MAX_AGE} s of the "
+                                           f"evaluation time")
+    else:
+        report.ok("handshake_freshness", f"signed at {iat.isoformat()}")
     for name, claim in (("audience", "aud"), ("nonce", "nonce")):
         want = context.get(name)
         if not isinstance(want, str) or not want:
