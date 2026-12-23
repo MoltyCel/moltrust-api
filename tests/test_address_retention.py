@@ -153,7 +153,8 @@ async def test_full_addresses_from_before_the_fix_are_cut_to_the_network(conn):
     full = ["203.0.113.77", "203.0.113.78", "2001:db8:12:7::a", "46.225.175.218",
             "127.0.0.1", "unknown", "198.51.100.0"]
     for ip in full:
-        await conn.execute("INSERT INTO x402_verify_calls VALUES ($1, $1, '2026-12-25 23:59:59')", ip)
+        await conn.execute("INSERT INTO x402_verify_calls "
+                           "VALUES ($1, $2, '2026-12-25 23:59:59')", ip, ip)
     # Stored after the fix, so a defect of the route that has to stay visible.
     await conn.execute("INSERT INTO x402_verify_calls VALUES ('late', '203.0.113.77', '2026-12-26 00:00:00')")
     await conn.execute(SHORTEN)
