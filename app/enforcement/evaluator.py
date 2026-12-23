@@ -207,10 +207,10 @@ def _eval_validity_window(validity: dict, now: datetime) -> Optional[dict]:
 
 
 # The revocation lookup of AAE -02 §2.4 / §5 step 8, over app/egress.py.
-# Off until Lars switches it on (ops EGRESS, criterion 6): while it is off, an
-# envelope that carries revocation_check is denied fail-closed as before, and
-# switching it on is a one-line PR that deploy.yml rolls out.
-REVOCATION_FETCH = False
+# Switched on with ops ENFORCE-ECHTHEIT-1222 (Lars 2026-12-23, criterion 4); it was
+# off since ops EGRESS. Off means: an envelope that carries revocation_check is
+# denied fail-closed without a lookup.
+REVOCATION_FETCH = True
 REVOCATION_TIMEOUT_SECONDS = 2.0
 REVOCATION_MAX_BYTES = 64 * 1024
 _TEMPLATE_VAR = re.compile(r"\{([^{}]*)\}")
@@ -237,7 +237,7 @@ def _expand_revocation_template(template: str, vc_id: str, subject_did: str | No
 async def _eval_revocation_check(validity: dict, vc_id: str = "",
                                  subject_did: str | None = None) -> dict | None:
     template = validity.get("revocation_check")
-    if not template:
+    if template is None:
         return None
     t = "revocation_check"
     if not REVOCATION_FETCH:
@@ -268,6 +268,9 @@ async def _eval_revocation_check(validity: dict, vc_id: str = "",
     if not (isinstance(doc, dict) and isinstance(doc.get("id"), str)
             and isinstance(doc.get("revoked"), bool)):
         return _verdict(t, DENY, "revocation response unparseable -> fail-closed", url)
+    if doc["id"] != vc_id:
+        # An answer about another envelope leaves the status of this one open.
+        return _verdict(t, DENY, "revocation response names another id -> fail-closed", url)
     if doc["revoked"]:
         return _verdict(t, DENY, "revoked", url, current=True, code="revoked")
     return _verdict(t, ALLOW, "not revoked", url, current=False)
