@@ -386,6 +386,32 @@ def test_a_lookup_that_does_not_come_back_is_a_deny(client, db, monkeypatch):  #
                    "revocation_unknown")
 
 
+def test_no_connection_is_held_during_the_lookup(client, db, monkeypatch):  # noqa: F811
+    """A host the caller names must not be able to keep a pool connection busy."""
+    import app.main as m
+    from contextlib import asynccontextmanager
+    held, during = [0], []
+    acquire = m.db_pool.acquire
+
+    @asynccontextmanager
+    async def counting():
+        async with acquire() as conn:
+            held[0] += 1
+            try:
+                yield conn
+            finally:
+                held[0] -= 1
+    monkeypatch.setattr(m.db_pool, "acquire", counting)
+    issuer, _h, vc = _plain(db, validity={"revocation_check": STATUS_URL})
+
+    async def afetch(url, **_kw):
+        during.append(held[0])
+        return egress.Response(status=200, body=says(vc, False)[1], url=url)
+    monkeypatch.setattr(evaluator.egress, "afetch", afetch)
+    assert check(client, aae_jws=sign(issuer, vc), transaction=tx(5))["verdict"] == "PERMIT"
+    assert during == [0]
+
+
 def test_a_revoked_parent_revokes_the_child(client, db, status):  # noqa: F811
     root, root_jws, _c, child_jws = delegated(db, parent_validity={"revocation_check": STATUS_URL})
     status[0][root["id"]] = says(root, True)
@@ -412,7 +438,7 @@ def test_an_unreachable_registry_is_a_503(client, db, receipt_key, error):  # no
 # ------------------------------------------------------- the receipt and V5 of the verifier
 
 def issue(client, **body):  # noqa: F811
-    r = client.post("/enforce/check-with-evidence", json=body)
+    r = client.post("/enforce/check-with-evidence", content=json.dumps(body))
     assert r.status_code == 200, r.text
     return r.json()
 

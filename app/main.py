@@ -10937,8 +10937,7 @@ async def _envelope_boundary(envelope: dict, now: datetime.datetime):
     if not db_pool:
         return unavailable, None, None
     try:
-        async with db_pool.acquire() as conn:
-            mandate, statement = await _envelope.verify_envelope(envelope, conn, now)
+        mandate, statement = await _envelope.verify_envelope(envelope, db_pool, now)
     except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as e:
         logger.error("envelope verification failed: %s", type(e).__name__)
         return unavailable, None, None

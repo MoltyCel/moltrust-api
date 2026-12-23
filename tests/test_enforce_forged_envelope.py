@@ -133,7 +133,8 @@ def client(monkeypatch, db):
 
 
 def check(client, **body):
-    r = client.post("/enforce/check", json=body)
+    # json.dumps, not json=: it escapes a lone surrogate, which httpx cannot encode.
+    r = client.post("/enforce/check", content=json.dumps(body))
     assert r.status_code == 200, r.text
     return r.json()
 

@@ -303,8 +303,9 @@ async def _revocation(chain: list) -> list:
 
 # ------------------------------------------------------------------------ public
 
-async def _verify(request: dict, conn, at: datetime.datetime, statement: dict) -> dict:
-    """The verified mandate, or Refused. Fills `statement` as far as it gets."""
+async def _verify(request: dict, conn, at: datetime.datetime, statement: dict) -> list:
+    """The verified chain, presented envelope first, or Refused. Everything but the
+    revocation status. Fills `statement` as far as it gets."""
     parsed: dict = {}
     entries = statement["envelopes"]
 
@@ -347,7 +348,10 @@ async def _verify(request: dict, conn, at: datetime.datetime, statement: dict) -
 
     _within_window(chain, at)
     _no_open_condition(vc)
+    return chain
 
+
+async def _not_revoked(chain: list, statement: dict) -> None:
     statement["revocation"] = await _revocation(chain)
     for r in statement["revocation"]:
         if r["status"] == "revoked":
@@ -357,22 +361,25 @@ async def _verify(request: dict, conn, at: datetime.datetime, statement: dict) -
             raise Refused(REVOCATION_UNKNOWN,
                           f"the revocation status of envelope {r['aae_id']} could not be "
                           f"determined: {r['reason']}")
-    return mandate
 
 
-async def verify_envelope(request: dict, conn, now: datetime.datetime) -> tuple[Any, dict]:
+async def verify_envelope(request: dict, pool, now: datetime.datetime) -> tuple[Any, dict]:
     """(mandate for the kernel, authenticity statement).
 
     The mandate is None unless every check held. Database errors are not caught here.
+    The connection goes back to the pool before the revocation lookup: how long that
+    takes is up to a host the caller named.
     """
     at = now.astimezone(datetime.timezone.utc).replace(microsecond=0)
     statement: dict = {"status": REFUSED, "code": None, "reason": None, "checked_at": _ts(at),
                        "aae_id": None, "issuer": None, "envelopes": [],
                        "not_checked": list(NOT_CHECKED)}
     try:
-        mandate = await _verify(request, conn, at, statement)
+        async with pool.acquire() as conn:
+            chain = await _verify(request, conn, at, statement)
+        await _not_revoked(chain, statement)
     except Refused as e:
         statement.update(code=e.code, reason=_plain(str(e)))
         return None, statement
     statement.update(status=VERIFIED, note=VERIFIED_NOTE)
-    return mandate, statement
+    return _aae(chain[0])["mandate"], statement
