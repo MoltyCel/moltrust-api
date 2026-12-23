@@ -1,0 +1,31 @@
+id: c-slot-gate-on-register
+titel: Every route that inserts an agent for a key takes a slot of the paying account first
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_slot_gate_on_register.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Read in the code on 19.12.2026 as a side finding of ops DEFEKT-API-1219-2,
+  reproduced on 23.12.2026 (ops FIX-SLOT-DUAL-1219). POST /identity/register
+  answers 402 slot_limit_reached when the paying account of the key has no free
+  agent slot, and records each new agent in agent_payer, the table it counts.
+  POST /identity/erc8004/register did neither, so an account could create
+  agents past the number it pays for, and the other route could not see them.
+  Both routes now call app/slot_gate.py claim, check and record in one step, in
+  the transaction that inserts the agent. The check reads app/ with the AST and
+  turns red on an INSERT INTO agents whose function does not call claim above
+  it in the same transaction. The exceptions are a positive list with a reason
+  each (keyless routes, the ADMIN_KEY batch route, the shadow agents of the
+  test harness); a stale entry is a finding. An account above its quota is no
+  finding here: a cancelled plan leaves its agents in place on purpose.
+  Trigger and silence: tests/test_check_slot_gate_on_register.py; behaviour of
+  both routes: tests/test_erc8004_register_slot_gate.py.
