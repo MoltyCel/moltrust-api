@@ -18,6 +18,9 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
+    python3 agents/mail_agent.py --chat-eingang    # files for the chat, as JSON (fetched by the Mac)
+    python3 agents/mail_agent.py --chat-datei NAME...  # their text, as JSON
+    python3 agents/mail_agent.py --pruefe-chateingang  # invariant: every selected mail has its file
 
 Rules this module is built around:
 
@@ -68,6 +71,7 @@ from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from agents import chat_eingang  # noqa: E402
 from app import notify, paths  # noqa: E402
 
 log = logging.getLogger("mail_agent")
@@ -255,6 +259,7 @@ DUBLETTE_FENSTER = dt.timedelta(minutes=5)
 GESENDET_TAGE = 30          # how far back the sent folder is read each run
 GESENDET_KONTEXT = 3        # own sent mails in the same thread as draft context
 TEXT_MAX = 12_000           # characters of a mail the model sees
+VOLLTEXT_MAX = 1_000_000    # characters of a mail in the file for the chat
 VORMAILS_MAX = 3            # earlier mails of the same sender as context
 VORMAIL_ZEICHEN = 1500
 MODEL = "claude-opus-5"     # same model as the reply drafter (agents/reply_radar.py)
@@ -393,6 +398,9 @@ class Mail:
     # them with " | " for display; a sender can write " | " into a value, so
     # the authentication rules read only this tuple (ops DEFEKT-API-1221).
     auth_results: tuple[str, ...] | None = None
+    # The whole text, for the chat's file only (ops DEFEKT-CHATEINGANG-1223);
+    # `text` is cut for the model.
+    volltext: str = ""
 
     def kennung(self) -> str:
         return hashlib.sha256(f"{self.konto}|{self.ordner}|{self.uid}|{self.message_id}"
@@ -472,6 +480,7 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
             ("Authentication-Results", "Reply-To", "Return-Path", "List-Unsubscribe",
              "Precedence", "List-Id", "X-Spam-Flag", "X-Spam-Status", "To", "Cc", "List-Post")}
     name, adr = email.utils.parseaddr(str(msg.get("From", "")))
+    voll = "\n\n".join(t for t in teile if t).strip()
     return Mail(
         konto=konto.name, ordner=ordner, uid=uid,
         message_id=str(msg.get("Message-ID", "")).strip(),
@@ -481,7 +490,9 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
         empfaenger=empfaenger_bestimmen(msg, konto),
         in_reply_to=str(msg.get("In-Reply-To", "")).strip(),
         references=" ".join(str(msg.get("References", "")).split()),
-        text="\n\n".join(t for t in teile if t).strip()[:TEXT_MAX * 2],
+        text=voll[:TEXT_MAX * 2],
+        volltext=voll if len(voll) <= VOLLTEXT_MAX else
+        voll[:VOLLTEXT_MAX] + f"\n[gekürzt, {len(voll)} Zeichen insgesamt]",
         anhaenge=anhaenge, kopf=kopf,
         auth_results=tuple(str(x) for x in (msg.get_all("Authentication-Results", []) or [])))
 
@@ -1242,16 +1253,33 @@ def _kb(vid: str, mit_senden: bool, mit_aendern: bool = True, mit_chat: bool = F
     return {"inline_keyboard": [zeile1, zeile2]}
 
 
+def entwurf_beim_chat(v: dict) -> bool:
+    """The draft goes over the chat, is in the chat's file, and the Mac fetches."""
+    return bool(v.get("entwurf") and v.get("chat_datei") and weg(v.get("kategorie", "")) == WEG_CHAT
+                and chat_eingang.wird_abgeholt())
+
+
 def nachricht(v: dict) -> str:
     """One Telegram message per mail: sender, subject, priority, summary, draft.
 
     Four lines at most (HANDELN, app/notify.kurz_fassen): a longer message is
     cut and the draft would land in the filing instead of under the buttons.
     The draft is one <pre> block, which counts as one line.
+
+    A draft that goes over the chat is not shown here (ops
+    DEFEKT-CHATEINGANG-1223): Lars got two drafts for one mail, the agent's and
+    the chat's. The draft is in the chat's file, and the card carries the short
+    name, the channel and the summary. Without that file, or while the Mac does
+    not fetch, the card keeps the draft, so it is never nowhere.
     """
     h = html.escape
-    zeilen = [f"✉️ <b>{h(v['prioritaet'])} · {h(v['kategorie'])}</b>"
-              + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else "")
+    kennung = (f"<b>{chat_eingang.kuerzel(v)}</b>"
+               + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else ""))
+    kanal = f"Kanal: {h(chat_eingang.kanal_text(v, karte=True))}"
+    if entwurf_beim_chat(v):
+        return "\n".join([f"✉️ {kennung} · {kanal}", f"Kurz: {h(v['kurzfassung'])}",
+                          "Entwurf folgt im Chat"])
+    zeilen = [f"✉️ {kennung} · <b>{h(v['prioritaet'])} · {h(v['kategorie'])}</b> · {kanal}"
               + f" · an {h(', '.join(v.get('empfaenger_alle') or [v['empfaenger']]))}"
               f" · von {h(v['absender_name'] or '')} "
               f"&lt;{h(v['absender'])}&gt; · Betreff: {h(v['betreff'][:200])}",
@@ -1439,6 +1467,8 @@ def _antwort(cq: dict, text: str, send=None) -> None:
 CHAT_WEG_OHNE_HILFSMITTEL = ("Weg ohne Hilfsmittel: den Entwurf oben in dieser Nachricht markieren, "
                              "kopieren und im Chat einfügen, oder „an Chat“ in ein paar Minuten noch "
                              "einmal drücken.")
+CHAT_WEG_ABLAGE = ("Weg ohne Hilfsmittel: der Entwurf liegt schon in der Ablage chat-eingang: im Chat das Kürzel {k} nennen, "
+                   "oder „an Chat“ in ein paar Minuten noch einmal drücken.")
 CHAT_ERFOLG = ("an Chat", "schon beim Chat")
 
 
@@ -1455,9 +1485,10 @@ def _chat_ergebnis(cq: dict, vid: str, ergebnis: str, text: str, send, edit_fn=N
     edit_fn = edit_fn or telegram_inbox.edit_message
     ok = ergebnis in CHAT_ERFOLG
     zeile = ("✅ " if ok else "⚠️ ") + text
-    if not ok and ergebnis != "wird übergeben":
-        zeile += " " + CHAT_WEG_OHNE_HILFSMITTEL
     v = _lesen_json(VORSCHLAEGE).get(vid)
+    if not ok and ergebnis != "wird übergeben":
+        zeile += " " + (CHAT_WEG_ABLAGE.format(k=chat_eingang.kuerzel(v)) if v and entwurf_beim_chat(v)
+                        else CHAT_WEG_OHNE_HILFSMITTEL)
     msg = cq.get("message") or {}
     kopf = nachricht(v) if v else html.escape(msg.get("text") or "")
     if ok:
@@ -1864,8 +1895,11 @@ def liste_bestimmen(mail: Mail) -> tuple[str, str] | None:
         for art, dom in (("w3c", ".w3.org"), ("ietf", ".ietf.org")):
             if lid.endswith(dom):
                 return art, lid[:-len(dom)]
-    adressen = [a.lower() for _, a in email.utils.getaddresses(
-        [mail.kopf.get(h, "") for h in ("To", "Cc", "List-Post")])]
+    # Without empty headers: getaddresses() counts the fields against what it
+    # parsed and answers [("", "")] for two addresses in To next to an empty Cc,
+    # so a list in To went unseen (found in ops DEFEKT-CHATEINGANG-1223).
+    werte = [w for w in (mail.kopf.get(h, "").strip() for h in ("To", "Cc", "List-Post")) if w]
+    adressen = [a.lower() for _, a in email.utils.getaddresses(werte)]
     for a in adressen:
         a = a.removeprefix("mailto:")
         lokal, _, dom = a.partition("@")
@@ -2458,6 +2492,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     elif e.kategorie not in OHNE_VORSCHLAG and e.prioritaet == "sofort":
         v["status"] = "wartet"  # no reply needed, but Lars sees it at once
     vid = uuid.uuid4().hex
+    lars_muss = v["status"] == "wartet" or (e.antwort_noetig and not beantwortet
+                                            and e.kategorie not in OHNE_VORSCHLAG)
+    fuer_chat_ablegen(v, mail, vid, lars_muss=lars_muss, faden=faden, jetzt=jetzt)
     with _vorschlaege_gesperrt() as d:
         d[vid] = v
     v["id"] = vid
@@ -2466,6 +2503,32 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         with _vorschlaege_gesperrt() as d:
             d[vid]["faden_gemeldet"] = v["faden_gemeldet"]
     return v
+
+
+def fuer_chat_ablegen(v: dict, mail: Mail, vid: str, *, lars_muss: bool, faden=None,
+                      jetzt: dt.datetime | None = None) -> None:
+    """Channel, selection and file for the chat (ops DEFEKT-CHATEINGANG-1223).
+
+    Sets v["kanal"], v["chat_auswahl"] (reason or None) and v["chat_datei"].
+    A selected mail without a thread check gets one now: the file names its
+    result. A file that cannot be written costs the file, not the run; the
+    invariant c-mail-chat-eingang reports it.
+    """
+    lb = liste_bestimmen(mail)
+    name = lb[1] if lb else listenpost(mail)
+    v["kanal"] = chat_eingang.kanal(name, v.get("faden"))
+    bezug = chat_eingang.listenbezug(mail.absender, mail.absender_name, thread_ids(mail),
+                                     _lesen_json(VORSCHLAEGE))
+    v["chat_auswahl"] = chat_eingang.auswahl(v, lars_muss=lars_muss, bezug=bezug)
+    if not v["chat_auswahl"]:
+        return
+    if not v.get("faden"):
+        v["faden"] = (faden(mail) if faden else fadenabgleich(mail, c=None, jetzt=jetzt)).als_dict()
+        v["kanal"] = chat_eingang.kanal(name, v["faden"])
+    try:
+        v["chat_datei"] = chat_eingang.schreiben(dict(v, id=vid), mail, jetzt)
+    except (OSError, ValueError) as ex:
+        log.warning(f"file for the chat not written: {type(ex).__name__}")
 
 
 def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
@@ -2490,6 +2553,10 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
     if not hausregeln:
         log.warning("ops/sprachregeln.md not read this run; drafts use the built-in rules only")
     _alte_vermerke_umstellen()
+    try:
+        chat_eingang.bereinigen()
+    except OSError as ex:
+        erg["fehler"].append(f"Ablage für den Chat nicht bereinigt: {type(ex).__name__}")
     with contextlib.suppress(Exception):
         erg["nachgetragen"] = sicherheit_nachtragen(gh)
     anzubieten: list[str] = []
@@ -3769,11 +3836,13 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})
         return {"gesendet": False, "angeboten": 0, "ohne": 0}
     h = html.escape
-    liste = [f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
+    genannt = sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]
+    liste = [(f"{chat_eingang.kuerzel(v)} " if v.get("chat_datei") else "")
+             + f"{v['kategorie']}: {v['absender']} – {v['betreff'][:70]}"
              + (" · von Lars beantwortet" if v.get("status") == "beantwortet" else "")
              + (f" · noreply, Plattform {v['noreply']}" if v.get("noreply") else "")
              + (" · Faden überholt, kein Entwurf" if v.get("status") == "ueberholt" else "")
-             for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
+             for v in genannt]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
     # Two lines: the list is one <pre> block, so the four-line cut of a
@@ -3790,6 +3859,12 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
         n += bool(anbieten_fn(vid))
     if ok:
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})
+        # A mail named in the digest was reported to Lars; the chat's index says so.
+        dateien = {v["chat_datei"] for v in genannt if v.get("chat_datei")}
+        with _vorschlaege_gesperrt() as dd:
+            for v in dd.values():
+                if v.get("chat_datei") in dateien:
+                    v["sammel_at"] = _iso(jetzt)
     return {"gesendet": ok, "angeboten": n, "ohne": len(neu_ohne)}
 
 
@@ -3862,8 +3937,10 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
                  nach_chat=bool(dd[vid].get("chat_kommentar") or dd[vid].get("nach_chat")))
         # The new version can go to the chat again: its handover is its own.
         for k in ("ersetzt_durch", "aenderung_prompt", "telegram_message_id",
-                  "chat_kommentar", "chat_at", "chat_claim"):
+                  "chat_kommentar", "chat_at", "chat_claim", "chat_datei",
+                  "angeboten_at", "sammel_at"):
             n.pop(k, None)
+        fuer_chat_ablegen(n, mail, neu_id, lars_muss=True)
         dd[neu_id] = n
     (anbieten_fn or anbieten)(neu_id)
     return neu_id
@@ -4220,19 +4297,30 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-auth-kopf", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
+    g.add_argument("--chat-eingang", action="store_true")
+    g.add_argument("--chat-datei", nargs="+", metavar="NAME")
+    g.add_argument("--pruefe-chateingang", action="store_true")
     a = ap.parse_args(argv)
     if a.fadenstand:
         rc, zeilen = fadenstand_zeigen(a.fadenstand)
         for z in zeilen:
             print(z)
         return rc
+    if a.chat_eingang:
+        print(json.dumps({"eintraege": chat_eingang.liste(_lesen_json(VORSCHLAEGE))}, ensure_ascii=False))
+        chat_eingang.abholung_vermerken()
+        return 0
+    if a.chat_datei:
+        print(json.dumps({n: chat_eingang.datei_lesen(n) for n in a.chat_datei}, ensure_ascii=False))
+        return 0
     if a.auswertung is not None:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
             or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
-            or a.pruefe_auth_kopf or a.pruefe_echo):
-        befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+            or a.pruefe_auth_kopf or a.pruefe_echo or a.pruefe_chateingang):
+        befunde = (chat_eingang.pruefen(_lesen_json(VORSCHLAEGE)) if a.pruefe_chateingang else
+                   pruefe_auth_kopf() if a.pruefe_auth_kopf else
                    pruefe_echo() if a.pruefe_echo else
                    pruefe_signatur() if a.pruefe_signatur else
                    pruefe_archivlink() if a.pruefe_archivlink else
