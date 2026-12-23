@@ -1,0 +1,26 @@
+id: c-stripe-customer-bound-to-account
+titel: No code looks a Stripe customer up by mail address, and every new customer is bound to its account
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_stripe_customer_binding.py
+erwartung:
+  operator: contains
+  wert: "STRIPE CUSTOMERS BOUND TO THEIR ACCOUNT"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-RESELLER-KUNDE-1223, found by the diff review of #1190).
+  app/reseller_invoice.py took the first Stripe customer with the reseller's
+  mail address. Any API key can create a customer with any address through POST
+  /billing/checkout, so the invoice of a reseller without a bound customer would
+  have gone to a stranger, who sees it in the customer portal. The path ran with
+  a test key only. The same lookup had been removed from the checkout on
+  16.12.2026 (ops BILLING-SLOT-1216) and was left in the invoice. The check
+  reads the deployed source with the AST: no Customer.list and no
+  Customer.search anywhere, and every function in app/ that creates a customer
+  calls bind_stripe_customer.

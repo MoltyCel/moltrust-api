@@ -215,8 +215,8 @@ CHECKOUT_MODULES = ("billing.py", "subscriptions.py", "accounts.py")
 
 def test_no_stripe_customer_lookup_by_mail_in_checkout_modules():
     # The lookup that bound a stranger's customer stays out of every module that
-    # makes a checkout or writes accounts.stripe_customer_id. (app/reseller_invoice.py
-    # still looks up by mail; it is an admin path that writes no binding.)
+    # makes a checkout or writes accounts.stripe_customer_id. The whole tree is
+    # read by scripts/check_stripe_customer_binding.py.
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     texts = {name: (root / name).read_text(encoding="utf-8") for name in CHECKOUT_MODULES}
