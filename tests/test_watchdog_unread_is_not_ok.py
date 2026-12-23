@@ -4,9 +4,12 @@ registry.smithery.ai stopped resolving and our listing was removed. The watchdog
 went on answering {"ok": True, "unverifiable": True} for it every hour. Each
 test takes the source away from one check and looks at the verdict.
 """
+import datetime
 import json
 import logging
 import pathlib
+import re
+import sys
 
 import httpx
 import pytest
@@ -37,7 +40,9 @@ def _unread(verdicts):
 
 
 def test_the_discovery_checks_without_a_network(offline):
-    _unread(wd.check_discovery_drift(wd._now()))
+    # MCP is the local server, and the fixture lets that one answer.
+    monday = datetime.datetime(2026, 12, 21, 7, tzinfo=datetime.timezone.utc)
+    _unread([v for v in wd.check_discovery_drift(monday) if v["surface"] != "MCP"])
 
 
 def test_the_weekly_checks_without_a_network(offline):
@@ -81,9 +86,20 @@ def test_a_paused_budget_probe_gets_no_check_mark(harness, caplog, monkeypatch):
     assert "XBudget" not in harness.state()
 
 
+def test_a_validator_check_that_did_not_run_is_no_clean_run(harness, caplog, monkeypatch):  # noqa: F811
+    def broken():
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(sys.modules["scripts.x402_validator_check"], "run_checks", broken)
+    with caplog.at_level(logging.INFO, logger="watchdog"):
+        harness.run_at(0)
+    assert "x402Validator (RuntimeError)" in caplog.text
+
+
 def test_no_check_asks_smithery():
     for rel in ("agents/watchdog.py", "scripts/funnel_test.py"):
-        assert "smithery.ai" not in (REPO / rel).read_text(encoding="utf-8"), rel
+        src = (REPO / rel).read_text(encoding="utf-8")
+        assert not re.search(r"https?://[\w.]*smithery\.ai", src), rel
 
 
 def test_keys_of_the_retired_checks_leave_the_state(harness):  # noqa: F811

@@ -16,9 +16,8 @@ When that description reached the page the check went green on a coincidence.
 And the comparison underneath it was wrong in the first place. Glama indexes the
 GitHub repository, which declares the package's 48 tools — name for name the 48
 Glama shows. The origin exposes 53 because `services/mcp_http.py` adds five
-moltproof_* tools that live in this repository and ship to nobody. Smithery
-lists the remote at origin and says 53; Glama lists the package and says 48;
-both are right about different questions. Comparing them raised a drift alarm
+moltproof_* tools that live in this repository and ship to nobody. Glama
+lists the package and says 48, which is right. Comparing the two raised a drift alarm
 for an architecture decision and advised a re-index that would have changed
 nothing.
 """
@@ -165,7 +164,7 @@ def test_an_unparseable_page_is_a_skip_not_drift(monkeypatch):
     monkeypatch.setattr("agents.watchdog.httpx.get",
                         lambda *a, **k: type("R", (), {"text": "<html></html>"})())
     result = _check_glama(HOSTED)
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "skipped" in result["detail"]
 
 
@@ -174,7 +173,7 @@ def test_glama_being_down_is_a_skip_not_drift(monkeypatch):
         raise TimeoutError("nope")
     monkeypatch.setattr("agents.watchdog.httpx.get", boom)
     result = _check_glama(HOSTED)
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "unreachable" in result["detail"]
 
 
@@ -236,7 +235,7 @@ def test_an_index_being_down_is_a_skip(monkeypatch):
         raise TimeoutError("nope")
     monkeypatch.setattr("agents.watchdog.httpx.get", boom)
     result = check_registry_matches_pypi()
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "skipped" in result["detail"]
 
 
@@ -334,7 +333,7 @@ def test_an_unreachable_origin_is_a_skip(monkeypatch):
     monkeypatch.setattr("agents.watchdog._mcp_session", boom)
     results = check_withheld_rendering()
     assert len(results) == 1
-    assert results[0]["ok"] is True
+    assert results[0]["ok"] is None and results[0]["unverifiable"] is True
     assert "skipped" in results[0]["detail"]
 
 
@@ -372,7 +371,7 @@ def test_a_route_that_did_not_answer_is_not_a_rendering_alarm(monkeypatch):
             "Agent ID 21351 not found on ERC-8004 IdentityRegistry.")
     results = {r["surface"]: r for r in check_withheld_rendering()}
     erc = results["Withheld/moltrust_erc8004"]
-    assert erc["ok"] is True
+    assert erc["ok"] is None and erc["unverifiable"] is True
     assert "did not answer" in erc["detail"]
     # The other three carry no such marker, so the same text is still an alarm
     # for them — the exemption is per probe, not a blanket amnesty.

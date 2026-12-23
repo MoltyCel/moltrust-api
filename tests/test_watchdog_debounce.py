@@ -47,7 +47,6 @@ def harness(tmp_path, monkeypatch):
                         lambda: [dict(verdict("PlatformId/card"), surface="card")])
     monkeypatch.setattr(wd, "_is_weekly_slot", lambda now, day: True)
     monkeypatch.setattr(wd, "check_anchor_proof_replay", lambda: verdict("AnchorProof"))
-    monkeypatch.setattr(wd, "check_smithery_verification", lambda: [surfaced("Smithery/TXT")])
     monkeypatch.setattr(wd, "check_registry_matches_pypi", lambda: surfaced("Registry↔PyPI"))
     monkeypatch.setattr(wd, "check_withheld_rendering", lambda: [surfaced("Withheld/origin")])
     monkeypatch.setattr(wd, "check_agent_card_signature",
@@ -90,7 +89,7 @@ def harness(tmp_path, monkeypatch):
 
 ALL_KEYS = ["Herald", "Scout", "Ambassador", "News Scout", "CONFORMANCE Drift",
             "Discovery/MCP", "PlatformId/card", "AnchorProof", "x402Validator/bazaar",
-            "Smithery/TXT", "Registry↔PyPI", "Withheld/origin", "CardSignature/jwks",
+            "Registry↔PyPI", "Withheld/origin", "CardSignature/jwks",
             "XBudget", "XSpend", "ReplyRadar", "Moltbook/Ambassador",
             "Moltbook/Unbeantwortet"]
 
@@ -304,6 +303,11 @@ LIVE_KEYS = [
 ]
 
 
+def _kept(keys):
+    """The keys the state still hands out; the Smithery checks went on 2026-12-23."""
+    return [k for k in keys if not k.startswith(wd.RETIRED_KEYS)]
+
+
 def test_the_radar_schedule_is_read_over_all_its_lines():
     """Vier Zeilen, drei Wochentagsmuster, ein Takt."""
     assert wd.schedule_gap_hours(RADAR_LINES) == 14
@@ -346,8 +350,8 @@ def test_a_check_the_watchdog_runs_and_nothing_declares_is_a_finding():
 def test_every_check_of_the_watchdog_is_covered():
     """WD-2 Kriterium 4: jede Prüfung der Wache, nicht nur die mit Takt."""
     assert wd.cadence_findings(ALL_KEYS) == []
-    assert wd.cadence_findings(LIVE_KEYS) == []
     assert len(LIVE_KEYS) == 20
+    assert wd.cadence_findings(_kept(LIVE_KEYS)) == []
 
 
 def test_every_key_a_run_writes_is_covered(harness):
@@ -373,7 +377,7 @@ def test_the_live_keys_of_2026_10_27_are_covered():
         "Smithery/usage", "Withheld/moltrust_erc8004", "Withheld/moltrust_verify",
         "Withheld/mt_get_badge", "Withheld/mt_get_trust_score"]
     assert len(set(live)) == 37
-    assert wd.cadence_findings(live) == []
+    assert wd.cadence_findings(_kept(live)) == []
 
 
 def test_the_radar_is_one_of_the_watched_thresholds():
