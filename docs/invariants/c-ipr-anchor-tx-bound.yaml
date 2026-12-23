@@ -1,0 +1,29 @@
+id: c-ipr-anchor-tx-bound
+titel: Ein IPR-Anker gilt nur als bestaetigt, wenn die Transaktion von uns kommt und die Wurzel des Datensatzes traegt
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: eine fremde
+  # erfolgreiche Transaktion, eine eigene mit anderer Wurzel und ein fehlendes
+  # BASE_RPC duerfen nicht "confirmed" ergeben; der eigene Anker mit der
+  # richtigen Wurzel bleibt "confirmed" (Schweigeprobe).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_ipr_anchor_tx_bound.py >/tmp/inv-ipr-anchor-tx.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-ipr-anchor-tx.out; echo "ipr-anchor-tx-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "ipr-anchor-tx-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K6-19. _check_tx_on_chain in
+  app/provenance/reconcile.py pruefte nur receipt.status == 1. Jede erfolgreiche
+  Base-Transaktion, gleich von wem und mit welchem Inhalt, ergab an
+  GET /vc/ipr/{id}/status "confirmed", und ohne BASE_RPC fragte die Pruefung den
+  oeffentlichen Knoten. Seit dem Fix: Selbstsendung von einem IPR-Ankerschluessel,
+  Calldata genau MolTrust/IPR/v1/<Wurzel aus dem eigenen Merkle-Beweis>, sonst
+  "mismatch"; ohne BASE_RPC "unknown". Test: tests/test_ipr_anchor_tx_bound.py.

@@ -1,0 +1,33 @@
+id: e-registry-paid-round-not-organic
+titel: Keine Registrierung aus einer bezahlten Runde im Eimer organic oder usage
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -c '
+    from datetime import datetime, timezone
+    from app import registry_export as r
+    from scripts import wm3_growth as w
+    rows = r._psql(datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat())
+    if not rows:
+        raise SystemExit("no rows")
+    paid = (w.ROUND_PREFIX, w.BOUNTY_PREFIX)
+    bad = [x for x in rows if x["bucket"] in ("organic", "usage")
+           and (x.get("source") or "").startswith(paid)]
+    print(len(bad))'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, Kampagne AGENTS-1000 (ops AGENTS-1000-1221): eine bezahlte
+  Registrierung mit platform=custom stand im Eimer organic, zwei verankerte aus
+  der Runde WM-3 mit platform=usage-api im Eimer usage. Ursache:
+  app/sql/registry_export.sql bestimmte den Eimer allein aus der Plattform, und
+  die waehlt der Agent selbst. Seitdem nennt die CTE paid_rounds die
+  Quellenanfaenge der bezahlten Runden, solche Zeilen zaehlen als bounty. Die
+  Pruefung liest die Anfaenge aus scripts/wm3_growth.py, wo die Runden
+  abgerechnet werden, und nicht aus derselben SQL-Datei.

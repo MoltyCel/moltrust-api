@@ -1,0 +1,31 @@
+id: c-mail-signatur-nach-ziel
+titel: Every stored draft of the mail agent ends in the signature form its target addresses ask for (IETF/W3C group "Lars, MolTrust", outside "Best regards," and the name block)
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-signatur
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026 (ops MAILAGENT-SIGNATUR-1221). A draft of the mail agent in the
+  thread "Call for review on ICON Draft Charter Proposal", addressed to
+  bill.wu@huawei.com with icon@ietf.org in Cc, ended with "Best regards, Lars
+  Kroehl, MolTrust" and was corrected by hand before sending. The rule of
+  17.12.2026 (ops/sprachregeln.md) says that in IETF and W3C groups Lars signs
+  "Lars, MolTrust". The form was chosen from the List-Id of the mail answered,
+  and a copy sent to Lars directly carries none. The form now follows the
+  draft's target addresses (sender, To and Cc, our own addresses left out)
+  against config/mail_gruppen.json, and the pre-send scan fails a draft whose
+  form does not fit (rule g_signatur_ziel). This check reads the stored
+  records, independently of that code path: every proposal carrying the key
+  "ziel" that holds a draft must end in the form its targets ask for, judged
+  against the group list as it stands now. An unreadable group list is a
+  finding. Exit 1 lists the proposals. Outward mail under Lars' name is red
+  class: no autofix.

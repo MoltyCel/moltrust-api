@@ -18,23 +18,37 @@ What is in force (ops TRUST-RING-1207, reported by kta1kri 07.12.2026):
    predictions settled by the result oracle count toward the prediction bonus
    (app/swarm/trust_score.py).
 
+Since ops TRUST-RING-LONG-1216 (reported by kta1kri 16.12.2026) the cycle
+check covers the whole graph, without a hop limit. Until then it looked three
+hops upstream, and a ring with longer cycles was not recognised: 30 agents,
+each endorsed by the agents 4, 5 and 6 places further on, passed the gate at
+50 (26 of 30, up to 91.8), because each member was weighted with the score of
+the others and propagated_score read their cached scores.
+
+Why reachability and not a hop count: the score of an endorser E depends on
+`did` exactly when `did` reaches E along endorsement edges (did endorses X,
+X endorses ..., ... endorses E), because every score is computed from the
+scores of its endorsers. E is an endorser, so E also reaches `did`. Both
+together say E and `did` lie in the same strongly connected component of the
+endorsement graph. The check therefore walks the forward closure of `did`
+once (a recursive CTE whose UNION drops every DID already seen, so it ends
+after each reachable DID has been visited once; cost linear in the edges
+reachable from `did`, with idx_endorsements_endorser_did) and intersects it
+with the endorsers. Any fixed depth leaves a ring one edge longer outside.
+
 Limits, stated so nobody reads more into this:
-- The cycle check looks MAX_RECURSION_DEPTH (3) hops upstream. A ring whose
-  cycle is longer than four edges is not recognised as circular; its members
-  still need three endorsers each, mutual proofs for every edge, and get no
-  prediction bonus from their own settlements.
 - An attacker holding all keys of a ring can record the mutual proofs. The
   proof shows that both keys took part, not that two independent operators
-  did. What stops the four-agent ring at the gate is item 1, not the proof.
+  did. What stops a ring at the gate is item 1, not the proof.
+- An endorser outside the component counts with its full score. A tree of
+  attacker identities without a cycle is not a ring and not caught here; its
+  leaves need three endorsers each and get the bootstrap weight from the
+  bottom up.
 - Not resistant against a well-funded attacker with diverse, long-lived
   identities that are endorsed by agents outside the attacker's control.
 """
 import asyncpg
 from typing import Dict, Set
-
-# Same depth as get_endorser_weight in trust_score.py: beyond it the score
-# recursion stops at the bootstrap weight, so no dependency is carried further.
-CYCLE_DEPTH = 3
 
 
 async def _get_endorsed_by(
@@ -53,36 +67,33 @@ async def circular_endorsers(
     did: str,
     endorsers: Set[str],
     conn: asyncpg.Connection,
-    depth: int = CYCLE_DEPTH,
 ) -> Set[str]:
-    """Endorsers of `did` whose own score depends on `did`.
+    """Endorsers of `did` whose own score depends on `did`, at any distance.
 
-    E is circular when `did` is among the endorsers of E, or among the
-    endorsers of those, up to `depth` hops. One recursive query for all
-    endorsers together.
+    E is circular when `did` reaches E along valid endorsement edges, which
+    for an endorser E means E is in the strongly connected component of
+    `did`. One recursive query; no hop limit (see the module docstring).
     """
     if not endorsers:
         return set()
     rows = await conn.fetch(
         """
-        WITH RECURSIVE up(origin, did, hop) AS (
-            SELECT e.endorsed_did, e.endorser_did, 1
+        WITH RECURSIVE down(did) AS (
+            SELECT e.endorsed_did
               FROM endorsements e
-             WHERE e.endorsed_did = ANY($1::text[])
+             WHERE e.endorser_did = $1
                AND e.expires_at > NOW()
             UNION
-            SELECT up.origin, e.endorser_did, up.hop + 1
+            SELECT e.endorsed_did
               FROM endorsements e
-              JOIN up ON e.endorsed_did = up.did
-             WHERE up.hop < $3
-               AND up.did <> $2
-               AND e.expires_at > NOW()
+              JOIN down ON e.endorser_did = down.did
+             WHERE e.expires_at > NOW()
         )
-        SELECT DISTINCT origin FROM up WHERE did = $2
+        SELECT did FROM down WHERE did = ANY($2::text[])
         """,
-        list(endorsers), did, depth,
+        did, list(endorsers),
     )
-    return {r["origin"] for r in rows}
+    return {r["did"] for r in rows}
 
 
 async def seed_scores(conn: asyncpg.Connection, dids: Set[str]) -> Dict[str, float]:

@@ -1,0 +1,37 @@
+id: b-usdc-transfer-redeemed-once
+titel: Jede als Einzahlung gutgeschriebene USDC-Ueberweisung ist in x402_receipts als Einzahlung belegt und nirgends sonst eingeloest
+kategorie: "B"
+tempo: hourly
+abfrage:
+  art: sql
+  # Zeilen in usdc_deposits, deren tx_hash in x402_receipts fehlt oder dort
+  # unter einem anderen Pfad als 'credits/deposit' steht. Beides muss 0 sein:
+  #  - fehlt: ein Schreiber hat gutgeschrieben, ohne den Hash zu belegen;
+  #  - anderer Pfad: dieselbe Ueberweisung hat auch eine x402-Antwort bezahlt.
+  wert: |
+    SELECT count(*)
+      FROM usdc_deposits d
+      LEFT JOIN x402_receipts r ON r.tx_hash = d.tx_hash
+     WHERE r.path IS DISTINCT FROM 'credits/deposit'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K6-04. POST /credits/deposit,
+  der stuendliche Poller (monitor/poll_payments.py) und die x402-Wege von
+  MoltGuard nehmen jede USDC-Ueberweisung an dieselbe Adresse an, BASE_ADDR
+  (zugleich x402-payTo, am 19.12. live verglichen). Jeder Weg fuehrte eine
+  eigene Sperrtabelle: usdc_deposits fuer die beiden Einzahlungswege,
+  x402_receipts fuer MoltGuard. Eine Ueberweisung von einer gebundenen Wallet
+  liess sich so zweimal einloesen, als bezahlte MoltGuard-Antwort und als 100
+  Credits je USDC, in beliebiger Reihenfolge; der Poller schrieb jede
+  x402-Zahlung einer gebundenen Wallet ungefragt als Einzahlung gut. Seit dem
+  Fix belegen beide Einzahlungswege den Hash in x402_receipts (PRIMARY KEY,
+  Pfad 'credits/deposit') in der Transaktion, die die Credits bucht, und
+  MoltGuards claimTxHash scheitert an diesem Schluessel. Diese Pruefung
+  faengt jeden kuenftigen Schreiber, der gutschreibt, ohne zu belegen.
+  Bestand usdc_deposits bei Einfuehrung laut Migration vom 19.12.2026: 0 Zeilen.
+  Test: tests/test_transfer_redeemed_once.py.

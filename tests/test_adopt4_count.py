@@ -64,7 +64,7 @@ def test_own_agents_and_system_agents_are_bucketed_before_the_platform():
     """The bucket expression checks ours first. A platform lookup that ran first
     would put TrustScout back into organic through 'moltbook'."""
     expr = re.search(r"CASE WHEN own\.did IS NOT NULL OR a\.agent_type = 'system'\s+"
-                     r"THEN 'own_test' ELSE m\.bucket END\s+AS bucket", SQL)
+                     r"THEN 'own_test'\s.*?ELSE m\.bucket END\s+AS bucket", SQL, re.S)
     assert expr, "bucket no longer puts own and system agents in own_test"
     assert "LEFT JOIN own_agents own ON own.did = a.did" in SQL
 
