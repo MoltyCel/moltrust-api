@@ -1631,23 +1631,24 @@ NONCE_SECRET = os.getenv("NONCE_SECRET")
 if not NONCE_SECRET:
     raise RuntimeError("NONCE_SECRET environment variable is required — no default allowed")
 
+def _nonce_mac(did: str, ts: int) -> str:
+    """32 hex characters, 128 bits, as in app/spiffe_proof.py. Not shorter:
+    docs/invariants/c-mac-at-least-128-bits.yaml."""
+    return _hmac.new(NONCE_SECRET.encode(), f"{did}:{ts}".encode(), hashlib.sha256).hexdigest()[:32]
+
 def _generate_nonce(did: str) -> str:
-    import time as _t, hashlib as _hl
+    import time as _t
     ts = int(_t.time())
-    payload = f"{did}:{ts}"
-    sig = _hmac.new(NONCE_SECRET.encode(), payload.encode(), _hl.sha256).hexdigest()[:16]
-    return f"{ts}:{sig}"
+    return f"{ts}:{_nonce_mac(did, ts)}"
 
 def _verify_nonce(did: str, nonce: str, max_age: int = 300) -> bool:
-    import time as _t, hashlib as _hl
+    import time as _t
     try:
         ts_str, sig = nonce.split(":")
         ts = int(ts_str)
         if _t.time() - ts > max_age:
             return False
-        payload = f"{did}:{ts}"
-        expected = _hmac.new(NONCE_SECRET.encode(), payload.encode(), _hl.sha256).hexdigest()[:16]
-        return _hmac.compare_digest(sig, expected)
+        return _hmac.compare_digest(sig, _nonce_mac(did, ts))
     except Exception:
         return False
 
