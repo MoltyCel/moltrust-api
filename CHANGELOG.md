@@ -17,6 +17,14 @@ deprecated field goes away.
   `null` for a live DID.
 - All five answer 503 `revocation_status_unavailable` when the status cannot be
   read.
+- `/guard` (MoltyCel/moltguard): a signature with the key of a revoked DID no
+  longer counts as holder binding.
+  `/guard/vc/{skill,prediction,buyer-agent,travel-agent}/issue`,
+  `/guard/prediction/wallet-link`, `/guard/api/wallet/attest`,
+  `/guard/vc/register-key` and `/guard/vc/verify-binding` answer 403
+  `did_revoked`. `GET /guard/skill/verify/{skillHash}` answers
+  `verified: false` with `authorRevoked: {at, reason}` for a revoked author, and
+  503 when the status cannot be read.
 
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 
