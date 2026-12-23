@@ -29,8 +29,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from agents import mail_agent as MA  # noqa: E402
 
 PROBE_NEU, PROBE_ALT = 900002, 900001
-# Links the old code wrote before this fix was deployed are no finding.
-AB = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+# Links the old code wrote before this fix was deployed are no finding; the
+# date leaves a day for merge and deploy.
+AB = dt.datetime(2026, 12, 25, tzinfo=dt.timezone.utc)
 # A post that read the label just before a move still ends in the old issue.
 KULANZ = dt.timedelta(minutes=5)
 _LINK = re.compile(r"/issues/(\d+)#issuecomment")

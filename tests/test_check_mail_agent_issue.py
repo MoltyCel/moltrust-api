@@ -1,7 +1,6 @@
 """Invariant c-mail-koordinationsissue-per-label: trigger and silence probe (ops FIX-MAILAGENT-ISSUE-1223)."""
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 
 import pytest
@@ -61,8 +60,10 @@ def test_finds_links_into_the_old_issue_after_a_move():
 
 
 def test_links_from_before_the_fix_are_no_finding():
-    job(31, "2026-12-23T23:00:00+00:00")
+    job(31, "2026-12-24T23:00:00+00:00")
     assert C.befunde(GH(created="2026-12-23T20:00:00Z")) == []
+    job(31, "2026-12-25T00:00:00+00:00")
+    assert len(C.befunde(GH(created="2026-12-23T20:00:00Z"))) == 1
 
 
 @pytest.mark.parametrize("nummern,text", [((), "0 offene Issues"), ((31, 4711), "2 offene Issues")])
@@ -103,7 +104,3 @@ def test_unreadable_is_never_zero(monkeypatch, capsys):
     ohne.token = ""
     rc, out = _als_messwert(monkeypatch, capsys, ohne)
     assert rc == 2 and selftest.unreadable(out)
-
-
-def test_cutoff_is_after_the_defect_was_found():
-    assert C.AB == dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
