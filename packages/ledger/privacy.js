@@ -16,6 +16,7 @@ const { Worker } = require('node:worker_threads');
 const ndjson = require('./ndjson');
 const sqlite = require('./sqlite');
 const { isSqlite } = require('./export');
+const { listRotated } = require('./rotate');
 const { execWaiting, withFileLock, withTransaction } = require('./lock');
 const { verifyEntries, HASH } = require('./chain');
 const { sha256, ulid, ipNet } = require('./values');
@@ -55,16 +56,33 @@ function retentionDays(value, profile) {
 
 const metaAt = (ms) => ({ ts: new Date(ms).toISOString(), id: () => ulid(ms) });
 
-/** Whether there is a ledger. Right after a rotation only rotated files exist. */
+/**
+ * Whether there is a ledger. Right after a rotation only rotated files exist.
+ *
+ * This looks without the lock, so writers and retention runs get in between.
+ * The current file comes first: if it is renamed after that look, it was seen,
+ * and if before, the listing that follows has its new name.
+ */
 async function hasRows(target) {
-  try {
-    for (const file of await ndjson.files(target)) {
-      if ((await fs.promises.stat(file)).size > 0) return true;
+  const filled = async (file) => {
+    try {
+      return (await fs.promises.stat(file)).size > 0;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      return false; // renamed, or deleted by a retention run
     }
+  };
+  if (await filled(target)) return true;
+  let rotated;
+  try {
+    rotated = await listRotated(target);
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
+    return false; // no such directory
   }
-  return false;
+  for (const f of rotated) if (await filled(f.path)) return true;
+  // A retention run that deletes the last of them has written its record here.
+  return filled(target);
 }
 
 /** Run one of the two implementations, alone on the ledger. */

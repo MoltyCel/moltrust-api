@@ -32,6 +32,7 @@ from app.internal_error import (
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
+from app import slot_gate as _slot_gate
 from app import usage_register as _usage_register
 from app import api_key_store as _api_key_store
 from app import renewal as _renewal
@@ -2094,36 +2095,6 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                         f"{EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H} new agents per domain per 24h)."
                     ))
 
-            # --- Slot count-gate (payer_ref accounts only) ------------------
-            # Only agents whose api_key belongs to a paying account (payer_ref +
-            # active paid sub => quota>0) are gated. Bestand / keyless / free
-            # (no payer_ref, or quota 0) stay ungated. Create-time only:
-            # existing over-quota agents are never touched.
-            from app import accounts as _accounts
-            _payer_ref = await _accounts.payer_ref_for_key(conn, api_key)
-            if _payer_ref:
-                _quota = await _accounts.slot_quota(conn, _payer_ref)
-                if _quota > 0:
-                    _used = await _accounts.count_agents(conn, _payer_ref)
-                    if _used >= _quota:
-                        raise HTTPException(402, {
-                            "error": "slot_limit_reached",
-                            "message": (
-                                f"Your plan includes {_quota} agent slot(s) and "
-                                f"{_used} are in use. Buy an additional slot "
-                                f"($6/mo) to register another agent."
-                            ),
-                            "used": _used,
-                            "quota": _quota,
-                            "add_slot_tier": "slot",
-                            "checkout": {
-                                "endpoint": "POST /billing/checkout",
-                                "headers": {"X-API-Key": "the key of this request"},
-                                "body": {"tier": "slot"},
-                            },
-                            "pricing_url": "https://moltrust.ch/pricing",
-                            "register_hint": _register_hint.HINT_OBJECT,
-                        })
             # A named referrer is checked before the agent row is written, as
             # on register-pop: a refused referral leaves no registration behind.
             if body.referrer_did:
@@ -2131,10 +2102,13 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
                 if refusal:
                     raise HTTPException(400, f"invalid referrer_did: {refusal}")
-            await conn.execute(
-                "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
-                agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip
-            )
+            async with conn.transaction():
+                # A paying account registers up to its agent slots, else 402.
+                await _slot_gate.claim(conn, api_key, agent_did)
+                await conn.execute(
+                    "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
+                    agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip
+                )
             if body.referrer_did:
                 await _referral.record(conn, agent_did, body.referrer_did)
             # Attribution, in its own role-owned table for the same reason. Written
@@ -2164,10 +2138,6 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 "INSERT INTO email_path_registrations (did, email_domain, registration_ip) VALUES ($1, $2, $3) ON CONFLICT (did) DO NOTHING",
                 agent_did, reg_domain, reg_ip
             )
-            # Link the new agent to its paying account (role-owned side table;
-            # agents is postgres-owned). No-op when the key has no payer_ref.
-            if _payer_ref:
-                await _accounts.link_agent(conn, agent_did, _payer_ref)
     badge = f"\u2713 Verified by MolTrust | {agent_did} | Register with this agent as referrer: https://api.moltrust.ch/join?ref={agent_did}"
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
@@ -3998,9 +3968,19 @@ async def register_seed(request: Request, req: SeedRequest):
             raise _internal_error("swarm/seed", e)
 
 
-@app.get("/swarm/propagate/{did:path}")
-async def propagate_trust(did: str):
-    """Force recompute trust score with Phase 2 algorithm."""
+@app.post("/swarm/propagate/{did:path}", include_in_schema=False)
+@limiter.limit("10/minute")
+async def propagate_trust(request: Request, did: str):
+    """Drop the cached trust score and compute it again. Requires ADMIN_KEY header.
+
+    A GET without a login until 23.12.2026 (ops FIX-ASVS-6): anybody could drop
+    any DID's cache row and have the score computed again, as often as asked.
+    GET /skill/trust-score/{did} reads a score and needs no key.
+    """
+    admin_key = request.headers.get("x-admin-key")
+    expected = os.environ.get("ADMIN_KEY", "")
+    if not expected or not admin_key or not secrets.compare_digest(admin_key, expected):
+        raise HTTPException(status_code=403, detail="Forbidden")
     from app.swarm.trust_score import compute_phase2_score, score_to_grade
     async with db_pool.acquire() as conn:
         try:
@@ -6088,6 +6068,11 @@ async def compliance_assess(request: Request, body: ComplianceAssessRequest, api
         # Object-level authz: only the DID owner (or admin) may record an
         # assessment against a DID's compliance history.
         await _require_did_owner_or_admin(request, api_key, body.did)
+    # A revoked DID is not assessed, and its key assesses nothing.
+    refused = await _revocation_guard.refuse_revoked_key(
+        db_pool, api_key, {"subject": body.did})
+    if refused:
+        return refused
     result = _compliance.classify(
         use_case=body.use_case,
         intended_purpose=body.intended_purpose,
@@ -7999,10 +7984,13 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         # wallet_address stays empty: a claimed address without a signature
         # would be resolvable as this agent's wallet (GET /identity/erc8004/
         # {address}) and would block the real owner's /identity/bind (409).
-        await conn.execute(
-            "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
-            agent_did, body.name, body.platform, datetime.datetime.utcnow()
-        )
+        async with conn.transaction():
+            # The same slot check and record as on /identity/register.
+            await _slot_gate.claim(conn, api_key, agent_did)
+            await conn.execute(
+                "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
+                agent_did, body.name, body.platform, datetime.datetime.utcnow()
+            )
 
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
@@ -10307,6 +10295,12 @@ async def compliance_incident(request: Request, body: ComplianceIncidentRequest,
     # Object-level authz: only the DID owner (or admin) may file an incident
     # against a DID's compliance record.
     await _require_did_owner_or_admin(request, api_key, body.did)
+    # A revoked DID's key writes no record. body.did is not asked about: the
+    # incident may be the reason for the revocation and the Art 73 deadline runs
+    # either way, so an admin can still record it.
+    refused = await _revocation_guard.refuse_revoked_key(db_pool, api_key)
+    if refused:
+        return refused
     now = datetime.datetime.utcnow()
     aware = now
     if body.awareness_date:
@@ -10635,9 +10629,18 @@ async def verify_music_credential(request: Request, credential_id: str = Path(ma
     if not row:
         raise HTTPException(status_code=404, detail="Music credential not found")
 
+    # Same answer as POST /credentials/verify: not valid when the DID it names is
+    # revoked, no verdict when that cannot be read.
+    try:
+        subject_revoked = await _revocation_guard.subject_revocation(db_pool, row["agent_did"])
+    except _revocation_guard.LookupUnavailable:
+        return JSONResponse(status_code=503, content={
+            "valid": None, "error": _revocation_guard.UNAVAILABLE_CODE})
+
     vc = _build_music_vc(row)
     return {
-        "valid": not row["revoked"],
+        "valid": not row["revoked"] and subject_revoked is None,
+        "subject_revoked": subject_revoked,
         "revoked": row["revoked"],
         "revocationReason": row["revocation_reason"],
         "anchored": row["anchor_tx"] is not None,
@@ -10715,6 +10718,13 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
             raise HTTPException(422, "'ancestor_jws' must be an array of compact JWS strings")
         if len(ancestor_jws) > MAX_ANCESTORS:
             raise HTTPException(422, f"at most {MAX_ANCESTORS} inline ancestors")
+
+    # The signature path refuses a revoked DID in app/enforcement/did_key.py; the
+    # key path asks here, before the envelope is read and its nonce is spent.
+    if auth.get("auth_method") != "signature":
+        refused = await _revocation_guard.refuse_revoked_key(db_pool, auth.get("key_id"))
+        if refused:
+            return refused
 
     try:
         async with db_pool.acquire() as conn:
@@ -10848,13 +10858,23 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
                 409, "agent constraint_mode=enforce is evaluated by POST /enforce/check, not here")
 
         # --- vc_id <-> Envelope-Binding (Substitution-Schutz) ---
-        env_aae_id = await conn.fetchval("SELECT aae_id FROM aae_envelopes WHERE aae_ref = $1", aae_ref)
+        env_row = await conn.fetchrow(
+            "SELECT aae_id, issuer_did FROM aae_envelopes WHERE aae_ref = $1", aae_ref)
+        env_aae_id = env_row["aae_id"] if env_row else None
         if env_aae_id is not None:  # Envelope existiert -> vc_id MUSS direkt binden (sonst Substitution)
             if action_context.get("vc_id") != env_aae_id:
                 # Direkt-Binding (substitution-safe). Delegation-Chain-Binding = Follow-up
                 # (agent_delegations.aae_id ist die Envelope-id; eine vc_id<->child-Verknuepfung
                 #  existiert noch nicht im Schema). Hier konservativ: nur Direkt-Binding zulassen.
                 raise HTTPException(422, "vc_id does not bind to envelope aae_id")
+            # The submit checked the issuer's key when the envelope came in. A mandate
+            # whose issuer has been revoked since grants nothing; /enforce/check denies
+            # it too. A refusal and not a DENY row: the violation would be booked on
+            # the agent, who did not cause it.
+            refused = await _revocation_guard.refusal(
+                conn, None, {"issuer": env_row["issuer_did"]})
+            if refused:
+                return refused
 
         # What this endpoint has checked above, so the verdict can tell it apart from
         # what the caller only states (ops V5): agent_did against the authenticated
