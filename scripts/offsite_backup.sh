@@ -6,8 +6,12 @@
 # and the code archive (backup_moltrust.sh) lay only on / of this host. A lost
 # disk or a lost server took the backups with it.
 #
-# What it copies, as one restic snapshot per day:
-#   - the newest DB dump from ~/backups, only once it is complete,
+# What it copies, as two restic snapshots per day. The first, tag daily-db:
+#   - the DB dump of today, only once it is complete. It lies age-encrypted in
+#     ~/backups; restic gets the decrypted stream through a pipe and encrypts it
+#     with its own key. So the copy can be read without this server and without
+#     the age identity, and restic still finds the parts that did not change.
+# The second, tag daily, only after the first succeeded:
 #   - the age-encrypted secrets from /var/backups/moltstack-secrets,
 #   - /etc/nginx and /etc/systemd/system,
 #   - the live crontab of this user,
@@ -28,14 +32,20 @@
 # On success it writes the snapshot time to $STATE/last-success, which
 # offsite_backup_check.sh compares against the repository.
 #
-# Restore one dump:
+# Restore one dump (pick the day with `restic snapshots --tag daily-db`):
 #   set -a; . ~/.config/restic/offsite.env; set +a
-#   ~/bin/restic restore latest --tag daily --include '/home/moltstack/backups' --target /tmp/r
+#   ~/bin/restic dump --tag daily-db latest /moltstack.sql | psql -d <empty database>
+# Snapshots older than 2026-12-24 carry the dump as a file in tag daily:
+#   ~/bin/restic restore <id> --include '/home/moltstack/backups' --target /tmp/r
 set -euo pipefail
 
 ENV_FILE="${OFFSITE_ENV:-${HOME}/.config/restic/offsite.env}"
 RESTIC="${RESTIC_BIN:-${HOME}/bin/restic}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP_DB="${BACKUP_DB_SCRIPT:-$HERE/backup_db.sh}"
 DUMPS="${OFFSITE_DUMP_DIR:-${HOME}/backups}"
+IDENT="${DB_BACKUP_IDENTITY:-${HOME}/.config/age/secrets.key}"
+PATH="$PATH:/usr/local/bin:${HOME}/bin"
 STATE="${OFFSITE_STATE_DIR:-${HOME}/.local/state/offsite-backup}"
 WAIT_MIN="${OFFSITE_WAIT_MIN:-60}"
 
@@ -48,16 +58,18 @@ set -a; . "$ENV_FILE"; set +a
 [ -n "${RESTIC_REPOSITORY:-}" ] || die "RESTIC_REPOSITORY nicht gesetzt"
 [ -r "${RESTIC_PASSWORD_FILE:-/nonexistent}" ] || die "Passwortdatei nicht lesbar"
 
-# The dump of today, and only a finished one: pg_dump writes this line last.
-# backup_db.sh starts at 03:00 and needs a few seconds; wait up to WAIT_MIN
-# minutes so a slow night does not turn into a missing backup.
+# The dump of today, and only a finished one: backup_db.sh --today decrypts it
+# and looks for the last line of pg_dump. Is there none, this run writes it
+# itself, and tries again for up to WAIT_MIN minutes, so a slow night does not
+# turn into a missing backup.
 dump=""
-for _ in $(seq 1 "$WAIT_MIN"); do
-  cand=$(ls -1t "$DUMPS"/moltstack_"$(date -u +%Y%m%d)"_*.sql 2>/dev/null | head -1 || true)
-  if [ -n "$cand" ] && tail -c 4096 "$cand" | grep -q 'PostgreSQL database dump complete'; then
-    dump=$cand; break
-  fi
-  sleep 60
+for i in $(seq 1 "$WAIT_MIN"); do
+  if dump=$("$HERE/backup_db.sh" --today); then break; fi
+  dump=""
+  "$BACKUP_DB" --if-missing >/dev/null || true
+  if dump=$("$HERE/backup_db.sh" --today); then break; fi
+  dump=""
+  [ "$i" -eq "$WAIT_MIN" ] || sleep 60
 done
 [ -n "$dump" ] || die "kein vollstaendiger DB-Dump von heute in $DUMPS"
 say "Dump: $dump ($(stat -c %s "$dump") Byte)"
@@ -79,16 +91,24 @@ fi
 
 crontab -l > "$STATE/crontab.txt"
 
+# restic starts age itself and saves nothing when age fails.
+"$RESTIC" backup --tag daily-db --host moltstack --stdin-filename moltstack.sql \
+  --stdin-from-command -- age --decrypt --identity "$IDENT" "$dump"
+
 "$RESTIC" backup --tag daily --host moltstack --one-file-system \
   --exclude '.env*' --exclude 'venv' --exclude '.venv' --exclude 'node_modules' \
   --exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' \
   --exclude "${HOME}/moltstack/logs" \
-  "$dump" \
   /var/backups/moltstack-secrets \
   /etc/nginx /etc/systemd/system \
   "$STATE/crontab.txt" \
   "${HOME}/moltstack" "${HOME}/moltguard" /var/www/html
 
+# restic counts per list of paths. Both lists are the same every day, so the
+# policy applies; a dump name with a date in it would make every day a list of
+# its own, and nothing would ever leave.
+"$RESTIC" forget --tag daily-db --host moltstack \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 "$RESTIC" forget --tag daily --host moltstack \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 

@@ -11,6 +11,11 @@ keeps the newest snapshot time in a file, backup_db.sh is a stub behind
 BACKUP_DB_SCRIPT that writes a dump file, crontab is a stub on PATH, and the
 security report's notify_send writes to a file. The real offsite_backup.sh and
 offsite_backup_check.sh run against these stubs.
+
+Since ops FIX-DUMP-KLARTEXT the dumps are encrypted with age, and whether one is
+complete is read from the decrypted end (scripts/backup_db.sh --today). age is
+the real program here; without it the suite is skipped, except in
+.github/workflows/backup-restore.yml, where a missing tool is a failure.
 """
 import datetime as dt
 import json
@@ -46,9 +51,10 @@ def _have(tool: str) -> bool:
     return shutil.which(tool, path=_path()) is not None
 
 
-pytestmark = pytest.mark.skipif(
-    not all(_have(t) for t in ("bash", "flock", "timeout")),
-    reason="bash, flock or GNU timeout missing")
+MISSING = [t for t in ("bash", "flock", "timeout", "age", "age-keygen") if not _have(t)]
+if os.environ.get("BACKUP_TESTS_REQUIRE_TOOLS") == "1":
+    assert not MISSING, f"missing tools: {MISSING}"
+pytestmark = pytest.mark.skipif(bool(MISSING), reason=f"missing tools: {MISSING}")
 
 RESTIC_STUB = r'''#!/usr/bin/env bash
 # restic stub: the newest snapshot time lives in $STUB/snapshot.
@@ -76,8 +82,9 @@ BACKUP_DB_STUB = r'''#!/usr/bin/env bash
 # backup_db.sh stub: one dump of now, complete unless told otherwise.
 echo run >> "$STUB/backup_db.calls"
 if [ -n "${BACKUP_DB_STUB_FAIL:-}" ]; then echo "pg_dump: error: connection failed" >&2; exit 1; fi
-f="$OFFSITE_DUMP_DIR/moltstack_$(date -u +%Y%m%d_%H%M%S).sql"
-printf -- '-- dump\n--\n-- PostgreSQL database dump complete\n--\n' > "$f"
+f="$OFFSITE_DUMP_DIR/moltstack_$(date -u +%Y%m%d_%H%M%S).sql.age"
+printf -- '-- dump\n--\n-- PostgreSQL database dump complete\n--\n' \
+  | age -r "$(age-keygen -y "$DB_BACKUP_IDENTITY")" -o "$f"
 '''
 
 
@@ -107,7 +114,10 @@ def box(tmp_path):
         "OFFSITE_REPAIR_LOG": str(tmp_path / "backup_repair.log"),
         "OFFSITE_REPAIR_WAIT_MIN": "1",
         "TMPDIR": str(tmp_path),
+        "DB_BACKUP_IDENTITY": str(tmp_path / "id.key"),
     }
+    subprocess.run(["age-keygen", "-o", env["DB_BACKUP_IDENTITY"]], env=env, check=True,
+                   capture_output=True)
     return {"tmp": tmp_path, "stub": stub, "env": env}
 
 
@@ -116,17 +126,25 @@ def snapshot_hours_ago(box, hours: float):
     (box["stub"] / "snapshot").write_text(t.strftime("%Y-%m-%dT%H:%M:%S+00:00") + "\n")
 
 
-def dump_of_today(box):
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_030001")
-    f = box["tmp"] / "backups" / f"moltstack_{stamp}.sql"
-    f.write_text("-- dump\n-- PostgreSQL database dump complete\n")
+WHOLE = "-- dump\n-- PostgreSQL database dump complete\n"
+
+
+def encrypted(box, f, text=WHOLE):
+    who = subprocess.run(["age-keygen", "-y", box["env"]["DB_BACKUP_IDENTITY"]], env=box["env"],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["age", "-r", who, "-o", str(f)], env=box["env"], check=True, input=text,
+                   text=True)
     return f
+
+
+def dump_of_today(box, text=WHOLE):
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_030001")
+    return encrypted(box, box["tmp"] / "backups" / f"moltstack_{stamp}.sql.age", text)
 
 
 def old_dump(box, days: int):
     t = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
-    f = box["tmp"] / "backups" / f"moltstack_{t.strftime('%Y%m%d')}_030001.sql"
-    f.write_text("-- dump\n-- PostgreSQL database dump complete\n")
+    f = encrypted(box, box["tmp"] / "backups" / f"moltstack_{t.strftime('%Y%m%d')}_030001.sql.age")
     os.utime(f, (t.timestamp(), t.timestamp()))
     return f
 
@@ -173,7 +191,7 @@ def test_old_snapshot_alone_runs_only_the_offsite_copy(box):
     p = run([REPAIR, "probe"], box)
     assert p.returncode == 0, p.stdout + p.stderr
     assert calls(box, "backup_db.calls") == []
-    assert calls(box, "restic.calls").count("backup") == 1
+    assert calls(box, "restic.calls").count("backup") == 2
     assert "offsite_backup.sh neu gestartet" in p.stdout
     assert "backup_db.sh" not in p.stdout
     assert len(p.stdout.strip().splitlines()) == 1
@@ -185,11 +203,11 @@ def test_missing_dump_runs_backup_db_then_the_offsite_copy(box):
     p = run([REPAIR, "probe"], box)
     assert p.returncode == 0, p.stdout + p.stderr
     assert calls(box, "backup_db.calls") == ["run"]
-    assert calls(box, "restic.calls").count("backup") == 1
+    assert calls(box, "restic.calls").count("backup") == 2
     assert "backup_db.sh und offsite_backup.sh neu gestartet" in p.stdout
-    assert "PostgreSQL database dump complete" in next(
-        (box["tmp"] / "backups").glob(
-            f"moltstack_{dt.datetime.now(dt.timezone.utc):%Y%m%d}_*.sql")).read_text()
+    new = next((box["tmp"] / "backups").glob(
+        f"moltstack_{dt.datetime.now(dt.timezone.utc):%Y%m%d}_*.sql.age"))
+    assert b"PostgreSQL database dump complete" not in new.read_bytes()
 
 
 def test_an_incomplete_dump_is_a_failure(box):
@@ -197,12 +215,50 @@ def test_an_incomplete_dump_is_a_failure(box):
     snapshot_hours_ago(box, 30)
     stub = box["stub"] / "backup_db.sh"
     stub.write_text('#!/usr/bin/env bash\necho run >> "$STUB/backup_db.calls"\n'
-                    'echo "-- half" > "$OFFSITE_DUMP_DIR/moltstack_$(date -u +%Y%m%d_%H%M%S).sql"\n')
+                    'echo "-- half" | age -r "$(age-keygen -y "$DB_BACKUP_IDENTITY")"'
+                    ' -o "$OFFSITE_DUMP_DIR/moltstack_$(date -u +%Y%m%d_%H%M%S).sql.age"\n')
     p = run([REPAIR, "probe"], box)
     assert p.returncode == 1
     assert "keinen vollstaendigen Dump" in p.stdout
     assert "Lars muss:" in p.stdout
     assert "backup" not in calls(box, "restic.calls")
+
+
+def test_a_truncated_encrypted_dump_is_replaced(box):
+    """The end of an encrypted file says nothing by itself: age has to open it."""
+    f = dump_of_today(box)
+    f.write_bytes(f.read_bytes()[:-10])
+    os.utime(f, (f.stat().st_mtime - 60,) * 2)
+    snapshot_hours_ago(box, 30)
+    p = run([REPAIR, "probe"], box)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert calls(box, "backup_db.calls") == ["run"]
+
+
+def test_a_readable_dump_of_today_does_not_count(box):
+    """A dump in plain text is no backup of today; an encrypted one is written."""
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_030001")
+    (box["tmp"] / "backups" / f"moltstack_{stamp}.sql").write_text(WHOLE)
+    snapshot_hours_ago(box, 30)
+    p = run([REPAIR, "probe"], box)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert calls(box, "backup_db.calls") == ["run"]
+
+
+def test_the_offsite_run_writes_a_missing_dump_itself(box):
+    p = run([OFFSITE], box, OFFSITE_WAIT_MIN="1")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert calls(box, "backup_db.calls") == ["run"]
+    # the dump first: a fresh snapshot of tag daily implies a dump next to it
+    assert calls(box, "restic.calls")[:2] == ["backup", "backup"]
+
+
+def test_the_offsite_run_stops_without_a_complete_dump(box):
+    dump_of_today(box, "-- half\n")
+    p = run([OFFSITE], box, OFFSITE_WAIT_MIN="1", BACKUP_DB_STUB_FAIL="1")
+    assert p.returncode == 1
+    assert "kein vollstaendiger DB-Dump von heute" in p.stderr
+    assert calls(box, "restic.calls") == []
 
 
 def test_storage_refusing_names_the_cause_and_no_access_data(box):
@@ -263,7 +319,7 @@ def test_check_old_snapshot_is_repaired_and_reads_green_with_a_note(box):
     assert lines[0].startswith("HINWEIS: Sicherung repariert")
     assert lines[-1].startswith("offsite-backup=ok alter=0h")
     assert "Bitte die Console bitten" not in p.stdout
-    assert calls(box, "restic.calls").count("backup") == 1
+    assert calls(box, "restic.calls").count("backup") == 2
 
 
 def test_check_probe_with_max_age_zero_repairs_and_turns_green(box):
@@ -272,7 +328,7 @@ def test_check_probe_with_max_age_zero_repairs_and_turns_green(box):
     snapshot_hours_ago(box, 2)
     p = run([CHECK], box, OFFSITE_MAX_AGE_H="0")
     assert "offsite-backup=ok" in p.stdout.splitlines()[-1], p.stdout
-    assert calls(box, "restic.calls").count("backup") == 1
+    assert calls(box, "restic.calls").count("backup") == 2
 
 
 def test_check_fresh_snapshot_repairs_nothing(box):
