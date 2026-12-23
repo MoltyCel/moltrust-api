@@ -1,5 +1,5 @@
 {
-  "_comment": "Mail domains of catalogs, registries and gateways that review MCP servers. Their reviewers may ask for a test account (app/reviewer_access.py, docs/reviewer-access.md). An entry says who may ask. It does not say that the catalog lists, reviews or works with MolTrust. Adding a domain is a pull request on this file.",
+  "_comment": "Mail domains of catalogs, registries and gateways that review MCP servers. Their reviewers may ask for a test account (app/reviewer_access.py). An entry says who may ask. It does not say that the catalog lists, reviews or works with MolTrust. Adding a domain is a pull request on this file.",
   "domains": [
     {"domain": "amazon.com", "catalog": "AWS Marketplace"},
     {"domain": "anthropic.com", "catalog": "Anthropic Connectors Directory"},

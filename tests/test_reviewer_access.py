@@ -1,7 +1,7 @@
 """Test accounts for catalog reviewers (ops ARCADE-KATALOG-1223), app/reviewer_access.py.
 
 The routes run for real against the test database; only the mail is caught. Each
-limit of docs/reviewer-access.md has a test that reaches it, and one that shows the
+limit listed in the module has a test that reaches it, and one that shows the
 normal case next to it passes.
 """
 import json
@@ -239,13 +239,6 @@ def test_the_list_holds_plain_domains_and_no_public_mail_provider():
     assert not set(domains) & m.PUBLIC_EMAIL_PROVIDERS
 
 
-def test_the_document_and_the_invariant_name_the_limits_of_the_code():
-    doc = (ROOT / "docs/reviewer-access.md").read_text()
-    for text in (f"| Mails per address in 24 hours | {ra.MAILS_PER_ADDRESS} |",
-                 f"| Mails per domain in 24 hours | {ra.MAILS_PER_DOMAIN} |",
-                 f"| Accounts per domain at a time | {ra.ACCOUNTS_PER_DOMAIN} |",
-                 f"| Validity of the key | {ra.KEY_DAYS} days |",
-                 f"| Credits | 100 after registering an agent | {ra.CREDITS:,}"):
-        assert text in doc, text
+def test_the_invariant_uses_the_limit_of_the_code():
     inv = (ROOT / "docs/invariants/c-reviewer-access-limits.yaml").read_text()
     assert f"HAVING count(*) > {ra.ACCOUNTS_PER_DOMAIN})" in inv

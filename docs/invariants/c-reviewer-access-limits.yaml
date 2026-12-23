@@ -34,5 +34,5 @@ herkunft: >
   23.12.2026 (ops ARCADE-KATALOG-1223). Catalogs that review MCP servers ask for
   a test account. The route issues a key with 20 times the credits of a free
   signup to whoever reads mail at a listed domain, without a person in between.
-  The limits in docs/reviewer-access.md are what keeps that from being a credit
+  The limits listed in that module are what keeps that from being a credit
   faucet, so they are checked on the data and not only in the route.
