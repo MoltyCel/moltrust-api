@@ -26,6 +26,13 @@ app.use(book);                               // first middleware
 Refresh `jwks.json` once a day (cron). The ledger reads it at start; it never
 fetches it.
 
+## Behind an API gateway
+
+`moltrust-ledger serve` writes the same rows for calls that pass an API gateway:
+Envoy (ext_authz), nginx (auth_request) and Kong. [docs/gateway.md](docs/gateway.md)
+has the options, the time limit and how to fill `status` from the gateway's log;
+`examples/gateway/` has a docker compose setup for each.
+
 ## Modes
 
 | `mode` | What happens to the request | Row `decision` |
@@ -36,7 +43,7 @@ fetches it.
 In `log` mode the ledger never blocks. A sink that cannot write, a malformed
 header or an error in the ledger's own code is counted and never reaches the
 request. The invariant `docs/invariants/c-ledger-log-never-blocks.yaml` checks
-this daily.
+this daily, for the middleware and for `serve`.
 
 The policy options of `requireMolTrust` are passed through: `minScore`,
 `credentialType`, `requiredCredentials`, `maxAgeSeconds`, `allowWithheld`,
@@ -52,7 +59,7 @@ invite in its 403. The identity check is offline against the JWKS you hold.
 ## Sinks
 
 `sink` takes a path, `{ type: 'ndjson' | 'sqlite', path, maxPending }`, an object
-with `write(row)`, or an array of these.
+with `write(row)`, or an array of these. NDJSON also takes `rotate`, see below.
 
 - **NDJSON file**: one JSON object per line, appended. Splunk Universal
   Forwarder, Elastic Agent, Microsoft Sentinel AMA and Datadog read it without a
@@ -67,12 +74,68 @@ capped (`maxPending`, default 10000); rows beyond it are dropped and counted.
 Neither sink stays broken: the next batch tries again.
 
 ```js
-book.stats();   // { rows, sinkErrors, dropped, pending, rowErrors, gateErrors }
+book.stats();   // { rows, sinkErrors, dropped, pending, rotateErrors, rowErrors, gateErrors }
 await book.flush();
 await book.close();
 ```
 
 Watch `sinkErrors` and `dropped`. They are the only place a lost row shows up.
+
+### Rotation of the NDJSON file
+
+The file being written always keeps the name you gave it. It is renamed, and a
+new one started, when the first row of a new UTC day arrives or when the next
+row would take it over 100 MiB:
+
+```
+ledger.ndjson                    being written
+ledger.2026-12-21.0001.ndjson    day of its first row, running number
+ledger.2026-12-21.0002.ndjson
+```
+
+Point a log forwarder at `ledger*.ndjson`. Change the limits with
+`{ type: 'ndjson', path, rotate: { maxBytes: 50 * 1024 * 1024, daily: true } }`;
+`rotate: false` keeps one file, for hosts that run logrotate. The directory must
+be writable. If a rename fails, writing goes on in the current file and
+`rotateErrors` counts it. Several processes may write to the same path (Node
+cluster); a file can then exceed `maxBytes` by the rows in flight. Rotated files
+are never deleted: retention is a later version, until then delete them
+yourself. The SQLite sink does not rotate.
+
+## Export
+
+```
+moltrust-ledger export --from 2026-12-01 --to 2026-12-31 --format csv \
+  --ledger /var/lib/moltrust/ledger.ndjson --out december.csv
+```
+
+From this repository: `node packages/ledger/cli.js export …`.
+
+| Option | |
+|---|---|
+| `--from`, `--to` | required. `YYYY-MM-DD` is the whole UTC day, `--to` included. A timestamp needs `Z` or an offset; as `--to` it is excluded. |
+| `--format` | `csv`, the default and so far the only one |
+| `--ledger` | the sink's path, or the environment variable `MOLTRUST_LEDGER`. NDJSON is read with all its rotated files; SQLite works too. |
+| `--out` | a new file; an existing one is never overwritten. Without it the CSV goes to standard output. |
+
+The CSV follows RFC 4180: UTF-8, comma, CRLF, the field names of the schema as
+header, `null` as an empty cell, `credential_types` as JSON text. NDJSON rows
+come in the order they were written, SQLite rows by `ts`. In code:
+`require('@moltrust/ledger/export').exportCsv({ ledger, from, to, out })`.
+
+Exit codes: 0 done, 1 failed, 2 wrong usage, 3 done with gaps. With 3 the ledger
+holds lines that are not readable rows, for example one cut off by a full disk.
+The export leaves them out and prints their number and the first positions.
+
+**Formulas.** The caller chooses the User-Agent, and a spreadsheet runs a cell
+such as `=HYPERLINK(…)`. Every cell that starts with `=`, `+`, `-`, `@`, tab or
+CR therefore gets a leading `'`. For the unchanged value read the ledger itself.
+Open the CSV with the comma as separator. A spreadsheet whose regional setting
+splits at semicolons (German Excel on a double click) cuts cells in other
+places, and the guard does not cover those; use its text import instead.
+
+One million rows (543 MB in 6 files) took 14 s on an Apple M4:
+`npm run bench:export`.
 
 ## Row schema, version 1
 
@@ -87,8 +150,8 @@ order.
 | `method` | string | HTTP method |
 | `path` | string | path without query, max. 2048 chars |
 | `query_sha256` | hex | SHA-256 of the query string, never the query itself |
-| `status` | int | response status; `null` if the client left before a response |
-| `ms` | float | duration |
+| `status` | int | response status; `null` if the client left before a response, and in rows from `serve` |
+| `ms` | float | duration; `null` in rows from `serve` |
 | `ip_net` | string | IPv4 /24 or IPv6 /64 of `req.ip` (follows your `trust proxy` setting) |
 | `ua` | string | User-Agent, max. 300 chars |
 | `id_level` | enum | `moltrust`, `signed`, `payment`, `claimed`, `anonymous`: the highest level the request reached |
@@ -130,8 +193,8 @@ receives none.
 
 ## Not in 0.1.0
 
-CSV export, NDJSON rotation, CEF/syslog, OCSF, the gateway service, the local
-view, retention and erasure, the hash chain, Hono and Python ports.
+CEF/syslog, OCSF, the local view, retention and erasure, the hash chain, Hono
+and Python ports.
 
 ## Tests
 
