@@ -97,7 +97,7 @@ REVALIDATED = {"/identity/badge/<did>", "/identity/badge/<did>.svg", "/badge/<di
 # Directives that let some cache show a stored answer without asking first.
 _STALE_DIRECTIVES = ("s-maxage", "stale-while-revalidate", "stale-if-error", "immutable")
 # Not asked: /swarm/propagate/<did> deletes and rewrites the score cache, and a
-# check does not write. It shares app/revocation.py with the routes above and is
+# check does not write; since ops FIX-ASVS-6 it takes the admin key. It shares app/revocation.py with the routes above and is
 # covered by tests/test_revoked_did_every_route.py.
 
 # Requests per minute each asked route allows one address, as declared by its
