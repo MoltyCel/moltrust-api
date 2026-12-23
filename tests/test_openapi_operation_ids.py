@@ -14,6 +14,8 @@ import sys
 
 from fastapi.testclient import TestClient
 
+from app import operation_ids
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 METHODS = {"get", "head", "post", "put", "patch", "delete", "options", "trace"}
 SHARED = {
@@ -34,6 +36,34 @@ def _served() -> dict:
     r = TestClient(app).get("/openapi.json")
     assert r.status_code == 200
     return r.json()
+
+
+def _schema(**paths) -> dict:
+    return {"paths": {"/" + p: {m: {"operationId": i} for m, i in ops.items()}
+                      for p, ops in paths.items()}}
+
+
+def test_a_shared_name_ends_in_the_method_whichever_came_first():
+    for given in ("x_x_get", "x_x_head"):
+        schema = operation_ids.per_method(_schema(x={"get": given, "head": given}))
+        assert schema == _schema(x={"get": "x_x_get", "head": "x_x_head"})
+        assert operation_ids.per_method(schema) == _schema(
+            x={"get": "x_x_get", "head": "x_x_head"})
+
+
+def test_a_shared_name_without_a_method_gets_one():
+    schema = operation_ids.per_method(_schema(x={"get": "read_card", "head": "read_card"}))
+    assert schema == _schema(x={"get": "read_card_get", "head": "read_card_head"})
+
+
+def test_unique_names_stay():
+    # One name on two paths is a mistake in the routes: left for the check to report.
+    given = dict(x={"get": "x_x_get", "post": "x_y_post"}, y={"post": "getScorePaid"},
+                 z={"get": "getScorePaid"})
+    assert operation_ids.per_method(_schema(**given)) == _schema(**given)
+    assert operation_ids.per_method({"paths": {"/x": {"get": {}, "parameters": []}}}) == {
+        "paths": {"/x": {"get": {}, "parameters": []}}}
+    assert operation_ids.per_method({}) == {}
 
 
 def test_served_operation_ids_are_unique():
