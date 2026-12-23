@@ -550,6 +550,6 @@ if __name__ == "__main__":  # pragma: no cover
     import sys
     if sys.argv[1:] == ["--liegengeblieben"]:
         n = liegengeblieben()
-        print(f"liegengeblieben={n}")
+        print(n)   # bare: scripts/selftest.py casts the last line to a number
         sys.exit(1 if n else 0)
     sys.exit(2)

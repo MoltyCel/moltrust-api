@@ -4330,7 +4330,7 @@ def main(argv=None) -> int:
                    pruefe_chatweg() if a.pruefe_chatweg else pruefe_faden())
         for b in befunde:
             print(b)
-        print(f"befunde={len(befunde)}")
+        print(len(befunde))   # bare: scripts/selftest.py casts the last line to a number
         return 1 if befunde else 0
     if a.bericht is not None:
         print(bericht(a.bericht))
