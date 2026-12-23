@@ -171,10 +171,9 @@ def in_force(cert: x509.Certificate, at: datetime.datetime) -> bool:
     return cert.not_valid_before_utc <= at <= cert.not_valid_after_utc
 
 
-def _unusable(trust_domain: str, exc: ValueError) -> TrustBundleUnreadable:
-    """The route sends this message: the reason goes to the log only."""
-    return TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used. "
-                                 f"{reference('spiffe/load_bundle', exc)}")
+def _unusable(trust_domain: str, ref: str) -> TrustBundleUnreadable:
+    """The route sends this message: the reason is in the log, under `ref`."""
+    return TrustBundleUnreadable(f"the trust bundle for {trust_domain} cannot be used. {ref}")
 
 
 def load_bundle(trust_domain: str) -> list[x509.Certificate]:
@@ -202,7 +201,7 @@ def load_bundle(trust_domain: str) -> list[x509.Certificate]:
             _check_key(cert, "bundle")
     except ValueError as exc:
         # The cause is what scripts/check_spiffe_trust_bundles.py prints.
-        raise _unusable(trust_domain, exc) from exc
+        raise _unusable(trust_domain, reference("spiffe/load_bundle", exc)) from exc
     return certs
 
 
@@ -232,7 +231,8 @@ def verify_chain(leaf: x509.Certificate, intermediates: list[x509.Certificate],
     bundle = load_bundle(trust_domain)
     # Without a CA in force no SVID can chain, whoever issued it: ours to renew.
     if not any(in_force(cert, at) for cert in bundle):
-        raise _unusable(trust_domain, ValueError(f"no CA in it is valid at {at:%Y-%m-%dT%H:%M:%SZ}"))
+        raise _unusable(trust_domain, reference(
+            "spiffe/verify_chain", ValueError(f"no CA in it is valid at {at:%Y-%m-%dT%H:%M:%SZ}")))
     verifier = (
         PolicyBuilder().store(Store(bundle)).time(at)
         .extension_policies(ca_policy=ExtensionPolicy.webpki_defaults_ca(), ee_policy=_LEAF_POLICY)
