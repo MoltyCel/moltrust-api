@@ -46,7 +46,7 @@ class InvokeRequest(BaseModel):
     nonce: Optional[str] = Field(None, description="Optional nonce for replay protection")
 
 
-@router.post("/invoke")
+@router.post("/invoke", include_in_schema=False)
 async def invoke(req: InvokeRequest):
     """Execute a test cross-verify interaction.
 
@@ -161,7 +161,7 @@ async def invoke(req: InvokeRequest):
     }
 
 
-@router.get("/info")
+@router.get("/info", include_in_schema=False)
 async def info():
     """Public metadata for test harness — for partner discovery."""
     return {

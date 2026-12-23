@@ -2929,7 +2929,7 @@ def _anchor_proof(raw):
     return None
 
 
-@app.post("/credentials/admin/anchor", tags=["Output Provenance Admin"])
+@app.post("/credentials/admin/anchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def credentials_admin_anchor(request: Request):
     """Admin: Merkle-batch every unanchored credential into one Base L2 tx."""
     admin_key = request.headers.get("x-admin-key")
@@ -3935,7 +3935,7 @@ class SeedRequest(BaseModel):
     base_score: float = 80.0
 
 
-@app.post("/swarm/seed")
+@app.post("/swarm/seed", include_in_schema=False)
 async def register_seed(request: Request, req: SeedRequest):
     """Register a trusted seed agent. Requires ADMIN_KEY header."""
     admin_key = request.headers.get("x-admin-key")
@@ -4814,7 +4814,7 @@ async def payment_webhook(request: Request):
 
 # --- Ghost Agent Detection (RSAC Gap 3) ---
 
-@app.get("/agents/inactive")
+@app.get("/agents/inactive", include_in_schema=False)
 @limiter.limit("10/minute")
 async def get_inactive_agents(request: Request, days: int = Query(default=30, ge=1, le=365)):
     """Returns agents inactive for more than `days` days. Admin-only. RSAC Gap 3."""
@@ -5362,7 +5362,7 @@ async def list_agent_types(request: Request):
         }
     }
 
-@app.post("/identity/register-batch", tags=["Identity"])
+@app.post("/identity/register-batch", tags=["Identity"], include_in_schema=False)
 @limiter.limit("5/minute")
 async def register_batch(request: Request):
     """Batch-register external agents with Merkle anchoring. Requires ADMIN_KEY."""
@@ -9157,7 +9157,7 @@ def _format_violation_record(row) -> dict:
     }
 
 
-@app.post("/violation/record")
+@app.post("/violation/record", include_in_schema=False)
 @limiter.limit("10/minute")
 async def create_violation_record(request: Request, body: ViolationRecordRequest):
     """Record a protocol violation. Requires X-Admin-Key header. Tech Spec 2.7."""
@@ -9202,7 +9202,7 @@ async def get_violation_record(request: Request, record_id: str = Path(max_lengt
     return _format_violation_record(row)
 
 
-@app.post("/violation/{record_id}/reverse")
+@app.post("/violation/{record_id}/reverse", include_in_schema=False)
 @limiter.limit("10/minute")
 async def reverse_violation(request: Request, body: ViolationReversalRequest, record_id: str = Path(max_length=64)):
     """Reverse a violation record. Requires X-Admin-Key header. Tech Spec 2.7."""
@@ -9619,7 +9619,7 @@ async def rotate_key(
     }
 
 
-@app.post("/identity/unrevoke/{did}")
+@app.post("/identity/unrevoke/{did}", include_in_schema=False)
 @limiter.limit("10/minute")
 async def unrevoke_agent(
     request: Request,
@@ -9970,7 +9970,7 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
             "svid_chain": "verified"}
 
 
-@app.delete("/identity/spiffe/bind/{spiffe_uri:path}")
+@app.delete("/identity/spiffe/bind/{spiffe_uri:path}", include_in_schema=False)
 @limiter.limit("10/minute")
 async def spiffe_unbind(request: Request, spiffe_uri: str, api_key: str = Depends(verify_api_key)):
     """Remove a SPIFFE binding. Admin only."""
@@ -10610,7 +10610,7 @@ async def get_agent_music_credentials(request: Request, did: str):
     }
 
 
-@app.post("/music/credential/{credential_id}/revoke")
+@app.post("/music/credential/{credential_id}/revoke", include_in_schema=False)
 @limiter.limit("10/minute")
 async def revoke_music_credential(request: Request, body: MusicRevokeRequest, credential_id: str = Path(max_length=64)):
     """Revoke a music credential. Requires X-Admin-Key."""
@@ -11500,7 +11500,7 @@ async def ipr_outcome(ipr_id: str, request: Request):
 
 # --- Admin Endpoints ---
 
-@app.post("/vc/ipr/admin/anchor", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/anchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_anchor(request: Request):
     """Admin: Trigger Merkle batch anchoring for all pending IPRs."""
     admin_key = request.headers.get("x-admin-key")
@@ -11516,7 +11516,7 @@ async def ipr_admin_anchor(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/retry", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/retry", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_retry(request: Request):
     """Admin: Reset failed IPRs back to pending."""
     admin_key = request.headers.get("x-admin-key")
@@ -11532,7 +11532,7 @@ async def ipr_admin_retry(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/reconcile", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/reconcile", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_reconcile(request: Request):
     """Admin: Verify all anchored IPRs against chain and reset missing."""
     admin_key = request.headers.get("x-admin-key")
@@ -11548,7 +11548,7 @@ async def ipr_admin_reconcile(request: Request):
     return result
 
 
-@app.post("/vc/ipr/admin/reanchor", tags=["Output Provenance Admin"])
+@app.post("/vc/ipr/admin/reanchor", tags=["Output Provenance Admin"], include_in_schema=False)
 async def ipr_admin_reanchor(request: Request):
     """Admin: Force re-anchor a specific IPR."""
     admin_key = request.headers.get("x-admin-key")
@@ -11598,7 +11598,7 @@ def _get_admin_session(request: Request) -> dict:
     return session
 
 
-@app.post("/admin/login")
+@app.post("/admin/login", include_in_schema=False)
 @limiter.limit("5/minute")
 async def admin_login(request: Request, body: AdminLoginRequest):
     from app import admin_totp
@@ -11634,7 +11634,7 @@ async def admin_login(request: Request, body: AdminLoginRequest):
     return resp
 
 
-@app.post("/admin/logout")
+@app.post("/admin/logout", include_in_schema=False)
 async def admin_logout(request: Request):
     token = admin_token_from(request)
     if token:
@@ -11647,7 +11647,7 @@ async def admin_logout(request: Request):
 # The Plausible share link for the admin dashboard's analytics tab. Until
 # 2026-10-08 it sat in the public HTML of /admin/ and gave anyone the full
 # visitor statistics without a login; the page now asks for it after login.
-@app.get("/admin/analytics/share")
+@app.get("/admin/analytics/share", include_in_schema=False)
 async def admin_analytics_share(request: Request):
     _get_admin_session(request)
     url = os.environ.get("PLAUSIBLE_SHARE_URL", "").strip()
@@ -11656,13 +11656,13 @@ async def admin_analytics_share(request: Request):
     return JSONResponse({"url": url}, headers={"Cache-Control": "no-store"})
 
 
-@app.get("/admin/me")
+@app.get("/admin/me", include_in_schema=False)
 async def admin_me(request: Request):
     session = _get_admin_session(request)
     return {"username": session["username"], "role": session["role"]}
 
 
-@app.get("/admin/dashboard/overview")
+@app.get("/admin/dashboard/overview", include_in_schema=False)
 async def dashboard_overview(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -11799,7 +11799,7 @@ DASHBOARD_GHOSTS_SQL = _DASHBOARD_AGENT_COLUMNS + """
 """
 
 
-@app.get("/admin/dashboard/agents")
+@app.get("/admin/dashboard/agents", include_in_schema=False)
 async def dashboard_agents(request: Request, status: str = Query(default=None, max_length=10)):
     _get_admin_session(request)
     if not db_pool:
@@ -11831,7 +11831,7 @@ async def dashboard_agents(request: Request, status: str = Query(default=None, m
     }
 
 
-@app.get("/admin/dashboard/agent-clusters")
+@app.get("/admin/dashboard/agent-clusters", include_in_schema=False)
 async def dashboard_agent_clusters(request: Request, days: int = 30):
     """Where the agents come from, what they run, and what they actually do.
 
@@ -11957,7 +11957,7 @@ async def dashboard_agent_clusters(request: Request, days: int = 30):
     }
 
 
-@app.get("/admin/dashboard/activity")
+@app.get("/admin/dashboard/activity", include_in_schema=False)
 async def dashboard_activity(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -12042,7 +12042,7 @@ async def dashboard_activity(request: Request):
     }
 
 
-@app.get("/admin/dashboard/security")
+@app.get("/admin/dashboard/security", include_in_schema=False)
 async def dashboard_security(request: Request):
     _get_admin_session(request)
     import pathlib
@@ -12059,7 +12059,7 @@ async def dashboard_security(request: Request):
     return {"report_lines": lines[-60:] if lines else ["No security report found"]}
 
 
-@app.get("/admin/usage")
+@app.get("/admin/usage", include_in_schema=False)
 async def admin_usage(request: Request, days: int = 30):
     """API usage over 7, 30 or 90 days, read from the daily rollups.
 
@@ -12294,7 +12294,7 @@ def _acquisition_from(count_rule: dict) -> dict:
     }
 
 
-@app.get("/admin/funnel")
+@app.get("/admin/funnel", include_in_schema=False)
 async def admin_funnel(request: Request):
     """Acquisition funnel since the epoch: registrations, then what followed.
 
@@ -12595,7 +12595,7 @@ async def admin_funnel(request: Request):
     }
 
 
-@app.get("/admin/pools")
+@app.get("/admin/pools", include_in_schema=False)
 async def admin_pools(request: Request, days: int = 7):
     """Per-pool acquisition: arrivals, conversion, and what each one cost.
 
@@ -12764,7 +12764,7 @@ async def admin_pools(request: Request, days: int = 7):
     }
 
 
-@app.get("/admin/dashboard/x402")
+@app.get("/admin/dashboard/x402", include_in_schema=False)
 async def dashboard_x402(request: Request):
     _get_admin_session(request)
     if not db_pool:
@@ -12800,7 +12800,7 @@ async def dashboard_x402(request: Request):
     }
 
 
-@app.get("/admin/dashboard/discovery")
+@app.get("/admin/dashboard/discovery", include_in_schema=False)
 async def dashboard_discovery(request: Request):
     """Discovery-Tracking dashboard — latest snapshot + 7-day history + baseline.
 
@@ -12896,7 +12896,7 @@ KNOWN_CALLERS = {
     "46.225.175.": "Team (Hetzner)",
 }
 
-@app.get("/admin/dashboard/journal")
+@app.get("/admin/dashboard/journal", include_in_schema=False)
 async def dashboard_journal(request: Request):
     """Return today's and recent journal entries."""
     _get_admin_session(request)
@@ -12923,7 +12923,7 @@ async def dashboard_journal(request: Request):
 
 
 
-@app.get("/admin/dashboard/journal/list")
+@app.get("/admin/dashboard/journal/list", include_in_schema=False)
 async def dashboard_journal_list(request: Request):
     """List ALL available journal entries with preview. Admin auth."""
     _get_admin_session(request)
@@ -12941,7 +12941,7 @@ async def dashboard_journal_list(request: Request):
     return entries
 
 
-@app.get("/admin/dashboard/journal/search")
+@app.get("/admin/dashboard/journal/search", include_in_schema=False)
 async def dashboard_journal_search(request: Request, q: str = Query("", min_length=2, max_length=100)):
     """Full-text search across all journal entries. Admin auth."""
     _get_admin_session(request)
@@ -12969,7 +12969,7 @@ async def dashboard_journal_search(request: Request, q: str = Query("", min_leng
     return results
 
 
-@app.get("/admin/dashboard/journal/{date}")
+@app.get("/admin/dashboard/journal/{date}", include_in_schema=False)
 async def dashboard_journal_entry(request: Request, date: str):
     """Return a specific journal entry by date (YYYY-MM-DD)."""
     _get_admin_session(request)
@@ -12992,7 +12992,7 @@ class JournalAppendRequest(BaseModel):
     text: str = Field(max_length=2000)
     date: str = Field(default=None, max_length=10)
 
-@app.post("/admin/journal/append")
+@app.post("/admin/journal/append", include_in_schema=False)
 async def journal_append(request: Request, body: JournalAppendRequest):
     """Append a note to today's (or specified date's) journal entry."""
     _get_admin_session(request)
@@ -13126,7 +13126,7 @@ async def site_search(request: Request, q: str = Query("", min_length=2, max_len
 # CALLERS REGISTRY (Admin Dashboard)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@app.get("/admin/dashboard/callers")
+@app.get("/admin/dashboard/callers", include_in_schema=False)
 async def dashboard_callers(
     request: Request,
     limit: int = Query(50, ge=1, le=500),
@@ -13200,7 +13200,7 @@ async def dashboard_callers(
         }
 
 
-@app.get("/admin/dashboard/callers/{ip}")
+@app.get("/admin/dashboard/callers/{ip}", include_in_schema=False)
 async def dashboard_caller_detail(request: Request, ip: str):
     """Detail view for a single IP. Admin auth."""
     _get_admin_session(request)
@@ -13323,7 +13323,7 @@ async def _resolve_api_key_label(api_key_prefix: str, conn) -> dict | None:
     return None
 
 
-@app.get("/admin/dashboard/health")
+@app.get("/admin/dashboard/health", include_in_schema=False)
 async def dashboard_health(request: Request):
     """Discovery & error-health panel for the admin dashboard: high-error
     endpoints (24h), discovery failures (callers getting ONLY 404s over 7d), and
@@ -13401,7 +13401,7 @@ async def dashboard_health(request: Request):
     }
 
 
-@app.get("/admin/dashboard/traffic")
+@app.get("/admin/dashboard/traffic", include_in_schema=False)
 async def dashboard_traffic(request: Request, hours: int = Query(default=24, ge=1, le=168),
                             source: str = Query(default=None, max_length=20)):
     _get_admin_session(request)
@@ -13502,7 +13502,7 @@ async def _build_caller_list(callers, conn):
     return result
 
 
-@app.get("/admin/traffic/caller/{ip}", tags=["Admin"])
+@app.get("/admin/traffic/caller/{ip}", tags=["Admin"], include_in_schema=False)
 async def caller_detail(ip: str, request: Request):
     """Admin: Get detailed traffic info for a specific IP."""
     _get_admin_session(request)
@@ -13558,7 +13558,7 @@ async def caller_detail(ip: str, request: Request):
     }
 
 
-@app.post("/admin/traffic/caller/{ip}/label", tags=["Admin"])
+@app.post("/admin/traffic/caller/{ip}/label", tags=["Admin"], include_in_schema=False)
 async def set_caller_label(ip: str, request: Request):
     """Admin: Set or update label for a caller IP."""
     _get_admin_session(request)
@@ -13979,7 +13979,7 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
 
 if _TEST_HARNESS_ENABLED:
     app.add_api_route("/test-harness/endorse", test_harness_endorse,
-                      methods=["POST"], tags=["Test Harness"])
+                      methods=["POST"], tags=["Test Harness"], include_in_schema=False)
 else:
     logger.info("/test-harness/endorse not registered (MOLTRUST_ENV=production)")
 

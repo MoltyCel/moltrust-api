@@ -26,11 +26,11 @@ from app.funnel import (
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / "app" / "main.py").read_text()
 
-START = SRC.index('@app.get("/admin/funnel")')
+START = SRC.index('@app.get("/admin/funnel"')
 # /admin/pools is the next endpoint in the file. Named so this block stays
 # this endpoint only — a wider block lets a neighbour satisfy or break
 # assertions about which table this one reads.
-END = SRC.index('@app.get("/admin/pools")')
+END = SRC.index('@app.get("/admin/pools"')
 BLOCK = SRC[START:END]
 
 
@@ -506,8 +506,8 @@ class TestPoolsEndpoint:
     """A.2 — per-pool acquisition with the spend beside the count."""
 
     SRC = (ROOT / "app" / "main.py").read_text()
-    START = SRC.index('@app.get("/admin/pools")')
-    END = SRC.index('@app.get("/admin/dashboard/x402")')
+    START = SRC.index('@app.get("/admin/pools"')
+    END = SRC.index('@app.get("/admin/dashboard/x402"')
     CODE = _executable(SRC[START:END])
 
     def test_requires_an_admin_session(self):
