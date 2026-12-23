@@ -274,30 +274,38 @@ def test_offsite_copy_is_readable_without_the_age_identity(box):
 def test_old_snapshots_leave_under_the_policy(box):
     """ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223. Until 23.12.2026 the dump lay in the
     snapshot of tag daily as a file with the date in its name, so every day was a
-    list of paths of its own, and restic applies a policy per list. 60 such days,
-    then one run of offsite_backup.sh: what stays is what 7 daily, 4 weekly and 6
-    monthly promise, and the guard c-offsite-retention sees both states."""
+    list of paths of its own, and restic applies a policy per list. 60 such days
+    and 30 days of a second writer into the same repository, then one run of
+    offsite_backup.sh: what stays of each is what 7 daily, 4 weekly and 6 monthly
+    promise, and the guard c-offsite-retention sees both states."""
     env, real = offsite_repo(box)
     today = dt.datetime.now(dt.timezone.utc).date()
     days = [today - dt.timedelta(days=i) for i in range(60, 0, -1)]
     old_dumps = box["tmp"] / "old"
     old_dumps.mkdir()
+
+    def old(d, tag, host, *paths):
+        subprocess.run([real, "backup", "--tag", tag, "--host", host, "--time", f"{d} 03:30:05",
+                        *map(str, paths)], env=env, check=True, capture_output=True)
+
     for d in days:
         f = old_dumps / f"moltstack_{d:%Y%m%d}_030001.sql"
         f.write_text(f"{d}\n")
-        subprocess.run([real, "backup", "--tag", "daily", "--host", "moltstack",
-                        "--time", f"{d} 03:30:05", str(f), str(box["tmp"] / "moltguard")],
-                       env=env, check=True, capture_output=True)
+        old(d, "daily", "moltstack", f, box["tmp"] / "moltguard")
         f.unlink()
+    for d in days[-30:]:
+        old(d, "notes", "other", box["tmp"] / "moltguard")
     guard = [sys.executable, "-I", str(ROOT / "scripts" / "check_offsite_retention.py")]
     before = subprocess.run(guard, env=env, capture_output=True, text=True)
 
     p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=240)
     assert p.returncode == 0, p.stdout + p.stderr
     left = snapshots(env, real)
-    held = sorted(s["time"][:10] for s in left if s["tags"] == ["daily"])
-    assert held == sorted(str(d) for d in promised(days + [today]))
-    assert len([s for s in left if s["tags"] == ["daily-db"]]) == 1
+    held = {t: sorted(s["time"][:10] for s in left if s["tags"] == [t])
+            for t in ("daily", "daily-db", "notes")}
+    assert held["daily"] == sorted(str(d) for d in promised(days + [today]))
+    assert held["notes"] == sorted(str(d) for d in promised(days[-30:]))
+    assert held["daily-db"] == [str(today)]
 
     after = subprocess.run(guard, env=env, capture_output=True, text=True)
     assert before.returncode == 1 and "60 Staende" in before.stdout, before.stdout + before.stderr

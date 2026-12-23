@@ -1,7 +1,7 @@
 """ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223: the guard c-offsite-retention.
 
 The off-site repository may hold 7 daily, 4 weekly and 6 monthly snapshots per
-tag. Until 23.12.2026 it held every day since the first run. Each way to hold
+host and tag. Until 23.12.2026 it held every day since the first run. Each way to hold
 more turns the guard red, a year of normal days keeps it silent.
 
 restic is a stub that prints a list; the real one runs in
@@ -88,15 +88,24 @@ def test_a_snapshot_older_than_the_promise_is_a_finding(guard):
     assert guard([snap(back(0)), snap(back(186))]) == (0, ["0"])
 
 
-@pytest.mark.parametrize("extra", [
-    snap(back(1), tags=("manual",)),
-    snap(back(1), tags=()),
-    dict(snap(back(1)), tags=None),
-    snap(back(1), host="laptop"),
-])
-def test_a_snapshot_no_rule_applies_to_is_a_finding(guard, extra):
-    rc, out = guard([snap(back(0)), extra])
-    assert rc == 1 and out[-1] == "1" and "keine Aufbewahrungsregel" in out[0]
+@pytest.mark.parametrize("host,tags", [("laptop", ["notes"]), ("moltstack", ["manual"]),
+                                       ("moltstack", []), ("moltstack", None)])
+def test_a_second_writer_is_held_to_the_same_numbers(guard, host, tags):
+    """23.12.2026: 36 snapshots of another host lay in the repository, and the
+    retention named only the tag of the server."""
+    other = [dict(snap(back(i), host=host), tags=tags) for i in range(36)]
+    rc, out = guard([snap(back(0))] + other)
+    assert rc == 1 and out[-1] == "1" and "36 Staende" in out[0] and host in out[0]
+    assert guard([snap(back(0))] + other[:17]) == (0, ["0"])
+
+
+def test_a_new_kind_of_snapshot_every_day_is_a_finding(guard):
+    """The defect in its other shape: a tag with a date in it. Every group is
+    small and young, only their number grows."""
+    kinds = [snap(back(i), tags=(f"daily-{back(i)}",)) for i in range(4)]
+    rc, out = guard([snap(back(0))] + kinds)
+    assert rc == 1 and out[-1] == "1" and "5 Arten" in out[0]
+    assert guard([snap(back(0))] + kinds[:2]) == (0, ["0"])
 
 
 def test_the_tags_are_counted_apart(guard):
@@ -141,20 +150,19 @@ def test_it_only_reads(guard):
     assert guard.calls().split() == ["snapshots", "--no-lock", "--json"]
 
 
-def test_the_backup_script_applies_the_same_numbers_to_every_tag():
+def test_the_backup_script_applies_the_same_numbers_to_everything():
     """One policy, two places: what offsite_backup.sh keeps is what the guard
-    expects, for the same tags, and each forget line groups by host. Without
-    that, restic counts per list of paths and a changed list never leaves."""
+    expects. One forget for the whole repository, without a filter that leaves
+    a writer out, and not grouped by paths: a changed list would never leave."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import check_offsite_retention as g
     code = "\n".join(z for z in OFFSITE.read_text().splitlines() if not z.lstrip().startswith("#"))
-    code = code.replace("\\\n", " ")
-    forgets = re.findall(r'"\$RESTIC" forget .*', code)
-    assert sorted(re.search(r"--tag (\S+)", f)[1] for f in forgets) == sorted(g.TAGS)
-    for f in forgets:
-        assert {k: int(v) for k, v in re.findall(r"--keep-(\w+) (\d+)", f)} == g.KEEP
-        assert f"--host {g.HOST} " in f and "--group-by host " in f, f
-    assert set(re.findall(r'"\$RESTIC" backup --tag (\S+)', code)) == set(g.TAGS)
+    forgets = re.findall(r'"\$RESTIC" forget .*', code.replace("\\\n", " "))
+    assert len(forgets) == 1
+    f = forgets[0]
+    assert {k: int(v) for k, v in re.findall(r"--keep-(\w+) (\d+)", f)} == g.KEEP
+    assert "--group-by host,tags " in f and "--prune" in f
+    assert "--tag" not in f and "--host" not in f and "--path" not in f
 
 
 def test_the_invariant_runs_this_guard_and_expects_zero():
