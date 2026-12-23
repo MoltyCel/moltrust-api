@@ -199,7 +199,9 @@ paths has it in the ledger too.
 
 Rows older than `retentionDays` are removed from the file sinks when the ledger
 starts and once a day after that, also under `moltrust-ledger serve`
-(`--retention-days`). The default is 90, the range 7 to 730.
+(`--retention-days`). The default is 90, the range 7 to 730. With
+`profile: 'regulated'` (`--profile regulated`) the default is 184 days, and a
+shorter `retentionDays` is refused.
 
 ```js
 ledger({ sink, site, jwks, retentionDays: 30 });
