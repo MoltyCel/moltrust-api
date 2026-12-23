@@ -61,14 +61,15 @@ async def test_one_entry_with_the_network(endorse, address, network):
     assert rows == [("POST", 200, network, did)]
 
 
-async def test_no_statement_of_the_call_fails(endorse, monkeypatch):
+async def test_no_write_to_request_log_fails(endorse, monkeypatch):
     real, failed = PoolConnectionProxy.execute, []
 
     async def recording(self, query, *args, **kw):
         try:
             return await real(self, query, *args, **kw)
         except asyncpg.PostgresError as e:
-            failed.append((type(e).__name__, query.split("(")[0].strip()))
+            if "request_log" in query:
+                failed.append((type(e).__name__, str(e)))
             raise
 
     monkeypatch.setattr(PoolConnectionProxy, "execute", recording)

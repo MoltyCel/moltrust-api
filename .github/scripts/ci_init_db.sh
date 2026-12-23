@@ -168,6 +168,10 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_versi
 # them the route ends in a 500 before it writes anything
 # (tests/test_harness_endorse_request_log.py).
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tier TEXT, ADD COLUMN IF NOT EXISTS label TEXT;"
+# ip_geo_cache, which RequestLoggerMiddleware reads before it writes its row.
+# Without the table every request in CI ended without a request_log entry, and
+# the middleware swallowed the error (ops FIX-HARNESS-PROTOKOLL-1223).
+q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-11_ip_geo_cache.sql
 # usage_daily_dids, the daily summary per DID (ops ADOPT-DATA-90 K4).
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
 # agent_delegation_config, which live has since April 2026 and 016 writes down.
