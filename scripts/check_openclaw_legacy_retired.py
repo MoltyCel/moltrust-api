@@ -3,7 +3,7 @@
 
 @moltrust/openclaw takes `minTrustScore` in its config and blocks nothing: 1.x
 registers no hook, 2.0.0-alpha.0 compares a field the API does not return. The
-package with a working gate is @moltrust/openclaw-plugin. On 23.12.2026 the only
+maintained package is @moltrust/openclaw-plugin. On 23.12.2026 the only
 deprecation notice pointed the other way (ops DEFEKT-OPENCLAW-ALT-1223).
 
 Read from the npm registry, field `deprecated` per version
