@@ -1585,8 +1585,22 @@ def _verify_nonce(did: str, nonce: str, max_age: int = 300) -> bool:
     except Exception:
         return False
 
-def _verify_wallet_signature(did: str, wallet_address: str, chain: str, nonce: str, signature: str) -> bool:
-    message = f"MolTrust DID Binding\nDID: {did}\nWallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}"
+def _bridge_message(did: str, external_did: str, wallet_address: str, nonce: str, chain: str) -> str:
+    """The message a wallet signs for POST /identity/bridge.
+
+    It names the external DID the bridge records, so a signature for one
+    external DID (or the bind message, which names none) proves no other.
+    """
+    return (f"MolTrust DID Bridge\nDID: {did}\nExternal DID: {external_did}\n"
+            f"Wallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}")
+
+
+def _verify_wallet_signature(did: str, wallet_address: str, chain: str, nonce: str, signature: str,
+                             external_did: str | None = None) -> bool:
+    if external_did is None:
+        message = f"MolTrust DID Binding\nDID: {did}\nWallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}"
+    else:
+        message = _bridge_message(did, external_did, wallet_address, nonce, chain)
     if chain == "solana":
         import nacl.signing, nacl.exceptions, base58
         try:
@@ -4448,7 +4462,9 @@ async def get_binding_nonce(request: Request, did: str = Query(max_length=128),
         raise HTTPException(400, "Unsupported chain")
     nonce = _generate_nonce(did)
     msg_template = f"MolTrust DID Binding\nDID: {did}\nWallet: <your-wallet>\nNonce: {nonce}\nChain: {chain}"
-    result = {"nonce": nonce, "expires_in": 300, "chain": chain, "message_template": msg_template}
+    result = {"nonce": nonce, "expires_in": 300, "chain": chain, "message_template": msg_template,
+              # POST /identity/bridge signs this one: it names the external DID.
+              "bridge_message_template": _bridge_message(did, "<external-did>", "<your-wallet>", nonce, chain)}
     if chain == "solana":
         result["instructions"] = "Sign this message with your Solana wallet (Ed25519)"
     return result
@@ -4878,21 +4894,41 @@ class DIDBridgeRequest(BaseModel):
     def validate_external_did(cls, v):
         if not v.startswith("did:"):
             raise ValueError("External DID must start with did:")
+        # One line of the signed bridge message: no line break, no control character.
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+            raise ValueError("External DID must not contain control characters")
         return v
+
+
+# The range each system reports in; _map_meeet_score maps 0-1100, the others 0-1.
+_EXTERNAL_SCORE_RANGE = {"meeet": (0.0, 1100.0), "generic": (0.0, 1.0), "aeoess": (0.0, 1.0),
+                         "agentid": (0.0, 1.0), "agentnexus": (0.0, 1.0)}
+# The score is reported by the caller and no proof from the external system is
+# checked, so it weighs at most what the admin batch import gives an imported
+# score (POST /identity/register-batch).
+SELF_REPORTED_IMPORT_WEIGHT = 0.3
+
+
+def _import_weight(mapped_score: float) -> float:
+    return round(SELF_REPORTED_IMPORT_WEIGHT * min(max(mapped_score, 0.0), 100.0) / 100.0, 4)
 
 
 class ScoreImportRequest(BaseModel):
     moltrust_did: str = Field(max_length=128)
     external_did: str = Field(max_length=256)
-    external_score: float = Field(ge=0)
+    external_score: float = Field(ge=0, allow_inf_nan=False)
     external_system: str = Field(max_length=32)
     proof: str = Field(default="", max_length=512)
 
     @field_validator("external_system")
     @classmethod
-    def validate_system(cls, v):
-        if v not in ("meeet", "generic", "aeoess", "agentid", "agentnexus"):
+    def validate_system(cls, v, info):
+        if v not in _EXTERNAL_SCORE_RANGE:
             raise ValueError("Unsupported external system")
+        score = info.data.get("external_score")
+        low, high = _EXTERNAL_SCORE_RANGE[v]
+        if score is not None and not (low <= score <= high):
+            raise ValueError(f"external_score for {v} must be between {low:g} and {high:g}")
         return v
 
 
@@ -4933,9 +4969,9 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         if not _verify_nonce(body.moltrust_did, body.nonce):
             raise HTTPException(400, "Invalid or expired nonce")
 
-        # Verify signature over bridge message
-        bridge_msg = f"MolTrust DID Binding\nDID: {body.moltrust_did}\nWallet: {body.wallet_address}\nNonce: {body.nonce}\nChain: {body.chain}"
-        if not _verify_wallet_signature(body.moltrust_did, body.wallet_address, body.chain, body.nonce, body.proof):
+        # Verify signature over the bridge message, which names the external DID
+        if not _verify_wallet_signature(body.moltrust_did, body.wallet_address, body.chain, body.nonce, body.proof,
+                                        external_did=body.external_did):
             raise HTTPException(401, "Bridge signature verification failed")
 
         # Check for existing bridge. A row without a control proof (bridge-simple,
@@ -5131,6 +5167,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
             mapped_score = _map_meeet_score(body.external_score)
         else:
             mapped_score = round(50 + (min(body.external_score, 1.0) * 50), 1)
+        weight = _import_weight(mapped_score)
 
         # Store as external endorsement in trust_score_cache
         # This gives a cross-vertical bonus via the swarm scoring
@@ -5142,7 +5179,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
                    VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW() + interval '90 days')""",
                 "did:moltrust:external_import", body.moltrust_did,
                 "general", hashlib.sha256(f"{body.external_did}:{body.external_system}".encode()).hexdigest(),
-                datetime.datetime.utcnow(), "core", min(mapped_score / 100.0, 1.0),
+                datetime.datetime.utcnow(), "core", weight,
             )
         except Exception as e:
             if "unique" in str(e).lower():
@@ -5159,6 +5196,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
         "external_score": body.external_score,
         "external_system": body.external_system,
         "mapped_score": mapped_score,
+        "weight": weight,
     }
 
 
