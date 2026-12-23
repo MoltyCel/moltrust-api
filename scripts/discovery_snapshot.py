@@ -13,6 +13,11 @@ snapshot_at UNIQUE — idempotent on repeated same-day runs):
   - github      : repo + traffic API for 6 MoltyCel repos, authenticated with
                   MOLTYCEL_GH_TOKEN (app.gh — one key, one name since 2026-10-05)
   - gsc         : manual-pending (V0 per SPEC §9.1 — Lars updates via SQL)
+  - public_figures : the figures of /stats, /stats/usage, /x402/stats and
+                  /vc/ipr/stats, which answer with last week's value next to
+                  the current one (ops STATS-DELTA-1222, app/stats_snapshot.py).
+                  After the upsert, days of the last week without them are
+                  rebuilt from dated rows.
   - errors      : collected non-fatal failures
 
 Privacy (SPEC §3.7): nginx parser aggregates User-Agent × endpoint-class only.
@@ -26,6 +31,7 @@ Flags:
 Exit code: 0 on ok/partial, 1 on failed (all sources down).
 """
 import argparse
+import asyncio
 import glob
 import gzip
 import json
@@ -37,6 +43,7 @@ import urllib.parse
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+import asyncpg
 import requests
 
 # Der Pfad zum Repo, aus der Datei selbst. Python legt beim Skriptaufruf
@@ -48,6 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import notify
 from app import gh
+from app import stats_snapshot
 
 DB = "moltstack"
 NGINX_GLOB = "/var/log/nginx/access.log*"
@@ -243,6 +251,37 @@ def collect_github(errors):
     return out
 
 
+# ── Source 5: the public figures ─────────────────────────────────────
+_DB_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, ValueError)
+
+
+async def _with_db(work):
+    conn = await asyncpg.connect(user="moltstack", database=DB)
+    try:
+        return await work(conn)
+    finally:
+        await conn.close()
+
+
+def collect_public_figures(errors):
+    try:
+        return asyncio.run(_with_db(
+            lambda conn: stats_snapshot.capture(conn, datetime.now(timezone.utc))))
+    except _DB_ERRORS as e:
+        errors.append(f"public_figures: {type(e).__name__}")
+        return None
+
+
+def fill_public_figures(today, figures, errors):
+    """Rebuild the days of the last week that have no public figures yet."""
+    try:
+        days = asyncio.run(_with_db(lambda conn: stats_snapshot.fill_missing(
+            conn, today, figures["figures"]["requests_total"])))
+        log(f"  public_figures: {len(days)} earlier day(s) rebuilt {days}")
+    except _DB_ERRORS as e:
+        errors.append(f"public_figures rebuild: {type(e).__name__}")
+
+
 # ── DB UPSERT ────────────────────────────────────────────────────────
 def upsert_snapshot(snapshot_date, payload, status):
     payload_json = json.dumps(payload, ensure_ascii=False)
@@ -326,6 +365,14 @@ def main():
     log(f"  github: {full}/{len(GITHUB_REPOS)} repos captured"
         + (f", {partial} partial (traffic unreadable)" if partial else ""))
 
+    # Today's figures belong to today's row. Under --date they would write a
+    # past that never was, so that row stays without them.
+    today = datetime.now(timezone.utc).date()
+    figures = None
+    if snapshot_date == today.isoformat():
+        figures = collect_public_figures(errors)
+        log(f"  public_figures: {'captured' if figures else 'NOT captured'}")
+
     # source_run_status: GSC manual-pending is NOT an error.
     critical_sources = 3  # self_probes, bot_hits, github
     failed_sources = sum([
@@ -346,6 +393,10 @@ def main():
         status = "partial"
     else:
         status = "failed"
+    # A night without the public figures is a gap in what the site shows a week
+    # later; "partial" is what sends the message.
+    if status == "ok" and any(e.startswith("public_figures") for e in errors):
+        status = "partial"
 
     payload = {
         "self_probes": self_probes,
@@ -357,6 +408,7 @@ def main():
         },
         "bot_hits": bot_hits,
         "github": github,
+        "public_figures": figures,
         "errors": errors,
         "meta": {
             "spec_version": "1.0",
@@ -381,6 +433,11 @@ def main():
         log(f"FATAL: {e}")
         telegram_alert(f"⚠️ discovery_snapshot {snapshot_date}: DB upsert FAILED — {e}")
         return 1
+
+    if figures:
+        fill_public_figures(today, figures, errors)
+        if status == "ok" and any(e.startswith("public_figures rebuild") for e in errors):
+            status = "partial"
 
     log(f"discovery_snapshot done — status={status}")
     if status != "ok":
