@@ -16,9 +16,11 @@ on:
       - 'scripts/*backup*'
       - 'scripts/db_restore_probe.sh'
       - 'scripts/check_plaintext_dumps.py'
+      - 'scripts/check_offsite_retention.py'
       - 'scripts/security_check.sh'
       - 'tests/test_backup*'
       - 'tests/test_check_plaintext_dumps.py'
+      - 'tests/test_check_offsite_retention.py'
       - '.github/workflows/backup-restore.yml'
   push:
     branches: [main]
@@ -61,7 +63,7 @@ jobs:
         run: |
           pip install -q -r requirements.txt pytest pytest-asyncio pytest-timeout httpx
           touch "$HOME/.moltrust_secrets"
-          pytest -v --tb=short -rfEs --noconftest --timeout=300 tests/test_backup_db.py tests/test_backup_repair.py tests/test_check_plaintext_dumps.py
+          pytest -v --tb=short -rfEs --noconftest --timeout=300 tests/test_backup_db.py tests/test_backup_repair.py tests/test_check_plaintext_dumps.py tests/test_check_offsite_retention.py
       - name: measure one restore
         run: |
           set -euo pipefail
