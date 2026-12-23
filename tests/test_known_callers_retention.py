@@ -132,13 +132,22 @@ async def test_the_invariant_is_silent_on_an_empty_table(conn):
     assert await findings(conn) == 0
 
 
+USE = re.compile(r"\b(INSERT\s+INTO|COPY|UPDATE|FROM|JOIN)\s+(public\.)?known_callers\b", re.I)
+
+
+def test_the_scan_finds_a_statement_and_leaves_a_sentence():
+    for sql in ("INSERT INTO known_callers (ip) VALUES (1)", "insert into\n public.known_callers",
+                "LEFT JOIN known_callers kc", "UPDATE known_callers SET label = NULL"):
+        assert USE.search(sql), sql
+    assert not USE.search("every one of them went into known_callers, which nothing deleted")
+
+
 def test_nothing_in_the_repo_writes_or_reads_the_table():
     """A new writer would start the collection again, a new reader would need it."""
-    use = re.compile(r"\b(INTO|UPDATE|FROM|JOIN)\s+(public\.)?known_callers\b", re.I)
     hits = []
     for folder in ("app", "agents", "scripts", "monitor", "moltbook", "services", "workers"):
         for path in sorted((ROOT / folder).rglob("*.py")):
-            for m in use.finditer(path.read_text(encoding="utf-8")):
+            for m in USE.finditer(path.read_text(encoding="utf-8")):
                 hits.append(f"{path.relative_to(ROOT)}: {' '.join(m.group(0).split())}")
     assert hits == ["agents/retention_cleanup.py: FROM known_callers"]
 
