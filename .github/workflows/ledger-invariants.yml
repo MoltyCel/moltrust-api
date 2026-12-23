@@ -1,0 +1,63 @@
+# The ledger invariants run on the server, where `node` is older than the ledger
+# needs (20.20.2, read on 23.12.2026; node:sqlite wants 22.13). The ledger tests
+# in ledger.yml use Node 22 and 26 and cannot show what happens there, so this
+# job runs the shell text of each invariant under the server's Node version.
+# The checkout path of the server is replaced with the CI workspace.
+
+name: ledger-invariants
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/invariants/c-ledger-*.yaml'
+      - 'scripts/node_for_ledger.sh'
+      - 'packages/ledger/**'
+      - 'packages/x402/**'
+      - '.github/workflows/ledger-invariants.yml'
+  pull_request:
+    paths:
+      - 'docs/invariants/c-ledger-*.yaml'
+      - 'scripts/node_for_ledger.sh'
+      - 'packages/ledger/**'
+      - 'packages/x402/**'
+      - '.github/workflows/ledger-invariants.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-node:
+    name: ledger invariants (server node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '20.20.2'
+
+      - name: every ledger invariant is ok
+        run: |
+          python3 - <<'EOF'
+          import glob, os, subprocess, sys, yaml
+          failed = False
+          files = sorted(glob.glob('docs/invariants/c-ledger-*.yaml'))
+          if not files:
+              sys.exit('no ledger invariant found')
+          for name in files:
+              inv = yaml.safe_load(open(name))
+              script = inv['abfrage']['wert'].replace(
+                  '/home/moltstack/moltstack', os.environ['GITHUB_WORKSPACE'])
+              out = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                   timeout=inv['abfrage'].get('timeout', 300)).stdout
+              ok = (inv['erwartung']['wert'] in out
+                    and not any(l.startswith('UNREADABLE') for l in out.splitlines()))
+              print(f"{inv['id']}: {'ok' if ok else 'NOT OK'}\n{out}")
+              failed |= not ok
+          sys.exit(1 if failed else 0)
+          EOF
