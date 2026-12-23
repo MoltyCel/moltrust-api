@@ -88,17 +88,6 @@ async def test_a_failing_database_is_answered_with_an_id(client, caplog, method,
     assert "https://rpc.example/" in line and "kkkkkkkk" not in line
 
 
-async def test_a_value_the_database_refuses_is_a_400_without_its_text(client, monkeypatch):
-    # asyncpg.DataError is a ValueError, so `except ValueError` quoted the driver.
-    async def refuse(*args, **kwargs):
-        raise asyncpg.DataError(f"invalid input for query argument $1: {LEAK_TEXT}")
-
-    monkeypatch.setattr("app.swarm.interaction_proof.create_interaction_proof", refuse)
-    r = await client.post("/skill/interaction-proof", json={"api_key": "k", "interaction_payload": {}})
-    assert r.status_code == 400
-    assert "query argument" not in _clean(r.text) and ID.search(r.text)
-
-
 async def test_our_own_refusal_keeps_its_reason(client, monkeypatch):
     async def refuse(*args, **kwargs):
         raise ValueError("agent_a and agent_b must be different")

@@ -7,6 +7,7 @@ import datetime
 import difflib
 import httpx
 
+from app.internal_error import reference
 from app.prediction_count import kickoff_verdict, parse_kickoff
 
 logger = logging.getLogger("moltrust.sports")
@@ -330,8 +331,8 @@ async def run_settlement_cycle(db_pool) -> dict:
                     summary["settled"] += 1
                     logger.info(f"Settled {commitment_hash[:16]}... → {result['result']} ({result['score']})")
         except Exception as e:
-            logger.error(f"Settlement error for {commitment_hash[:16]}...: {e}")
-            summary["errors"].append({"hash": commitment_hash[:16], "error": str(e)})
+            summary["errors"].append({"hash": commitment_hash[:16],
+                                      "error": reference(f"settlement {commitment_hash[:16]}", e)})
 
     logger.info(f"Settlement cycle: {summary['checked']} checked, {summary['settled']} settled, {summary['skipped']} skipped")
     return summary

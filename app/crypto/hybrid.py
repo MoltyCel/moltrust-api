@@ -66,6 +66,7 @@ from app.crypto.proof_utils import (
     get_proofs,
     has_dual_signature,
 )
+from app.internal_error import reference
 from app.safe_integers import require_safe_integers
 
 logger = logging.getLogger("moltrust.crypto.hybrid")
@@ -420,8 +421,17 @@ def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict
         # jcs library is a hard fail (the issuer could not have produced it).
         try:
             payload = _signed_payload(credential, p, proofs)
-        except Exception as e:
+        except ValueError as e:
+            # The credential as presented: algorithm unknown, number outside the
+            # safe range, not serialisable. The words are ours or those of jcs.
             results["checks"].append({"type": ptype_str, "valid": False, "error": str(e)})
+            results["valid"] = False
+            continue
+        except Exception as e:
+            results["checks"].append({
+                "type": ptype_str, "valid": False,
+                "error": f"signed payload could not be rebuilt. {reference('proof verification', e)}",
+            })
             results["valid"] = False
             continue
 
@@ -444,10 +454,10 @@ def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict
             continue
         try:
             signature = bytes.fromhex(pv)
-        except ValueError as e:
+        except ValueError:
             results["checks"].append({
                 "type": ptype_str, "valid": False,
-                "error": f"proofValue is not valid hex: {e}",
+                "error": "proofValue is not valid hex",
             })
             results["valid"] = False
             continue
@@ -472,8 +482,9 @@ def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict
             try:
                 ed25519_verify_key.verify(payload, signature)
                 results["checks"].append({"type": "Ed25519", "valid": True})
-            except Exception as e:
-                results["checks"].append({"type": "Ed25519", "valid": False, "error": str(e)})
+            except Exception:
+                results["checks"].append({"type": "Ed25519", "valid": False,
+                                          "error": "Ed25519 signature does not verify"})
                 results["valid"] = False
 
         elif ptype_str == DILITHIUM_PROOF_TYPE:

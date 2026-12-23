@@ -18,6 +18,7 @@ logger = logging.getLogger("moltrust.erc8004")
 # --- Constants ---
 
 from app.base_rpc import base_rpc_url
+from app.internal_error import reference
 
 BASE_CHAIN_ID = 8453
 
@@ -234,7 +235,7 @@ async def resolve_onchain_agent(agent_id: int) -> dict:
     # since registration, because `ownerOf` had raised 429. A caller reading
     # that has been told the agent does not exist.
     owner = None
-    last_transport_error = None
+    unanswered = None
     for attempt in range(RPC_ATTEMPTS):
         try:
             owner = await asyncio.to_thread(contract.functions.ownerOf(agent_id).call)
@@ -244,13 +245,14 @@ async def resolve_onchain_agent(agent_id: int) -> dict:
                 # The contract answered, and the answer is that there is no
                 # such token. That is a real absence.
                 return {"error": f"Agent ID {agent_id} not found on Base IdentityRegistry",
-                        "absent": True, "detail": str(exc)}
-            last_transport_error = exc
+                        "absent": True}
             if attempt + 1 < RPC_ATTEMPTS:
                 await asyncio.sleep(RPC_BACKOFF_SECONDS * (attempt + 1))
+            else:
+                unanswered = reference("erc8004 resolve", exc)
     if owner is None:
         return {"error": f"Base RPC did not answer for agent ID {agent_id}",
-                "unavailable": True, "detail": str(last_transport_error)}
+                "unavailable": True, "detail": unanswered}
 
     agent_uri = ""
     try:
@@ -297,7 +299,8 @@ def get_onchain_reputation(agent_id: int, clients: list = None) -> dict:
             "clients": len(clients)
         }
     except Exception as e:
-        return {"agent_id": agent_id, "error": str(e)}
+        return {"agent_id": agent_id,
+                "error": f"on-chain reputation could not be read. {reference('erc8004 reputation', e)}"}
 
 
 # --- Well-Known ---
@@ -472,8 +475,7 @@ def post_reputation_feedback(erc8004_agent_id: int, moltrust_did: str, score: in
         return {"tx_hash": hex_hash, "chain": "base", "basescan": f"https://basescan.org/tx/{hex_hash}"}
 
     except Exception as e:
-        logger.error(f"ERC-8004 feedback error: {e}")
-        return {"error": str(e)}
+        return {"error": f"feedback was not posted. {reference('erc8004 feedback', e)}"}
 
 
 # --- Phase 3: Dual Registration ---
@@ -576,8 +578,7 @@ def register_onchain_agent(agent_did: str) -> dict:
         }
 
     except Exception as e:
-        logger.error(f"ERC-8004 registration error: {e}")
-        return {"error": str(e)}
+        return {"error": f"not registered on chain. {reference('erc8004 registration', e)}"}
 
 
 # --- Onboarding auto-link (D) ---
