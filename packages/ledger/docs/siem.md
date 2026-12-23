@@ -53,7 +53,7 @@ this table with the code and with the output of a row that has every field set.
 | `decision` | `act`, and the CEF signature ID | `action_id`, and `disposition_id` |
 | `reason` | `cs1`, label `reason` | `status_detail` |
 | `mode` | `cat` | `unmapped.mode` |
-| `prev` | not exported: the hash chain is checked on the NDJSON rows | `unmapped.prev` |
+| `prev` | not exported | `unmapped.prev`, only in rows read back from a ledger file |
 | `site` | `dvchost` | `dst_endpoint.svc_name` |
 
 A field that is `null` in the row is left out, in both formats.
@@ -68,6 +68,18 @@ A field that is `null` in the row is left out, in both formats.
   verified. Signer, payer and claimed DID are what the request said about itself.
 - **`trust_score` is not `risk_score`.** It counts the other way round, so the
   OCSF risk fields stay empty.
+
+### Deletion and the hash chain
+
+`retentionDays` and `moltrust-ledger erase` clean the NDJSON and SQLite ledgers.
+Rows that went to the SIEM, or into a file of `siemFileSink`, stay there until
+you delete them there, so set a retention period in the SIEM as well. To find the
+rows of an erased caller, search for the DID or network you erased.
+
+The chain in `prev` belongs to the ledger file and is checked there with
+`moltrust-ledger verify-chain`. Events that come straight from the middleware
+carry no `prev`. If you convert rows read back from a ledger with `toCef` or
+`toOcsf`, leave out the control rows, which have a `chain` key.
 
 ## Severity and action
 
@@ -104,9 +116,10 @@ read 2026-12-22). CI validates every test event against 1.3.0 and 1.10.0.
 
 - OCSF 1.3 names eight HTTP methods. Any other method, PATCH included, is
   activity 99 with the method in `activity_name` and `unmapped.method`.
-- `http_response.code` is required in 1.3. When the client left before a
-  response the row has no status; the event then carries code 0 and `status_id`
-  0 (Unknown).
+- `http_response.code` is required in 1.3. A row has no status when the client
+  left before a response, and never has one when it comes from
+  `moltrust-ledger serve`. The event then carries code 0 and `status_id` 0
+  (Unknown).
 - Security Lake wants Parquet files in its own S3 layout. The ledger writes
   JSON lines; the conversion is a step on your side.
 - `siemFileSink` does not rotate. It opens the file for each batch, so logrotate

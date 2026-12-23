@@ -20,5 +20,5 @@ test('the table in docs/siem.md is the mapping in the code', () => {
 });
 
 test('docs/siem.md is part of a packed copy', () => {
-  assert.ok(require('../package.json').files.includes('docs/siem.md'));
+  assert.ok(require('../package.json').files.includes('docs/'));
 });
