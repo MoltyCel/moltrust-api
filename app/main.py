@@ -27,6 +27,7 @@ from app import egress as _egress
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
+from app import slot_gate as _slot_gate
 from app import usage_register as _usage_register
 from app import api_key_store as _api_key_store
 from app import renewal as _renewal
@@ -2084,36 +2085,6 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                         f"{EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H} new agents per domain per 24h)."
                     ))
 
-            # --- Slot count-gate (payer_ref accounts only) ------------------
-            # Only agents whose api_key belongs to a paying account (payer_ref +
-            # active paid sub => quota>0) are gated. Bestand / keyless / free
-            # (no payer_ref, or quota 0) stay ungated. Create-time only:
-            # existing over-quota agents are never touched.
-            from app import accounts as _accounts
-            _payer_ref = await _accounts.payer_ref_for_key(conn, api_key)
-            if _payer_ref:
-                _quota = await _accounts.slot_quota(conn, _payer_ref)
-                if _quota > 0:
-                    _used = await _accounts.count_agents(conn, _payer_ref)
-                    if _used >= _quota:
-                        raise HTTPException(402, {
-                            "error": "slot_limit_reached",
-                            "message": (
-                                f"Your plan includes {_quota} agent slot(s) and "
-                                f"{_used} are in use. Buy an additional slot "
-                                f"($6/mo) to register another agent."
-                            ),
-                            "used": _used,
-                            "quota": _quota,
-                            "add_slot_tier": "slot",
-                            "checkout": {
-                                "endpoint": "POST /billing/checkout",
-                                "headers": {"X-API-Key": "the key of this request"},
-                                "body": {"tier": "slot"},
-                            },
-                            "pricing_url": "https://moltrust.ch/pricing",
-                            "register_hint": _register_hint.HINT_OBJECT,
-                        })
             # A named referrer is checked before the agent row is written, as
             # on register-pop: a refused referral leaves no registration behind.
             if body.referrer_did:
@@ -2121,10 +2092,13 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
                 if refusal:
                     raise HTTPException(400, f"invalid referrer_did: {refusal}")
-            await conn.execute(
-                "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
-                agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip
-            )
+            async with conn.transaction():
+                # A paying account registers up to its agent slots, else 402.
+                await _slot_gate.claim(conn, api_key, agent_did)
+                await conn.execute(
+                    "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
+                    agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip
+                )
             if body.referrer_did:
                 await _referral.record(conn, agent_did, body.referrer_did)
             # Attribution, in its own role-owned table for the same reason. Written
@@ -2154,10 +2128,6 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 "INSERT INTO email_path_registrations (did, email_domain, registration_ip) VALUES ($1, $2, $3) ON CONFLICT (did) DO NOTHING",
                 agent_did, reg_domain, reg_ip
             )
-            # Link the new agent to its paying account (role-owned side table;
-            # agents is postgres-owned). No-op when the key has no payer_ref.
-            if _payer_ref:
-                await _accounts.link_agent(conn, agent_did, _payer_ref)
     badge = f"\u2713 Verified by MolTrust | {agent_did} | Register with this agent as referrer: https://api.moltrust.ch/join?ref={agent_did}"
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
@@ -7987,10 +7957,13 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         # wallet_address stays empty: a claimed address without a signature
         # would be resolvable as this agent's wallet (GET /identity/erc8004/
         # {address}) and would block the real owner's /identity/bind (409).
-        await conn.execute(
-            "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
-            agent_did, body.name, body.platform, datetime.datetime.utcnow()
-        )
+        async with conn.transaction():
+            # The same slot check and record as on /identity/register.
+            await _slot_gate.claim(conn, api_key, agent_did)
+            await conn.execute(
+                "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
+                agent_did, body.name, body.platform, datetime.datetime.utcnow()
+            )
 
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
