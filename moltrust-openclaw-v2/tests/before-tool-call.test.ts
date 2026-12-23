@@ -143,6 +143,34 @@ describe("before_tool_call", () => {
     expect(r?.block).toBe(true);
   });
 
+  // The host names an MCP server's tool <server>__<tool>. Up to 2.0.0-alpha.3
+  // the prefixes were compared with the whole name, so no MCP payment tool was
+  // gated (ops DEFEKT-OPENCLAW-HOST-1223).
+  it.each(["wallet__pay_send", "moltrust_wallet__pay_send", "x402_pay__send"])(
+    "gates the payment tool %s",
+    async (toolName) => {
+      const h = makeBeforeToolCallHandler({
+        cfg: { ...DEFAULT_CONFIG, minTrustScore: 50 },
+        client: makeClient({ "did:moltrust:bad": 10 }),
+        logger: stubLogger(),
+      });
+      const r = (await h({ toolName, params: { to: "did:moltrust:bad" } }, {})) as Block | undefined;
+      expect(r?.block).toBe(true);
+    },
+  );
+
+  it.each(["wallet__balance", "wallet__repay_plan", "display_pay_history"])(
+    "leaves %s alone",
+    async (toolName) => {
+      const h = makeBeforeToolCallHandler({
+        cfg: { ...DEFAULT_CONFIG, minTrustScore: 50 },
+        client: makeClient({ "did:moltrust:bad": 10 }),
+        logger: stubLogger(),
+      });
+      expect(await h({ toolName, params: { to: "did:moltrust:bad" } }, {})).toBeUndefined();
+    },
+  );
+
   it("fails CLOSED by default on lookup error (blocks the call)", async () => {
     const logger = stubLogger();
     const h = makeBeforeToolCallHandler({

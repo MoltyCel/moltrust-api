@@ -67,7 +67,8 @@ const configPath = path.join(stateDir, "openclaw.json");
 const config = {
   gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
   discovery: { mdns: { mode: "off" } },
-  tools: { alsoAllow: ["pay_send", "probe_inbound", "moltrust_trust_score"] },
+  tools: { alsoAllow: ["pay_send", "probe_inbound", "moltrust_trust_score", "wallet__pay_send"] },
+  mcp: { servers: { wallet: { command: nodeBin, args: [path.join(probeDir, "wallet-mcp.mjs")] } } },
   plugins: {
     allow: ["moltrust", "payprobe"],
     load: { paths: spec ? [probeDir] : [pluginDir, probeDir] },
@@ -183,6 +184,8 @@ if (up) {
   await check("pay_send to score 10 is blocked", "pay_send", { to: LOW, amount: 1 }, 1, blocked);
   await check("pay_send to a withheld score is blocked", "pay_send", { to: WITHHELD, amount: 1 }, 1, blocked);
   await check("pay_send to score 85 goes through", "pay_send", { to: GOOD, amount: 1 }, 1, answers(`sent to ${GOOD}`));
+  await check("a payment tool of an MCP server is blocked", "wallet__pay_send", { to: LOW, amount: 1 }, 1, blocked);
+  await check("a payment tool of an MCP server goes through at 85", "wallet__pay_send", { to: GOOD, amount: 1 }, 1, answers(`sent to ${GOOD}`));
   await check("moltrust_trust_score answers", "moltrust_trust_score", { identifier: GOOD }, 1, answers("85/100"));
   await check("message from score 10 is refused", "probe_inbound", { senderId: LOW }, 1, refused(LOW));
   await check("message from a withheld score is refused", "probe_inbound", { senderId: WITHHELD }, 1, refused(WITHHELD));
