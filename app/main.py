@@ -374,6 +374,13 @@ async def startup():
 
         try:
             async with db_pool.acquire() as conn:
+                await ensure_spiffe_proof_table(conn)
+            print("SPIFFE proof table ready")
+        except Exception as e:
+            print(f"SPIFFE proof table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
                 # Ops C1: read by /identity/verify and by gate_attestation, so it
                 # has to exist before either is called. The 14 rows come from
                 # migrations/2026-10-12_credential_verification_status.sql.
@@ -9761,7 +9768,8 @@ class SpiffeChallengeRequest(BaseModel):
 
 class SpiffeBindRequest(SpiffeChallengeRequest):
     nonce: str = Field("", max_length=128, description="Nonce from POST /identity/spiffe/challenge")
-    svid: str = Field("", max_length=16384, description="X.509-SVID leaf certificate, PEM")
+    svid: str = Field("", max_length=16384,
+                      description="X.509-SVID leaf certificate, PEM, followed by its intermediates if any")
     signature: str = Field("", max_length=2048,
                            description="base64 signature with the SVID private key over the challenge message")
 
@@ -9775,9 +9783,24 @@ async def ensure_spiffe_proof_table(conn):
             did            varchar(128) NOT NULL,
             svid_sha256    char(64) NOT NULL,
             svid_not_after timestamptz NOT NULL,
-            proved_at      timestamptz NOT NULL DEFAULT now()
+            proved_at      timestamptz NOT NULL DEFAULT now(),
+            trust_root_sha256 char(64)
         )
     """)
+    # The bundle CA the SVID chained to (ops FIX-ASVS-8). NULL: bound before
+    # the chain was checked.
+    await conn.execute(
+        "ALTER TABLE spiffe_binding_proofs ADD COLUMN IF NOT EXISTS trust_root_sha256 char(64)")
+
+
+# svid_chain: "verified" when the SVID chained to a trust bundle at binding
+# time, "not_checked" for bindings from before that check.
+SPIFFE_BINDINGS_SQL = (
+    "SELECT b.spiffe_uri, b.did, b.bound_by, b.created_at, "
+    "CASE WHEN p.trust_root_sha256 IS NOT NULL THEN 'verified' ELSE 'not_checked' END AS svid_chain "
+    "FROM spiffe_bindings b LEFT JOIN spiffe_binding_proofs p "
+    "ON p.spiffe_uri = b.spiffe_uri AND p.did = b.did "
+)
 
 
 @app.get("/identity/spiffe/{spiffe_uri:path}")
@@ -9796,8 +9819,7 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
 
     async with db_pool.acquire() as conn:
         binding = await conn.fetchrow(
-            "SELECT did, bound_by, created_at FROM spiffe_bindings WHERE spiffe_uri = $1",
-            full_uri,
+            SPIFFE_BINDINGS_SQL + "WHERE b.spiffe_uri = $1", full_uri,
         )
         if not binding:
             raise HTTPException(404, f"No MolTrust DID bound to SPIFFE URI: {full_uri}")
@@ -9843,6 +9865,7 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
         "revocation": revoked,
         "bound_by": binding["bound_by"],
         "bound_at": binding["created_at"].isoformat() if binding["created_at"] else None,
+        "svid_chain": binding["svid_chain"],
     }
 
 
@@ -9861,7 +9884,7 @@ async def spiffe_challenge(request: Request, body: SpiffeChallengeRequest,
         "nonce": nonce,
         "message": _spiffe_proof.binding_message(body.spiffe_uri, body.did, nonce).decode("utf-8"),
         "expires_in": _spiffe_proof.NONCE_MAX_AGE,
-        "signature": "base64 over the UTF-8 message; ECDSA P-256/SHA-256, RSA PKCS#1 v1.5/SHA-256 or Ed25519",
+        "signature": _spiffe_proof.SIGNATURE_HELP,
     }
 
 
@@ -9871,6 +9894,8 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
     """Bind a SPIFFE ID to an existing MolTrust DID, with proof of control of
     the SVID key: nonce from /identity/spiffe/challenge, the X.509-SVID (PEM)
     and a signature over the challenge message with its private key.
+    The SVID must chain to the trust bundle configured for its trust domain;
+    without a bundle the answer is 422 trust_bundle_missing.
     Owner or admin: body.did must be the DID of the caller's API key, unless
     the request carries the admin key."""
     if not DID_PATTERN.match(body.did):
@@ -9885,7 +9910,7 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
             spiffe_uri=body.spiffe_uri, did=body.did, nonce=body.nonce,
             svid_pem=body.svid, signature_b64=body.signature, secret=NONCE_SECRET)
     except _spiffe_proof.SpiffeProofError as e:
-        raise HTTPException(403, {"code": "svid_proof_invalid", "message": str(e)})
+        raise HTTPException(e.status, {"code": e.code, "message": str(e)})
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -9924,13 +9949,14 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
                 body.spiffe_uri, body.did, caller_did,
             )
             await conn.execute(
-                "INSERT INTO spiffe_binding_proofs (spiffe_uri, did, svid_sha256, svid_not_after) "
-                "VALUES ($1, $2, $3, $4::timestamptz) "
+                "INSERT INTO spiffe_binding_proofs "
+                "(spiffe_uri, did, svid_sha256, svid_not_after, trust_root_sha256) "
+                "VALUES ($1, $2, $3, $4::timestamptz, $5) "
                 "ON CONFLICT (spiffe_uri) DO UPDATE SET did = EXCLUDED.did, "
                 "svid_sha256 = EXCLUDED.svid_sha256, svid_not_after = EXCLUDED.svid_not_after, "
-                "proved_at = now()",
+                "trust_root_sha256 = EXCLUDED.trust_root_sha256, proved_at = now()",
                 body.spiffe_uri, body.did, proof["svid_sha256"],
-                datetime.datetime.fromisoformat(proof["svid_not_after"]),
+                datetime.datetime.fromisoformat(proof["svid_not_after"]), proof["trust_root_sha256"],
             )
 
         await emit_caep_event_logged(conn, body.did, "spiffe_bound", {
@@ -9940,7 +9966,8 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
 
     logger.info("SPIFFE bind: %s -> %s by %s", body.spiffe_uri, body.did, caller_did)
     return {"status": "bound", "spiffe_uri": body.spiffe_uri, "did": body.did,
-            "svid_sha256": proof["svid_sha256"], "svid_not_after": proof["svid_not_after"]}
+            "svid_sha256": proof["svid_sha256"], "svid_not_after": proof["svid_not_after"],
+            "svid_chain": "verified"}
 
 
 @app.delete("/identity/spiffe/bind/{spiffe_uri:path}")
@@ -9983,7 +10010,7 @@ async def spiffe_list(request: Request, api_key: str = Depends(verify_api_key)):
 
     async with db_pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT spiffe_uri, did, bound_by, created_at FROM spiffe_bindings ORDER BY created_at DESC LIMIT 100"
+            SPIFFE_BINDINGS_SQL + "ORDER BY b.created_at DESC LIMIT 100"
         )
 
     return {
@@ -9993,6 +10020,7 @@ async def spiffe_list(request: Request, api_key: str = Depends(verify_api_key)):
                 "did": r["did"],
                 "bound_by": r["bound_by"],
                 "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+                "svid_chain": r["svid_chain"],
             }
             for r in rows
         ],

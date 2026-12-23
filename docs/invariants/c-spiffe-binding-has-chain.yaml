@@ -1,0 +1,26 @@
+id: c-spiffe-binding-has-chain
+titel: Every SPIFFE binding since the fix names the bundle CA its SVID chained to
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # Rows from the first full day after the deploy. Older bindings were made
+  # without a chain check; the API shows them as svid_chain "not_checked".
+  wert: |
+    SELECT count(*) FROM spiffe_bindings b
+      LEFT JOIN spiffe_binding_proofs p
+        ON p.spiffe_uri = b.spiffe_uri AND p.did = b.did
+     WHERE b.created_at >= '2026-12-25T00:00:00Z'
+       AND p.trust_root_sha256 IS NULL
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-8, ASVS V9.1.3). Until then a self-signed
+  certificate was enough for a binding. The query finds a binding that reached
+  the table past the route, also from outside this repository, where
+  c-spiffe-svid-chains-to-bundle cannot look. Behaviour:
+  tests/test_spiffe_trust_bundle.py.
