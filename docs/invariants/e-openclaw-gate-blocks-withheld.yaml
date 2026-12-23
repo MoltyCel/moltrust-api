@@ -5,12 +5,13 @@ tempo: daily
 abfrage:
   art: shell
   # Installs the latest @moltrust/openclaw-plugin from npm into a temporary
-  # directory and drives its before_tool_call and inbound_claim handlers with
-  # the package's own MolTrustClient against a 127.0.0.1 stub that answers like
+  # directory and drives its before_tool_call handler with the package's own
+  # MolTrustClient against a 127.0.0.1 stub that answers like
   # /skill/trust-score: withheld (trust_score null, withheld true), score 10,
-  # revoked (score 0). minTrustScore 50, failOpen false. All five probes must
-  # block. Silence probe in the same run: score 85 passes both hooks. Nothing
-  # goes to api.moltrust.ch.
+  # revoked (score 0). minTrustScore 50, failOpen false. All four probes must
+  # block. Silence probe in the same run: score 85 passes. Nothing goes to
+  # api.moltrust.ch. It calls the handler itself; whether a host reaches it,
+  # and the gate on inbound messages, is e-openclaw-host-loads-gate.
   wert: |
     d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
     trap 'rm -rf "$d"' EXIT
@@ -25,7 +26,6 @@ abfrage:
     const ver = JSON.parse(readFileSync(base + "package.json", "utf8")).version;
     const { MolTrustClient } = await import(base + "dist/client.js");
     const { makeBeforeToolCallHandler } = await import(base + "dist/hooks/before-tool-call.js");
-    const { makeInboundClaimHandler } = await import(base + "dist/hooks/inbound-claim.js");
     const bodies = {
       "did:moltrust:probewithheld0001": { trust_score: null, grade: "N/A", withheld: true, flags: [] },
       "did:moltrust:probelow000000001": { trust_score: 10.0, grade: "D", withheld: false, flags: [] },
@@ -48,31 +48,26 @@ abfrage:
       const r = await makeBeforeToolCallHandler({ cfg: c, client: new MolTrustClient(c), logger })(
         { toolName: "pay_send", params: to ? { to } : {} }, {});
       return r?.block === true; };
-    const inbound = async (did) => { const c = cfg("");
-      const r = await makeInboundClaimHandler({ cfg: c, client: new MolTrustClient(c), logger })(
-        { senderId: did, content: "probe", metadata: { did } }, {});
-      return r?.handled === true; };
     const G = "did:moltrust:probegood00000001";
     const probes = [
       ["tool-own-withheld", () => tool("did:moltrust:probewithheld0001")],
       ["tool-counterparty-withheld", () => tool(G, "did:moltrust:probewithheld0001")],
       ["tool-own-low", () => tool("did:moltrust:probelow000000001")],
       ["tool-counterparty-revoked", () => tool(G, "did:moltrust:proberevoked00001")],
-      ["inbound-withheld", () => inbound("did:moltrust:probewithheld0001")],
     ];
     const open = [];
     try {
       for (const [name, fn] of probes) if (!(await fn())) open.push(name);
-      const silent = (await tool(G)) || (await inbound(G));
+      const silent = await tool(G);
       if (silent) console.log("UNREADABLE: silence probe blocked score 85 on " + ver);
       else console.log(open.length ? "openclaw-gate=OPEN " + open.join(",") + "; " + ver
-        : "openclaw-gate=blocks 5 von 5; " + ver);
+        : "openclaw-gate=blocks 4 von 4; " + ver);
     } catch (e) { console.log("UNREADABLE: " + e.name); }
     srv.close();
     EOF
 erwartung:
   operator: contains
-  wert: "openclaw-gate=blocks 5 von 5;"
+  wert: "openclaw-gate=blocks 4 von 4;"
 detail_aus_wert: true
 schweregrad: fail
 autofix: none
@@ -93,3 +88,6 @@ herkunft: >
   is fail and guards the published package against a regression. Same
   class as e-sdk-refuses-revoked (17.12.2026): a client reading a field the
   trust-score answer does not carry.
+  23.12.2026, ops DEFEKT-OPENCLAW-HOST-1223: the fifth probe, inbound_claim,
+  moved to e-openclaw-host-loads-gate as before_dispatch. A current host never
+  calls inbound_claim for this plugin, and 2.0.0-alpha.4 no longer ships it.
