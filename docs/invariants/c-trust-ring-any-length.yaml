@@ -1,0 +1,55 @@
+id: c-trust-ring-any-length
+titel: No agent at score 50 or above is endorsed only from inside its own endorsement component
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # An agent counts when it holds a cached score of at least 50 (the gate
+  # default), is no seed, has valid endorsements, and every one of its
+  # endorsers is reachable from the agent along valid endorsement edges
+  # (so it sits in the agent's strongly connected component) and is no seed.
+  # Such an agent's score rests on the component alone, which
+  # anti_collusion.circular_endorsers gives the bootstrap weight since
+  # TRUST-RING-LONG-1216; a hit means the check was bypassed or reverted.
+  # The forward closure has no hop limit, like the check in the app.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'ring-allow-without-outside=' || count(*) || ';'
+      FROM trust_score_cache c
+     WHERE c.score >= 50
+       AND c.cache_valid_until > now()
+       AND NOT EXISTS (SELECT 1 FROM swarm_seeds s WHERE s.did = c.did)
+       AND EXISTS (SELECT 1 FROM endorsements e
+                    WHERE e.endorsed_did = c.did AND e.expires_at > now())
+       AND NOT EXISTS (
+             SELECT 1
+               FROM endorsements e
+              WHERE e.endorsed_did = c.did
+                AND e.expires_at > now()
+                AND (EXISTS (SELECT 1 FROM swarm_seeds s WHERE s.did = e.endorser_did)
+                     OR e.endorser_did NOT IN (
+                          WITH RECURSIVE down(did) AS (
+                              SELECT d.endorsed_did FROM endorsements d
+                               WHERE d.endorser_did = c.did AND d.expires_at > now()
+                              UNION
+                              SELECT d.endorsed_did FROM endorsements d
+                                JOIN down ON d.endorser_did = down.did
+                               WHERE d.expires_at > now())
+                          SELECT did FROM down)));
+erwartung:
+  operator: contains
+  wert: "ring-allow-without-outside=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  16.12.2026, reported by kta1kri to Lars (ops TRUST-RING-LONG-1216, against
+  68eecac). The cycle check of TRUST-RING-1207 looked three hops upstream. In
+  a lab with 30 agents, agent i endorsed by i+4, i+5 and i+6, each with the
+  interaction bonus every agent can earn on its own, 26 of 30 passed
+  /trust/gate at min_score=50 from the first round (up to 91.8, measured on
+  966a627). The file header of app/swarm/anti_collusion.py stated the depth
+  as a limit; nothing watched it. Fixed by checking the whole graph
+  (reachability, no hop limit) and by counting a vertical only with a valid
+  credential. Measured on live data on 17.12.2026: 0. The ring itself is the
+  standing test tests/test_trust_ring_long.py in the whole-suite CI job.

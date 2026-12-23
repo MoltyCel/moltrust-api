@@ -139,6 +139,14 @@ def load_state():
 def save_state(state):
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
+class _AlreadyDeposited(Exception):
+    """The transfer already has a usdc_deposits row; leave the transaction."""
+
+
+class _AlreadyRedeemed(Exception):
+    """An x402 rail already holds the transfer in x402_receipts."""
+
+
 # Restored 2026-10-12 (ops proposal C3). #689 (2026-10-09) removed this function
 # while main() still calls it, so every run that found a transfer died with a
 # NameError and the cursor stood still. The address it records now comes from
@@ -202,7 +210,18 @@ async def record_to_db(tx_hash, from_addr, usdc_amount, block_num, timestamp):
             # /credits/deposit got 409 "already claimed" and never received the
             # credits. An unbound sender now leaves usdc_deposits untouched and
             # the transaction stays claimable.
-            if did:
+            if not did:
+                log.info("  sender %s not bound to a DID — left claimable", from_addr[:12])
+                return True
+
+            # Deposit row, shared claim and credit grant in one transaction.
+            # BASE_ADDR is also the x402 payTo: a transfer MoltGuard already
+            # redeemed sits in x402_receipts and is not a deposit (ops
+            # KLASSEN-SWEEP-1219, K6-04). Until 19.12.2026 this path credited
+            # every x402 payment from a bound wallet, and a failed
+            # usdc_deposits insert was logged and the credits granted anyway.
+            from app.usdc import claim_transfer
+            async with conn.transaction():
                 try:
                     await conn.execute(
                         """INSERT INTO usdc_deposits
@@ -210,30 +229,34 @@ async def record_to_db(tx_hash, from_addr, usdc_amount, block_num, timestamp):
                            VALUES ($1, $2, $3, $4, $5, $6)""",
                         tx_hash, from_addr, did, usdc_amount, credits, block_num,
                     )
-                except Exception as e:
-                    log.warning("usdc_deposits insert skipped: %s", e)
-            else:
-                log.info("  sender %s not bound to a DID — left claimable", from_addr[:12])
-
-            # Grant credits if DID known
-            if did:
+                except asyncpg.exceptions.UniqueViolationError:
+                    raise _AlreadyDeposited from None
+                if not await claim_transfer(conn, tx_hash, usdc_amount):
+                    # Leaving the block with an exception rolls the deposit row back.
+                    raise _AlreadyRedeemed
                 await conn.execute(
                     """INSERT INTO credit_balances (did, balance) VALUES ($1, $2)
                        ON CONFLICT (did) DO UPDATE SET balance = credit_balances.balance + $2""",
                     did, credits
                 )
-                log.info("  -> Credited %d credits to %s", credits, did)
+            log.info("  -> Credited %d credits to %s", credits, did)
 
-                # MoltGraph: record payment as graph edge
-                try:
-                    await conn.execute(
-                        "INSERT INTO graph_edges (from_did, to_did, context, outcome_score, source, interaction_at)"
-                        " VALUES ($1, $2, 'payment', $3, 'usdc_poll', to_timestamp($4))",
-                        did, 'did:moltrust:moltguard_wallet', min(1.0, usdc_amount / 5.0), timestamp
-                    )
-                except Exception as ge:
-                    log.warning("graph_edge insert skipped: %s", ge)
+            # MoltGraph: record payment as graph edge
+            try:
+                await conn.execute(
+                    "INSERT INTO graph_edges (from_did, to_did, context, outcome_score, source, interaction_at)"
+                    " VALUES ($1, $2, 'payment', $3, 'usdc_poll', to_timestamp($4))",
+                    did, 'did:moltrust:moltguard_wallet', min(1.0, usdc_amount / 5.0), timestamp
+                )
+            except Exception as ge:
+                log.warning("graph_edge insert skipped: %s", ge)
 
+            return True
+        except _AlreadyDeposited:
+            log.info("  %s already claimed as a deposit", tx_hash[:12])
+            return False
+        except _AlreadyRedeemed:
+            log.info("  %s already redeemed on an x402 rail — not a deposit", tx_hash[:12])
             return True
         finally:
             await conn.close()

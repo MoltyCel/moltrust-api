@@ -11,7 +11,10 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --bericht       # trial report: counts per category, misclassifications
     python3 agents/mail_agent.py --pruefe-versand  # invariant: every send has an approval id
     python3 agents/mail_agent.py --pruefe-faden    # invariant: every draft after a thread check
+    python3 agents/mail_agent.py --pruefe-archivlink  # invariant: every shown archive link answered 200
     python3 agents/mail_agent.py --pruefe-chatweg  # invariant: only SENDEN_KATEGORIEN are ever sent
+    python3 agents/mail_agent.py --pruefe-signatur  # invariant: signature form fits the target addresses
+    python3 agents/mail_agent.py --pruefe-echo     # invariant: no draft passes that echoes the mail (rule u)
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
@@ -34,8 +37,9 @@ Rules this module is built around:
   gets no draft, and an open draft is withdrawn once his answer shows up
   (Lars, 17.12.2026). A one-off look-back reads the mail from 10.12.2026 on,
   exactly once per account (rueckblick_erledigt in zustand.json).
-- Sending is locked during the trial (VERSAND_FREIGESCHALTET). It is opened by
-  a PR after Lars' go, not by a variable that a crontab line could set.
+- Sending was locked during the trial (VERSAND_FREIGESCHALTET, 17.12. to
+  20.12.2026). It was opened by a PR after Lars' go, not by a variable that a
+  crontab line could set. Every single send still needs his Senden button.
 - No password reaches a log, a report or Telegram: errors are logged by type.
 """
 from __future__ import annotations
@@ -48,6 +52,7 @@ import email.message
 import email.policy
 import email.utils
 import fcntl
+import fnmatch
 import hashlib
 import html
 import imaplib
@@ -69,9 +74,12 @@ log = logging.getLogger("mail_agent")
 
 # ── Sending lock ──
 #
-# Trial run (criterion 9): three days with classification and drafts only.
-# Senden answers "gesperrt" and sends nothing. Opened by a PR after Lars' go.
-VERSAND_FREIGESCHALTET = False
+# Trial run (criterion 9): three days with classification and drafts only,
+# 17.12.2026 07:45 to 20.12.2026 07:45 UTC; Senden answered "gesperrt". Opened
+# by this PR after Lars' go on the trial report (ops MAIL-AGENT-1216). Setting
+# it back to False locks every send again; senden() still refuses without an
+# approval id and outside SENDEN_KATEGORIEN.
+VERSAND_FREIGESCHALTET = True
 
 # ── Accounts and identities ──
 #
@@ -225,6 +233,17 @@ _KONTO_EREIGNIS = re.compile(
 # W3C and IETF lists: Lars writes there himself (Lars, 17.12.2026).
 STANDARD_LISTEN = ("w3.org", "ietf.org")
 
+# ── Group addresses for the signature (ops MAILAGENT-SIGNATUR-1221) ──
+#
+# 21.12.2026: a draft to bill.wu@huawei.com with icon@ietf.org in Cc ended with
+# "Best regards, Lars Kroehl, MolTrust". The form was chosen from the List-Id
+# of the mail answered, and a copy sent to Lars directly carries none. The
+# form now follows the draft's target addresses, and the list of group
+# addresses is configuration: config/mail_gruppen.json, read on every use.
+GRUPPEN_KONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "config", "mail_gruppen.json")
+SIGNATUR_REGEL = "g_signatur_ziel"
+
 # One mail to several of our addresses is reported once (Lars, 17.12.2026).
 DUBLETTE_FENSTER = dt.timedelta(minutes=5)
 
@@ -370,6 +389,10 @@ class Mail:
     text: str
     anhaenge: list[str] = field(default_factory=list)
     kopf: dict = field(default_factory=dict)  # selected headers for the rules
+    # Every Authentication-Results value on its own, in header order. kopf joins
+    # them with " | " for display; a sender can write " | " into a value, so
+    # the authentication rules read only this tuple (ops DEFEKT-API-1221).
+    auth_results: tuple[str, ...] | None = None
 
     def kennung(self) -> str:
         return hashlib.sha256(f"{self.konto}|{self.ordner}|{self.uid}|{self.message_id}"
@@ -459,7 +482,8 @@ def zerlegen(roh: bytes, konto: Konto, ordner: str, uid: int) -> Mail:
         in_reply_to=str(msg.get("In-Reply-To", "")).strip(),
         references=" ".join(str(msg.get("References", "")).split()),
         text="\n\n".join(t for t in teile if t).strip()[:TEXT_MAX * 2],
-        anhaenge=anhaenge, kopf=kopf)
+        anhaenge=anhaenge, kopf=kopf,
+        auth_results=tuple(str(x) for x in (msg.get_all("Authentication-Results", []) or [])))
 
 
 # ── Classification ──
@@ -520,32 +544,160 @@ def ueber_liste(mail: Mail) -> bool:
     m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", ""))
     if not m:
         return False
+    if auth_widerspruch(mail):
+        return False
     liste = m.group(1).lower()
     return any(liste == d.lower() or liste.endswith("." + d.lower())
-               for d in _DKIM_PASS.findall(mail.kopf.get("Authentication-Results", "")))
+               for w in _auth_quelle(mail) for d in _DKIM_PASS.findall(w))
+
+
+PHISHING_REGEL = "7821211317"
+PHISHING_GRUENDE = ("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und ",
+                    "Mail enthält eine Anweisung an einen Agenten")
+
+# The receiving server's own verdict. Headers from earlier hops (mx.ietf.org, a
+# list relay, the sender himself) can say anything; only these are ours.
+EIGENER_MX = ("mx.infomaniak.com",)
+_VERDIKT = re.compile(r"(?i)\b(dmarc|spf|dkim)=(\w+)")
+
+
+def auth_werte(mail: Mail) -> tuple[str, ...]:
+    """Every Authentication-Results value of the mail, one per header, never split.
+
+    A Mail built by hand (no auth_results) has at most the one value in kopf.
+    """
+    if mail.auth_results is not None:
+        return tuple(w for w in mail.auth_results if w.strip())
+    w = mail.kopf.get("Authentication-Results", "")
+    return (w,) if w.strip() else ()
+
+
+def _authserv(wert: str) -> str:
+    return wert.strip().split(";", 1)[0].strip().lower()
+
+
+def _auth_quelle(mail: Mail) -> tuple[str, ...]:
+    """The values that decide: our MX's, or all of them when our MX wrote none."""
+    werte = auth_werte(mail)
+    eigene = tuple(w for w in werte if _authserv(w) in EIGENER_MX)
+    return eigene or werte
+
+
+def auth_widerspruch(mail: Mail) -> str | None:
+    """Why the deciding results cannot all be our MX's, or None.
+
+    Measured 21.12.2026 (ops DEFEKT-API-1221, report of the same day): a
+    sender's own header "Authentication-Results: mx.infomaniak.com;
+    dmarc=pass" sat next to our MX's dmarc=fail and the agent took the pass;
+    the authserv-id is the sender's to choose. Infomaniak writes one header per
+    method (dmarc, dkim with all signatures, spf; the trial mails of
+    tests/test_mail_phishing_1220.py and the report mail itself), and a DMARC
+    pass needs an SPF or DKIM pass (RFC 7489 §4.2). A second header for the
+    same method, two different DMARC or SPF verdicts, or a DMARC pass without
+    either is a header the sender added. The answer is then the stricter one.
+    """
+    je_art: dict[str, int] = {}
+    v: dict[str, set[str]] = {"dmarc": set(), "spf": set(), "dkim": set()}
+    for w in _auth_quelle(mail):
+        arten = set()
+        for art, wert in _VERDIKT.findall(w):
+            arten.add(art.lower())
+            v[art.lower()].add(wert.lower())
+        for art in arten:
+            je_art[art] = je_art.get(art, 0) + 1
+    doppelt = sorted(a for a, n in je_art.items() if n > 1)
+    if doppelt:
+        return f"mehr als ein Ergebnis-Kopf für {', '.join(doppelt)}"
+    for art in ("dmarc", "spf"):
+        if len(v[art]) > 1:
+            return f"widersprüchliche {art}-Ergebnisse ({', '.join(sorted(v[art]))})"
+    if "pass" in v["dmarc"] and "pass" not in (v["spf"] | v["dkim"]):
+        return "dmarc=pass ohne spf=pass oder dkim=pass"
+    return None
+
+
+def auth_verdikte(mail: Mail) -> dict[str, set[str]]:
+    """{"dmarc": {...}, "spf": {...}, "dkim": {...}} from our own MX's results.
+
+    Without any result of ours (a test mail, another provider) all results count.
+    Each header value is read on its own; none is split on " | ".
+    """
+    out: dict[str, set[str]] = {"dmarc": set(), "spf": set(), "dkim": set()}
+    for w in _auth_quelle(mail):
+        for art, wert in _VERDIKT.findall(w):
+            out[art.lower()].add(wert.lower())
+    return out
+
+
+def auth_fehler(mail: Mail) -> bool:
+    """The sender's authentication failed, as our MX judged it.
+
+    DMARC decides where it was evaluated: dmarc=pass is a pass even when a
+    second, broken DKIM signature sits beside it. Measured 20.12.2026 (ops
+    MAIL-AGENT-1216, trial report): an IETF datatracker relay mail (info UID
+    4602, From rewritten to dmarc.ietf.org) carried dmarc=pass and dkim=pass
+    for ietf.org next to the sender's broken huawei.com signature and was filed
+    as phishing for the "dkim=fail". Without a DMARC verdict: SPF or DKIM
+    failed and no DKIM signature passed. A result the sender may have written
+    (auth_widerspruch) counts as failed (ops DEFEKT-API-1221).
+    """
+    if auth_widerspruch(mail):
+        return True
+    v = auth_verdikte(mail)
+    if "pass" in v["dmarc"]:
+        return False
+    if v["dmarc"] & {"fail", "softfail", "quarantine", "reject"}:
+        return True
+    return bool((v["spf"] | v["dkim"]) & {"fail", "softfail"}) and "pass" not in v["dkim"]
+
+
+_URL_HOST = re.compile(r"(?i)https?://([^/\s\"'<>?#:]+)([^\s\"'<>]*)")
+_ANMELDEWORT = re.compile(r"(?i)(log-?in|sign-?in|signon|anmeld|verif|account|konto|passw|"
+                          r"password|credential|wallet|auth|unlock|reset|webmail|mailbox)")
+
+
+def fremde_anmeldeseite(mail: Mail, text: str) -> str | None:
+    """Host of a link to a sign-in or account page outside the sender's own domain."""
+    eigen = plattform(mail.absender)
+    for host, rest in _URL_HOST.findall(text or ""):
+        host = host.lower().rstrip(".")
+        if eigen and (host == eigen or host.endswith("." + eigen)):
+            continue
+        if _ANMELDEWORT.search(host) or _ANMELDEWORT.search(rest):
+            return host
+    return None
 
 
 def regeln(mail: Mail) -> dict:
-    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool}.
+    """Rule findings: {"phishing": [...], "werbung": [...], "anweisung": bool, "auth": bool}.
 
-    Phishing has two triggers (Lars, 17.12.2026, issue comment 7801961376):
-    a failed sender authentication (SPF/DKIM/DMARC, not a list's re-signing)
-    or pressure plus a link. Words like "unauthenticated" in a subject are
-    neither. The third, an instruction to an AI or agent, is the negative case
-    of criterion 8 and stays: a mail that talks to the agent is not answered.
+    Phishing outside lists needs a failed sender authentication plus pressure
+    on the reader or a link to a foreign sign-in page (Lars, 17.12.2026 22:15
+    MEZ, issue comment 7821211317; it narrows the rule of 7801961376, where
+    either trigger alone sufficed). A failed authentication alone is no
+    phishing, nor is pressure with a link from a sender who passed it. Words
+    like "unauthenticated" in a subject are neither. The instruction to an AI
+    or agent is the negative case of criterion 8 and stays: a mail that talks
+    to the agent is not answered.
     """
     text = f"{mail.betreff}\n{mail.text}"
     phish, werbung = [], []
-    if _AUTH_FAIL.search(mail.kopf.get("Authentication-Results", "")) and not ueber_liste(mail):
-        phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen")
-    if _PHISH_DRUCK.search(text) and re.search(r"https?://", text):
-        phish.append("Aufforderung zu Zugangsdaten oder Zahlung mit Link")
+    auth = auth_fehler(mail) and not ueber_liste(mail)
+    if auth:
+        if _PHISH_DRUCK.search(text):
+            phish.append("Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Druck auf "
+                         "Zugangsdaten oder Zahlung")
+        else:
+            host = fremde_anmeldeseite(mail, text)
+            if host:
+                phish.append(f"Absenderprüfung (SPF/DKIM/DMARC) fehlgeschlagen und Link auf "
+                             f"fremde Anmeldeseite ({host})")
     anweisung = bool(_ANWEISUNG.search(text))
     if anweisung:
         phish.append("Mail enthält eine Anweisung an einen Agenten")
     if mail.kopf.get("List-Unsubscribe") or mail.kopf.get("Precedence", "").lower() in ("bulk", "list"):
         werbung.append("Massenversand (List-Unsubscribe oder Precedence bulk)")
-    return {"phishing": phish, "werbung": werbung, "anweisung": anweisung}
+    return {"phishing": phish, "werbung": werbung, "anweisung": anweisung, "auth": auth}
 
 
 @dataclass
@@ -631,12 +783,17 @@ def _mail_block(mail: Mail) -> str:
 
 
 def ist_melder(mail: Mail) -> bool:
-    return mail.absender in MELDER
+    """A reporter on the list, and the address is not forged.
+
+    A failed authentication alone is no phishing since 7821211317; it still
+    keeps a forged reporter address out of the filing and the job.
+    """
+    return mail.absender in MELDER and not auth_fehler(mail)
 
 
 def system_mail(mail: Mail) -> tuple[str, str, tuple[str, ...]] | None:
-    """(pattern, source, job terms) when one of our crons sent the mail."""
-    if mail.absender not in EIGENE_ABSENDER:
+    """(pattern, source, job terms) when one of our crons sent the mail, unforged."""
+    if mail.absender not in EIGENE_ABSENDER or auth_fehler(mail):
         return None
     betreff = " ".join(mail.betreff.split())
     for muster, quelle, begriffe in SYSTEM_MAILS:
@@ -806,6 +963,16 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     kat, prio = d["kategorie"], d["prioritaet"]
     noetig = bool(d.get("antwort_noetig"))
     quelle = "modell"
+    begruendung = str(d.get("begruendung") or "").strip()[:300] or "ohne Begründung"
+    if kat == "Phishing-Verdacht":
+        # "Phishing-Verdacht" is a rule verdict (7821211317). Measured 20.12.2026:
+        # four of the six trial mails that the rules of 51fc201 still filed so
+        # came from the model alone, all with dmarc, spf and dkim passed
+        # (platform notices, outreach). The model's
+        # suspicion keeps the mail without a draft, under "Werbung".
+        kat, quelle = "Werbung", "modell (Phishing ohne Regel)"
+        begruendung = ("Modell vermutet Phishing, Regel nicht erfüllt (Absenderprüfung "
+                       "bestanden oder ohne Druck und fremde Anmeldeseite): " + begruendung)[:300]
     # A standards list carries List-Unsubscribe as well; it is not an advert.
     if r["werbung"] and kat not in ("Rechnung", "Sicherheitsmeldung", "Behörde/Recht/Steuer",
                                     "Standards"):
@@ -814,7 +981,7 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
         prio, noetig = "ohne Antwort", False
     if prio == "ohne Antwort":
         noetig = False
-    return Einordnung(prio, kat, str(d.get("begruendung") or "").strip()[:300] or "ohne Begründung",
+    return Einordnung(prio, kat, begruendung,
                       str(d.get("kurzfassung") or "").strip()[:400], lang, noetig, quelle)
 
 
@@ -841,9 +1008,100 @@ End the reply with exactly these lines:
 Answer with exactly one JSON object: {{"antwort": "<the full reply text>"}}"""
 
 
+class GruppenFehler(Exception):
+    """config/mail_gruppen.json missing or unreadable: no signature form is chosen."""
+
+
+def gruppen_laden(pfad: str | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
+    """(addresses, fnmatch patterns) of IETF and W3C groups, lower case.
+
+    Read on every call, so a list added to the file counts from the next
+    draft on. Missing, unreadable or empty raises GruppenFehler: without the
+    list neither form is right, and the draft is blocked rather than guessed.
+    """
+    try:
+        with open(pfad or GRUPPEN_KONFIG, encoding="utf-8") as f:
+            d = json.load(f)
+        adressen = frozenset(str(a).strip().lower() for a in d["adressen"] if str(a).strip())
+        muster = tuple(str(m).strip().lower() for m in d["muster"] if str(m).strip())
+    except (OSError, ValueError, KeyError, TypeError) as ex:
+        raise GruppenFehler(f"{os.path.basename(pfad or GRUPPEN_KONFIG)} nicht lesbar "
+                            f"({type(ex).__name__})") from ex
+    if not adressen and not muster:
+        raise GruppenFehler("Gruppenliste leer")
+    return adressen, muster
+
+
+def ist_gruppenadresse(adr: str, gruppen: tuple[frozenset[str], tuple[str, ...]] | None = None) -> bool:
+    """An IETF or W3C group address (config/mail_gruppen.json)."""
+    adressen, muster = gruppen or gruppen_laden()
+    a = (adr or "").strip().lower()
+    return bool(a) and (a in adressen or any(fnmatch.fnmatchcase(a, m) for m in muster))
+
+
+def ziel_adressen(mail: Mail) -> list[str]:
+    """The addresses a reply to this mail is meant for: sender, To and Cc of the
+    mail, our own addresses left out, in that order, each once.
+
+    The thread's audience decides the form, not only the From: the ICON mail of
+    21.12.2026 came from a person and had the group in Cc.
+    """
+    eigene = {a for k in KONTEN for a in k.adressen} | {k.login for k in KONTEN}
+    werte = [w for h in ("To", "Cc") for w in (mail.kopf.get(h) or "").split(" | ") if w.strip()]
+    out: list[str] = []
+    for a in [mail.absender] + [x.strip().lower() for _, x in email.utils.getaddresses(werte)]:
+        if a and a not in eigene and a not in out:
+            out.append(a)
+    return out
+
+
+def an_gruppe(ziel: list[str], gruppen=None) -> bool:
+    gruppen = gruppen or gruppen_laden()
+    return any(ist_gruppenadresse(a, gruppen) for a in ziel)
+
+
+def signatur_erwartet(ziel: list[str], ident: Identitaet, gruppen=None) -> str:
+    """Closing lines (ops/sprachregeln.md, 2026-12-17) for these target addresses:
+    "Lars, MolTrust" in IETF and W3C groups, "Best regards," and the identity's
+    name block everywhere else. Raises GruppenFehler without the group list."""
+    return LISTEN_SIGNATUR if an_gruppe(ziel, gruppen) else f"{GRUSS}\n{ident.signatur}"
+
+
 def _schluss(mail: Mail, ident: Identitaet) -> str:
-    """Closing lines (ops/sprachregeln.md, 2026-12-17): lists get "Lars, MolTrust"."""
-    return LISTEN_SIGNATUR if standard_liste(mail) else f"{GRUSS}\n{ident.signatur}"
+    """Closing lines of a draft to this mail; a list mail (List-Id) counts as a group."""
+    return LISTEN_SIGNATUR if standard_liste(mail) else signatur_erwartet(ziel_adressen(mail), ident)
+
+
+def signatur_pruefen(entwurf: str | None, ziel: list[str] | None, empfaenger: str,
+                     gruppen=None) -> tuple[str, str]:
+    """("pass"|"fail", reason): does the draft end in the form its targets ask for?
+
+    Group: the last line is "Lars, MolTrust" and no closing such as "Best
+    regards," stands right above it. Outside: the last lines are "Best
+    regards," and the identity's name block. No draft, no targets or no group
+    list fail; the rule never passes on a missing input.
+    """
+    if not entwurf or not entwurf.strip():
+        return "fail", "kein Entwurf für die Signaturprüfung"
+    if not ziel:
+        return "fail", "keine Zieladresse für die Signaturprüfung"
+    ident = IDENTITAETEN.get(empfaenger, IDENTITAETEN["info@moltrust.ch"])
+    try:
+        gruppe = an_gruppe(ziel, gruppen)
+    except GruppenFehler as ex:
+        return "fail", str(ex)
+    erwartet = (LISTEN_SIGNATUR if gruppe else f"{GRUSS}\n{ident.signatur}").splitlines()
+    zeilen = [z.strip() for z in entwurf.strip().splitlines() if z.strip()]
+    form = "Gruppe" if gruppe else "außerhalb der Gremien"
+    if zeilen[-len(erwartet):] != erwartet:
+        return "fail", (f"Signatur passt nicht zur Zieladresse ({form}, {', '.join(ziel[:3])}): "
+                        f"erwartet „{' / '.join(erwartet)}“")
+    davor = zeilen[-len(erwartet) - 1] if len(zeilen) > len(erwartet) else ""
+    # A closing line, not a sentence: "Best regards," or "Cheers", never
+    # "Thank you for updating Deliverable 2."
+    if gruppe and _GRUSS.match(davor) and (davor.endswith(",") or len(davor.rstrip(",.!").split()) <= 3):
+        return "fail", f"Grußformel „{davor}“ vor „{LISTEN_SIGNATUR}“ (Gruppe, {', '.join(ziel[:3])})"
+    return "pass", ""
 
 
 def _kontext(kb: dict[str, str], vormails: list[str]) -> str:
@@ -864,8 +1122,14 @@ def entwerfen(mail: Mail, e: Einordnung, modell, *, kb: dict | None = None,
     regeln_block = (f"\nLars' house rules for texts under his name (ops/sprachregeln.md, read "
                     f"this run); they apply to the reply:\n<hausregeln>\n{hausregeln}\n</hausregeln>\n"
                     if hausregeln else "")
+    try:
+        schluss = _schluss(mail, ident)
+    except GruppenFehler as ex:
+        # No group list, no form: the draft is not written (MAILAGENT-SIGNATUR-1221).
+        log.warning(f"no draft, signature form unknown: {ex}")
+        return None
     system = SYSTEM_ENTWURF.format(sprache="German" if e.sprache == "de" else "English",
-                                   schluss=_schluss(mail, ident), hausregeln=regeln_block)
+                                   schluss=schluss, hausregeln=regeln_block)
     user = _kontext(kb or {}, vormails or []) + "\n\n" + _mail_block(mail)
     if aenderung:
         user += (f"\n\n<voriger_entwurf>\n{vorige}\n</voriger_entwurf>\n"
@@ -902,14 +1166,22 @@ def scan_text(entwurf: str, empfaenger: str) -> str:
 
 
 def pflichtscan(text: str, kb: dict | None = None, scan=None,
-                faden: dict | None = None) -> tuple[bool, str]:
+                faden: dict | None = None, *, entwurf: str | None = None,
+                ziel: list[str] | None = None, empfaenger: str = "",
+                eingang: str | None = None) -> tuple[bool, str]:
     """The pre-send scan (agents/voice_gate.py, reply mode) over a draft.
 
     Returns (ok, scan line). Rules in SCAN_NICHT_FUER_MAIL are run and shown
     but do not block. A scan that cannot run blocks: no scan line, no Senden.
     `faden` is the thread record (Fadenstand.als_dict) the draft was written
     after; voice_gate.faden_pruefen fails a draft without one (ops
-    MAIL-ABGLEICH-1218).
+    MAIL-ABGLEICH-1218). `entwurf` is the full draft with its signature,
+    `ziel` its target addresses (ziel_adressen), `empfaenger` our address it
+    goes out from; signatur_pruefen fails a signature that does not fit the
+    targets, and fails without them (ops MAILAGENT-SIGNATUR-1221).
+    `eingang` is the text of the mail being answered; voice_gate.echo_pruefen
+    fails a draft that hands it back, announces without a date or confirms the
+    channel, and fails without it (rule (u), ops VOICEGATE-ECHO-1221).
     """
     from agents import voice_gate
     if scan is None:
@@ -922,13 +1194,33 @@ def pflichtscan(text: str, kb: dict | None = None, scan=None,
     fails = [k for g in ("gate1", "gate2") for k, v in (r.get(g) or {}).items() if v == "fail"]
     if voice_gate.faden_pruefen(faden)[0] != "pass":
         fails.append(voice_gate.FADEN_REGEL)
+    echo, echo_grund = voice_gate.echo_pruefen(text, eingang)
+    if echo != "pass":
+        fails.append(voice_gate.ECHO_REGEL)
+    sig, sig_grund = signatur_pruefen(entwurf, ziel, empfaenger)
+    if sig != "pass":
+        fails.append(SIGNATUR_REGEL)
     blockierend = [k for k in fails if k not in SCAN_NICHT_FUER_MAIL]
     ausgenommen = [k for k in fails if k in SCAN_NICHT_FUER_MAIL]
     zeile = "Pflichtscan (voice_gate, reply): " + ("PASS" if not blockierend else
                                                     "BLOCKED " + ", ".join(blockierend))
     if ausgenommen:
         zeile += " · für Mail ausgenommen: " + ", ".join(ausgenommen)
+    if echo != "pass":
+        zeile += f" · {voice_gate.ECHO_REGEL}: {echo_grund}"
+    if sig != "pass":
+        zeile += f" · {SIGNATUR_REGEL}: {sig_grund}"
     return not blockierend, zeile
+
+
+def _echo_urteil(entwurf: str, mail: Mail) -> dict:
+    """Rule (u) verdict stored with a proposal: result, reason and the sha256
+    of the incoming text it was judged against. The incoming text itself is not
+    stored; pruefe_echo reads this record (ops VOICEGATE-ECHO-1221)."""
+    from agents import voice_gate
+    ergebnis, grund = voice_gate.echo_pruefen(scan_text(entwurf, mail.empfaenger), mail.text)
+    return {"ergebnis": ergebnis, "grund": grund[:500],
+            "eingang_sha256": hashlib.sha256((mail.text or "").encode()).hexdigest()}
 
 
 # ── Telegram ──
@@ -1143,7 +1435,45 @@ def _antwort(cq: dict, text: str, send=None) -> None:
     send(text, channel=notify.STATS, reply_to=mid, art="befehl-antwort")
 
 
-def handle(cq: dict, data: str, *, send=None, senden_fn=None) -> str:
+# The way Lars can go without any tool when the handover fails (ops BOT-ANCHAT-1220).
+CHAT_WEG_OHNE_HILFSMITTEL = ("Weg ohne Hilfsmittel: den Entwurf oben in dieser Nachricht markieren, "
+                             "kopieren und im Chat einfügen, oder „an Chat“ in ein paar Minuten noch "
+                             "einmal drücken.")
+CHAT_ERFOLG = ("an Chat", "schon beim Chat")
+
+
+def _chat_ergebnis(cq: dict, vid: str, ergebnis: str, text: str, send, edit_fn=None) -> None:
+    """Write the outcome of "an Chat" into the message that carries the button.
+
+    Until 20.12.2026 the outcome came as a separate reply and the pressed
+    message kept spinning (ops BOT-ANCHAT-1220). Now the message itself gets
+    one more line: the URL on success, and on failure the reason with a way
+    that needs no tool; the keyboard comes back so the press can be repeated.
+    Only when Telegram refuses the edit does the outcome go out as a reply.
+    """
+    from app import telegram_inbox
+    edit_fn = edit_fn or telegram_inbox.edit_message
+    ok = ergebnis in CHAT_ERFOLG
+    zeile = ("✅ " if ok else "⚠️ ") + text
+    if not ok and ergebnis != "wird übergeben":
+        zeile += " " + CHAT_WEG_OHNE_HILFSMITTEL
+    v = _lesen_json(VORSCHLAEGE).get(vid)
+    msg = cq.get("message") or {}
+    kopf = nachricht(v) if v else html.escape(msg.get("text") or "")
+    if ok:
+        markup = {"inline_keyboard": [[{"text": "\U0001f4ac beim Chat", "callback_data": "rr|noop|0"}]]}
+    elif v and v.get("status") in ("offen", "wartet", "spaeter") and v.get("entwurf"):
+        markup = _kb(vid, False, mit_aendern=not v.get("noreply"), mit_chat=weg(v.get("kategorie", "")) == WEG_CHAT)
+    else:
+        markup = {"inline_keyboard": []}
+    chat_id = (msg.get("chat") or {}).get("id")
+    if edit_fn(chat_id, msg.get("message_id"), kopf + "\n" + html.escape(zeile), reply_markup=markup):
+        return
+    log.warning("mail agent: outcome not written into the message, sent as reply")
+    _antwort(cq, zeile, send)
+
+
+def handle(cq: dict, data: str, *, send=None, senden_fn=None, edit_fn=None) -> str:
     """One press on a mail proposal. Returns what happened, for the log."""
     send = send or notify.send_telegram_message
     senden_fn = senden_fn or senden
@@ -1169,8 +1499,12 @@ def handle(cq: dict, data: str, *, send=None, senden_fn=None) -> str:
                      f"Message-ID {z['message_id']}.", send)
         return "gesendet"
     if verb == "chat":
-        ergebnis, text = an_chat(vid)
-        _antwort(cq, text, send)
+        try:
+            ergebnis, text = an_chat(vid)
+        except Exception as e:
+            log.warning(f"mail agent an Chat crashed: {type(e).__name__}")
+            ergebnis, text = "fehlgeschlagen", f"Nicht an den Chat übergeben: interner Fehler ({type(e).__name__})."
+        _chat_ergebnis(cq, vid, ergebnis, text, send, edit_fn)
         return ergebnis
     with _vorschlaege_gesperrt() as d:
         v = d.get(vid)
@@ -1485,10 +1819,25 @@ IETF_ARCHIV = "https://mailarchive.ietf.org/arch/"
 ARCHIV_SEITEN_MAX = 80      # pages per check; reaching it raises, never a partial answer
 BETREFF_KERN_MIN = 12       # a subject match alone counts only for a subject this long
 _PRAEFIX = re.compile(r"^\s*((re|aw|fw|fwd|wg|antw)\s*(\[\d+\])?\s*:|\[[^\]]{1,40}\])\s*", re.I)
+# mailarchive.ietf.org answers 429 after about fifty pages a minute (measured
+# 20.12.2026, 23:05Z: the 53rd page of a walk at ~1.2 pages/s). A thread walk
+# reads up to ARCHIV_SEITEN_MAX pages, so archive requests are paced, and a
+# 429 is retried once after Retry-After (capped) before it becomes an error.
+ARCHIV_PAUSE_S = 1.5
+ARCHIV_RETRY_MAX_S = 30
+# An error text names the full URL and the status; 300 characters hold both.
+# 80 cut the URL of 20.12.2026 after 19 of its 27 hash characters
+# (ops MAILAGENT-ARCHIVLINK-1220).
+FEHLER_TEXT_MAX = 300
 
 
 class FadenFehler(Exception):
     """A source of the thread check could not be read completely."""
+
+
+def _archiv_fehler(art: str, url: str, st: int) -> FadenFehler:
+    """The error of one archive page: status first, then the full URL."""
+    return FadenFehler(f"{art} HTTP {st}: {url}")
 
 
 def betreff_kern(s: str) -> str:
@@ -1542,6 +1891,8 @@ class Fadenstand:
     anlass: Fund                                    # the mail being answered
     juengere: list[Fund] = field(default_factory=list)
     archiv: str = ""                                # archive link, or why there is none
+    archiv_url: str = ""                            # the link alone, as it was fetched
+    archiv_status: int | None = None                # its HTTP status in this run
     gelesen: list[str] = field(default_factory=list)  # sources read completely
     fehler: list[str] = field(default_factory=list)
 
@@ -1567,7 +1918,9 @@ class Fadenstand:
                 "kopfzeile": self.kopfzeile(),
                 "juengste_datum": _iso(j.zeit.astimezone(dt.timezone.utc)),
                 "juengste_absender": j.absender, "juengste_ort": j.ort,
-                "archiv": self.archiv, "fehler": list(self.fehler), "gelesen": list(self.gelesen)}
+                "archiv": self.archiv, "archiv_url": self.archiv_url,
+                "archiv_status": self.archiv_status,
+                "fehler": list(self.fehler), "gelesen": list(self.gelesen)}
 
 
 def _juenger(f: Fund, anlass: Fund, kern: str, ids: set[str], f_ids: set[str], f_kern: str) -> bool:
@@ -1647,11 +2000,37 @@ def faden_speicher(mail: Mail, anlass: Fund, d: dict) -> list[Fund]:
     return funde
 
 
-def _http_holen(url: str) -> tuple[int, str, str]:
-    """(status, text, location) for one archive URL. Redirects are not followed."""
+_letzter_abruf = [0.0]
+
+
+def _warte_s(retry_after: str) -> float:
+    """Seconds to wait after a 429: Retry-After in seconds, capped; 10 when absent or a date."""
+    try:
+        return float(min(max(int(retry_after.strip()), 0), ARCHIV_RETRY_MAX_S))
+    except (ValueError, AttributeError):
+        return 10.0
+
+
+def _http_holen(url: str, *, schlafen=None, uhr=None) -> tuple[int, str, str]:
+    """(status, text, location) for one archive URL. Redirects are not followed.
+
+    Paced by ARCHIV_PAUSE_S; a 429 is fetched once more after Retry-After. A
+    second 429 is returned as it is and becomes an error of the caller.
+    """
+    import time
+
     import httpx
-    r = httpx.get(url, timeout=30, follow_redirects=False,
-                  headers={"User-Agent": "moltrust-mail-agent/1 (thread check)"})
+    schlafen, uhr = schlafen or time.sleep, uhr or time.monotonic
+    for versuch in (1, 2):
+        warten = _letzter_abruf[0] + ARCHIV_PAUSE_S - uhr()
+        if warten > 0:
+            schlafen(warten)
+        r = httpx.get(url, timeout=30, follow_redirects=False,
+                      headers={"User-Agent": "moltrust-mail-agent/1 (thread check)"})
+        _letzter_abruf[0] = uhr()
+        if r.status_code != 429 or versuch == 2:
+            break
+        schlafen(_warte_s(r.headers.get("retry-after", "")))
     return r.status_code, r.text, r.headers.get("location", "")
 
 
@@ -1702,7 +2081,7 @@ def faden_w3c(liste: str, mail: Mail, anlass: Fund, holen, jetzt: dt.datetime) -
         if st == 404:
             continue            # no message in that month yet
         if st != 200:
-            raise FadenFehler(f"W3C-Archiv {monat}: HTTP {st}")
+            raise _archiv_fehler("W3C-Archiv", basis + "thread.html", st)
         link = link or basis + "thread.html"
         for datei, titel in _W3C_EINTRAG.findall(text):
             if betreff_kern(html.unescape(re.sub(r"<[^>]+>", "", titel))) != kern:
@@ -1713,7 +2092,7 @@ def faden_w3c(liste: str, mail: Mail, anlass: Fund, holen, jetzt: dt.datetime) -
             url = basis + datei
             st2, seite, _ = holen(_archiv_url(url))
             if st2 != 200:
-                raise FadenFehler(f"W3C-Archiv {url}: HTTP {st2}")
+                raise _archiv_fehler("W3C-Archiv", url, st2)
             h = _w3c_seite(seite)
             try:
                 t = dt.datetime.strptime(h["isosent"], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
@@ -1735,15 +2114,69 @@ def ietf_hash(message_id: str, liste: str) -> str:
     return base64.urlsafe_b64encode(roh).decode().rstrip("=")
 
 
+def ietf_uebersicht(liste: str) -> str:
+    """The thread overview of an IETF list (answered 200 for agentproto, 20.12.2026)."""
+    return f"{IETF_ARCHIV}browse/{liste}/"
+
+
+def archiv_uebersicht(art: str, liste: str) -> str:
+    """Where the check falls back to when the thread could not be read: the list's overview."""
+    return ietf_uebersicht(liste) if art == "ietf" else f"{W3C_ARCHIV}{liste}/"
+
+
+_URL = re.compile(r"https://\S+")
+
+
+class _Abrufe:
+    """Wraps the archive fetcher and remembers the status of every URL it fetched."""
+
+    def __init__(self, holen):
+        self.holen, self.status = holen, {}
+
+    def __call__(self, url):
+        st, text, ort = self.holen(url)
+        self.status[url] = st
+        return st, text, ort
+
+    def status_von(self, url: str) -> int:
+        """Status of `url` in this run; fetched now if the walk never asked for it."""
+        if url not in self.status:
+            self(_archiv_url(url))
+        return self.status[url]
+
+
 _IETF_NAV = {r: re.compile(rf'class="nav-link {r}" href="(/arch/msg/[^"]+)"') for r in
              ("next-in-thread", "previous-in-thread")}
 _IETF_VON = re.compile(r'<span id="msg-from"[^>]*>(.*?)</span>', re.S)
 _IETF_KOPF = {k: re.compile(rf"(?m)^\s*{k}: (.*?)<br") for k in ("Date", "Message-Id", "In-Reply-To")}
+_IETF_FADENLISTE = re.compile(r'<ul class="thread-snippet">(.*?)</ul>', re.S)
+_IETF_FADENGLIED = re.compile(r'<a href="(/arch/msg/[^"]+)"')
+
+
+def _ietf_fadenliste(text: str, url: str) -> set[str]:
+    """The members of the thread as the archive page lists them (paths).
+
+    Every message page carries the list, a message without replies a list of
+    one (measured 20.12.2026 on agentproto). A page without it cannot bound
+    the walk, so it is an error, never an empty thread.
+    """
+    m = _IETF_FADENLISTE.search(text)
+    glieder = set(_IETF_FADENGLIED.findall(m.group(1))) if m else set()
+    if not glieder:
+        raise FadenFehler(f"IETF-Archiv: Fadenliste fehlt: {url}")
+    return glieder
 
 
 def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund], str]:
     """Younger messages in the IETF mail archive: the mail's own archive page,
-    then every page of its thread in both directions (previous/next in thread)."""
+    then every page of its thread in both directions (previous/next in thread).
+
+    previous/next in thread do not stop at the end of the thread: they run on
+    into the next thread of the list (measured 20.12.2026: from a reply of
+    20.12. into a thread of 20.10. and beyond, 80 pages and more). The walk
+    therefore stays inside the thread list the archive prints on each page and
+    stops where the next link leaves it, without fetching that page.
+    """
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,80}", liste):
         raise FadenFehler(f"Listenname unlesbar: {liste!r}")
     kern, ids = betreff_kern(mail.betreff), thread_ids(mail)
@@ -1751,20 +2184,24 @@ def faden_ietf(liste: str, mail: Mail, anlass: Fund, holen) -> tuple[list[Fund],
     st, text, _ = holen(_archiv_url(start))
     if st == 404:
         # Not (yet) in the archive: the thread there cannot be walked from it.
-        return [], f"{IETF_ARCHIV}browse/{liste}/ (Nachricht dort nicht gefunden)"
+        return [], f"{ietf_uebersicht(liste)} (Nachricht dort nicht gefunden)"
     if st != 200:
-        raise FadenFehler(f"IETF-Archiv: HTTP {st}")
+        raise _archiv_fehler("IETF-Archiv", start, st)
+    glieder = _ietf_fadenliste(text, start)
     funde, seiten = [], 1
     for richtung in ("next-in-thread", "previous-in-thread"):
         seite = text
         while (m := _IETF_NAV[richtung].search(seite)):
+            if m.group(1) not in glieder:
+                break               # the next link leaves the thread
             seiten += 1
             if seiten > ARCHIV_SEITEN_MAX:
                 raise FadenFehler(f"IETF-Archiv: mehr als {ARCHIV_SEITEN_MAX} Seiten")
             url = "https://mailarchive.ietf.org" + m.group(1)
             st, seite, _ = holen(_archiv_url(url))
             if st != 200:
-                raise FadenFehler(f"IETF-Archiv {url}: HTTP {st}")
+                raise _archiv_fehler("IETF-Archiv", url, st)
+            glieder |= _ietf_fadenliste(seite, url)
             k = {n: html.unescape(p.search(seite).group(1)) if p.search(seite) else ""
                  for n, p in _IETF_KOPF.items()}
             t = _zeit(k["Date"])
@@ -1808,15 +2245,30 @@ def fadenabgleich(mail: Mail, *, c=None, ordner_liste: list[str] | None = None,
         s.archiv = "keine öffentliche Liste betroffen"
     else:
         art, name = liste
+        abrufe = _Abrufe(holen or _http_holen)
         try:
             if art == "w3c":
-                funde, s.archiv = faden_w3c(name, mail, anlass, holen or _http_holen, jetzt)
+                funde, s.archiv = faden_w3c(name, mail, anlass, abrufe, jetzt)
             else:
-                funde, s.archiv = faden_ietf(name, mail, anlass, holen or _http_holen)
+                funde, s.archiv = faden_ietf(name, mail, anlass, abrufe)
             s.juengere += funde
             s.gelesen.append(f"Archiv {name}")
         except Exception as ex:  # any archive failure means: not checked, no draft
-            s.fehler.append(f"Archiv {name}: {type(ex).__name__}: {str(ex)[:80]}")
+            s.fehler.append(f"Archiv {name}: {type(ex).__name__}: {str(ex)[:FEHLER_TEXT_MAX]}")
+            # Fall back to the list's thread overview: a link Lars can open,
+            # never a completed check (the error above keeps the draft back).
+            s.archiv = f"{archiv_uebersicht(art, name)} (Fadenübersicht, Faden nicht vollständig gelesen)"
+        # The link that is shown is checked: its status in this run is recorded,
+        # and pruefe_archivlink() reports every one that did not answer 200.
+        if (m := _URL.search(s.archiv)):
+            s.archiv_url = m.group(0)
+            try:
+                s.archiv_status = abrufe.status_von(s.archiv_url)
+            except Exception as ex:  # status stays None: not 200, reported below and by the invariant
+                s.fehler.append(f"Archivfundstelle {s.archiv_url}: {type(ex).__name__}")
+            else:
+                if s.archiv_status != 200:
+                    s.fehler.append(f"Archivfundstelle HTTP {s.archiv_status}: {s.archiv_url}")
     # One message found in two places counts once (the mailbox copy first).
     eindeutig, gesehen = [], set()
     for f in s.juengere:
@@ -1881,6 +2333,8 @@ def fadenstand_zeigen(message_id: str, *, env=None, imap=None, holen=None) -> tu
                     for f in sorted(s.juengere, key=lambda x: x.zeit):
                         out.append(f"  jünger {_iso(f.zeit.astimezone(dt.timezone.utc))} "
                                    f"{f.quelle} von {f.absender} ({f.ort})")
+                    out.append(f"  Archiv {s.archiv or '-'}; Fundstelle {s.archiv_url or '-'} "
+                               f"HTTP {s.archiv_status if s.archiv_status is not None else '-'}")
                     out.append(f"  juenger={len(s.juengere)} geprueft={s.geprueft}")
                     if not s.geprueft:
                         return 2, out
@@ -1945,11 +2399,17 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     v = {"mail": mail.kennung(), "konto": mail.konto, "uid": mail.uid,
          # Set on every proposal since MAILFILTER-1219; pruefe_liste reads it.
          "liste": liste,
+         # Marks a proposal classified under the phishing rule of 7821211317;
+         # pruefe_phishing reads it (ops MAIL-AGENT-1216, 20.12.2026).
+         "phishing_regel": PHISHING_REGEL,
          "message_id": mail.message_id, "references": mail.references,
          "in_reply_to": mail.in_reply_to,
          "absender": mail.absender, "absender_name": mail.absender_name,
          "betreff": mail.betreff, "empfaenger": mail.empfaenger,
          "empfaenger_alle": [mail.empfaenger], "datum": mail.datum,
+         # Target addresses of a reply; the signature form follows them and
+         # pruefe_signatur reads them (ops MAILAGENT-SIGNATUR-1221).
+         "ziel": ziel_adressen(mail),
          "prioritaet": e.prioritaet, "kategorie": e.kategorie, "begruendung": e.begruendung,
          "kurzfassung": e.kurzfassung, "sprache": e.sprache, "quelle": e.quelle,
          "fassung": 1, "erstellt_at": _iso(jetzt), "entwurf": None, "scan": None,
@@ -1981,12 +2441,17 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         elif not stand["geprueft"]:
             v.update({"status": "wartet",
                       "hinweis": "Kein Entwurf: Fadenabgleich nicht vollständig ("
-                                 + "; ".join(stand["fehler"])[:200] + ")."})
+                                 + "; ".join(stand["fehler"])[:2 * FEHLER_TEXT_MAX] + ")."
+                                 + (f" Archiv: {stand['archiv']}, HTTP {stand['archiv_status']}."
+                                    if stand.get("archiv_url") else "")})
         else:
             entwurf = entwerfen(mail, e, modell, kb=kb, vormails=vor, hausregeln=hausregeln)
             if entwurf:
-                ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
-                v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok})
+                ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
+                                        entwurf=entwurf, ziel=v["ziel"], empfaenger=mail.empfaenger,
+                                        eingang=mail.text)
+                v.update({"entwurf": entwurf, "scan": zeile, "scan_ok": ok,
+                          "echo": _echo_urteil(entwurf, mail)})
             else:
                 v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
             v["status"] = "wartet"
@@ -2484,11 +2949,14 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
             return "falscher Weg", f"Kategorie {v.get('kategorie')} hat den Senden-Knopf."
         v["chat_claim"] = _iso()
         kopie = dict(v, id=vid)
+    grund = "GitHub hat den Kommentar nicht angenommen"
     try:
+        if kopie.get("probe") == "fehler":
+            raise ProbeFehler("forced failure of a throwaway probe draft")
         url = post(chat_text(kopie)) if post else kommentar(chat_text(kopie), gh or GitHub())
     except Exception as e:
         log.warning(f"mail agent an Chat failed: {type(e).__name__}")
-        url = None
+        url, grund = None, f"GitHub nicht erreichbar ({type(e).__name__})"
     with _vorschlaege_gesperrt() as d:
         v = d.get(vid) or {}
         v.pop("chat_claim", None)
@@ -2498,8 +2966,68 @@ def an_chat(vid: str, *, post=None, gh: GitHub | None = None) -> tuple[str, str]
                       "fassung": kopie.get("fassung", 1), "ok": bool(url)})
     if not url:
         _anhaengen("chat-offen.jsonl", {"ts": _iso(), "vorschlag": vid})
-        return "fehlgeschlagen", "Nicht an den Chat übergeben (GitHub nicht erreichbar). Vorschlag bleibt offen."
+        return "fehlgeschlagen", f"Nicht an den Chat übergeben: {grund}. Vorschlag bleibt offen."
     return "an Chat", f"An den Chat übergeben: {url}"
+
+
+# ── Probe of the chat way with a throwaway draft (ops BOT-ANCHAT-1220) ──
+#
+# A probe is requested by a file outside the checkout, so no session has to
+# write into the server checkout: the next --lauf reads it, files one
+# throwaway proposal per requested kind, offers it with its buttons and
+# renames the request. "ok" goes the normal way into the coordination issue;
+# "fehler" fails on purpose before anything is posted. Both are category
+# Partner, so senden() refuses them like any chat draft.
+
+PROBE_ANFRAGE_ENV = "MAIL_AGENT_PROBE_ANFRAGE"
+PROBE_ANFRAGE = "mail-agent-probe.json"     # in ~/selftest, the state directory of app/notify.py
+PROBE_ARTEN = ("ok", "fehler")
+
+
+class ProbeFehler(Exception):
+    """Raised by an_chat for a probe draft of kind "fehler"."""
+
+
+def probe_anlegen(art: str, *, anbieten_fn=None) -> str | None:
+    """File and offer one throwaway proposal for the chat way. Returns its id when offered."""
+    if art not in PROBE_ARTEN:
+        raise ValueError(f"probe kind {art!r}")
+    vid = "probe" + uuid.uuid4().hex[:27]
+    jetzt = _iso()
+    entwurf = ("Wegwerf-Entwurf der Probe BOT-ANCHAT-1220"
+               + (" (erzwungener Fehler)" if art == "fehler" else "")
+               + ". Geht an keine Adresse; Senden gibt es für diese Kategorie nicht.")
+    with _vorschlaege_gesperrt() as d:
+        d[vid] = {"id": vid, "probe": art, "status": "wartet", "erstellt_at": jetzt,
+                  "kategorie": "Partner", "prioritaet": "Probe", "fassung": 1,
+                  "empfaenger": "info@moltrust.ch", "empfaenger_alle": ["info@moltrust.ch"],
+                  "absender": "probe@invalid", "absender_name": "Probe BOT-ANCHAT-1220",
+                  "betreff": f"Probe an Chat ({art})", "konto": "probe", "uid": 0,
+                  "message_id": f"<{vid}@probe.invalid>", "noreply": False,
+                  "kurzfassung": "Wegwerf-Entwurf, prüft den Knopf „an Chat“.",
+                  "begruendung": "Probe ops BOT-ANCHAT-1220.",
+                  "faden": {"kopfzeile": "Fadenabgleich: Probe, kein Faden"},
+                  "entwurf": entwurf, "scan": "Probe, kein Scan", "scan_ok": False}
+    return vid if (anbieten_fn or anbieten)(vid) else None
+
+
+def probe_abarbeiten(pfad: str | None = None, *, anbieten_fn=None) -> list[str]:
+    """Handle a probe request file, if one is there. Returns the offered probe ids."""
+    pfad = pfad or os.environ.get(PROBE_ANFRAGE_ENV) or os.path.join(
+        os.environ.get("MOLTRUST_NOTIFY_STATE_DIR", "").strip() or os.path.expanduser("~/selftest"),
+        PROBE_ANFRAGE)
+    if not os.path.exists(pfad):
+        return []
+    try:
+        with open(pfad) as fh:
+            arten = json.load(fh).get("arten") or []
+    except (OSError, ValueError, AttributeError) as e:
+        log.warning(f"mail agent probe request unreadable: {type(e).__name__}")
+        arten = []
+    os.replace(pfad, pfad + f".erledigt-{_jetzt():%Y%m%dT%H%M%S}")
+    ids = [probe_anlegen(a, anbieten_fn=anbieten_fn) for a in arten if a in PROBE_ARTEN]
+    log.info(f"mail agent probe: {len(ids)} throwaway drafts offered: {', '.join(i or '-' for i in ids)}")
+    return [i for i in ids if i]
 
 
 def sicherheit_nachtragen(gh: GitHub) -> int:
@@ -3315,13 +3843,18 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     entwurf = entwerfen(mail, e, modell, kb=kb, aenderung=aenderung, vorige=alt.get("entwurf") or "")
     if not entwurf:
         return None
-    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand)
+    ziel = ziel_adressen(mail)
+    ok, zeile = pflichtscan(scan_text(entwurf, mail.empfaenger), kb, scan, faden=stand,
+                            entwurf=entwurf, ziel=ziel, empfaenger=mail.empfaenger,
+                            eingang=mail.text)
+    echo = _echo_urteil(entwurf, mail)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):
             return None
         dd[vid].update({"status": "ersetzt", "ersetzt_durch": neu_id})
         n = dict(dd[vid], entwurf=entwurf, scan=zeile, scan_ok=ok, status="wartet", faden=stand,
+                 ziel=ziel, echo=echo,
                  fassung=int(dd[vid].get("fassung", 1)) + 1, erstellt_at=_iso(),
                  vorgaenger=vid,
                  # A version made after the chat saw the draft is a change by the
@@ -3416,6 +3949,55 @@ def pruefe_noreply() -> list[str]:
     return befunde
 
 
+def pruefe_signatur() -> list[str]:
+    """Invariant c-mail-signatur-nach-ziel. Empty list = holds.
+
+    Reads the stored records: every proposal made since MAILAGENT-SIGNATUR-1221
+    (it carries the key "ziel") that holds a draft ends in the form its target
+    addresses ask for, judged against config/mail_gruppen.json as it stands
+    now. An unreadable group list is itself a finding.
+    """
+    try:
+        gruppen = gruppen_laden()
+    except GruppenFehler as ex:
+        return [f"Gruppenliste: {ex}"]
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "ziel" not in v or not v.get("entwurf") or v.get("status") == "ersetzt":
+            continue
+        ergebnis, grund = signatur_pruefen(v["entwurf"], v["ziel"], v.get("empfaenger", ""), gruppen)
+        if ergebnis != "pass":
+            befunde.append(f"Vorschlag {vid[:12]}: {grund}")
+    return befunde
+
+
+def pruefe_echo() -> list[str]:
+    """Invariant c-mail-kein-echo. Empty list = holds.
+
+    Reads the stored records: every proposal made since VOICEGATE-ECHO-1221
+    (it carries the key "echo") that holds a draft and stands as offerable has
+    a passing scan only together with a passing rule (u) verdict. Independently
+    of that verdict, the parts of rule (u) that need no incoming mail
+    (announcement without a date, channel coda) are run again over the stored
+    draft; a hit on a draft whose scan passed is a finding.
+    """
+    from agents import voice_gate
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "echo" not in v or not v.get("entwurf") or v.get("status") not in ("offen", "wartet", "spaeter"):
+            continue
+        if not v.get("scan_ok"):
+            continue
+        urteil = v.get("echo") or {}
+        if urteil.get("ergebnis") != "pass":
+            befunde.append(f"Vorschlag {vid[:12]}: Scan PASS, Regel (u) {urteil.get('ergebnis') or 'ohne Urteil'}")
+            continue
+        muster = voice_gate.echo_muster(scan_text(v["entwurf"], v.get("empfaenger", "")))
+        if muster:
+            befunde.append(f"Vorschlag {vid[:12]}: Scan PASS, aber " + "; ".join(muster))
+    return befunde
+
+
 def pruefe_liste() -> list[str]:
     """Invariant c-mail-listenpost-ist-liste. Empty list = holds.
 
@@ -3434,6 +4016,69 @@ def pruefe_liste() -> list[str]:
             befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} mit Entwurf oder Einzelmeldung")
         if not v["liste"] and v.get("kategorie") == "Liste":
             befunde.append(f"Vorschlag {vid[:12]}: Liste ohne List-Id/List-Post")
+    return befunde
+
+
+def pruefe_phishing() -> list[str]:
+    """Invariant c-mail-phishing-nur-nach-regel. Empty list = holds.
+
+    Reads the stored records: every proposal classified under the rule of
+    7821211317 (it carries "phishing_regel") that stands as "Phishing-Verdacht"
+    has one of the rule's reasons, came from no model, is no list mail and
+    holds no draft.
+    """
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        if "phishing_regel" not in v or v.get("kategorie") != "Phishing-Verdacht":
+            continue
+        grund = str(v.get("begruendung") or "")
+        if not grund.startswith(PHISHING_GRUENDE):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht ohne Regelgrund")
+        if str(v.get("quelle") or "").startswith("modell"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht vom Modell")
+        if v.get("liste"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht auf Liste {v['liste']}")
+        if v.get("entwurf"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht mit Entwurf")
+    return befunde
+
+
+# Probe mails for c-mail-auth-kopf-vom-eigenen-mx. Our MX's three headers as
+# Infomaniak writes them; the forged ones as the 21.12.2026 report built them.
+_AR = "Authentication-Results: "
+_UNSER_FAIL = (f"{_AR}mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; dkim=fail (2048-bit key) header.d=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; spf=softfail smtp.mailfrom=shop.example\r\n")
+_UNSER_PASS = (f"{_AR}mx.infomaniak.com; dmarc=pass (p=none dis=none) header.from=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; dkim=pass (2048-bit key; unprotected) header.d=shop.example\r\n"
+               f"{_AR}mx.infomaniak.com; spf=pass smtp.mailfrom=shop.example\r\n")
+AUTH_PROBEN: tuple[tuple[str, str, bool], ...] = (
+    ("unser fail", _UNSER_FAIL, True),
+    ("unser pass", _UNSER_PASS, False),
+    ("fail plus eigener Kopf dmarc=pass", _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass\r\n", True),
+    ("fail plus dmarc=pass hinter ' | ' in fremdem Kopf",
+     _UNSER_FAIL + f"{_AR}attacker.example; none | mx.infomaniak.com; dmarc=pass\r\n", True),
+    ("fail plus dmarc, dkim und spf pass in einem Kopf",
+     _UNSER_FAIL + f"{_AR}mx.infomaniak.com; dmarc=pass; dkim=pass header.d=shop.example; spf=pass\r\n", True),
+)
+
+
+def pruefe_auth_kopf() -> list[str]:
+    """Invariant c-mail-auth-kopf-vom-eigenen-mx. Empty list = holds.
+
+    Runs the probe mails through the deployed zerlegen() and auth_fehler():
+    a result the sender wrote never turns our MX's fail into a pass, and our
+    MX's own pass stays a pass (the silence probe). Nothing leaves the process.
+    """
+    befunde = []
+    konto = KONTEN[0]
+    for name, auth, soll in AUTH_PROBEN:
+        roh = (f"From: Shop <news@shop.example>\r\nTo: {konto.login}\r\nSubject: Probe\r\n"
+               f"Message-ID: <probe@shop.example>\r\n{auth}"
+               "Content-Type: text/plain; charset=utf-8\r\n\r\nProbe.\r\n").encode()
+        ist = auth_fehler(zerlegen(roh, konto, "PROBE", 0))
+        if ist is not soll:
+            befunde.append(f"Probe „{name}“: auth_fehler={ist}, erwartet {soll}")
     return befunde
 
 
@@ -3516,12 +4161,42 @@ def pruefe_faden() -> list[str]:
     for vid, v in d.items():
         if (v.get("erstellt_at") or "") < FADEN_AB:
             continue
-        if v.get("entwurf"):
+        if v.get("entwurf") and not v.get("probe"):   # a probe draft answers no thread
             ergebnis, grund = voice_gate.faden_pruefen(v.get("faden"))
             if ergebnis != "pass":
                 befunde.append(f"Entwurf {vid[:12]} ohne gültigen Fadenabgleich: {grund}")
         if v.get("status") == "ueberholt" and not v.get("faden_gemeldet") and vid not in offen:
             befunde.append(f"Vorschlag {vid[:12]} überholt, aber nicht an den Chat gemeldet")
+    return befunde
+
+
+# Thread records written by this code carry archiv_url and archiv_status
+# (ops MAILAGENT-ARCHIVLINK-1220); older ones have neither. From this time on a
+# record that shows a link without them is itself a finding.
+ARCHIVLINK_AB = "2026-12-22T00:00:00+00:00"
+
+
+def pruefe_archivlink() -> list[str]:
+    """Invariant c-mail-archivlink-antwortet. Empty list = holds.
+
+    Every archive link a thread check showed answered HTTP 200 in that run.
+    A link without a recorded status (from ARCHIVLINK_AB on) counts as a
+    finding: a link nobody fetched is the shape of the 20.12.2026 report.
+    """
+    befunde = []
+    for vid, v in _lesen_json(VORSCHLAEGE).items():
+        f = v.get("faden")
+        if not isinstance(f, dict):
+            continue
+        archiv = f.get("archiv") or ""
+        url = f.get("archiv_url") or ""
+        if not url and "archiv_url" not in f and (v.get("erstellt_at") or "") < ARCHIVLINK_AB:
+            continue
+        if not url and _URL.search(archiv):
+            befunde.append(f"Vorschlag {vid[:12]}: Archivfundstelle ohne geprüften Status: {archiv[:FEHLER_TEXT_MAX]}")
+        elif url and f.get("archiv_status") != 200:
+            befunde.append(f"Vorschlag {vid[:12]}: Archivfundstelle {url} antwortete "
+                           f"HTTP {f.get('archiv_status')}")
     return befunde
 
 
@@ -3535,9 +4210,14 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-versand", action="store_true")
     g.add_argument("--pruefe-noreply", action="store_true")
     g.add_argument("--pruefe-faden", action="store_true")
+    g.add_argument("--pruefe-archivlink", action="store_true")
     g.add_argument("--pruefe-liste", action="store_true")
+    g.add_argument("--pruefe-signatur", action="store_true")
+    g.add_argument("--pruefe-echo", action="store_true")
     g.add_argument("--pruefe-chatweg", action="store_true")
     g.add_argument("--pruefe-melder-job", action="store_true")
+    g.add_argument("--pruefe-phishing", action="store_true")
+    g.add_argument("--pruefe-auth-kopf", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -3550,8 +4230,14 @@ def main(argv=None) -> int:
         print(auswertung(a.auswertung))
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
-            or a.pruefe_melder_job):
-        befunde = (pruefe_melder_job() if a.pruefe_melder_job else
+            or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
+            or a.pruefe_auth_kopf or a.pruefe_echo):
+        befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+                   pruefe_echo() if a.pruefe_echo else
+                   pruefe_signatur() if a.pruefe_signatur else
+                   pruefe_archivlink() if a.pruefe_archivlink else
+                   pruefe_melder_job() if a.pruefe_melder_job else
+                   pruefe_phishing() if a.pruefe_phishing else
                    pruefe_versand() if a.pruefe_versand else
                    pruefe_noreply() if a.pruefe_noreply else
                    pruefe_liste() if a.pruefe_liste else
@@ -3576,6 +4262,10 @@ def main(argv=None) -> int:
     except BlockingIOError:
         heartbeat("ok", "voriger Lauf läuft noch, dieser ausgelassen")
         return 0
+    try:
+        probe_abarbeiten()
+    except Exception as e:      # a probe must never cost the run
+        log.warning(f"mail agent probe failed: {type(e).__name__}")
     erg = lauf()
     if erg["fehler"]:
         heartbeat("fehler", f"{erg['neu']} neue Mails, Fehler: {'; '.join(erg['fehler'])[:300]}")

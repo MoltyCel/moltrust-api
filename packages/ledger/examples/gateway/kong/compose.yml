@@ -1,0 +1,28 @@
+name: ledger-kong
+include:
+  - ../services.yml
+services:
+  gateway:
+    image: kong:3.9.5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8080
+      KONG_ADMIN_LISTEN: "off"
+      # Lets the function in kong.yml use Kong's own HTTP client. Everything
+      # else stays out of reach of the sandbox.
+      KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: resty.http
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - ./kong.yml:/kong.yml:ro
+    depends_on:
+      ledger:
+        condition: service_healthy
+      app:
+        condition: service_started
+    healthcheck:
+      # Opens a connection and sends nothing, so it leaves no row in the ledger.
+      test: [CMD, bash, -c, "</dev/tcp/127.0.0.1/8080"]
+      interval: 2s
+      retries: 30

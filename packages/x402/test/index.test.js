@@ -413,5 +413,32 @@ test('the reference reproduces its own parity vectors', () => {
   }
 });
 
+test('a used proof is refused in every spelling (replay vectors)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const file = path.join(__dirname, 'parity-vectors.json');
+  const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(fixture.replay_vectors.length >= 9, 'too few replay vectors');
+
+  const wrong = [];
+  for (const v of fixture.replay_vectors) {
+    const asked = [];
+    const seen = (key) => {
+      asked.push(key);
+      return asked.indexOf(key) === asked.length - 1;
+    };
+    const decide = gateFor(Object.assign({ jwks: fixture.jwks, seen }, v.options));
+    const got = {
+      first: decide(v.method, v.path, v.first, fixture.now_ms).reason,
+      second: decide(v.method, v.path, v.second, fixture.now_ms).reason,
+      seen: asked,
+    };
+    if (JSON.stringify(got) !== JSON.stringify(v.expected)) {
+      wrong.push(`${v.name}: ${got.first}, ${got.second}`);
+    }
+  }
+  assert.deepStrictEqual(wrong, []);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

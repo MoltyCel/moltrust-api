@@ -605,8 +605,44 @@ def moltbook_post(client: httpx.Client, path: str, body: dict) -> dict | None:
     return None
 
 
+# Moltbook suspends an account after ten failed or expired challenges in a row.
+# Replies stop at five, so the daily post still has room to prove the solver.
+VERIFY_FAILURE_LIMIT = 5
+VERIFY_FAILURES_FILE = Path.home() / ".moltbook_verify_failures"
+
+
+def _verify_failures() -> int:
+    try:
+        return int(VERIFY_FAILURES_FILE.read_text().strip())
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return VERIFY_FAILURE_LIMIT  # unreadable is not "none"
+
+
+def _count_verification(ok: bool) -> None:
+    try:
+        VERIFY_FAILURES_FILE.write_text("0" if ok else str(_verify_failures() + 1))
+    except OSError as e:
+        log.error(f"Verification counter not written: {type(e).__name__}")
+
+
+def replies_paused() -> str:
+    """Why no reply is posted, or "" when replies may go out."""
+    n = _verify_failures()
+    if n < VERIFY_FAILURE_LIMIT:
+        return ""
+    return f"Antworten pausiert: {n} Moltbook-Verifikationen in Folge gescheitert"
+
+
 def solve_verification(client: httpx.Client, data: dict) -> bool:
-    verification = data.get("verification") or data.get("post", {}).get("verification")
+    # A post carries its challenge under "post", a comment under "comment".
+    # Until 22.12.2026 only the first was read, and no comment was published.
+    verification = data.get("verification")
+    for key in ("post", "comment"):
+        inner = data.get(key)
+        if not verification and isinstance(inner, dict):
+            verification = inner.get("verification")
     if not verification:
         return True
     code = verification.get("verification_code", "")
@@ -617,12 +653,15 @@ def solve_verification(client: httpx.Client, data: dict) -> bool:
     answer = solve_challenge(challenge)
     if not answer:
         log.error("Failed to solve math challenge")
+        _count_verification(False)
         return False
     result = moltbook_post(client, "/verify", {"verification_code": code, "answer": answer})
     if result and result.get("success"):
         log.info("Verification solved!")
+        _count_verification(True)
         return True
     log.error(f"Verification failed: {result}")
+    _count_verification(False)
     return False
 
 
@@ -891,9 +930,13 @@ def post_reply(client: httpx.Client, post_id: str, content: str, parent_id: str 
     body = {"content": content}
     if parent_id:
         body["parent_id"] = parent_id
+    paused = replies_paused()
+    if paused:
+        log.error(paused)
+        return None
     result = moltbook_post(client, f"/posts/{post_id}/comments", body)
-    if result:
-        solve_verification(client, result)
+    if result and solve_verification(client, result) is False:
+        result["verified"] = False  # it is on Moltbook, and hidden
     return result
 
 
@@ -1822,12 +1865,6 @@ def cmd_run(state: dict):
 # MOLTBOOK-ANTWORT-1210, path A, Lars 14.12.2026)
 # ---------------------------------------------------------------------------
 
-BACKLOG_PAGES_NOTE = (
-    "Published pages you may draw on. Every statement in your reply has to be "
-    "stated on one of these pages. Leave out anything they do not state, and "
-    "if they state nothing that answers the comment, say only what they do state.")
-
-
 def _backlog_entry(item: dict) -> dict:
     c, post = item["comment"], item["post"]
     return {"post_id": post["id"], "comment_id": c["id"],
@@ -1850,9 +1887,9 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
     left. Same reply path, same gate, stage 1 only: the backlog answers and
     sells nothing. Three things on top of the normal run:
 
-    - every statement has to be on one of our published pages, and the pages
-      go into the run file (criterion 3); a reply the check cannot back is not
-      sent,
+    - the model writes no statement: the reply is a paragraph of one of our
+      published pages, word for word, and a question, or the question alone
+      (criterion 3); the page goes into the run file,
     - a draft that touches a price, a date, a commitment, an unpublished
       revision or a usage figure is not sent; it goes into the run file as a
       draft for Lars (criterion 4) and the comment is not drafted again,
@@ -1884,24 +1921,31 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
         return finish(f"no room today: {why}")
     try:
         kb = reply_radar.load_kb()
+        pages = {u: reply_radar.fetch_raw(u) or "" for u in kb if not u.endswith(".xml")}
     except Exception as e:
         log.warning(f"KB unavailable: {type(e).__name__}")
-        kb = {}
+        kb, pages = {}, {}
     if not kb:
         return finish("published pages unreadable, nothing sent")
     rows = comment_gate._our_comments(MOLTBOOK_KEY)
     if rows is None:
         return finish("own comment list unreadable, c8 cannot run, nothing sent")
     recent_ours = [c.get("content") or "" for c in rows[:comment_gate.DEDUP_WINDOW]]
-    pages = BACKLOG_PAGES_NOTE + "\n\n" + reply_radar.kb_digest(kb)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def clean(t: str) -> bool:
+        return (comment_gate.check_reply(t, kb, require_number=False)[0]
+                and not content_violations("", t))
+
+    paragraphs = moltbook_backlog.quotable(moltbook_backlog.page_paragraphs(pages), clean)
+    record["absaetze"] = len(paragraphs)
 
     with httpx.Client() as client:
         found = moltbook_backlog.collect(lambda path, **q: moltbook_get(client, path, **q))
         record["vollstaendig"], record["faeden"] = found["complete"], found["threads"]
         answered_now: set[str] = set()
         drafted = 0
-        for item in found["open"]:
+        for item in moltbook_backlog.queue(state, found["open"]):
             if room <= 0 or drafted >= moltbook_backlog.MAX_DRAFTS_PER_RUN:
                 break
             c, post = item["comment"], item["post"]
@@ -1925,50 +1969,67 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                 continue
             entry = _backlog_entry(item)
             title = post.get("title") or "(untitled)"
-            context = build_thread_context(item["thread"], cid, title)
-            session_id = f"backlog_{post['id']}_{cid}"
-            moltbook_backlog.note_try(state, cid)
+            moltbook_backlog.note_drafted(state, cid)
             drafted += 1
-
-            def draft(note: str = "") -> str | None:
-                return generate_reply(title, post.get("content") or "", author_name, text, 1,
-                                      thread_context=(context + "\n\n" + pages).strip(),
-                                      session_id=session_id, redraft_note=note)
-
-            reply = draft()
-            if not reply:
-                record["nicht_gesendet"].append(dict(entry, grund="kein Entwurf"))
-                continue
+            # c8 would refuse a paragraph somebody else has already had.
+            offered = moltbook_backlog.candidates(
+                [p for p in paragraphs if not comment_gate.repeats_recent(p[1], recent_ours)],
+                f"{title}\n{text}")
             require_number = comment_gate.needs_number(text)
 
-            def check(t: str) -> tuple[bool, list[str]]:
-                return comment_gate.check_reply(t, kb, require_number=require_number,
-                                                comment_text=text, recent_comments=recent_ours)
+            def check(t: str, quoting: bool) -> tuple[bool, list[str], str]:
+                # A question alone states nothing and owes no figure.
+                ok, found = comment_gate.check_reply(
+                    t, kb, require_number=require_number and quoting,
+                    comment_text=text, recent_comments=recent_ours)
+                if quoting:
+                    return ok, found, ""
+                kept = moltbook_backlog.without_opener_finding(found)
+                aside = moltbook_backlog.OPENER_NOTE if len(kept) < len(found) else ""
+                return ok or (bool(aside) and not kept), kept, aside
 
-            passed, problems = check(reply)
-            if not passed:
+            reply, passed, problems, source, aside = None, False, [], None, ""
+            why, redrafts, note = "kein Entwurf", 0, ""
+            for redrafts in range(1 + moltbook_backlog.MAX_REDRAFTS):
+                composed = moltbook_backlog.parse_composition(
+                    _ask_model(moltbook_backlog.COMPOSE_INSTRUCTION + forbidden_words_line() + note,
+                               moltbook_backlog.compose_request(title, text, offered)),
+                    len(offered))
+                if composed is None:
+                    continue
+                pick, question = composed
+                faults = moltbook_backlog.question_problems(question)
+                if faults:
+                    reply, passed, problems = question, False, faults
+                else:
+                    # Paragraph and question first, the question alone if the two
+                    # together do not pass.
+                    for chosen in ([offered[pick - 1], None] if pick else [None]):
+                        reply = moltbook_backlog.compose(chosen[1] if chosen else None, question)
+                        passed, problems, aside = check(reply, chosen is not None)
+                        if passed:
+                            source = chosen
+                            break
+                if passed:
+                    break
                 record_refusal(cid, author_name, "backlog", problems)
-                note = comment_gate.redraft_note(reply, recent_ours)
-                if note:
-                    second = (shorten_reply(reply, comment_gate.TARGET_COMMENT_WORDS, note)
-                              if cut_for_length(problems) else draft(note))
-                    if second:
-                        reply = second
-                        passed, problems = check(reply)
+                why = "Sprachscan oder Inhaltsregel"
+                note = moltbook_backlog.retry_note(problems)
+            if not reply:
+                record["nicht_gesendet"].append(dict(entry, grund=why))
+                continue
             scan = moltbook_backlog.scan_line(passed, problems)
+            if aside:
+                scan = f"{scan} ({aside})"
             if not passed:
-                record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan,
-                                                     grund="Sprachscan oder Inhaltsregel"))
+                record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan, grund=why,
+                                                     neue_entwuerfe=redrafts))
                 continue
-            cited = moltbook_backlog.parse_citation(
-                _ask_model(moltbook_backlog.CITE_INSTRUCTION + "\n\n" + reply_radar.kb_digest(kb),
-                           f"The reply:\n\n{reply}"), kb)
-            if cited is None or not cited[0] or cited[1]:
-                missing = "; ".join((cited or ([], ["no usable answer"]))[1])[:200]
-                record["nicht_gesendet"].append(dict(entry, entwurf=reply, scan=scan,
-                                                     grund=f"nicht belegt: {missing or 'keine Quelle'}"))
-                continue
-            entry.update(quellen=cited[0], scan=scan)
+            # Every check passed: from here on the comment uses up an attempt,
+            # whether the draft is held, withheld or refused by Moltbook.
+            moltbook_backlog.note_try(state, cid)
+            entry.update(quellen=[source[0]] if source else [moltbook_backlog.NO_STATEMENT],
+                         scan=scan)
             held = moltbook_backlog.hold_reason(text, reply)
             if held:
                 b["held"][cid] = today
@@ -1982,8 +2043,17 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                                                      grund=f"Inhaltsregel vor dem Senden: {exc}"))
                 continue
             if not result:
-                record["nicht_gesendet"].append(dict(entry, entwurf=reply,
-                                                     grund="Moltbook nahm die Antwort nicht an"))
+                record["nicht_gesendet"].append(dict(
+                    entry, entwurf=reply,
+                    grund=replies_paused() or "Moltbook nahm die Antwort nicht an"))
+                continue
+            if result.get("verified") is False:
+                # Posted and hidden: not answered, but it used one of the day's places.
+                record["nicht_gesendet"].append(dict(
+                    entry, entwurf=reply, antwort_id=_reply_id(result),
+                    grund="Moltbook-Verifikation gescheitert, Antwort nicht sichtbar"))
+                room -= 1
+                comment_gate.count_comment(state)
                 continue
             entry.update(antwort=reply, antwort_id=_reply_id(result),
                          gesendet=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
