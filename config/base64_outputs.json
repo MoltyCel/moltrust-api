@@ -1,0 +1,32 @@
+{
+  "origin": "ops DEFEKT-SCHLUESSELFILTER-1223, 23.12.2026. The response filter (scrub_secrets in app/main.py) redacts any run of 40 base64 characters between two others, and random base64 contains one by chance. Read by scripts/check_base64_outputs.py, which also documents the values of `reach`.",
+  "rule": "A new value that goes into a response is hex. If it has to be base64, it gets an exemption in app/main.py that names field and form, and a line here.",
+  "places": {
+    "app/agent_watch.py::_fernet": {"count": 1, "reach": "none", "why": "derived encryption key, stays in the process"},
+    "app/api_key_store.py::stored_form": {"count": 1, "reach": "none", "why": "hash of an API key for the database column"},
+    "app/delegation.py::_decode_token": {"count": 1, "reach": "none", "why": "compared with the third segment of the token"},
+    "app/delegation.py::mint_ucan": {"count": 3, "reach": "field:ucan", "why": "the delegation token of /delegation/create"},
+    "app/enforcement/delegation_chain.py::_assert_parent_hash": {"count": 1, "reach": "none", "why": "compared with delegator_aae_hash; the error text does not quote it"},
+    "app/enforcement/envelope_proof.py::_b64url": {"count": 1, "reach": "none", "why": "compared with the segment it was decoded from"},
+    "app/enforcement/envelope_proof.py::_one": {"count": 1, "reach": "public_key", "why": "authenticity.envelopes[].public_key of /enforce/check and of the receipt"},
+    "app/enforcement/receipt.py::issue": {"count": 1, "reach": "none", "why": "placeholder key of 32 zero bytes for the self-check of the trust list form"},
+    "app/enforcement/receipt.py::trust_list": {"count": 2, "reach": "verbatim:/enforce/trust-list", "why": "registry key and receipt key for moltrust-verify"},
+    "app/enforcement/verdict_sign.py::sign_verdict": {"count": 1, "reach": "field:verdict_signature", "why": "signature of /vc/aae/evaluate"},
+    "app/foreign_proof/ap2_chain.py::_hash": {"count": 1, "reach": "none", "why": "disclosure and presentation hashes, compared with the signed ones"},
+    "app/foreign_proof/common.py::key_thumbprint": {"count": 3, "reach": "none", "why": "input of a SHA-256; the thumbprint itself is hex"},
+    "app/foreign_proof/common.py::sign_jws": {"count": 3, "reach": "none", "why": "fixture generator scripts/make_foreign_proof_vectors.py, no request path"},
+    "app/foreign_proof/x401.py::check_sd_jwt": {"count": 2, "reach": "none", "why": "disclosure digest and sd_hash, compared with the signed ones"},
+    "app/leak_canary.py::build_aer": {"count": 1, "reach": "envelope:application/vnd.moltrust.aer-evidence+json", "why": "DSSE signature of the evidence item in a leak event"},
+    "app/leak_canary.py::check_holder_proof": {"count": 1, "reach": "none", "why": "content digest, compared with the signature base"},
+    "app/leak_canary.py::trust_list": {"count": 1, "reach": "public_key", "why": "registry key at /canary/trust-list"},
+    "app/linkedin_oauth.py::_fernet": {"count": 1, "reach": "none", "why": "derived encryption key, stays in the process"},
+    "app/oauth_flow.py::challenge_of": {"count": 1, "reach": "none", "why": "PKCE challenge in redirect_url; new_verifier() draws until it is letters and digits only, 43 in a row, which the pattern cannot match"},
+    "app/registry_keys.py::get_public_jwk": {"count": 1, "reach": "live:/.well-known/registry-key.json", "why": "`x` of the registry key, one value per rotation; the key in use is not matched, a new one is with 1.8 %"},
+    "app/signature.py::build_registry_jws": {"count": 3, "reach": "field:registry_jws", "why": "compact JWS of the trust score; the same function makes gate_attestation"},
+    "app/signature.py::sign_agent_card": {"count": 3, "reach": "field:signature", "why": "signatures[].protected and .signature of the agent card; the third value is signed, not sent"},
+    "app/signature.py::sign_payload": {"count": 1, "reach": "field:registry_signature", "why": "detached signature of the trust score"},
+    "app/subscriptions.py::request_confirmation": {"count": 1, "reach": "none", "why": "confirmation token, goes out by mail"},
+    "app/x_lars_oauth2.py::_basic": {"count": 1, "reach": "none", "why": "Authorization header of our own request to X"},
+    "app/x_lars_oauth2.py::pkce_pair": {"count": 2, "reach": "none", "why": "verifier and challenge of scripts/x_oauth2_read_grant.py, no request path"}
+  }
+}
