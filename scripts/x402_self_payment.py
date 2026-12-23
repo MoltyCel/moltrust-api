@@ -30,6 +30,10 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from scripts import payment_booking  # noqa: E402
+
 # The exception covers this address and no other. Signing with a key that
 # resolves to anything else is a rule break, so it is checked rather than
 # assumed — an env file edited by hand is exactly how the wrong key gets used.
@@ -48,67 +52,36 @@ UA = {"User-Agent": "moltrust-self-payment/1.0 (+https://moltrust.ch)",
       "Accept": "application/json"}
 
 
-def _get(url: str, method: str = "GET", body: bytes | None = None):
+def _keep(out: str | None, name: str, status: int, headers, raw: bytes) -> None:
+    """The answer as it came, status line and headers included. Whether a call
+    was charged stands in a header, and a receipt is checked against the body."""
+    if not out:
+        return
+    os.makedirs(out, exist_ok=True)
+    head = f"HTTP {status}\n" + "".join(f"{k}: {v}\n" for k, v in (headers or {}).items())
+    with open(os.path.join(out, f"{name}.txt"), "wb") as fh:
+        fh.write(head.encode() + b"\n" + raw)
+
+
+def _call(url: str, method: str = "GET", body: bytes | None = None,
+          payment: str | None = None, out: str | None = None):
     h = dict(UA)
+    if payment is not None:
+        h["PAYMENT-SIGNATURE"] = payment
     if body is not None:
         h["Content-Type"] = "application/json"
+    name = "unpaid" if payment is None else "paid"
     req = urllib.request.Request(url, headers=h, data=body, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 — https literal above  # nosec B310 - BASE_URL is a module constant and the path is an operator argument
-            return r.status, json.loads(r.read())
+        with urllib.request.urlopen(req, timeout=30 if payment is None else 120) as r:  # noqa: S310 — https literal above  # nosec B310 - BASE_URL is a module constant and the path is an operator argument
+            status, headers, raw = r.status, r.headers, r.read()
     except urllib.error.HTTPError as e:
-        body = e.read()
-        try:
-            return e.code, json.loads(body)
-        except Exception:
-            return e.code, {"raw": body[:400].decode("utf-8", "replace")}
-
-
-def _get_paid(url: str, header: str, method: str = "GET", body: bytes | None = None):
-    h = dict(UA)
-    h["PAYMENT-SIGNATURE"] = header
-    if body is not None:
-        h["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, headers=h, data=body, method=method)
+        status, headers, raw = e.code, e.headers, e.read()
+    _keep(out, name, status, headers, raw)
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310 — https literal above  # nosec B310 - same URL as the unpaid probe above
-            return r.status, json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        body = e.read()
-        try:
-            return e.code, json.loads(body)
-        except Exception:
-            return e.code, {"raw": body[:600].decode("utf-8", "replace")}
-
-
-
-def record_spend(tx_hash: str, usdc: float, purpose: str) -> None:
-    """Write the transaction into pool_spend, immediately.
-
-    Two consoles work these wallets and cannot see each other. On 2026-09-21 a
-    5 USDC outflow looked unattributed for long enough to stop work over — it
-    had been recorded all along, by the other session. The rule that every
-    transaction is booked at once only holds if booking is not a thing someone
-    has to remember, so the script that spends does the booking.
-
-    Never fails the payment: the money has moved, and a bookkeeping error must
-    not make the caller believe otherwise. It says so loudly instead.
-    """
-    dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack")
-    try:
-        import psycopg2
-
-        with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO pool_spend (pool, usdc, tx_hash, purpose, spent_at, recorded_at) "
-                "VALUES (%s, %s, %s, %s, now(), now()) ON CONFLICT DO NOTHING",
-                ("test-wallet", usdc, tx_hash, purpose),
-            )
-        print(f"pool_spend    : gebucht ({usdc} USDC, {purpose})")
-    except Exception as exc:  # noqa: BLE001 - see docstring
-        print(f"pool_spend    : NICHT GEBUCHT — {exc}", file=sys.stderr)
-        print(f"                Bitte von Hand nachtragen: {tx_hash} / {usdc} USDC / {purpose}",
-              file=sys.stderr)
+        return status, json.loads(raw)
+    except ValueError:
+        return status, {"raw": raw[:600].decode("utf-8", "replace")}
 
 
 def main() -> int:
@@ -123,6 +96,8 @@ def main() -> int:
                     help="POST for endpoints like /api/credential/issue (21.11.2026, CB-BAZAAR).")
     ap.add_argument("--body", default=None,
                     help="JSON request body for --method POST; sent unchanged with the paid retry.")
+    ap.add_argument("--out", default=None,
+                    help="Directory for the unpaid and the paid answer, headers and body, raw.")
     args = ap.parse_args()
     if args.body is not None and args.method != "POST":
         print("--body nur mit --method POST.")
@@ -136,7 +111,7 @@ def main() -> int:
             return 1
 
     url = BASE_URL + args.path
-    status, body = _get(url, args.method, req_body)
+    status, body = _call(url, args.method, req_body, out=args.out)
     if status != 402:
         print(f"Kein 402 — {status}. Entweder ist der Endpoint frei oder x402 ist aus.")
         print(json.dumps(body)[:400])
@@ -266,13 +241,23 @@ def main() -> int:
 
     print(f"\nNonce         : {authorization['nonce']}")
     print("Sende Zahlung …")
-    status, resp = _get_paid(url, header, args.method, req_body)
+    # Booked before it is sent and whatever comes back: a 402 can follow a
+    # payment that went through (14.12.2026), and so can a dropped connection.
+    try:
+        status, resp = payment_booking.pay(
+            lambda: _call(url, args.method, req_body, payment=header, out=args.out),
+            payer=acct.address, nonce=authorization["nonce"],
+            valid_before=int(authorization["validBefore"]),
+            usdc=f"{amount_units / 10 ** 6:.6f}", purpose=args.purpose)
+    except payment_booking.NotBooked as exc:
+        print(f"Nicht gezahlt: pool_spend nimmt die Buchung nicht an ({exc}).")
+        return 1
+    except OSError as exc:
+        print(f"Keine Antwort : {type(exc).__name__}: {exc}")
+        return 1
     print(f"Antwort       : HTTP {status}")
     if status == 200:
         print("Bezahlt und ausgeliefert.")
-        # The response does not carry the settlement hash, so the nonce is what
-        # ties this record to the chain until the transfer is indexed.
-        record_spend(f"nonce:{authorization['nonce']}", amount_usdc, args.purpose)
         print(json.dumps(resp)[:500])
         return 0
     print(json.dumps(resp, indent=2)[:1200])

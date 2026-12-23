@@ -172,6 +172,31 @@ def test_transfers_that_do_not_explain_the_balance_are_not_a_result(market, caps
     assert market.rows == [] and "UNGEPRUEFT" in capsys.readouterr().err
 
 
+def test_what_was_seen_is_booked_even_if_it_does_not_add_up(market):
+    real = market.world.chain.answer
+
+    def one_missing(method, params):
+        result = real(method, params)
+        return result[:1] if method == "eth_getLogs" else result
+    market.world.chain.answer = one_missing
+    assert market.run(["taskmarket", "task", "reject-all-submissions", TASK], 1000, 1000) == 3
+    assert [r[2] for r in market.rows] == [tx(1)]
+
+
+def test_a_node_that_stays_behind_is_no_all_clear(market, capsys):
+    """Consistent with itself, minutes old, and it has not seen the payment."""
+    market.world.chain.t0 -= 600
+    assert market.run(CREATE) == 3
+    assert "hinkt nach" in capsys.readouterr().err
+
+
+def test_a_task_id_among_the_options_of_a_creation_is_not_the_new_task(market):
+    other = "0x" + "cd" * 32
+    market.run([*CREATE, "--gating-task", other], 541_000, out={"ok": True, "data": {"taskId": TASK}})
+    assert market.rows == [("taskmarket", "0.541000", ESCROW, "escrowed")]
+    assert other not in market.world.book.rows[0]["purpose"]
+
+
 @pytest.mark.parametrize("command", [[], ["bash", "-c", "x"], ["npx", "other"], ["npx", "-y", "@evil/taskmarket"]])
 def test_only_the_taskmarket_cli_is_run(market, command):
     assert market.run(command) == 2
