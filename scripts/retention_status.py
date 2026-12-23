@@ -36,7 +36,9 @@ def state_path() -> str:
 
 
 def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
-           known_callers: int | None = None, days: int = 0, error: str = "",
+           known_callers: int | None = None,
+           addresses: dict[str, int | None] | None = None,
+           days: int = 0, error: str = "",
            now: dt.datetime | None = None, path: str | None = None) -> None:
     """Das Ergebnis eines Laufs festhalten. Ueberschreibt den vorigen Stand."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -44,6 +46,7 @@ def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
     doc = {"ts": now.isoformat(timespec="seconds"), "ok": bool(ok),
            "request_log": int(request_log), "contact_inbox": int(contact_inbox),
            "known_callers": None if known_callers is None else int(known_callers),
+           "addresses": addresses,
            "days": int(days), "error": error}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -78,7 +81,18 @@ def lines(now: dt.datetime | None = None, path: str | None = None) -> list[str]:
     offen = "known_callers NICHT bereinigt, " if known is None else ""
     return [f"DSGVO Retention: {doc.get('request_log', 0)} request_log, "
             f"{doc.get('contact_inbox', 0)} contact_inbox{geloescht} gelöscht, {offen}"
-            f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"]
+            f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"
+            f"{_addresses(doc.get('addresses'))}"]
+
+
+def _addresses(result: dict | None) -> str:
+    """Was app/address_retention.py getan hat. Eine Regel ohne Zahl ist
+    gescheitert und steht mit Namen da."""
+    if result is None:
+        return ""
+    failed = sorted(name for name, n in result.items() if n is None)
+    text = f"; {sum(n or 0 for n in result.values())} Netzadressen entfernt"
+    return text + (f", NICHT bereinigt: {', '.join(failed)}" if failed else "")
 
 
 if __name__ == "__main__":

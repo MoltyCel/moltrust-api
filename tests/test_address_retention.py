@@ -1,9 +1,9 @@
 """No stored caller address outlives the 30 days of request_log (ops FIX-IP-FRISTEN-1223).
 
 gate_events, agents, email_path_registrations, x402_free_calls, ip_geo_cache and
-caller_labels kept the network of a caller, usage_registrations,
-reseller_applications and the evidence tables a hash of it, and nothing ever
-removed either.
+caller_labels kept the network of a caller, x402_verify_calls the full address,
+usage_registrations, reseller_applications and the evidence tables a hash, and
+nothing ever removed any of them.
 
 The job runs here as cron starts it, against a real Postgres. Temp tables shadow
 the ones it touches, so the counts are absolute.
@@ -20,7 +20,8 @@ TABLES = """
 CREATE TEMP TABLE known_callers (ip varchar(45) PRIMARY KEY, first_seen timestamptz NOT NULL);
 CREATE TEMP TABLE request_log (ip varchar(50), ts timestamptz NOT NULL);
 CREATE TEMP TABLE contact_inbox (ip text, received_at timestamptz NOT NULL);
-CREATE TEMP TABLE x402_verify_calls (caller_ip varchar(45), called_at timestamp);
+CREATE TEMP TABLE x402_verify_calls (queried_did text, caller_ip varchar(45), called_at timestamp);
+CREATE TEMP TABLE probe_agents (first_seen_ip inet, created_at timestamptz NOT NULL);
 CREATE TEMP TABLE gate_sources (ts timestamptz NOT NULL, net text NOT NULL);
 CREATE TEMP TABLE gate_events (queried_did text, caller_ip varchar(50), created_at timestamp);
 CREATE TEMP TABLE agents (did text, registration_ip text, created_at timestamp);
@@ -54,7 +55,7 @@ async def add(c, table, days, **values):
     when = {"gate_events": "created_at", "agents": "created_at", "ip_geo_cache": "enriched_at",
             "email_path_registrations": "created_at", "caller_labels": "updated_at",
             "usage_registrations": "created_at", "contact_inbox": "received_at",
-            "known_callers": "first_seen"}.get(table, "ts")
+            "known_callers": "first_seen", "x402_verify_calls": "called_at"}.get(table, "ts")
     cols = list(values)
     marks = ", ".join(f"${i + 2}" for i in range(len(cols)))
     await c.execute(f"INSERT INTO {table} ({when}, {', '.join(cols)}) "
@@ -135,11 +136,34 @@ async def test_free_calls_keep_the_count_and_lose_the_network(conn, monkeypatch)
     assert await column(conn, "x402_free_calls", "net") == ["203.0.113.0/24", "expired"]
 
 
+async def test_verify_calls_keep_the_row_and_lose_the_address(conn, monkeypatch):
+    """/x402/stats counts the rows since start."""
+    await add(conn, "x402_verify_calls", 31, queried_did="did:old", caller_ip="198.51.100.77")
+    await add(conn, "x402_verify_calls", 29, queried_did="did:new", caller_ip="203.0.113.0")
+    await conn.execute("INSERT INTO x402_verify_calls VALUES ('did:undated', '192.0.2.0', NULL)")
+    await run_job(monkeypatch, conn)
+    assert len(await column(conn, "x402_verify_calls", "queried_did")) == 3
+    assert await column(conn, "x402_verify_calls", "caller_ip") == [None, None, "203.0.113.0"]
+
+
+async def test_a_full_address_in_a_young_verify_call_is_cut_to_its_network(conn, monkeypatch):
+    from app.ip_anon import anonymize_ip
+    full = ["203.0.113.77", "203.0.113.78", "2001:db8:12:7::a", "46.225.175.218",
+            "127.0.0.1", "unknown", "198.51.100.0"]
+    for ip in full:
+        await add(conn, "x402_verify_calls", 1, queried_did=ip, caller_ip=ip)
+    await run_job(monkeypatch, conn)
+    stored = {r["queried_did"]: r["caller_ip"] for r in await conn.fetch("SELECT * FROM x402_verify_calls")}
+    assert stored == {ip: ip if ip in ("127.0.0.1", "unknown") else anonymize_ip(ip) for ip in full}
+
+
 async def test_the_geo_cache_forgets_a_network_not_seen_for_30_days(conn, monkeypatch):
     await add(conn, "ip_geo_cache", 31, ip_prefix="198.51.100.0", ip_org="Old Net")
     await add(conn, "ip_geo_cache", 29, ip_prefix="203.0.113.0", ip_org="New Net")
+    await add(conn, "ip_geo_cache", 200, ip_prefix="192.0.2.0", ip_org="Not refreshed, still calling")
+    await add(conn, "request_log", 2, ip="192.0.2.0")
     await run_job(monkeypatch, conn)
-    assert await column(conn, "ip_geo_cache", "ip_prefix") == ["203.0.113.0"]
+    assert await column(conn, "ip_geo_cache", "ip_prefix") == ["192.0.2.0", "203.0.113.0"]
 
 
 async def test_a_label_goes_when_its_network_left_the_log(conn, monkeypatch):
@@ -211,3 +235,133 @@ async def test_one_failing_table_is_named_and_does_not_stop_the_others(conn, mon
     assert recorded["ok"] is True
     assert recorded["addresses"]["gate_events.caller_ip"] is None
     assert recorded["addresses"]["agents.registration_ip"] == 1
+
+
+# ---- the guard --------------------------------------------------------------
+
+async def overdue(c):
+    from scripts import check_address_columns as guard
+    return await guard.overdue(c)
+
+
+async def test_the_guard_names_a_value_past_its_limit(conn):
+    await add(conn, "agents", 32, did="did:old", registration_ip="198.51.100.0")
+    await add(conn, "gate_sources", 92, net="198.51.100.0/24")
+    assert await overdue(conn) == [
+        "OVERDUE agents.registration_ip: 1 row(s) past 30 days, emptied by agents/retention_cleanup.py",
+        "OVERDUE gate_sources.net: 1 row(s) past 90 days, emptied by moltguard src/services/gateLog.ts"]
+
+
+async def test_the_guard_is_silent_right_before_the_daily_run(conn):
+    """A value can be 30 days and 24 hours old by then."""
+    await conn.execute("INSERT INTO agents VALUES ('did:x', '198.51.100.0', "
+                       "now() - interval '30 days 23 hours 59 minutes')")
+    await add(conn, "gate_sources", 89, net="198.51.100.0/24")
+    await add(conn, "contact_inbox", 364, ip="198.51.100.0")
+    assert await overdue(conn) == []
+
+
+async def test_the_guard_is_silent_after_the_job(conn, monkeypatch):
+    ip = "198.51.100.0"
+    await add(conn, "gate_events", 60, caller_ip=ip)
+    await add(conn, "agents", 60, registration_ip=ip)
+    await add(conn, "email_path_registrations", 60, did="did:old", registration_ip=ip)
+    await add(conn, "x402_free_calls", 60, identity="0xold", net=ip + "/24")
+    await add(conn, "x402_verify_calls", 60, caller_ip=ip)
+    await add(conn, "ip_geo_cache", 60, ip_prefix=ip)
+    await add(conn, "caller_labels", 60, ip=ip)
+    await add(conn, "usage_registrations", 60, fingerprint="a" * 64, did="did:old")
+    await add(conn, "reseller_applications", 60, company="Old", ip_hash="sha256:aa")
+    for table in ("evidence_ops", "evidence_meter"):
+        await conn.execute(f"INSERT INTO {table} VALUES ('addr:aa', '2026-01')")
+    assert len(await overdue(conn)) == 11
+    await run_job(monkeypatch, conn)
+    assert await overdue(conn) == []
+
+
+async def _with_public_table(ddl):
+    """What the guard says about a table zz_new in the real schema. Rolled back."""
+    from scripts import check_address_columns as guard
+    c = await asyncpg.connect(host="localhost", user="moltstack",
+                              database=os.getenv("DB_NAME", "moltstack_sandbox"))
+    tx = c.transaction()
+    await tx.start()
+    try:
+        await c.execute(ddl)
+        scanned, lines = await guard.unlisted(c)
+        assert scanned > 100
+        return [x for x in lines if " zz_new." in x]
+    finally:
+        await tx.rollback()
+        await c.close()
+
+
+async def test_the_guard_finds_a_new_column_by_its_values():
+    assert await _with_public_table("""
+        CREATE TABLE zz_new (origin text, note text);
+        INSERT INTO zz_new VALUES ('198.51.100.0', 'a'), ('2001:db8:1:2::', 'b'),
+                                  ('203.0.113.0/24', 'c'), (NULL, 'd')""") == [
+        "UNLISTED zz_new.origin: 3 of 3 value(s) are addresses"]
+
+
+async def test_the_guard_finds_a_new_column_by_its_name_while_it_is_empty():
+    assert await _with_public_table("CREATE TABLE zz_new (caller_ip text, sent_ip_hash text)") == [
+        "UNLISTED zz_new.caller_ip: named like an address column",
+        "UNLISTED zz_new.sent_ip_hash: named like an address column"]
+
+
+async def test_the_guard_leaves_text_that_only_looks_similar():
+    """Versions, times, numbers, and one address in text a caller wrote."""
+    assert await _with_public_table("""
+        CREATE TABLE zz_new (version text, at_time text, name text, network text, n text);
+        INSERT INTO zz_new VALUES ('1.2.3', '12:34:56', '198.51.100.0', 'base', '10'),
+                                  ('2.0.0', '01:02:03', 'Agent One', 'base', '11'),
+                                  ('2.0.1', '23:59:59', 'Agent Two', 'base', '12')""") == []
+
+
+async def test_no_table_of_the_schema_has_an_unlisted_address_column(conn):
+    """The CI schema is built from the migrations, so a migration that adds an
+    address column is red here before it reaches the server."""
+    from scripts import check_address_columns as guard
+    _, lines = await guard.unlisted(conn)
+    assert [x for x in lines if x.startswith("UNLISTED")] == []
+
+
+async def test_every_rule_fits_the_column_it_changes(conn):
+    """NOT NULL comes from the real table where CI has it."""
+    from app.address_retention import RULES
+    seen = 0
+    for rule in RULES:
+        nullable = await conn.fetchval(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = $1 AND column_name = $2", rule.table, rule.column)
+        if nullable is None:
+            continue
+        seen += 1
+        if rule.change and rule.change.endswith("= NULL"):
+            assert nullable == "YES", rule.name
+    assert seen >= 4
+
+
+def test_the_limit_covers_what_still_needs_the_value():
+    """A repeated call finds its DID for IDEMPOTENCY_DAYS. A shorter limit would
+    mint a second one."""
+    from app.address_retention import LIMIT_DAYS
+    from app.usage_register import IDEMPOTENCY_DAYS
+    assert LIMIT_DAYS >= IDEMPOTENCY_DAYS
+
+
+def test_our_own_networks_are_all_kept():
+    from app.address_retention import OWN_PREFIXES
+    from app.funnel import INTERNAL_IP_PREFIXES
+    from scripts.adopt_compare import OWN_NET_LIKE as compared
+    from scripts.free_tier_report import OWN_NET_LIKE as reported
+    for prefix in (*INTERNAL_IP_PREFIXES, *reported, compared.rstrip("%")):
+        assert prefix.startswith(OWN_PREFIXES), prefix
+
+
+def test_the_list_names_each_column_once_with_a_purpose():
+    from app.address_retention import ELSEWHERE, RULES
+    names = [r.name for r in RULES + ELSEWHERE]
+    assert len(names) == len(set(names))
+    assert all(r.purpose and r.days for r in RULES + ELSEWHERE)

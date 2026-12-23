@@ -56,6 +56,22 @@ def test_trigger_a_skipped_table_is_named_and_not_a_zero():
         "known_callers NICHT bereinigt, 31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
 
 
+def test_trigger_a_failed_address_rule_is_named():
+    R.record(ok=True, request_log=1, contact_inbox=0, known_callers=0, days=31, now=LAUF,
+             addresses={"agents.registration_ip": 5, "gate_events.caller_ip": None,
+                        "ip_geo_cache.ip_prefix": 2})
+    (line,) = R.lines(NOW)
+    assert line.endswith("(Lauf 19.10. 03:30Z); 7 Netzadressen entfernt, "
+                         "NICHT bereinigt: gate_events.caller_ip")
+
+
+def test_silence_a_complete_address_run_names_no_table():
+    R.record(ok=True, request_log=1, known_callers=0, days=31, now=LAUF,
+             addresses={"agents.registration_ip": 0})
+    (line,) = R.lines(NOW)
+    assert line.endswith("; 0 Netzadressen entfernt")
+
+
 def test_trigger_aborted_run_is_named_as_aborted():
     R.record(ok=False, error="usage rollup failed: RuntimeError", now=LAUF)
     (line,) = R.lines(NOW)
@@ -159,8 +175,10 @@ def test_trigger_aborted_rollup_alerts_immediately_via_notify(monkeypatch):
     assert text == ("Retention aborted: usage rollup failed (RuntimeError). "
                     "request_log was NOT pruned.")
     assert kw == {"channel": notify.ALERTS, "art": "dsgvo-retention"}
-    # known_callers feeds no usage figure, so its limit holds in an abort too.
-    assert [s for s in conn.sql if "DELETE" in s and "known_callers" not in s] == []
+    # No usage figure is computed from the address columns, so their limit holds
+    # in an abort too. The log and the messages stay.
+    assert not any(f"DELETE FROM {t}" in s for s in conn.sql
+                   for t in ("request_log", "contact_inbox"))
     (line,) = R.lines(dt.datetime.now(UTC))
     assert "abgebrochen" in line
 

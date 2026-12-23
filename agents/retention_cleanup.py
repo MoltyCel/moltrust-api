@@ -4,7 +4,8 @@
 No address is copied out of request_log before the pruning. Until 23.12.2026
 every one of them went into known_callers, which nothing ever deleted (ops
 KNOWN-CALLERS-FRIST-1223). What that table still holds goes after the same 30
-days.
+days, and so does every other stored caller address (app/address_retention.py,
+ops FIX-IP-FRISTEN-1223).
 """
 import asyncio, logging, os
 
@@ -17,7 +18,7 @@ import sys
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify
+from app import address_retention, notify
 from scripts import retention_status
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
@@ -65,6 +66,7 @@ async def main():
                      known_deleted, KNOWN_CALLERS_RETENTION_DAYS)
         except Exception as exc:
             log.error("Caller ledger retention skipped (%s)", type(exc).__name__)
+        addresses = await address_retention.clear_expired(conn)
 
         # Aggregate before deleting. Scheduling the rollup as its own cron entry
         # would make the ordering a matter of clock luck; calling it here makes
@@ -121,7 +123,7 @@ async def main():
         # sind Routine und stehen als eine Zeile in der Sammelmeldung
         # (scripts/selftest.py --digest, ueber scripts/retention_status.py).
         _record(ok=True, request_log=deleted, contact_inbox=contact_deleted,
-                known_callers=known_deleted, days=days)
+                known_callers=known_deleted, addresses=addresses, days=days)
     finally:
         await conn.close()
 
