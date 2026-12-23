@@ -263,7 +263,7 @@ verifiers:
     function: _check_tx_on_chain
     signed: []
     trusted:
-      tx: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      tx: "compared:self-send of an IPR_ANCHOR_SENDERS key with calldata of the record's own root"
   - id: api-spiffe-proof
     file: app/spiffe_proof.py
     function: verify_svid_proof
@@ -293,6 +293,29 @@ verifiers:
     trusted:
       claims: signed
       key: "compared:context key or offline DID of the issuer"
+      handshake: "compared:_holds_under (key of the agent DID), audience and nonce of the verifier"
+  - id: api-foreign-ack-id-handshake
+    file: app/foreign_proof/ack_id.py
+    function: _holds_under
+    wrapper: true
+    signed: [signing_input]
+    trusted: {}
+  - id: api-foreign-ap2-signature
+    file: app/foreign_proof/ap2_chain.py
+    function: _check_signature
+    wrapper: true
+    signed: [signing_input]
+    trusted: {}
+  - id: api-foreign-ap2-chain
+    file: app/foreign_proof/ap2_chain.py
+    function: verify_chain
+    signed: [open mandate, closed mandate]
+    trusted:
+      open mandate: signed
+      closed mandate: signed
+      issuer_key: "compared:context.issuer_jwk or issuer_jwks of the verifier (_issuer_key)"
+      agent_key: "compared:cnf.jwk of the issuer-signed open mandate and the requesting agent"
+      binding: "compared:hash of the open mandate, audience, nonce and age (_check_binding)"
   - id: api-foreign-ap2
     file: app/foreign_proof/ap2.py
     function: verify
