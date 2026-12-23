@@ -72,7 +72,7 @@ def fetch(name: str) -> dict:
     req = urllib.request.Request(
         "https://registry.npmjs.org/" + name.replace("/", "%2f"),
         headers={"Accept": "application/vnd.npm.install-v1+json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=30) as resp:  # nosec B310 - literal https host
         return json.load(resp)
 
 
