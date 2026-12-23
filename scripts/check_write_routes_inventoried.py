@@ -84,8 +84,10 @@ EVIDENCE_HELPERS = {
 }
 
 # The routes on which a bare X-MolTrust-DID header may identify the caller
-# (docstring of verify_api_key_or_did in app/main.py).
+# (docstring of verify_api_key_or_did in app/main.py; /molcheck/foreign/check
+# since #1280, app/foreign_proof/decision_routes.py, same receipt count).
 SELF_ID_ROUTES = {
+    "POST /molcheck/foreign/check",
     "POST /vc/aae/challenge",
     "POST /enforce/check",
     "POST /enforce/check-with-evidence",

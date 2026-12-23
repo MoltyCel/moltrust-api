@@ -18,6 +18,7 @@
 
     "POST /evidence/charge": {"class": "A", "auth": ["verify_api_key", "account_for"], "reason": "books on the key's own account"},
 
+    "POST /molcheck/foreign/check": {"class": "A", "auth": ["verify_api_key_or_did"], "reason": "self-identification route; draws one receipt, a header-only call books on an address bucket, never on an account"},
     "POST /molcheck/foreign/verify": {"class": "R", "reason": "offline verification, stores nothing"},
     "POST /molcheck/verify": {"class": "R", "reason": "forwarded to the read-only MolCheck verifier"},
     "POST /proof/verify": {"class": "R", "reason": "deprecated alias of /molcheck/verify"},

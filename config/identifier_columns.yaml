@@ -111,10 +111,19 @@ columns:
         - {file: app/enforcement/request_signature.py, function: verify_request}
       writers: [app/enforcement/request_signature.py]
 
-  - columns:
-      - x402_authorizations.nonce
-      - x402_receipts.tx_hash
-    reason: Written and read by moltguard, which lower-cases both on every path.
+  # Two writers since #1229: a deposit claims the transfer here in the same
+  # spelling as moltguard (claimTxHash lower-cases in src/services/x402-verify.ts).
+  - columns: [x402_receipts.tx_hash]
+    reason: >-
+      PRIMARY KEY(tx_hash) makes the deposit and the x402 rail exclusive; both
+      writers store 0x and 64 lower-case hex digits.
+    canonical:
+      canonicalisers:
+        - {file: app/usdc.py, function: canonical_tx_hash}
+      writers: [app/usdc.py]
+
+  - columns: [x402_authorizations.nonce]
+    reason: Written and read by moltguard, which lower-cases it on every path.
     outside: {repo: moltguard, file: src/services/x402-verify.ts}
 
   - columns: [vc_challenges.nonce]
