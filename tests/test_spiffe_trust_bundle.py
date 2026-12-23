@@ -1,0 +1,83 @@
+"""POST /identity/spiffe/bind takes only an SVID that chains to the trust domain's
+bundle (ops FIX-ASVS-8, ASVS V9.1.3).
+
+Reproduction, through the route: a certificate the caller signed itself, for a
+trust domain with and without a bundle, and certificates with a weak key. Each
+was bound before the fix; each is refused now and leaves no row.
+
+Needs the API rig in tests/conftest.py (sandbox database).
+"""
+import uuid
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+from tests.svid_rig import CA, TRUST_DOMAIN, configure, make_svid, sign, sign_pkcs1v15
+from tests.test_spiffe_bind_proof import _challenge, _cleanup, _stored
+
+
+@pytest.fixture
+def _no_rate_limit(app_with_lifespan, monkeypatch):
+    from app.main import limiter
+    monkeypatch.setattr(limiter, "enabled", False)
+
+
+def _uri(trust_domain=TRUST_DOMAIN):
+    return f"spiffe://{trust_domain}/bundle/{uuid.uuid4().hex[:12]}"
+
+
+async def _bind(client, agent, uri, key, svid, signer=sign):
+    did, api_key = agent
+    ch = await _challenge(client, api_key, uri, did)
+    return await client.post("/identity/spiffe/bind", json={
+        "spiffe_uri": uri, "did": did, "nonce": ch["nonce"], "svid": svid,
+        "signature": signer(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
+
+
+async def test_self_signed_svid_without_a_bundle_is_422(async_client, credit_test_agent, _no_rate_limit,
+                                                        monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path, {})
+    uri = _uri("someone-else.example")
+    try:
+        r = await _bind(async_client, await credit_test_agent(), uri, *make_svid(uri))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "trust_bundle_missing"
+        assert "someone-else.example" in r.json()["detail"]["message"]
+        assert await _stored(uri) == (0, 0)
+    finally:
+        await _cleanup(uri)
+
+
+async def test_self_signed_svid_with_a_bundle_is_403(async_client, credit_test_agent, _no_rate_limit,
+                                                     monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [CA()]})
+    uri = _uri()
+    try:
+        r = await _bind(async_client, await credit_test_agent(), uri, *make_svid(uri))
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["code"] == "svid_chain_invalid"
+        assert await _stored(uri) == (0, 0)
+    finally:
+        await _cleanup(uri)
+
+
+@pytest.mark.parametrize("weak", ["rsa1024", "secp256k1", "p224"])
+async def test_svid_with_a_weak_key_is_403(weak, async_client, credit_test_agent, _no_rate_limit,
+                                           monkeypatch, tmp_path):
+    """Issued by the right CA, so only the key itself is the reason."""
+    ca = CA()
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [ca]})
+    if weak == "rsa1024":
+        key, signer = rsa.generate_private_key(65537, 1024), sign_pkcs1v15
+    else:
+        key = ec.generate_private_key(ec.SECP256K1() if weak == "secp256k1" else ec.SECP224R1())
+        signer = sign
+    uri = _uri()
+    try:
+        r = await _bind(async_client, await credit_test_agent(), uri, *make_svid(uri, key, ca=ca),
+                        signer=signer)
+        assert r.status_code == 403, r.text
+        assert "key" in r.json()["detail"]["message"]
+        assert await _stored(uri) == (0, 0)
+    finally:
+        await _cleanup(uri)
