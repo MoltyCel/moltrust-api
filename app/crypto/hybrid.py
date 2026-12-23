@@ -66,7 +66,7 @@ from app.crypto.proof_utils import (
     get_proofs,
     has_dual_signature,
 )
-from app.internal_error import reference
+from app.error_log import reference
 from app.safe_integers import require_safe_integers
 
 logger = logging.getLogger("moltrust.crypto.hybrid")

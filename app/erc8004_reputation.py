@@ -29,7 +29,7 @@ import os
 
 import httpx
 
-from app.internal_error import reference
+from app.error_log import reference
 
 logger = logging.getLogger(__name__)
 

@@ -15,7 +15,7 @@ from nacl.signing import SigningKey
 from app.crypto.kms_signer import get_decrypted_signing_key_hex
 from app.crypto.hybrid import dual_sign, verify_proof
 from app.crypto.issuer_did import build_issuer_did_document
-from app.internal_error import reference
+from app.error_log import reference
 
 ISSUER_DID = "did:web:api.moltrust.ch"
 

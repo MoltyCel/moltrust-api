@@ -21,15 +21,17 @@ herkunft: >
   Gegenprobe zu NACHWEIS-ASVS). Sieben Routen antworteten mit 500 und dem Text
   der Ausnahme, darunter /skill/trust-score, /swarm/stats und /swarm/graph. Ein
   Datenbankfehler nennt darin Tabellen und Spalten, ein Fehler von web3 die
-  Adresse des RPC-Knotens samt Schluessel im Pfad. Auf dem Stand davor (f4fd2bc)
+  Adresse des RPC-Knotens samt Pfad, in dem manche Anbieter den Schluessel
+  fuehren. Auf dem Stand davor (f4fd2bc)
   meldet die Pruefung 33 Stellen, neben den Routen auch Ergebnisfelder, die eine
   Route weitergibt (onchain_reputation, /credits/deposit, Credential-Pruefung).
 
-  Der gemeinsame Weg ist app/internal_error.py: Log mit ID, Antwort
-  {"error": "internal_error", "id": ...}. Der Text einer im Repo definierten
-  Ausnahme darf in eine 4xx-Antwort, er ist fuer den Aufrufer geschrieben. Texte
-  eingebauter Klassen wie ValueError stehen einzeln mit Grund in der Liste
-  REVIEWED des Skripts; ein Eintrag ohne Fundstelle zaehlt als Befund.
+  Der gemeinsame Weg: app/error_log.py schreibt das Log mit ID,
+  app/internal_error.py antwortet {"error": "internal_error", "id": ...}. Der
+  Text einer im Repo definierten Ausnahme darf in eine 4xx-Antwort, er ist fuer
+  den Aufrufer geschrieben. Texte eingebauter Klassen wie ValueError stehen
+  einzeln mit Grund in der Liste REVIEWED des Skripts; ein Eintrag ohne
+  Fundstelle zaehlt als Befund.
 
   Die Pruefung ist statisch. Sie sieht nicht, wenn eine Bibliothek ihren
   Fehlertext in einem Rueckgabewert liefert. Beide Proben:

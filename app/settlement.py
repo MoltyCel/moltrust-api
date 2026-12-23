@@ -7,7 +7,7 @@ import datetime
 import difflib
 import httpx
 
-from app.internal_error import reference
+from app.error_log import reference
 from app.prediction_count import kickoff_verdict, parse_kickoff
 
 logger = logging.getLogger("moltrust.sports")

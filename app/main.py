@@ -24,10 +24,10 @@ from app.sports import (
 )
 from app.prediction_count import event_id_date_error
 from app import egress as _egress
+from app.error_log import log_internal as _log_internal
 from app.internal_error import (
-    InternalError as _InternalError, answer as _internal_error_answer,
-    handler as _internal_error_handler, internal_error as _internal_error,
-    log_internal as _log_internal,
+    InternalError as _InternalError, handler as _internal_error_handler,
+    internal_error as _internal_error,
 )
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ip_anon as _ip_anon
@@ -532,7 +532,8 @@ app.add_exception_handler(_StripeError, _stripe_error_handler)
 async def global_exception_handler(request: Request, exc: Exception):
     # Answered outside the middleware stack and raised again by Starlette, so
     # uvicorn logs the traceback once more, without the id.
-    return _internal_error_answer(_log_internal(f"{request.method} {request.url.path}", exc))
+    return await _internal_error_handler(
+        request, _internal_error(f"{request.method} {request.url.path}", exc))
 
 # What a route raises through app/internal_error.py: same answer, inside the stack.
 app.add_exception_handler(_InternalError, _internal_error_handler)

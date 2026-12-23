@@ -9,7 +9,7 @@ log = logging.getLogger("moltrust.usdc")
 
 # --- Config ---
 from app.base_rpc import base_rpc_url
-from app.internal_error import reference
+from app.error_log import reference
 from app.payment_address import payment_address
 
 USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"

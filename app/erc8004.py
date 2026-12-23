@@ -18,7 +18,7 @@ logger = logging.getLogger("moltrust.erc8004")
 # --- Constants ---
 
 from app.base_rpc import base_rpc_url
-from app.internal_error import reference
+from app.error_log import reference
 
 BASE_CHAIN_ID = 8453
 

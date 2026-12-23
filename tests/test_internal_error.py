@@ -88,6 +88,25 @@ async def test_a_failing_database_is_answered_with_an_id(client, caplog, method,
     assert "https://rpc.example/" in line and "kkkkkkkk" not in line
 
 
+async def test_it_is_still_an_http_500_without_our_handler():
+    # A route mounted in another app, or called directly, raised HTTPException
+    # before; code that expects one must not see an unhandled error instead.
+    from fastapi import FastAPI, HTTPException
+    from httpx import ASGITransport, AsyncClient
+
+    from app.internal_error import internal_error
+    other = FastAPI()
+
+    @other.get("/x")
+    async def x():
+        raise internal_error("x", RuntimeError(LEAK_TEXT))
+
+    async with AsyncClient(transport=ASGITransport(app=other), base_url="http://test") as c:
+        r = await c.get("/x")
+    assert r.status_code == 500 and ID.search(_clean(r.text))
+    assert isinstance(internal_error("x", RuntimeError(LEAK_TEXT)), HTTPException)
+
+
 async def test_our_own_refusal_keeps_its_reason(client, monkeypatch):
     async def refuse(*args, **kwargs):
         raise ValueError("agent_a and agent_b must be different")

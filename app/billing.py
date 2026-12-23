@@ -27,7 +27,7 @@ from typing import Optional
 
 from app.credits import grant_credits, ensure_balance_row
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
-from app.internal_error import reference
+from app.error_log import reference
 
 REF_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 

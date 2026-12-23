@@ -17,7 +17,7 @@ import json
 import hashlib
 import os
 
-from app.internal_error import reference
+from app.error_log import reference
 
 router = APIRouter(prefix="/test-harness", tags=["test-harness"])
 

@@ -2,13 +2,13 @@
 """The text of an unexpected error reaches the log, not an answer.
 
 A database error names tables and columns, a web3 or requests error carries the
-RPC URL with its key. Seven routes answered 500 with `detail=str(e)`, and more
+URL it called. Seven routes answered 500 with `detail=str(e)`, and more
 places put the same text into a result field that a route returns
 (ops FIX-ASVS-13). This check reads app/ (AST, nothing is imported or executed)
 and follows the caught error in every `except ... as e` and every function
 registered with `@app.exception_handler`. The error may
 
-- go to a logger, print, or app/internal_error.py,
+- go to a logger, print, app/error_log.py or app/internal_error.py,
 - be asked for its class (`type(e)`, `isinstance`) or a short code (CODES),
 - be compared (`"unique" in str(e)`), be the cause of a raise, be raised again.
 
@@ -32,7 +32,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 LOGGER_NAMES = {"logger", "log", "logging", "_log", "_logger", "LOG"}
-# app/internal_error.py, under the names it is imported by.
+# app/error_log.py and app/internal_error.py, under the names they are imported by.
 SINKS = {"print", "log_internal", "reference", "internal_error",
          "_log_internal", "_reference", "_internal_error",
          # Location and type of a validation error; FastAPI's own 422 body.
