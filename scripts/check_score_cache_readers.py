@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""No route hands out the raw value of trust_score_cache
-(ops DEFEKT-SPIFFE-SCORE-1223).
+"""No route hands out the raw value of trust_score_cache, and none turns a
+withheld score into a number (ops DEFEKT-SPIFFE-SCORE-1223, DEFEKT-SCORE-NULL-1223).
 
 The score column holds -1.0 for a withheld score, and a row stays after its
 validity period. app/swarm/trust_score.py translates the first and recomputes
@@ -14,14 +14,22 @@ selects the score from trust_score_cache has to carry both `score >= 0` and
 compute_phase2_score. EXCEPTIONS names the readers that may differ, with a
 reason; an entry nothing needs any more is a problem too.
 
-Not seen: a statement put together at run time from parts that do not name the
-table, a database view over the table, SQL in .sql files.
+compute_phase2_score answers None for a withheld score. `result["score"] or 0`
+and `result.get("score", 0.0)` make a number of it: until 23.12.2026
+GET /x402/verify and GET /a2a/agent-card/{did} answered 0.0, the worst score
+there is, for every agent with too few endorsers. The same files are read for
+that; FALLBACKS names the places that may, with a reason.
 
-With --live, asked of the running API: for the DIDs in PROBES, /attestations
-has to state the value, the withheld flag and the expiry that
-/skill/trust-score states. At least one of them has to be withheld, or the run
-proved nothing and ends UNREADABLE. /identity/spiffe is not asked, no SPIFFE ID
-is bound for this check; tests/test_score_cache_raw_value.py covers it.
+Not seen: a statement put together at run time from parts that do not name the
+table, a database view over the table, SQL in .sql files, a fallback on a score
+held under a name other than those in SCORE_NAMES.
+
+With --live, asked of the running API: for the DIDs in PROBES, /attestations,
+/x402/verify and /a2a/agent-card have to state the value and the withheld flag
+that /skill/trust-score states, /attestations its expiry too. At least one of
+them has to be withheld, or the run proved nothing and ends UNREADABLE.
+/identity/spiffe is not asked, no SPIFFE ID is bound for this check;
+tests/test_score_cache_raw_value.py covers it.
 
 Last line is NO RAW SCORE, or the number of problems. Exit 0, 1, and 2 when a
 source or the API cannot be read.
@@ -45,6 +53,13 @@ EXCEPTIONS = {
         "Shows a negative value as withheld. The router is mounted by app/main_dev.py "
         "only, not by the deployed app/main.py (tests/test_check_score_cache_readers.py).",
 }
+FALLBACKS = {
+    ("app/main.py", "get_trust_score"):
+        "The argument of compute_flags, called only when the score is not withheld.",
+    ("app/erc8004.py", "build_registration_file"):
+        "The average of the ratings (1 to 5), printed only when there is a rating.",
+}
+SCORE_NAMES = ("score", "trust_score")
 # Our own agents: TrustScout (a score) and moltrust-vet (withheld, no endorsers).
 PROBES = ("did:moltrust:d34ed796a4dc4698", "did:moltrust:157224190be24072")
 
@@ -97,6 +112,62 @@ def raw_reads(source: str) -> list[tuple[str, int]]:
     return out
 
 
+def _is_number(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Constant) and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool))
+
+
+def _gets_score(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+            and bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value in SCORE_NAMES)
+
+
+def _names_score(node: ast.AST) -> bool:
+    return any(
+        _gets_score(n)
+        or (isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value in SCORE_NAMES)
+        or (isinstance(n, ast.Name) and n.id in SCORE_NAMES)
+        for n in ast.walk(node))
+
+
+def number_fallbacks(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every place that puts a number where a score is missing."""
+    out: set[tuple[str, int]] = set()
+
+    def visit(node, where):
+        if isinstance(node, FUNC):
+            where = node.name
+        if (
+            (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or)
+             and _is_number(node.values[-1]) and any(map(_names_score, node.values[:-1])))
+            or (isinstance(node, ast.IfExp) and _names_score(node.test)
+                and (_is_number(node.orelse) or _is_number(node.body)))
+            or (_gets_score(node) and len(node.args) > 1 and _is_number(node.args[1]))
+        ):
+            out.add((where, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, where)
+
+    visit(ast.parse(source), "<module>")
+    return sorted(out, key=lambda hit: hit[1])
+
+
+def check_fallbacks(sources: dict[str, str], allowed=FALLBACKS) -> list[str]:
+    problems, used = [], set()
+    for path, source in sources.items():
+        if path == OWNER:
+            continue
+        for where, line in number_fallbacks(source):
+            if (path, where) in allowed:
+                used.add((path, where))
+            else:
+                problems.append(f"{path}:{line} {where}: puts a number where the score is missing; "
+                                "a withheld score is null")
+    for path, where in sorted(set(allowed) - used):
+        problems.append(f"FALLBACKS: {path} {where} puts no number for a score any more, remove the entry")
+    return problems
+
+
 def check_sources(sources: dict[str, str], exceptions=EXCEPTIONS) -> list[str]:
     problems, used = [], set()
     for path, source in sources.items():
@@ -123,12 +194,14 @@ class Unreadable(Exception):
 
 
 def check_live(get) -> list[str]:
-    """get(path) -> (status, body). Compares the attestation with the score route."""
+    """get(path) -> (status, body). Compares three routes with the score route."""
     problems, withheld = [], 0
     for did in PROBES:
         answers = {}
         for name, path in (("score", f"/skill/trust-score/{did}"),
-                           ("attestation", f"/attestations/{did.rsplit(':', 1)[-1]}")):
+                           ("attestation", f"/attestations/{did.rsplit(':', 1)[-1]}"),
+                           ("payment", f"/x402/verify?did={did}"),
+                           ("card", f"/a2a/agent-card/{did}")):
             status, body = get(path)
             if status != 200:
                 raise Unreadable(f"{path} answers {status}")
@@ -142,6 +215,17 @@ def check_live(get) -> list[str]:
                 problems.append(f"live: /attestations of {did} states {field} {b!r}, the score route {a!r}")
         if want["withheld"] and got["grade"] != "N/A":
             problems.append(f"live: /attestations of {did} prints grade {got['grade']!r} for a withheld score")
+        # The card rounds to two places.
+        value = want["trust_score"]
+        rounded = None if value is None else round(value, 2)
+        payment, trust = answers["payment"], answers["card"]["trust"]
+        for route, field, a, b in (
+                ("/x402/verify", "trust_score", value, payment["trust_score"]),
+                ("/x402/verify", "withheld", want["withheld"], payment.get("withheld")),
+                ("/a2a/agent-card", "trust.score", rounded, trust["score"]),
+                ("/a2a/agent-card", "trust.withheld", want["withheld"], trust.get("withheld"))):
+            if a != b:
+                problems.append(f"live: {route} of {did} states {field} {b!r}, the score route {a!r}")
     if not withheld:
         raise Unreadable("no DID in PROBES has a withheld score, name one that has")
     return problems
@@ -155,7 +239,7 @@ def main(argv=None) -> int:
         sources = load(ROOT)
         if OWNER not in sources:
             raise Unreadable(f"{OWNER} not found")
-        problems = check_sources(sources)
+        problems = check_sources(sources) + check_fallbacks(sources)
         if a.live:
             import httpx
 
