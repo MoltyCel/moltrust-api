@@ -68,7 +68,10 @@ def env(monkeypatch):
 
     monkeypatch.setattr(m, "db_pool", pool)
     monkeypatch.setattr(m, "anchor_registration", anchor)
-    monkeypatch.setattr(m, "erc8004_register_for_platform", lambda platform, did: {})
+    async def no_erc8004(platform, did):
+        return {}
+
+    monkeypatch.setattr(m, "erc8004_register_for_platform", no_erc8004)
     monkeypatch.setattr(m, "issue_credential",
                         lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "_vc_archive", Archive())
