@@ -281,6 +281,7 @@ async def credit_test_agent(app_with_lifespan):
     'tc-%' and agents.platform = 'test' — join on from_did to find test ledger rows.
     """
     import uuid as _uuid
+    from app.api_key_store import stored_form
     from app.main import db_pool, API_KEYS
 
     created: list[tuple[str, str]] = []
@@ -305,7 +306,7 @@ async def credit_test_agent(app_with_lifespan):
                 )
                 await conn.execute(
                     "INSERT INTO api_keys (key, email, owner_did) VALUES ($1, $2, $3)",
-                    api_key, f"test+{did[-8:]}@test.local", did,
+                    stored_form(api_key), f"test+{did[-8:]}@test.local", did,
                 )
                 # Start with the hourly free-tier allowance already spent. These
                 # tests are about the credit rail — deduct, 402, ledger,

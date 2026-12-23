@@ -235,6 +235,7 @@ async def account_for(conn, auth: dict) -> dict:
     anonymised client address, with no account, no DID and no mail, and nothing
     is read about the DID it names (ops EVIDENCE-DID-QUOTA-1217)."""
     from app.accounts import payer_ref_for_did, payer_ref_for_key
+    from app.api_key_store import lookup_forms
     method = auth.get("auth_method")
     if method == "did":
         client = auth.get("client") or "unknown"
@@ -248,8 +249,8 @@ async def account_for(conn, auth: dict) -> dict:
         row = await conn.fetchrow(
             "SELECT k.owner_did AS did, COALESCE(a.email, k.email) AS email "
             "FROM api_keys k LEFT JOIN accounts a ON a.payer_ref = k.payer_ref "
-            "WHERE k.key = $1",
-            key,
+            "WHERE k.key = ANY($1::text[])",
+            lookup_forms(key),
         )
         return {"account_ref": payer_ref or ("key:" + _key_fp(key)), "payer_ref": payer_ref,
                 "caller_did": row["did"] if row else None,
