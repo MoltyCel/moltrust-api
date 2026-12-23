@@ -110,6 +110,7 @@ from .evidence import (
     statement_problem,
 )
 from .verify import AerVerifyResult, trust_list_problem, verify_record
+from .envelope import envelope_mandate
 from . import canary  # leak canary: canary.check(token | event); no HTTP client at import
 
 if TYPE_CHECKING:  # pragma: no cover - nur fuer Typpruefer und IDEs
@@ -204,6 +205,7 @@ __all__ = [
     "verify_record",
     "trust_list_problem",
     "AerVerifyResult",
+    "envelope_mandate",
     # Deposit constraints (ch.moltrust.deposit.*)
     "DEPOSIT_TYPES",
     "TOLERANCE_SECONDS",
