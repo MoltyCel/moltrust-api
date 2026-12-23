@@ -2,11 +2,13 @@
 """Every place in app/ that makes base64 says how the value gets past the response
 filter (ops DEFEKT-SCHLUESSELFILTER-1223).
 
-scrub_secrets() in app/main.py redacts any run of 40 base64 characters between two
+scrub_secrets() in app/main.py redacted any run of 40 base64 characters between two
 others. A random value in base64 contains such a run by chance: about 9 % of 32-byte
 keys in standard base64, 2 to 3 % of base64url tags and signatures. The caller then
-gets "[REDACTED]" inside a value that no longer decodes, and the tests stay green
-until one of them draws an unlucky key. That happened five times up to 23.12.2026.
+got "[REDACTED]" inside a value that no longer decodes, and the tests stayed green
+until one of them drew an unlucky key. That happened five times up to 23.12.2026.
+Since ops OPENAPI-FILTER-1209 only a value that is 40 characters as a whole is taken
+for an AWS key, such as 30 bytes in base64. This register stays the second line.
 
 Read from the source with the AST: every call that encodes to base64 or draws a
 base64url token, and every call of a function that only wraps one. Each is counted per

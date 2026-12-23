@@ -33,16 +33,19 @@ def test_a_challenge_is_never_redacted_and_still_verifies():
         assert kr.verify_challenge(out) == (True, "")
 
 
-def test_the_old_tag_encoding_was_redacted_sometimes():
-    """The negative case: without it the test above would pass against a
-    scrubber that redacts nothing."""
-    hits = 0
+def test_the_old_tag_encoding_would_arrive_too():
+    """Since ops OPENAPI-FILTER-1209 the filter leaves a longer base64 run alone."""
     for _ in range(ROUNDS):
         body = kr.make_challenge()["challenge"].rsplit(".", 1)[0]
         raw = hmac.new(kr._secret(), body.encode("ascii"), hashlib.sha256).digest()
         old = f"{body}." + base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-        hits += scrub_secrets({"challenge": old})["challenge"] != old
-    assert hits > 0
+        assert scrub_secrets({"challenge": old}) == {"challenge": old}
+
+
+def test_the_filter_is_on():
+    """The negative case: without it the tests above would pass against a
+    scrubber that redacts nothing."""
+    assert scrub_secrets({"challenge": "aB3d" * 10}) == {"challenge": "[REDACTED]"}
 
 
 def test_the_route_hands_out_challenges_that_verify(monkeypatch):

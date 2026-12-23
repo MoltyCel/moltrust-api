@@ -3,7 +3,7 @@
 Every JSON response passes scrub_secrets() (app/main.py), which replaces what
 looks like a leaked secret with "[REDACTED]". One of its patterns is a run of
 exactly 40 base64 characters. A secrets.token_urlsafe(32) value contains such
-a run about 1.8 % of the time, so roughly one admin login, reseller login or
+a run about 1.8 % of the time, and until ops OPENAPI-FILTER-1209 it was cut, so roughly one admin login, reseller login or
 reseller-admin elevation in fifty handed out a token with "[REDACTED]" in the
 middle that matched no session. It showed up as an intermittent 401 in
 tests/test_reseller_admin.py, and tests/test_reseller_portal.py had grown a
@@ -28,12 +28,16 @@ def test_a_hex_token_is_never_redacted():
         assert scrub_secrets({"token": tok}) == {"token": tok}
 
 
-def test_the_old_format_was_redacted_sometimes():
-    """The negative case: without it the test above would pass against a
+def test_the_old_format_would_arrive_too():
+    for _ in range(5000):
+        tok = secrets.token_urlsafe(32)
+        assert scrub_secrets({"token": tok}) == {"token": tok}
+
+
+def test_the_filter_is_on():
+    """The negative case: without it the tests above would pass against a
     scrubber that redacts nothing."""
-    hits = sum(scrub_secrets({"token": t})["token"] != t
-               for t in (secrets.token_urlsafe(32) for _ in range(5000)))
-    assert hits > 0
+    assert scrub_secrets({"token": "aB3d" * 10}) == {"token": "[REDACTED]"}
 
 
 def test_the_session_issuers_use_hex():

@@ -541,18 +541,25 @@ app.add_exception_handler(_InternalError, _internal_error_handler)
 # --- Outbound Content Filter ---
 # scrub_secrets is a belt-and-suspenders defence layered on top of
 # code-level care. The patterns target high-shape secret formats —
-# adding new patterns is cheap; missing one is the only failure mode.
+# adding new patterns is cheap. A pattern that also fits data without a
+# secret in it damages answers: until ops OPENAPI-FILTER-1209 the 40-character
+# one cut 1.8 % of 32-byte tags in base64url and 98.5 % of ML-DSA-65
+# signatures in base64. Hence the borders below: a secret stands on its own,
+# after a quote, a space, "=" or ":", and never in the middle of a longer
+# base64 run. The three short prefixes (sk-, xprv, gh?_) occur in such runs by
+# chance, so nothing of base64url may stand before them.
 SENSITIVE_PATTERNS = [
     re.compile(r"sk-ant-api[a-zA-Z0-9\-_]{20,}"),
-    re.compile(r"sk-[a-zA-Z0-9]{20,}"),
-    re.compile(r"xprv[a-zA-Z0-9]{50,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])sk-[a-zA-Z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])xprv[a-zA-Z0-9]{50,}"),
     re.compile(r"password\s*[:=]\s*\S+", re.IGNORECASE),
     re.compile(r"BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED |PRIVATE )?PRIVATE KEY"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
-    # AWS-flavoured secret access keys (40-char base64).
-    re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9])"),
+    # AWS-flavoured secret access keys: a base64 run of exactly 40 characters.
+    # "=" ends a run and is not part of one, so KEY=<secret> is found.
+    re.compile(r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+_\-])"),
     # GitHub fine-grained / classic / app tokens.
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])gh[pousr]_[A-Za-z0-9]{36,}"),
     # Stripe live + restricted tokens.
     re.compile(r"(sk|rk)_live_[A-Za-z0-9]{20,}"),
     re.compile(r"whsec_[A-Za-z0-9]{20,}"),
@@ -606,8 +613,8 @@ _KNOWN_PUBLIC_CREDENTIAL_FIELDS = frozenset({
 
 # Signed envelopes that pass whole, recognised by their payloadType and not by a
 # field name. An AER evidence item (DSSE) carries its statement and signature in
-# standard base64, and the 40-character AWS pattern above matches any run of 40
-# between two `/` or `+`: about one leak-canary event in eight came back with
+# standard base64, and the 40-character AWS pattern above then matched any run of
+# 40 between two `/` or `+`: about one leak-canary event in eight came back with
 # `[REDACTED]` inside `payload` or `sig` and no longer verified (ops LC-1,
 # 2026-10-20). Allowlisting `payload` and `sig` by name would exempt every field
 # of that name in every response; the payloadType names exactly this format.
@@ -618,10 +625,16 @@ _PUBLIC_ENVELOPE_TYPES = frozenset({
 
 # A raw 32-byte public key in standard base64: 44 characters in the one canonical
 # spelling. `authenticity.envelopes[].public_key` of /enforce/check carries one, and
-# the 40-character AWS pattern above matches about 9 % of them (ops
-# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23). Exempt only under the name `public_key`
+# the 40-character AWS pattern above matched about 9 % of them (ops
+# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23) until its borders were tightened. Exempt only under the name `public_key`
 # and only in this form. An AWS secret has 40 characters and is still redacted there.
 _PUBLIC_KEY_B64 = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
+
+# A reference inside an OpenAPI document. With a name of 20 characters
+# "/components/schemas/<name>" is a run of exactly 40, the shape of an AWS secret,
+# and /openapi.json said "#[REDACTED]" instead (ops OPENAPI-FILTER-1209). Exempt by
+# form and as a whole string, not by the key: discriminator mappings hold them too.
+_OPENAPI_REF = re.compile(r"#/components/[A-Za-z]+/[A-Za-z0-9._\-]+")
 
 
 def scrub_secrets(obj, _key=None):
@@ -629,6 +642,8 @@ def scrub_secrets(obj, _key=None):
         if _key in _KNOWN_PUBLIC_CREDENTIAL_FIELDS:
             return obj
         if _key == "public_key" and _PUBLIC_KEY_B64.fullmatch(obj):
+            return obj
+        if _OPENAPI_REF.fullmatch(obj):
             return obj
         for pat in SENSITIVE_PATTERNS:
             obj = pat.sub("[REDACTED]", obj)
