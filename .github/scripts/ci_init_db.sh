@@ -163,6 +163,11 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_class
 # no migration adds. POST /identity/agent-type/{did} writes them
 # (tests/test_agent_class_ownership.py).
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_version TEXT, ADD COLUMN IF NOT EXISTS publisher TEXT, ADD COLUMN IF NOT EXISTS agent_class_updated_at TIMESTAMP;"
+# api_keys.tier / label, which POST /test-harness/endorse reads and no migration
+# adds (tier in live: docs/incidents/2026-05-22_test-key-exposure.md). Without
+# them the route ends in a 500 before it writes anything
+# (tests/test_harness_endorse_request_log.py).
+q -v ON_ERROR_STOP=1 -c "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tier TEXT, ADD COLUMN IF NOT EXISTS label TEXT;"
 # usage_daily_dids, the daily summary per DID (ops ADOPT-DATA-90 K4).
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
 # agent_delegation_config, which live has since April 2026 and 016 writes down.
