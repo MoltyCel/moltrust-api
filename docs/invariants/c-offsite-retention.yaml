@@ -21,9 +21,11 @@ herkunft: >
   of the database dump carried the date, so every day was a group of its own
   and `restic forget` ended without an error and without removing anything.
   The run was green every night; nobody asked how many snapshots there were.
-  offsite_backup.sh groups by host since this job. This check counts in the
-  repository itself: per tag at most 7 daily, 4 weekly and 6 monthly, none
-  older than six months, and none that no rule applies to.
+  A second writer used the same repository, and no retention named its tag.
+  offsite_backup.sh applies one policy to the whole repository since this job,
+  per host and tag. This check counts in the repository itself: per host and
+  tag at most 7 daily, 4 weekly and 6 monthly, none older than six months, and
+  no more kinds of snapshots than known.
   Daily at 04:00 UTC, after the run of 03:30. Removing a snapshot cannot be
   undone, therefore no autofix.
   Red and silent case: tests/test_check_offsite_retention.py; the real restic

@@ -3,14 +3,17 @@
 more than the retention allows?
 
 scripts/offsite_backup.sh keeps 7 daily, 4 weekly and 6 monthly snapshots per
-tag. This check asks the repository, not the script, and counts per tag:
+host and tag, whoever wrote them. This check asks the repository, not the
+script, and counts per host and tag:
 
   - number: at most 7 + 4 + 6 snapshots. A normal day holds fewer, because the
     newest snapshot counts for its day, its week and its month.
   - age: none older than six months of 31 days. A snapshot the policy does not
     reach raises the number only once, but its age every day.
-  - rule: every snapshot belongs to the host and to one of the tags that
-    offsite_backup.sh applies the policy to. Any other one would stay forever.
+
+And over the whole repository the number of kinds (host and tag). A tag with a
+date in it would make every day a group of its own, each small and young; and a
+new writer is something a person should know about.
 
 The numbers stand here and in offsite_backup.sh; tests/test_check_offsite_retention.py
 keeps the two equal.
@@ -28,10 +31,10 @@ import subprocess
 import sys
 
 KEEP = {"daily": 7, "weekly": 4, "monthly": 6}
-HOST = "moltstack"
-TAGS = ("daily", "daily-db")
 MAX_COUNT = sum(KEEP.values())
 MAX_AGE_DAYS = KEEP["monthly"] * 31
+# The two tags of offsite_backup.sh and one other writer. A new one raises this.
+MAX_KINDS = 3
 
 
 def day(snap: dict) -> dt.date:
@@ -39,27 +42,24 @@ def day(snap: dict) -> dt.date:
 
 
 def findings(snaps: list, today: dt.date) -> list:
-    groups, strange = collections.defaultdict(list), collections.Counter()
+    groups = collections.defaultdict(list)
     for s in snaps:
-        tag = next((t for t in s.get("tags") or [] if t in TAGS), None)
-        if s["hostname"] == HOST and tag:
-            groups[tag].append(day(s))
-        else:
-            strange[(s["hostname"], ",".join(s.get("tags") or []) or "ohne")] += 1
-    if not groups["daily"]:
+        groups[(s["hostname"], ",".join(sorted(s.get("tags") or [])) or "ohne")].append(day(s))
+    if ("moltstack", "daily") not in groups:
         raise ValueError("no snapshot of tag daily")
     out = []
-    for tag, days in sorted(groups.items()):
+    for (host, tag), days in sorted(groups.items()):
+        what = f"von Host {host} mit Tag {tag}"
         if len(days) > MAX_COUNT:
-            out.append(f"Im Sicherungsspeicher liegen {len(days)} Staende mit Tag {tag}, erlaubt sind "
+            out.append(f"Im Sicherungsspeicher liegen {len(days)} Staende {what}, erlaubt sind "
                        f"hoechstens {MAX_COUNT} (7 taegliche, 4 woechentliche, 6 monatliche).")
         age = (today - min(days)).days
         if age > MAX_AGE_DAYS:
-            out.append(f"Der aelteste Stand mit Tag {tag} im Sicherungsspeicher ist {age} Tage alt "
+            out.append(f"Der aelteste Stand {what} im Sicherungsspeicher ist {age} Tage alt "
                        f"({min(days)}), erlaubt sind hoechstens {MAX_AGE_DAYS}.")
-    for (host, tag), n in sorted(strange.items()):
-        out.append(f"Fuer {n} Staende im Sicherungsspeicher gilt keine Aufbewahrungsregel "
-                   f"(Host {host}, Tag {tag}).")
+    if len(groups) > MAX_KINDS:
+        out.append(f"Im Sicherungsspeicher liegen Staende von {len(groups)} Arten (Host und Tag), "
+                   f"bekannt sind {MAX_KINDS}. Fuer jede Art gilt die Aufbewahrung einzeln.")
     return out
 
 
