@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """daily-report — the daily Telegram report on the published artefacts (ops TB-1).
 
-Runs the two conformance checks in ~/did-moltrust-conformance (artefact-check and
-the DID vectors), writes the full output to ~/Downloads/daily-report-<date>.md and
-composes one short message. The message is written for Lars, not for the checks: no
+Brings ~/did-moltrust-conformance to main, runs the two conformance checks in it
+(artefact-check and the DID vectors), writes the full output to
+~/Downloads/daily-report-<date>.md and composes one short message. The message is written for Lars, not for the checks: no
 check IDs, no register counts, and every deviation in one plain sentence with
 "Was heißt das" and "Musst du etwas tun". The first line says what Lars has
 to do: "Lars muss: nichts" or the one step with its link (Lars, 2026-10-24).
@@ -33,9 +33,10 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from app import gh, notify  # noqa: E402
+from scripts import conformance_checkout  # noqa: E402
 
 HOME = pathlib.Path(os.path.expanduser("~"))
-CONFORMANCE = HOME / "did-moltrust-conformance"
+CONFORMANCE = conformance_checkout.CHECKOUT
 DOWNLOADS = HOME / "Downloads"
 STATE = HOME / ".daily_report_state.json"
 DEPLOY_LOG = HOME / "logs" / "deploy.log"
@@ -57,12 +58,26 @@ def checks() -> list:
     ]
 
 
+# The checks are code from another repository. They get the variables they read,
+# not the environment of the cron line.
+CHECK_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "MOLTRUST_API", "MOLTRUST_DRIVER",
+             "MOLTRUST_API_CHECKOUT", "MOLTRUST_WEBROOT", "ARTEFACT_REPORT_DIR")
+
+
 def run_checks() -> list:
-    """(name, exit code, output) per check; a crash or timeout has code None."""
-    out = []
+    """(name, exit code, output) per check; a crash or timeout has code None.
+
+    The clone is brought to main first, and its row names the commit in the detail
+    file. A failed update has code 1, not None: the checks still ran, and
+    c-conformance-checkout-current reports a clone that stays behind.
+    """
+    ok, line = conformance_checkout.update(CONFORMANCE)
+    print(f"did-moltrust-conformance: {line}")
+    out = [("conformance-checkout", 0 if ok else 1, line)]
+    env = {k: os.environ[k] for k in CHECK_ENV if k in os.environ}
     for name, cmd in checks():
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
             out.append((name, r.returncode, r.stdout + r.stderr))
         except subprocess.TimeoutExpired:
             out.append((name, None, "Zeitüberschreitung nach 900 s"))

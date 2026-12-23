@@ -187,9 +187,10 @@ def test_a_failed_fetch_runs_the_last_state_and_says_so(env):
     assert out["conformance-checkout"][1].startswith("nicht aktualisiert, git fetch")
 
 
-def test_a_credential_in_the_remote_url_is_not_reported(env):
-    git(env.clone, "remote", "set-url", "origin", "ftpx://user:geheim@example.invalid/x")
-    assert "geheim" not in outputs()["conformance-checkout"][1]
+def test_a_credential_in_the_remote_url_is_not_reported():
+    from scripts.conformance_checkout import _reason
+    line = _reason("warning: x\nfatal: unable to access 'https://u:geheim@example.org/x': 403\n")
+    assert line == "fatal: unable to access 'https://example.org/x': 403"
 
 
 # --- the guard: trigger and silence ------------------------------------------
