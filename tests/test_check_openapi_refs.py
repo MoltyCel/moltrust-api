@@ -1,5 +1,6 @@
-"""The judge of c-openapi-refs-resolve: red on a redacted or dangling reference and on a
-shared operationId, silent on a whole document, and never green when it has read nothing."""
+"""The judge of c-openapi-refs-resolve: red on a redacted or dangling reference, on a
+shared operationId and on a default its schema refuses, silent on a whole document, and
+never green when it has read nothing."""
 import copy
 import importlib.util
 import pathlib
@@ -23,12 +24,20 @@ DOC = {
         "CreditTransferRequest": {"type": "object", "properties": {
             # A property that is called $ref is no reference.
             "$ref": {"type": "string"},
+            # Nor are fields called default and minLength a rule and its value.
+            "default": {"type": "string"}, "minLength": {"type": "integer"},
+            # Defaults on the limit, and one without a limit.
+            "q": {"type": "string", "minLength": 2, "maxLength": 2, "default": "ab"},
+            "n": {"type": "integer", "minimum": 1, "maximum": 1, "default": 1},
+            "e": {"enum": ["a", "b"], "default": "b"},
+            "free": {"type": "string", "default": ""},
             "kind": {"oneOf": [{"$ref": "#/components/schemas/a~1b"}],
                      "discriminator": {"propertyName": "k", "mapping": {
                          "a": "#/components/schemas/a~1b"}}}}},
         "a/b": {"type": "string"}}},
 }
-KIND = ("components", "schemas", "CreditTransferRequest", "properties", "kind")
+FIELDS = ("components", "schemas", "CreditTransferRequest", "properties")
+KIND = FIELDS + ("kind",)
 BODY = ("paths", "/x", "post", "requestBody", "schema", "$ref")
 
 
@@ -56,6 +65,11 @@ def test_a_whole_document_is_silent():
     (_with(("components", "schemas", "[REDACTED]"), {}), 1),
     (_with(("paths", "/y", "head", "operationId"), "y_y_get"), 1),   # one route, two methods
     (_with(("paths", "/y", "get", "operationId"), "x_x_post"), 1),   # two paths
+    (_with(FIELDS + ("q", "default"), ""), 1),             # as served for /api/search
+    (_with(FIELDS + ("q", "default"), "abc"), 1),
+    (_with(FIELDS + ("n", "default"), 0), 1),
+    (_with(FIELDS + ("n", "default"), 2), 1),
+    (_with(FIELDS + ("e", "default"), "c"), 1),
 ])
 def test_a_damaged_document_is_found(doc, n):
     assert len(c.check(doc)) == n

@@ -83,6 +83,16 @@ def test_the_four_shared_routes_name_their_own_method():
         assert ids[f"head {path}"] == f"{stem}_head"
 
 
+def test_search_names_its_query_as_required():
+    """q had the default "" beside minLength 2; a call without q was refused all along."""
+    from app.main import app
+    q = _served()["paths"]["/api/search"]["get"]["parameters"][0]
+    assert (q["name"], q["required"], "default" in q["schema"]) == ("q", True, False)
+    client = TestClient(app)
+    for query in ("", "?q=", "?q=a"):
+        assert client.get(f"/api/search{query}").status_code == 422
+
+
 def test_operation_ids_do_not_follow_the_hash_seed():
     """One process per seed: a set of two strings changes its order with the seed."""
     code = ("import json; from app.main import app; "

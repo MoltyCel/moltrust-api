@@ -9,13 +9,15 @@ schema the app builds was right all the time, only the served document shows it.
 
 FastAPI gives a route one operationId for all its methods. On 23.12.2026 GET and HEAD of
 four paths shared one each; OpenAPI wants every operationId once, and a client generator
-stops there or drops a method (ops FIX-OPENAPI-OPERATIONID-1223).
+stops there or drops a method (ops FIX-OPENAPI-OPERATIONID-1223). The same day /api/search
+gave its q the default "" beside minLength 2, which openapi-spec-validator refuses.
 
 Problems are:
 
   - "[REDACTED]" anywhere in the document, in a key or a value
   - a $ref, or a target in a discriminator mapping, that does not resolve in it
   - an operationId that more than one operation has
+  - a default that breaks a limit or the enum of its own schema
 
 Last line is OPENAPI REFS RESOLVE, or the number of problems. Exit 0, 1, and 2 when the
 document cannot be read or has no paths, no $ref or no operationId: then nothing was
@@ -83,6 +85,29 @@ def operation_ids(doc: dict) -> dict:
     return ids
 
 
+def bad_defaults(node, at=""):
+    """(place, default, rule) of every default its own schema refuses."""
+    if isinstance(node, dict):
+        value = node.get("default")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        for rule, applies, broken in (
+                ("minLength", isinstance(value, str), lambda limit: len(value) < limit),
+                ("maxLength", isinstance(value, str), lambda limit: len(value) > limit),
+                ("minimum", number, lambda limit: value < limit),
+                ("maximum", number, lambda limit: value > limit),
+                ("enum", isinstance(value, (str, int, float)), lambda some: value not in some)):
+            limit = node.get(rule)
+            # Under "properties" these words are names of fields, their values are schemas.
+            if applies and limit is not None and not isinstance(limit, dict) and broken(limit):
+                yield at, value, f"{rule} {limit}"
+        for k, v in node.items():
+            if k not in ("example", "examples"):
+                yield from bad_defaults(v, f"{at}/{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from bad_defaults(v, f"{at}/{i}")
+
+
 def check(doc: dict) -> list[str]:
     if not doc["paths"]:
         raise ValueError("the document names no path")
@@ -97,6 +122,7 @@ def check(doc: dict) -> list[str]:
                  if not resolves(doc, target)]
     problems += [f"operationId {op_id} is shared by {', '.join(ops)}"
                  for op_id, ops in ids.items() if len(ops) > 1]
+    problems += [f"{at}: default {value!r} breaks {rule}" for at, value, rule in bad_defaults(doc)]
     return problems
 
 
