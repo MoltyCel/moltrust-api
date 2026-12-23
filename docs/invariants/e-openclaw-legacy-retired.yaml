@@ -1,0 +1,28 @@
+id: e-openclaw-legacy-retired
+titel: npm sends nobody to the @moltrust/openclaw package that enforces nothing
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads two package documents from registry.npmjs.org, installs nothing.
+  # The rules are in the script's docstring, the cases in
+  # tests/test_check_openclaw_legacy_retired.py.
+  wert: cd ~/moltstack && python3 scripts/check_openclaw_legacy_retired.py
+erwartung:
+  operator: contains
+  wert: "openclaw-legacy=retired;"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops DEFEKT-OPENCLAW-ALT-1223. @moltrust/openclaw 1.0.1 (latest)
+  documents minTrustScore as the minimum score to interact with and registers
+  no hook, so nothing is blocked; its moltrust_trust_score tool fails for every
+  DID. 2.0.0-alpha.0 (alpha) has the hooks and compares `.score`, a field
+  /skill/trust-score does not return. Neither was deprecated, while
+  @moltrust/openclaw-plugin 2.0.0-alpha.2 carried "Not maintained. Use
+  @moltrust/openclaw instead" since 16.11.2026: the notice led from the package
+  with the gate to the one without. A version published later under the old name
+  turns this red as well, as does deprecating the successor's latest.
+  e-openclaw-gate-blocks-withheld checks that the successor's gate blocks.
