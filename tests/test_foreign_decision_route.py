@@ -81,7 +81,9 @@ def test_the_answer_has_the_members_of_a_molcheck_answer(client):
     plain = client.post("/enforce/check", json={"mandate": {}, "transaction": {}},
                         headers={"X-API-Key": KEY}).json()
     ours = _post(client, b.ap2(_now())).json()
-    assert set(plain) <= set(ours)
+    # `authenticity` says where the caller's mandate comes from. Here the mandate is the
+    # route's own policy; the signature of the foreign proof is reported in `checks`.
+    assert set(plain) - {"authenticity"} <= set(ours)
     assert set(plain["record"]) == set(ours["record"])
     assert set(plain["record"]["core"]) == set(ours["record"]["core"])
 
