@@ -6,7 +6,8 @@ abfrage:
   art: sql
   # The columns _anonymize_ip (app/ip_anon.py) fills on every request path:
   # agents.registration_ip, which the per-network registration limit compares,
-  # gate_events.caller_ip and x402_verify_calls.caller_ip. A value counts as
+  # gate_events.caller_ip, x402_verify_calls.caller_ip and request_log.ip,
+  # which MoltGuard writes too (src/lib/ip-anon.ts there). A value counts as
   # bad when it is IPv6 text that does not parse, or when it is not exactly
   # host(network(...)) of its /64 (IPv6) or /24 (IPv4): host bits left, or
   # another spelling of the same network, which the limit would count as a
@@ -24,6 +25,8 @@ abfrage:
         UNION ALL
         SELECT caller_ip FROM x402_verify_calls WHERE called_at > now() - interval '24 hours'
                                                   AND called_at >= timestamp '2026-12-26 00:00:00'
+        UNION ALL
+        SELECT ip FROM request_log WHERE ts > now() - interval '24 hours'
     ), checked AS (
         SELECT CASE
                  WHEN ip IS NULL OR ip IN ('unknown', 'localhost', '127.0.0.1', '::1') THEN false
@@ -52,3 +55,7 @@ herkunft: >
   address into x402_verify_calls.caller_ip in all three branches. The table was
   in no check, so nothing reported it. The route now cuts the address like the
   others, and the column is counted here.
+  23.12.2026 (ops FIX-MOLTGUARD-IPV6-1223): MoltGuard writes request_log too and
+  cut only IPv4, so an IPv6 caller would have been stored in full. None had: a
+  count over the whole table that day found no full address. The column was in
+  no check, so it is counted here for both services.
