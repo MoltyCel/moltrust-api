@@ -21,14 +21,34 @@ const { verifyEntries, HASH } = require('./chain');
 const { sha256, ulid, ipNet } = require('./values');
 
 const DAY_MS = 86400000;
-const RETENTION_DEFAULT = 90;
 const RETENTION_MIN = 7;
 const RETENTION_MAX = 730;
 
-function retentionDays(value) {
-  const days = value === undefined ? RETENTION_DEFAULT : value;
-  if (!Number.isInteger(days) || days < RETENTION_MIN || days > RETENTION_MAX) {
-    throw new TypeError(`retentionDays must be a whole number from ${RETENTION_MIN} to ${RETENTION_MAX}`);
+/**
+ * Named retention profiles. `days` applies when no `retentionDays` is given,
+ * `min` is the shortest value the profile accepts, so that a setting elsewhere
+ * cannot quietly undercut it.
+ *
+ * `regulated`: 184 days. No six calendar months are longer than that, so a row
+ * is kept for at least six months, whatever day it was written.
+ */
+const PROFILES = Object.freeze({
+  standard: Object.freeze({ days: 90, min: RETENTION_MIN }),
+  regulated: Object.freeze({ days: 184, min: 184 }),
+});
+const RETENTION_DEFAULT = PROFILES.standard.days;
+
+/** The retention in days for these two options; throws on a wrong pair. */
+function retentionDays(value, profile) {
+  const name = profile === undefined ? 'standard' : profile;
+  if (!Object.hasOwn(PROFILES, name)) {
+    throw new TypeError(`profile must be one of ${Object.keys(PROFILES).join(', ')}`);
+  }
+  const { days: preset, min } = PROFILES[name];
+  const days = value === undefined ? preset : value;
+  if (!Number.isInteger(days) || days < min || days > RETENTION_MAX) {
+    const under = name === 'standard' ? '' : ` with profile ${name}`;
+    throw new TypeError(`retentionDays must be a whole number from ${min} to ${RETENTION_MAX}${under}`);
   }
   return days;
 }
@@ -61,10 +81,13 @@ async function change(target, onNdjson, onSqlite) {
   }
 }
 
-/** Remove rows older than `retentionDays`. Resolves to { rows, unreadable }. */
+/**
+ * Remove rows older than `retentionDays`, or than what `profile` presets.
+ * Resolves to { rows, unreadable }.
+ */
 async function purge(options) {
   const target = path.resolve(options.ledger);
-  const days = retentionDays(options.retentionDays);
+  const days = retentionDays(options.retentionDays, options.profile);
   const now = options.now === undefined ? Date.now() : options.now;
   if (!await hasRows(target)) return { rows: 0, unreadable: 0 };
   const before = new Date(now - days * DAY_MS).toISOString();
@@ -265,5 +288,5 @@ function scheduleRetention(targets, days, now) {
 }
 
 module.exports = {
-  purge, erase, verifyChain, retentionDays, scheduleRetention, RETENTION_DEFAULT,
+  purge, erase, verifyChain, retentionDays, scheduleRetention, RETENTION_DEFAULT, PROFILES,
 };
