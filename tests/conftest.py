@@ -74,6 +74,9 @@ os.environ.setdefault("CREDITS_ENABLED", "true")
 # fixed path and are not redirected by this; see the PR.
 os.environ.setdefault("MOLTRUST_SECRETS_FILE", os.devnull)
 os.environ.setdefault("MOLTRUST_NOTIFY", "off")
+# A request from a new network starts a background lookup of its address at
+# ip-api.com (_warm_geo_cache in app/main.py). Anything but a URL turns it off.
+os.environ.setdefault("MOLTRUST_IP_ENRICH_BASE", "off")
 
 # --- Test database isolation -------------------------------------------------
 # Route ALL tests at the sandbox DB, never the live `moltstack` DB. Both the app
