@@ -4,6 +4,14 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the first retention run of ops FIX-IP-FRISTEN-1223 — `unique_callers` forgets a caller after 30 days
+
+- `GET /x402/stats`: `unique_callers` counts the callers of the last 30 days.
+  Until now it counted every caller since the start. A stored caller address is
+  removed after 30 days, so an older caller can no longer be told from another.
+- `total_calls`, `payment_ready_calls`, `first_call` and `last_call` still cover
+  every call since the start.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and
