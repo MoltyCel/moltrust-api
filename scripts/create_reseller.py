@@ -20,17 +20,13 @@ import sys
 import asyncpg
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.db_login import db_login  # noqa: E402
 from app.password_policy import ListUnavailable, WeakPassword  # noqa: E402
 from app.reseller import create_reseller, ensure_reseller_tables  # noqa: E402
 
 
 async def _run(args, password):
-    conn = await asyncpg.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        database=os.getenv("DB_NAME", "moltstack"),
-        user="moltstack",
-        password=os.getenv("MOLTSTACK_DB_PW"),
-    )
+    conn = await asyncpg.connect(**db_login())
     try:
         await ensure_reseller_tables(conn)
         payer_ref = await create_reseller(

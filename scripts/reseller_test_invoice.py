@@ -18,16 +18,12 @@ import sys
 import asyncpg
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.db_login import db_login  # noqa: E402
 from app.reseller_invoice import create_reseller_invoice  # noqa: E402
 
 
 async def _lookup(login):
-    conn = await asyncpg.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        database=os.getenv("DB_NAME", "moltstack"),
-        user="moltstack",
-        password=os.getenv("MOLTSTACK_DB_PW"),
-    )
+    conn = await asyncpg.connect(**db_login())
     try:
         row = await conn.fetchrow(
             "SELECT r.payer_ref, r.display_name, r.wholesale_price_cents, r.customer_vat_id, "

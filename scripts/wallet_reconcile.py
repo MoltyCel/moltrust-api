@@ -425,7 +425,7 @@ def recorded(conn_str: str) -> list[dict]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--dsn", default=os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack"))
+    ap.add_argument("--dsn", default=os.environ.get("DATABASE_URL", "postgresql://moltstack@/moltstack"))
     args = ap.parse_args()
 
     try:

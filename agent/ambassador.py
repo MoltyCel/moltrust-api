@@ -50,8 +50,7 @@ last_known_milestone: int = 0
 async def init_db():
     global db_pool
     db_pool = await asyncpg.create_pool(
-        host="localhost", database="moltstack",
-        user="moltstack", password=os.getenv("MOLTSTACK_DB_PW", ""),
+        database="moltstack", user="moltstack",
         min_size=2, max_size=5,
     )
 
