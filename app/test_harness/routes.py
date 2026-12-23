@@ -17,18 +17,13 @@ import json
 import hashlib
 import os
 
+from app.db_login import db_login
 from app.error_log import reference
 
 router = APIRouter(prefix="/test-harness", tags=["test-harness"])
 
 TEST_HARNESS_DID = "did:moltrust:7e57da001e550001"
 SK_PATH = os.path.expanduser("~/.testharness_sk_b58")
-
-DB_CONFIG = {
-    "host": "localhost",
-    "database": "moltstack",
-    "user": "moltstack",
-}
 
 
 def _sign_message(message: str) -> str:
@@ -80,7 +75,7 @@ async def invoke(req: InvokeRequest):
     db_status = "ok"
     try:
         import asyncpg
-        conn = await asyncpg.connect(**DB_CONFIG)
+        conn = await asyncpg.connect(**db_login())
 
         # Caller score lookup
         cached = await conn.fetchrow(

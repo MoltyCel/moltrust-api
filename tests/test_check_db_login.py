@@ -1,0 +1,53 @@
+"""scripts/check_db_login.py finds a password login and stays silent without one."""
+import importlib.util
+import pathlib
+
+import pytest
+
+_spec = importlib.util.spec_from_file_location(
+    "check_db_login",
+    pathlib.Path(__file__).resolve().parent.parent / "scripts" / "check_db_login.py")
+cdl = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cdl)
+
+# Shape of `ss -tnpH 'dport = :5432'`: a service with two connections, a cron
+# job with one.
+SS = [
+    'ESTAB 0 0 127.0.0.1:40112 127.0.0.1:5432 users:(("uvicorn",pid=224107,fd=14))',
+    'ESTAB 0 0 127.0.0.1:40114 127.0.0.1:5432 users:(("uvicorn",pid=224107,fd=15))',
+    'ESTAB 0 0 127.0.0.1:40190 127.0.0.1:5432 users:(("python3",pid=2241,fd=7))',
+]
+
+
+def _run(monkeypatch, capsys, method, pids, ss=SS):
+    monkeypatch.setattr(cdl, "socket_method", lambda: method)
+    monkeypatch.setattr(cdl, "main_pid", pids.__getitem__)
+    monkeypatch.setattr(cdl.subprocess, "run",
+                        lambda *a, **k: type("R", (), {"stdout": "\n".join(ss)}))
+    return cdl.main(), capsys.readouterr().out.splitlines()
+
+
+def test_socket_logins_are_silent(monkeypatch, capsys):
+    # The cron job's connection belongs to neither service. 2241 is also a prefix
+    # of 224107, which must not make the two the same process.
+    pids = {"moltstack": 99, "moltguard": 224}
+    assert _run(monkeypatch, capsys, "peer:moltstack", pids) == (0, ["0"])
+
+
+def test_a_service_on_tcp_is_found(monkeypatch, capsys):
+    pids = {"moltstack": 224107, "moltguard": 99}
+    assert _run(monkeypatch, capsys, "peer:moltstack", pids) == (
+        0, ["moltstack holds 2 TCP connection(s) to PostgreSQL", "1"])
+
+
+@pytest.mark.parametrize("method", [
+    "scram-sha-256:moltstack", "", "psql: error: fe_sendauth: no password supplied"])
+def test_another_login_method_is_found(monkeypatch, capsys, method):
+    code, out = _run(monkeypatch, capsys, method, {"moltstack": 1, "moltguard": 2}, ss=[])
+    assert (code, out[-1]) == (0, "1")
+    assert "socket login" in out[0]
+
+
+def test_a_service_without_process_is_unreadable(monkeypatch, capsys):
+    code, out = _run(monkeypatch, capsys, "peer:moltstack", {"moltstack": 1, "moltguard": 0})
+    assert (code, out) == (2, ["UNREADABLE: no process for moltguard"])

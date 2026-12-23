@@ -122,8 +122,9 @@ def _connect():
     millisecond on an endpoint a human triggers twice per sixty days.
     """
     import psycopg2
+    from app.db_login import db_host
     return psycopg2.connect(
-        host=os.getenv("DB_HOST", "localhost"),
+        host=db_host(),
         dbname=os.getenv("DB_NAME", "moltstack"),
         user=os.getenv("DB_USER", "moltstack"))
 
