@@ -31,14 +31,14 @@ SKIPPED = (".github/", "app/", "tests/", "scripts/check_script_db_logins.py")
 
 LOCAL = ("localhost", "127.0.0.1", "::1")
 DRIVERS = {"asyncpg", "psycopg2", "psycopg"}
-CLIENTS = {"psql", "pg_dump", "pg_restore", "pg_isready"}
+CLIENTS = "psql|pg_dump|pg_restore|pg_isready"
 PASSWORD_NAMES = {"MOLTSTACK_DB_PW", "PGPASSWORD"}
 
 _HOST = r"(?:localhost|127\.0\.0\.1|\[?::1\]?)"
 URL = re.compile(rf"postgres(?:ql)?://(?:[^@/\s\"']*@)?{_HOST}(?=[:/?\s\"']|$)")
 URL_PASSWORD = re.compile(r"postgres(?:ql)?://[^:@/\s\"']+:[^@/\s\"']+@")
 DSN = re.compile(rf"(?=.*\b(?:dbname|user)=).*\bhost={_HOST}(?=[\s\"']|$)")
-COMMAND = re.compile(rf"\b(?:psql|pg_dump|pg_restore|pg_isready)\b[^|;&]*?\s(?:-h\s*|--host[=\s]\s*)[\"']?{_HOST}")
+COMMAND = re.compile(rf"\b(?:{CLIENTS})\b[^|;&]*?\s(?:-h\s*|--host[=\s]\s*)[\"']?{_HOST}")
 SHELL_PASSWORD = re.compile(r"\bMOLTSTACK_DB_PW\b|\bPGPASSWORD=")
 JS_HOST = re.compile(rf"\bhost:\s*[\"'`]{_HOST}[\"'`]")
 JS_PG = re.compile(r"""from\s+["']pg["']|require\(\s*["']pg["']\s*\)""")
@@ -75,7 +75,7 @@ def _python(source: str) -> list[tuple[int, str]]:
                     out.append((n.lineno, f"uses {k.arg}"))
         elif isinstance(n, (ast.List, ast.Tuple)):
             words = [e.value if isinstance(e, ast.Constant) else None for e in n.elts]
-            if words and isinstance(words[0], str) and words[0].rsplit("/", 1)[-1] in CLIENTS:
+            if words and isinstance(words[0], str) and re.fullmatch(rf"(.*/)?({CLIENTS})", words[0]):
                 pairs = zip(words, words[1:])
                 if any(a in ("-h", "--host") and b in LOCAL for a, b in pairs) or any(
                         isinstance(w, str) and w.startswith("--host=") and w[7:] in LOCAL for w in words):
