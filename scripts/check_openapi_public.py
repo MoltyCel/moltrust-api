@@ -38,7 +38,8 @@ PUBLIC_PREFIXES = frozenset("""
     billing board caep canary compliance contact credentials credits delegation
     enforce evidence extendedAgentCard guard health identity interaction join
     jsonrpc molcheck music operators payment prediction proof reputation
-    reseller resolve sitemap.xml skill skills sports stats swarm trust v1 vc
+    reseller resolve sitemap.xml skill skills sports stats status-lists swarm
+    trust v1 vc
     violation wallet webhooks x402
 """.split())
 INTERNAL_SEGMENTS = frozenset({"admin", "internal"})

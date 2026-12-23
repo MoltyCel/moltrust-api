@@ -16,13 +16,16 @@ Only operations that declare both ``x-moltrust-pricing`` and a ``402`` response
 are taken over. A route that answers 200 without payment is not a paid route,
 whatever its pricing note says. The amount comes from MoltGuard's own spec;
 nothing here restates a price.
+
+``install`` is the last wrapper on ``app.openapi``, so the operationIds are made
+unique here as well (``app.operation_ids``), with or without the guard routes.
 """
 
 import asyncio
 import copy
 from typing import Optional
 
-from app import moltguard_discovery
+from app import moltguard_discovery, operation_ids
 
 GUARD_PREFIX = "/guard"
 SCHEMA_PREFIX = "Guard"
@@ -160,7 +163,7 @@ def install(app) -> None:
     state = {"spec_key": None, "schema": None, "refill": None}
 
     def openapi() -> dict:
-        base = base_openapi()
+        base = operation_ids.per_method(base_openapi())
         spec: Optional[dict] = getattr(moltguard_discovery, "_cache", None)
         if not spec:
             _kick_refill(state)

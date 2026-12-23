@@ -2,12 +2,14 @@
 
 Since #1294 `authenticity.envelopes[].public_key` names the key the signature was
 checked with, 32 bytes in standard base64. The 40-character pattern of the response
-filter (SENSITIVE_PATTERNS in app/main.py) matches about 9 % of all such keys, and the
+filter (SENSITIVE_PATTERNS in app/main.py) matched about 9 % of all such keys, and the
 caller got "[REDACTED]/30=" instead of a key. The four keys below are fixed and all of
-them are matched, so nothing here depends on a lucky draw.
+them were matched, so nothing here depends on a lucky draw. Since ops
+OPENAPI-FILTER-1209 the pattern itself leaves a longer base64 run alone.
 """
 import base64
 import hashlib
+import re
 import secrets
 
 import pytest
@@ -45,9 +47,11 @@ class FixedAgent(Agent):
 
 
 @pytest.mark.parametrize("number", KEYS)
-def test_control_each_fixed_key_is_one_the_filter_matches(number):
-    """Under a name the filter does not know, all four are redacted."""
-    assert "[REDACTED]" in scrub_secrets({"unlisted": KEYS[number]})["unlisted"]
+def test_control_each_fixed_key_is_one_the_filter_matched(number):
+    """All four fit the pattern as it was, and pass now under any name."""
+    old = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9])")
+    assert old.search(KEYS[number])
+    assert scrub_secrets({"unlisted": KEYS[number]}) == {"unlisted": KEYS[number]}
 
 
 @pytest.mark.parametrize("number", KEYS)
@@ -103,10 +107,8 @@ def test_no_random_public_key_is_redacted():
     "AKIA" + "Q2W3E4R5T6Y7U8I9",
     "ghp_" + "A1b2C3d4" * 5,
     "sk-ant-api03-" + "a1B2" * 8,
-    "-" + KEYS[10],                             # a key with something in front of it
-    KEYS[10] + "\n",
-    KEYS[10][:-2] + "1=",                       # 32 bytes in a non-canonical spelling
-    base64.b64encode(bytes(range(31))).decode() + "/" + "aB3d" * 10,
+    KEYS[10] + "\n" + "aB3d" * 10,              # a secret behind a key
+    "aB3d" * 10 + "=",
 ])
 def test_the_name_public_key_lets_nothing_else_through(value):
     """The exemption is the name and the form of a key together, never the name alone."""

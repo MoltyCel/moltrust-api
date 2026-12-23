@@ -4,6 +4,60 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops STATUSLISTE-1223 — credentials carry their revocation status
+
+- Live since 23.12.2026. Every newly signed credential has a `credentialStatus`
+  after [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/),
+  with two entries: `revocation` (this credential was revoked) and `suspension`
+  (the subject's DID is revoked; `POST /identity/unrevoke/{did}` clears it). A
+  credential with either bit set should be refused.
+- `GET /status-lists/{purpose}/{list_no}` is new and needs no API key. It returns
+  the signed list as `application/vc` with an `eddsa-jcs-2022` proof; the key is
+  in `/.well-known/did.json`. A revocation is in the next fetch. A kept copy is
+  valid for at most 24 hours (`validUntil`).
+- Credentials issued before this date do not change and name no status list. For
+  them, `POST /credentials/verify` remains the way to learn of a revocation.
+  `POST /credentials/renew` (from 30 days before expiry) and
+  `POST /credentials/issue` return credentials with the field.
+- Issuing routes answer 503 `credential_status_unavailable` if no list position
+  can be reserved. Nothing is signed, stored or charged then. On the
+  registration routes the DID already exists at that point.
+- The proof on the credential itself keeps its current format.
+- In an endorsement credential the issuer is the endorsing agent, while the
+  status list is issued by MolTrust. A verifier library that requires both
+  issuers to match has to allow this for these credentials.
+- Credentials issued under `/guard` do not carry the field yet.
+
+## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
+
+- `http://api.moltrust.ch` answers an API path with 403 and
+  `{"error": "https_required", "detail": …}`. Until now it redirected to HTTPS
+  with a 301, and a client set to `http://` sent its API key in clear text on
+  every call before the redirect. Set the base URL to
+  `https://api.moltrust.ch`. If a client has used `http://` with a key, replace
+  the key.
+- `/docs` and `/redoc` still redirect to HTTPS.
+- The SVG badges (`/badge/{did}`, `/identity/badge/{did}.svg`,
+  `/sports/signals/badge/{provider_id}.svg`) are sent as
+  `image/svg+xml; charset=utf-8`. The `charset` is new; the images are the same.
+
+## Live with the deploy of ops FIX-ASVS-8 — a SPIFFE ID is bound only with an SVID from its trust domain
+
+- `POST /identity/spiffe/bind` accepts an SVID only if it chains to the CA
+  certificates configured for its trust domain. Until now a certificate the
+  caller had signed itself was enough. New answers: 422 `trust_bundle_missing`
+  when no CA certificates are configured for the trust domain, 403
+  `svid_chain_invalid` when the SVID does not chain to them, 503
+  `trust_bundle_unreadable` when they cannot be used. No trust domain is
+  configured at the time of this change.
+- Accepted keys: EC P-256 and P-384, RSA with 2048, 3072 or 4096 bits. The
+  challenge message is signed with ECDSA/SHA-256 (P-256), ECDSA/SHA-384 (P-384)
+  or RSA-PSS/SHA-256. Ed25519 and RSA with PKCS#1 v1.5 are no longer accepted.
+- `svid` may carry intermediate certificates after the leaf.
+- `GET /identity/spiffe/{spiffe_uri}` and `GET /identity/spiffe` carry
+  `svid_chain`: `verified`, or `not_checked` for a binding made before this
+  change.
+
 ## Live with the deploy of ops ENFORCE-ECHTHEIT-1222 — a signed mandate is verified, an unsigned one is marked
 
 - `POST /enforce/check` and `POST /enforce/check-with-evidence` accept the signed

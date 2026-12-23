@@ -6,18 +6,24 @@ abfrage:
   art: sql
   # The columns _anonymize_ip (app/ip_anon.py) fills on every request path:
   # agents.registration_ip, which the per-network registration limit compares,
-  # and gate_events.caller_ip. A value counts as bad when it is IPv6 text that
-  # does not parse, or when it is not exactly host(network(...)) of its /64
-  # (IPv6) or /24 (IPv4): host bits left, or another spelling of the same
-  # network, which the limit would count as a second network. The strings the
-  # app stores for a client without an address stay outside.
+  # gate_events.caller_ip and x402_verify_calls.caller_ip. A value counts as
+  # bad when it is IPv6 text that does not parse, or when it is not exactly
+  # host(network(...)) of its /64 (IPv6) or /24 (IPv4): host bits left, or
+  # another spelling of the same network, which the limit would count as a
+  # second network. The strings the app stores for a client without an address
+  # stay outside.
   # pg_input_is_valid needs Postgres 16 (production runs 16.16, 17.12.2026).
   # The count ends in ';', so "=0;" cannot match "=05;".
+  # x402_verify_calls counts from 2026-12-26 on: rows from before the fix hold
+  # full addresses, and in the first 24 hours they would report a known state.
   wert: |
     WITH v(ip) AS (
         SELECT registration_ip FROM agents WHERE created_at > now() - interval '24 hours'
         UNION ALL
         SELECT caller_ip FROM gate_events WHERE created_at > now() - interval '24 hours'
+        UNION ALL
+        SELECT caller_ip FROM x402_verify_calls WHERE called_at > now() - interval '24 hours'
+                                                  AND called_at >= timestamp '2026-12-26 00:00:00'
     ), checked AS (
         SELECT CASE
                  WHEN ip IS NULL OR ip IN ('unknown', 'localhost', '127.0.0.1', '::1') THEN false
@@ -42,3 +48,7 @@ herkunft: >
   spelling. Fixed with ipaddress (app/ip_anon.py); stored values are cut by
   scripts/migrate_ip_net64.py. Measured on live data on 17.12.2026: no IPv6
   value stored at all, 0 of 2000 rows of the last 24 hours with host bits.
+  23.12.2026 (ops FIX-X402-VERIFY-IP-1223): GET /x402/verify wrote the full
+  address into x402_verify_calls.caller_ip in all three branches. The table was
+  in no check, so nothing reported it. The route now cuts the address like the
+  others, and the column is counted here.

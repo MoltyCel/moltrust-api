@@ -25,5 +25,12 @@ herkunft: >
   ob einer nur noch in der Buchhaltung liegt. Sie wartet damit nicht auf die
   14-Tage-Frist der anderen — eine Falschmeldung in einer Geldwache kostet die
   echte Meldung ihre Wirkung, und zwar ab dem Tag, an dem sie faellig wird.
+  23.12.2026: fuer Rueckzahlungen war diese Pruefung blind. Die 5,41 USDC aus
+  Runde 2 (TSK-J3R0MDGA) lagen seit dem 16.11. wieder auf 0xa175, der Markt
+  nannte den Zustand expired, und beurteilt wurde nach dem Status cancelled
+  oder refunded. Seitdem zaehlt der Eingang auf der Kette: volle Hoehe, vom
+  Escrow-Vertrag, mit dieser Aufgabe in derselben Transaktion. Ein Verlauf, der
+  nicht zum Kontostand passt, ergibt UNREADABLE. Ausloeser und Schweigeprobe:
+  tests/test_escrow_rueckzahlung.py.
   Abschlussweg und Beurteilung: scripts/escrow_reconcile.py, Wache:
   scripts/check_escrow_abschluss.py.

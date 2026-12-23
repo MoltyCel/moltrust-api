@@ -41,6 +41,7 @@ from app import referral as _referral
 from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
+from app import status_list as _status_list
 from app import board as _board
 from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
@@ -294,18 +295,10 @@ async def startup():
     global db_pool
     # The marker c-app-info-reaches-journal looks for after each start.
     logger.info("app logging ready: INFO from moltrust reaches stderr")
-    # MOLTSTACK_DB_PW is required at startup. Empty password against a
-    # misconfigured Postgres could silently succeed in development and
-    # mask credential-rotation incidents in production.
-    _db_pw = os.getenv("MOLTSTACK_DB_PW")
-    if not _db_pw:
-        raise RuntimeError("MOLTSTACK_DB_PW environment variable is required")
+    # On the server: the local socket, no password (app/db_login.py).
+    from app.db_login import db_login
     try:
-        db_pool = await asyncpg.create_pool(
-            host=os.getenv("DB_HOST", "localhost"), database=os.getenv("DB_NAME", "moltstack"),
-            user="moltstack", password=_db_pw,
-            min_size=2, max_size=10
-        )
+        db_pool = await asyncpg.create_pool(**db_login(), min_size=2, max_size=10)
     except Exception as e:
         print(f"DB pool warning: {e} - running without DB")
     # Create sports table
@@ -325,6 +318,14 @@ async def startup():
                 await ensure_parties_table(conn)
         except Exception as e:
             print(f"Interaction proof parties table warning: {e}")
+        # Positions in the published status lists (ops STATUSLISTE-1223).
+        # Without the table nothing is issued: reserve() answers 503.
+        try:
+            async with db_pool.acquire() as conn:
+                await _status_list.ensure_table(conn)
+            print("Credential status table ready")
+        except Exception as e:
+            print(f"Credential status table warning: {e}")
         try:
             async with db_pool.acquire() as conn:
                 await ensure_anchor_budget_table(conn)
@@ -535,6 +536,18 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 # status code instead of collapsing into 500. See app/billing.py.
 app.add_exception_handler(_StripeError, _stripe_error_handler)
 
+
+@app.exception_handler(_status_list.StatusUnavailable)
+async def status_unavailable_handler(request: Request, exc: _status_list.StatusUnavailable):
+    # No position in the status list, no credential; no register, no list.
+    logger.warning("credential status unavailable on %s %s: %s",
+                   request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={
+        "detail": "the credential status list could not be read or written; "
+                  "nothing was issued",
+        "code": "credential_status_unavailable",
+    })
+
 # --- Global Exception Handler ---
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -549,18 +562,25 @@ app.add_exception_handler(_InternalError, _internal_error_handler)
 # --- Outbound Content Filter ---
 # scrub_secrets is a belt-and-suspenders defence layered on top of
 # code-level care. The patterns target high-shape secret formats —
-# adding new patterns is cheap; missing one is the only failure mode.
+# adding new patterns is cheap. A pattern that also fits data without a
+# secret in it damages answers: until ops OPENAPI-FILTER-1209 the 40-character
+# one cut 1.8 % of 32-byte tags in base64url and 98.5 % of ML-DSA-65
+# signatures in base64. Hence the borders below: a secret stands on its own,
+# after a quote, a space, "=" or ":", and never in the middle of a longer
+# base64 run. The three short prefixes (sk-, xprv, gh?_) occur in such runs by
+# chance, so nothing of base64url may stand before them.
 SENSITIVE_PATTERNS = [
     re.compile(r"sk-ant-api[a-zA-Z0-9\-_]{20,}"),
-    re.compile(r"sk-[a-zA-Z0-9]{20,}"),
-    re.compile(r"xprv[a-zA-Z0-9]{50,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])sk-[a-zA-Z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])xprv[a-zA-Z0-9]{50,}"),
     re.compile(r"password\s*[:=]\s*\S+", re.IGNORECASE),
     re.compile(r"BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED |PRIVATE )?PRIVATE KEY"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
-    # AWS-flavoured secret access keys (40-char base64).
-    re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9])"),
+    # AWS-flavoured secret access keys: a base64 run of exactly 40 characters.
+    # "=" ends a run and is not part of one, so KEY=<secret> is found.
+    re.compile(r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+_\-])"),
     # GitHub fine-grained / classic / app tokens.
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"),
+    re.compile(r"(?<![A-Za-z0-9_\-])gh[pousr]_[A-Za-z0-9]{36,}"),
     # Stripe live + restricted tokens.
     re.compile(r"(sk|rk)_live_[A-Za-z0-9]{20,}"),
     re.compile(r"whsec_[A-Za-z0-9]{20,}"),
@@ -614,8 +634,8 @@ _KNOWN_PUBLIC_CREDENTIAL_FIELDS = frozenset({
 
 # Signed envelopes that pass whole, recognised by their payloadType and not by a
 # field name. An AER evidence item (DSSE) carries its statement and signature in
-# standard base64, and the 40-character AWS pattern above matches any run of 40
-# between two `/` or `+`: about one leak-canary event in eight came back with
+# standard base64, and the 40-character AWS pattern above then matched any run of
+# 40 between two `/` or `+`: about one leak-canary event in eight came back with
 # `[REDACTED]` inside `payload` or `sig` and no longer verified (ops LC-1,
 # 2026-10-20). Allowlisting `payload` and `sig` by name would exempt every field
 # of that name in every response; the payloadType names exactly this format.
@@ -626,10 +646,16 @@ _PUBLIC_ENVELOPE_TYPES = frozenset({
 
 # A raw 32-byte public key in standard base64: 44 characters in the one canonical
 # spelling. `authenticity.envelopes[].public_key` of /enforce/check carries one, and
-# the 40-character AWS pattern above matches about 9 % of them (ops
-# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23). Exempt only under the name `public_key`
+# the 40-character AWS pattern above matched about 9 % of them (ops
+# DEFEKT-SCHLUESSELFILTER-1223, 2026-12-23) until its borders were tightened. Exempt only under the name `public_key`
 # and only in this form. An AWS secret has 40 characters and is still redacted there.
 _PUBLIC_KEY_B64 = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
+
+# A reference inside an OpenAPI document. With a name of 20 characters
+# "/components/schemas/<name>" is a run of exactly 40, the shape of an AWS secret,
+# and /openapi.json said "#[REDACTED]" instead (ops OPENAPI-FILTER-1209). Exempt by
+# form and as a whole string, not by the key: discriminator mappings hold them too.
+_OPENAPI_REF = re.compile(r"#/components/[A-Za-z]+/[A-Za-z0-9._\-]+")
 
 
 def scrub_secrets(obj, _key=None):
@@ -637,6 +663,8 @@ def scrub_secrets(obj, _key=None):
         if _key in _KNOWN_PUBLIC_CREDENTIAL_FIELDS:
             return obj
         if _key == "public_key" and _PUBLIC_KEY_B64.fullmatch(obj):
+            return obj
+        if _OPENAPI_REF.fullmatch(obj):
             return obj
         for pat in SENSITIVE_PATTERNS:
             obj = pat.sub("[REDACTED]", obj)
@@ -2161,7 +2189,10 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     if tx_hash and db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute("UPDATE agents SET base_tx_hash = $1 WHERE did = $2", tx_hash, agent_did)
-    auto_vc = issue_credential(agent_did, "AgentTrustCredential", {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True})
+    auto_vc = issue_credential(
+        agent_did, "AgentTrustCredential",
+        {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True},
+        credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -2469,7 +2500,7 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
         "reputation": {"score": 0.0, "total_ratings": 0},
         "verified": True,
         "keyBinding": {"type": "Ed25519", "publicKeyHex": pub_hex},
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -3208,7 +3239,9 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
             return vc
         except _hybrid.HybridUnavailable as e:
             return _hybrid_unavailable_response(e.reason)
-        # The order of these two handlers is load-bearing, not cosmetic.
+        except _status_list.StatusUnavailable:
+            raise  # its own handler answers 503
+        # The order of the next two handlers is load-bearing, not cosmetic.
         # issue_endorsement reaches jcs.canonicalize through dual_sign, and jcs
         # refuses a lone surrogate with UnicodeEncodeError and NaN or an infinity
         # with ValueError. UnicodeEncodeError is caught here only because it
@@ -4082,6 +4115,30 @@ async def did_web_document(request: Request):
     return _build_issuer_did_document()
 
 
+@app.get(_status_list.ROUTE_PREFIX + "/{purpose}/{list_no}", responses={
+    200: {"content": {_status_list.MEDIA_TYPE: {}},
+          "description": "BitstringStatusListCredential, signed with eddsa-jcs-2022"},
+    503: {"description": "the register could not be read; no older list is served"}})
+@limiter.limit("60/minute")
+async def credential_status_list(
+    request: Request,
+    purpose: str = Path(pattern="^(revocation|suspension)$",
+                        description="revocation: the credential is revoked. "
+                                    "suspension: the subject's DID is revoked."),
+    list_no: int = Path(ge=1, le=1_000_000),
+):
+    """A W3C Bitstring Status List of our credentials.
+
+    `credentialStatus` in a credential names its position in the two lists; a
+    bit of 1 means the credential must not be accepted. No API key. The bits are
+    read from the register on every request.
+    """
+    body = await _status_list.current_list_from(db_pool, purpose, list_no)
+    if body is None:
+        raise HTTPException(404, "No such status list")
+    return revalidated_response(request, body, _status_list.MEDIA_TYPE)
+
+
 # SELECT clause used by both /identity/resolve and /identity/resolve-external
 # so they share the same column shape and the helper below can build a full document.
 _AGENT_DOC_COLUMNS = (
@@ -4622,7 +4679,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
         # a payee most needs to see in the stats. The log line names the DID
         # by hash only.
         try:
-            caller_ip = _get_client_ip(request)
+            caller_ip = _anonymize_ip(_get_client_ip(request))
         except Exception:
             caller_ip = None
         called_at = datetime.datetime.utcnow()
@@ -4660,7 +4717,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
 
     # Log x402/verify call
     try:
-        caller_ip = _get_client_ip(request)
+        caller_ip = _anonymize_ip(_get_client_ip(request))
     except Exception:
         caller_ip = None
 
@@ -5663,7 +5720,8 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
         "reputation": reputation,
         "verified": True
     }
-    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid)
+    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -5842,7 +5900,8 @@ async def issue_track_record(
             if same:
                 return _reused_track_record_response(existing, prior, measurement)
 
-        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement))
+        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement),
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -5956,7 +6015,9 @@ async def renew_credential(
         # on should be able to show which credential it continues.
         claims["renewed_from"] = str(due["id"])
 
-        vc = issue_credential(did, due["credential_type"], claims)
+        # A credential from before the status lists gets its entry here.
+        vc = issue_credential(did, due["credential_type"], claims,
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -6180,7 +6241,8 @@ async def compliance_declaration(request: Request, body: ComplianceDeclarationRe
         signatory_function=body.signatory_function,
         on_behalf_of=body.on_behalf_of,
     )
-    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims)
+    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, body.subject_did))
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -8017,7 +8079,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 
     auto_vc = issue_credential(agent_did, "AgentTrustCredential", {
         "trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     async with db_pool.acquire() as conn:
         await _vc_archive.archive(conn, auto_vc, "erc8004/dual-register")
 
@@ -8135,7 +8197,8 @@ async def erc8004_validate(request: Request, body: ERC8004ValidateRequest, api_k
         "validatedAt": datetime.datetime.utcnow().isoformat() + "Z",
     }
     subject_did = moltrust_did or f"did:erc8004:{body.erc8004_agent_id}"
-    vc = issue_credential(subject_did, "AgentValidationCredential", claims)
+    vc = issue_credential(subject_did, "AgentValidationCredential", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
 
     # The caller and the subject: a test agent on either side, no on-chain feedback.
     async with db_pool.acquire() as conn:
@@ -8722,7 +8785,7 @@ async def fantasy_lineup_commit(request: Request, body: FantasyLineupCommitReque
             "projected_score": body.projected_score,
             "confidence": body.confidence,
             "tx_hash": tx_hash,
-        })
+        }, credential_status=await _status_list.reserve(conn, body.agent_did))
 
         try:
             row = await insert_lineup(
@@ -9855,21 +9918,20 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
             did,
         )
 
-        # Fetch trust score from cache
-        trust_score = None
-        grade = None
+        # Through compute_phase2_score, never from trust_score_cache: the column
+        # holds -1.0 for a withheld score and outlives its validity. Until ops
+        # DEFEKT-SPIFFE-SCORE-1223 this route printed that as -1.0, grade F.
         revoked = revocation_of(agent)
         if revoked:
             trust_score = 0.0
             grade = REVOKED_GRADE
+            withheld = False
         else:
-            cached = await conn.fetchrow(
-                "SELECT score FROM trust_score_cache WHERE did = $1", did
-            )
-            if cached and cached["score"] is not None:
-                from app.swarm.trust_score import score_to_grade
-                trust_score = cached["score"]
-                grade = score_to_grade(trust_score)
+            from app.swarm.trust_score import compute_phase2_score, score_to_grade
+            result = await compute_phase2_score(did, conn)
+            trust_score = result["score"]
+            grade = score_to_grade(trust_score)
+            withheld = result["withheld"]
 
     ac = (agent["agent_class"] if agent else None) or "autonomous"
     return {
@@ -9878,6 +9940,7 @@ async def spiffe_lookup(request: Request, spiffe_uri: str):
         "display_name": agent["display_name"] if agent else None,
         "trust_score": trust_score,
         "grade": grade,
+        "withheld": withheld,
         "agent_classification": {
             "agent_class": ac,
             "agent_framework": agent["agent_framework"] if agent else None,
@@ -11602,6 +11665,7 @@ from app.admin_auth import (
 )
 from app.admin_auth import (
     admin_token_from, is_web_client, set_admin_cookie, clear_admin_cookie,
+    session_from, list_sessions, end_sessions,
 )
 
 
@@ -11614,8 +11678,7 @@ class AdminLoginRequest(BaseModel):
 def _get_admin_session(request: Request) -> dict:
     # Bearer header, else the HttpOnly cookie of the admin page (403 without
     # the web client header and origin, see app/admin_auth.py).
-    token = admin_token_from(request)
-    session = verify_session(token)
+    session = session_from(request)
     if not session:
         raise HTTPException(401, "Not authenticated")
     return session
@@ -11665,6 +11728,37 @@ async def admin_logout(request: Request):
     resp = JSONResponse({"status": "logged_out"})
     clear_admin_cookie(resp)
     return resp
+
+
+class AdminEndSessionsRequest(BaseModel):
+    password: str = Field(max_length=128)
+    session: str = Field(max_length=32)  # an id from GET /admin/sessions, or "all"
+
+
+@app.get("/admin/sessions", include_in_schema=False)
+async def admin_sessions(request: Request):
+    """The caller's own live sessions, never those of another admin."""
+    from app.session_policy import IDLE_MINUTES
+    session = _get_admin_session(request)
+    return {"sessions": list_sessions(session["username"], admin_token_from(request)),
+            "idle_minutes": IDLE_MINUTES}
+
+
+@app.post("/admin/sessions/end", include_in_schema=False)
+@limiter.limit("5/minute")
+async def admin_sessions_end(request: Request, body: AdminEndSessionsRequest):
+    """End one of the caller's own sessions, or all, with their password. A wrong
+    password is 403: the admin page takes 401 as the end of its own session."""
+    username = _get_admin_session(request)["username"]
+    if not verify_password(username, body.password):
+        logger.warning("admin sessions end refused: user=%s ip=%s reason=password",
+                       username, get_remote_address(request))
+        raise HTTPException(403, "password does not match")
+    ended = end_sessions(username, body.session)
+    if not ended:
+        raise HTTPException(404, "no such session")
+    logger.info("admin sessions ended: user=%s count=%s", username, ended)
+    return {"ended_sessions": ended}
 
 
 # The Plausible share link for the admin dashboard's analytics tab. Until
@@ -13051,7 +13145,7 @@ _site_search_cache: dict = {}
 
 @app.get("/api/search")
 @limiter.limit("30/minute")
-async def site_search(request: Request, q: str = Query("", min_length=2, max_length=80)):
+async def site_search(request: Request, q: str = Query(min_length=2, max_length=80)):
     """Public site-wide search over all HTML pages."""
     import time as _time
     from bs4 import BeautifulSoup
@@ -13813,47 +13907,61 @@ app.include_router(_leak_canary.router)
 # ── Attestations Endpoint ─────────────────────────────────────────────────────
 
 import uuid as _uuid
-from datetime import timedelta, timezone
+from datetime import timezone
 
 @app.get("/attestations/{attestation_id}")
 async def get_attestation(attestation_id: str, did: str = None):
     """
     Resolve a MolTrust behavioral_trust attestation by ID.
     Compatible with aeoess/agent-governance-vocabulary canonical signal format.
+    A withheld score has no value: `value` is null, `grade` N/A, `withheld` true.
     """
+    from app.swarm.trust_score import compute_phase2_score, score_to_grade
     target_did = did or f"did:moltrust:{attestation_id}"
 
+    result = validity = None
     async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT did, score, computed_at FROM trust_score_cache WHERE did = $1",
-            target_did
-        )
+        # Only a DID that was scored before has an attestation. Asked first, so
+        # an unknown DID is a 404 and gets no cache row.
+        known = await conn.fetchval(
+            "SELECT 1 FROM trust_score_cache WHERE did = $1", target_did)
         # Asked of agents, never of the cache: a revocation by hand
         # (UPDATE agents SET revoked_at = ...) leaves the trust_score_cache
         # row in place, and until 2026-10-20 this route printed its grade.
         revoked = await revocation_for_did(conn, target_did)
+        if known and not revoked:
+            # The score comes from compute_phase2_score. The column holds -1.0
+            # for a withheld score and outlives its validity; until ops
+            # DEFEKT-SPIFFE-SCORE-1223 both were handed out here as a value.
+            result = await compute_phase2_score(target_did, conn)
+            validity = await conn.fetchrow(
+                "SELECT computed_at, cache_valid_until FROM trust_score_cache WHERE did = $1",
+                target_did)
 
-    if not row:
+    if not known:
         raise HTTPException(404, f"No attestation found for {target_did}")
 
-    now = _dt.datetime.now(timezone.utc)
-    expires = now + timedelta(hours=1)
     if revoked:
         # No value, no grade, and nothing that expires into a valid state.
-        score, grade, issued_at, expires_at = None, REVOKED_GRADE, now.isoformat(), None
+        score, grade, withheld = None, REVOKED_GRADE, False
+        issued_at, expires_at = _dt.datetime.now(timezone.utc).isoformat(), None
     else:
-        score = float(row["score"])
-        grade = "S" if score >= 95 else "A" if score >= 80 else "B" if score >= 60 else "C" if score >= 40 else "D" if score >= 20 else "F"
-        issued_at = row["computed_at"].isoformat() if row["computed_at"] else now.isoformat()
-        expires_at = expires.isoformat()
+        score, withheld = result["score"], result["withheld"]
+        # This vocabulary has an S above the A of score_to_grade.
+        grade = "S" if score is not None and score >= 95 else score_to_grade(score)
+        # The attestation ends when the score it states does. The row can be
+        # gone again if the score was invalidated in between.
+        issued_at = validity["computed_at"].isoformat() if validity else None
+        expires_at = validity["cache_valid_until"].isoformat() if validity else None
 
     return {
         "id": attestation_id,
-        "did": row["did"],
+        "did": target_did,
         "canonical_signal": "behavioral_trust",
         "value": score,
         "scale": "0-100",
         "grade": grade,
+        "withheld": withheld,
         "revoked": revoked,
         "issued_at": issued_at,
         "expires_at": expires_at,

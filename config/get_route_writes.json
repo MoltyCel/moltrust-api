@@ -4,10 +4,12 @@
     "writes": ["INSERT trust_score_cache", "INSERT caep_events"],
     "routes": [
       "/a2a/agent-card/{did}",
+      "/attestations/{attestation_id}",
       "/badge/{did:path}",
       "/explorer/agent/{identifier}",
       "/identity/badge/{did}",
       "/identity/badge/{did}.svg",
+      "/identity/spiffe/{spiffe_uri:path}",
       "/resolve/erc8004/{agent_id}",
       "/skill/trust-score/{did:path}",
       "/swarm/graph/{did:path}",
@@ -58,5 +60,10 @@
     "reason": "The provider sends the browser back with a GET. The flow is bound to the admin session that started it (docs/invariants/c-oauth-flows-bound.yaml).",
     "writes": ["INSERT linkedin_oauth"],
     "routes": ["/oauth/linkedin/callback"]
+  },
+  {
+    "reason": "The time of the last request of the caller's own session, at most once per minute. An idle session ends by it (app/session_policy.py); only a request with a live session token reaches it.",
+    "writes": ["UPDATE reseller_sessions"],
+    "routes": ["/reseller/agents", "/reseller/billing", "/reseller/me", "/reseller/sessions"]
   }
 ]

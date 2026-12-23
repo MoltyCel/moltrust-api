@@ -53,6 +53,10 @@ async def reseller_env(app_module):
                 conn, login, password, price_cents,
                 display_name=login.upper(), email=f"{login}@test.local",
             )
+            # The start password has been changed; that step is under test in
+            # tests/test_reseller_password_and_sessions.py.
+            await conn.execute("UPDATE reseller_accounts SET password_change_required = false "
+                               "WHERE payer_ref = $1", pr)
         payers.append(pr)
         logins.append(login)
         return {"payer_ref": pr, "login": login, "password": password}
