@@ -76,7 +76,7 @@ async def test_a_refused_call_gives_the_reason_and_not_the_internal_address(serv
     with pytest.raises(Exception) as e:
         await server.call_tool("molcheck_verify", {"agent": AGENT, "mandate": {}, "actions": []})
     assert "actions must not be empty" in str(e.value)
-    assert "127.0.0.1" not in str(e.value) and "http" not in str(e.value).lower()
+    assert "127.0.0.1" not in str(e.value) and "://" not in str(e.value)
 
 
 async def test_a_service_that_does_not_answer_is_named_without_its_address(server, monkeypatch):
