@@ -59,6 +59,14 @@ class Verdict:
     core: Optional[dict] = None
     core_digest: Optional[str] = None
     from_server: bool = True
+    # What the server says about the mandate's origin: status verified, refused or
+    # not_checked. None from a server before 2026-12 and for a local DENY.
+    authenticity: Optional[dict] = None
+
+    @property
+    def mandate_verified(self) -> bool:
+        """The server verified the signed envelope this verdict rests on."""
+        return (self.authenticity or {}).get("status") == "verified"
 
     @property
     def permitted(self) -> bool:
@@ -161,6 +169,8 @@ def _parse(payload: Any) -> Verdict:
         core=dict(core) if isinstance(core, Mapping) else None,
         core_digest=digest if isinstance(digest, str) else None,
         from_server=True,
+        authenticity=(dict(payload["authenticity"])
+                      if isinstance(payload.get("authenticity"), Mapping) else None),
     )
 
 
@@ -268,7 +278,32 @@ class EnforceClient:
         aufgerufen; das Verdikt bleibt trotzdem PENDING, und `permitted` bleibt False. Das SDK
         laesst eine PENDING-Aktion nie durch.
         """
-        body: dict = {"mandate": mandate, "transaction": transaction}
+        return self._check({"mandate": mandate, "transaction": transaction}, prev_core_digest)
+
+    def check_envelope(self, aae_jws: str, transaction: Any, *,
+                       ancestor_jws: Sequence[str] = (), expected_issuer: Optional[str] = None,
+                       prev_core_digest: Optional[str] = None) -> Verdict:
+        """`check` over the signed envelope: the server verifies where the mandate comes from.
+
+        A forged, revoked or expired envelope is a DENY with the reason; `authenticity`
+        carries the code. `expected_issuer` pins the DID at the root of the chain. A server
+        that does not know this form answers without `verified`; that is a local DENY here,
+        whatever it decided.
+
+        `verify(verdict, envelope_mandate(aae_jws), transaction)` recomputes a verdict
+        whose `mandate_verified` is True; for a refused envelope the mandate is None.
+        """
+        body: dict = {"aae_jws": aae_jws, "transaction": transaction}
+        if ancestor_jws:
+            body["ancestor_jws"] = list(ancestor_jws)
+        if expected_issuer is not None:
+            body["expected_issuer"] = expected_issuer
+        verdict = self._check(body, prev_core_digest)
+        if not verdict.denied and not verdict.mandate_verified:
+            return self._fail_closed("the server did not verify the envelope")
+        return verdict
+
+    def _check(self, body: dict, prev_core_digest: Optional[str]) -> Verdict:
         if prev_core_digest is not None:
             body["prev_core_digest"] = prev_core_digest
 
