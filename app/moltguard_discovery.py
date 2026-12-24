@@ -128,6 +128,7 @@ async def _keep_fresh() -> None:
                 if spec is not None:
                     _cache = spec
                     _cache_at = time.time()
+                    logger.info(f"moltguard_discovery: cache refreshed (regular), {len(spec.get('paths', {}))} paths")
         except Exception as e:  # noqa: BLE001 - one bad read must not end the loop
             logger.warning(f"moltguard_discovery: refresh failed: {type(e).__name__}")
         wait = RETRY_INTERVAL_S if spec is None else REFRESH_INTERVAL_S
