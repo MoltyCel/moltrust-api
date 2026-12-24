@@ -95,8 +95,10 @@ record_deploy() {
   dir=$(dirname "$DEPLOY_LOG")
   mkdir -p "$dir"
   if [ $? -ne 0 ]; then log "deploy-log: mkdir $dir fehlgeschlagen"; return 0; fi
-  printf '{"ts":"%s","dienst":"%s","sha":"%s","status":"%s"}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${REPO:-?}" "$sha" "$status" >> "$DEPLOY_LOG"
+  # RESTART_JSON: what this run did to the API, see restart_api. Empty for the
+  # other two repositories and for a run that never got that far.
+  printf '{"ts":"%s","dienst":"%s","sha":"%s","status":"%s"%s}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${REPO:-?}" "$sha" "$status" "${RESTART_JSON:-}" >> "$DEPLOY_LOG"
   if [ $? -ne 0 ]; then log "deploy-log: schreiben fehlgeschlagen"; return 0; fi
   chmod 600 "$DEPLOY_LOG"
   if [ $? -ne 0 ]; then log "deploy-log: chmod fehlgeschlagen"; fi
@@ -553,6 +555,106 @@ dirty_tracked() {  # dirty_tracked <dir> [paths the service writes itself]
   done < <(git -C "$dir" status --porcelain --untracked-files=no)
 }
 
+# ------------------------------------------------------- moltrust-api restart
+# Every merge used to restart the API, whatever it changed. On 2026-12-23 the
+# deploy of #1316, which touched CHANGELOG.md and nothing else, took it down for
+# 42 seconds: uvicorn waited 38 of them for one open GET /stats/usage (ops
+# DEFEKT-NEUSTART-502-1223).
+#
+# These paths never reach the running process: the documentation folder and the
+# Markdown files at the root. The list names what does NOT restart, the other
+# way round from MOLTGUARD_RUN, so a path nobody thought of restarts.
+# skills/**/SKILL.md is Markdown the API serves and reads once; it is not at the
+# root and therefore restarts. tests/test_deploy_api_restart.py imports the app
+# and fails when it opens a file this list calls documentation.
+API_NO_RESTART='^docs/
+^[^/]+\.md$'
+
+# The commit the running process was started on, written after a restart that
+# answered. The comparison starts there and not at the last deployed commit:
+# after a rollback whose restart failed those two differ, and the next
+# documentation merge would leave the wrong code running.
+API_RUNNING=${API_RUNNING:-/home/moltstack/.api-running}
+
+# api_restart_paths <sha>: why a deploy of <sha> restarts the API, one path or
+# reason per line. Empty: nothing the process runs has changed. Not knowing is a
+# reason to restart. --no-renames, so a file moved from app/ into docs/ still
+# shows the path it left.
+api_restart_paths() {
+  local running all
+  running=$(cut -f1 "$API_RUNNING" 2>/dev/null)
+  [[ $running =~ ^[0-9a-f]{40}$ ]] || { echo "(running commit unknown)"; return 0; }
+  # The same commit again is a run somebody started by hand, and the reason to
+  # do that is the restart.
+  [ "$running" != "$1" ] || { echo "(same commit deployed again)"; return 0; }
+  all=$(git diff --name-only --no-renames "$running" "$1" -- 2>/dev/null) \
+    || { echo "(cannot compare with the running commit $running)"; return 0; }
+  [ -n "$all" ] || return 0
+  printf '%s\n' "$all" | grep -v -E -f <(printf '%s\n' "$API_NO_RESTART") || true
+}
+
+# The system-wide monotonic clock: two calls are two processes, and a wall clock
+# may be set between them.
+now_ms() { python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1000))'; }
+
+seconds() { printf '%d.%d' "$(($1 / 1000))" "$(($1 % 1000 / 100))"; }
+
+# Every half second for up to 25 seconds, so the logged time is the outage and
+# not the pause between two probes.
+probe_api() {
+  local code end=$((SECONDS + 25))
+  while :; do
+    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$API_HEALTH" 2>/dev/null) || code=000
+    [ "$code" = 200 ] && { echo "$code"; return 0; }
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 0.5
+  done
+  echo "$code"; return 1
+}
+
+# restart_api <sha>: restarts the API, waits for /health and writes down how
+# long it did not answer. Used on the way up and in the rollback. The time until
+# systemctl returns is the old process finishing its open requests, the rest is
+# the new one starting.
+RESTART_WARN_MS=20000
+restart_api() {
+  local t0 t1 t2 code rc=0
+  rm -f "$API_RUNNING"
+  t0=$(now_ms)
+  sudo -n /usr/bin/systemctl restart moltstack.service \
+    || { log "FAIL systemctl restart moltstack.service"; return 1; }
+  t1=$(now_ms)
+  code=$(probe_api) || rc=1
+  t2=$(now_ms)
+  log "health probe: $code"
+  RESTART_JSON=",\"restart\":true,\"stop_ms\":$((t1 - t0)),\"down_ms\":$((t2 - t0))"
+  if [ "$rc" -ne 0 ]; then
+    log "restart: no answer from /health after $(seconds $((t2 - t0))) s"
+    return 1
+  fi
+  log "restart: /health answered after $(seconds $((t2 - t0))) s, $(seconds $((t1 - t0))) s of it stopping"
+  [ $((t2 - t0)) -le "$RESTART_WARN_MS" ] \
+    || log "WARN restart took longer than $((RESTART_WARN_MS / 1000)) s, journalctl -u moltstack shows what it waited for"
+  printf '%s\t%s\n' "$1" "$(ts)" > "$API_RUNNING" \
+    || log "running commit: could not write $API_RUNNING, the next deploy restarts"
+  return 0
+}
+
+# bring_api_up <sha>: the restart, or the reason there is none.
+bring_api_up() {
+  local why code
+  why=$(api_restart_paths "$1")
+  if [ -n "$why" ]; then
+    log "restarting the API: $(printf '%s\n' "$why" | wc -l | tr -d ' ') path(s) or reason(s), first $(printf '%s\n' "$why" | head -n 1)"
+    restart_api "$1"
+    return $?
+  fi
+  log "only documentation changed since the running commit $(cut -f1 "$API_RUNNING"), no restart"
+  RESTART_JSON=',"restart":false'
+  code=$(probe_api) || { log "health probe: $code"; return 1; }
+  log "health probe: $code"
+}
+
 # The tests load the functions above and stop here. The deploy key's forced
 # command passes no environment, so this cannot be set from outside.
 if [ "${DEPLOY_SH_FUNCTIONS_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
@@ -729,16 +831,6 @@ checkout() {  # checkout <sha>, fast-forward only on the way up, hard on the way
 }
 
 # ------------------------------------------------------------------ deploy
-probe_api() {
-  local code
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$API_HEALTH" 2>/dev/null || echo 000)
-    [ "$code" = 200 ] && { echo "$code"; return 0; }
-    sleep 2
-  done
-  echo "$code"; return 1
-}
-
 # What is installed, against what requirements.lock pins, before the service
 # restarts on it. Every divergence that existed on 2026-10-17 is written down
 # in ops/lockdrift-bekannt.txt with its version pair; anything else stops the
@@ -780,10 +872,7 @@ deploy_api() {
     ./venv/bin/pip install -q -r requirements.txt || return 1
   fi
   lock_check || return 1
-  sudo -n /usr/bin/systemctl restart moltstack.service || return 1
-  sleep 3
-  local code; code=$(probe_api) || { log "health probe: $code"; return 1; }
-  log "health probe: $code"
+  bring_api_up "$SHA" || return 1
   restart_mcp_if_changed
   write_server_card
 }
@@ -980,9 +1069,11 @@ rollback() {
   log "ROLLBACK to $PREV"
   case $REPO in
     moltrust-api)
-      checkout "$PREV" && sudo -n /usr/bin/systemctl restart moltstack.service && sleep 3
-      local code; code=$(probe_api) || true
-      log "post-rollback health: $code"
+      # Always a restart, never the documentation shortcut: something failed, and
+      # what the process runs right now is the open question.
+      checkout "$PREV" || { log "rollback checkout failed"; return 1; }
+      if restart_api "$PREV"; then log "post-rollback health: 200"
+      else log "post-rollback health: the API does not answer"; fi
       ;;
     moltguard)
       local port code

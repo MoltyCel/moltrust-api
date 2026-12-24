@@ -1,0 +1,22 @@
+id: c-api-restart-short
+titel: No deploy of the last 24 hours kept the API silent for more than 20 seconds
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_api_restarts.py --duration
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-NEUSTART-502-1223). The deploy of #1316, a change to
+  CHANGELOG.md, took the API down for 42 seconds: uvicorn waited 38 of them for
+  one open GET /stats/usage. The deploy log said "health probe: 200" and nothing about
+  the time before it, so the outage was found by hand. deploy.sh now writes
+  stop_ms and down_ms for every restart; this reads them.
