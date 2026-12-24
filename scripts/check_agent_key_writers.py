@@ -3,11 +3,12 @@
 
 The column holds the key in force of a DID. register_agent_pop sets it once,
 with the new row. first_key sets it once for a DID that was registered without
-one (ops ERSTSCHLUESSEL-1224). rotate_key replaces it and, in the same transaction, stores
-the retired key in agent_key_history and raises key_rotated. A further writer
-would replace a key without either, and the retired key would be missing from
-the DID document. That was the case for /vc/register-key in moltguard until
-2026-12-24 (ops FIX-REGISTERKEY-1223); moltguard checks its own side in CI.
+one (ops ERSTSCHLUESSEL-1224). rotate_key replaces it and, in the same
+transaction, stores the retired key in agent_key_history and raises
+key_rotated. A further writer would replace a key without either, and the
+retired key would be missing from the DID document. That was the case for
+/vc/register-key in moltguard until 2026-12-24 (ops FIX-REGISTERKEY-1223);
+moltguard checks its own side in CI.
 
 This check executes nothing. It reads the .py files (AST), .sql and .sh files
 of the checkout and reports
