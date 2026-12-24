@@ -28,6 +28,13 @@ def test_a_hex_token_is_never_redacted():
         assert scrub_secrets({"token": tok}) == {"token": tok}
 
 
+def test_a_start_password_is_never_redacted():
+    from app.password_policy import new_start_password
+    for _ in range(5000):
+        shown = {"start_password": new_start_password()}
+        assert scrub_secrets(dict(shown)) == shown
+
+
 def test_the_old_format_would_arrive_too():
     for _ in range(5000):
         tok = secrets.token_urlsafe(32)
