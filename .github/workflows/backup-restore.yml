@@ -63,7 +63,7 @@ jobs:
         run: |
           pip install -q -r requirements.txt pytest pytest-asyncio pytest-timeout httpx
           touch "$HOME/.moltrust_secrets"
-          pytest -v --tb=short -rfEs --noconftest --timeout=300 tests/test_backup_db.py tests/test_backup_repair.py tests/test_check_plaintext_dumps.py tests/test_check_offsite_retention.py
+          pytest -v --tb=short -rfEs --noconftest --timeout=300 tests/test_backup_db.py tests/test_backup_repair.py tests/test_backup_secrets.py tests/test_secrets_backup_copies.py tests/test_check_plaintext_dumps.py tests/test_check_offsite_retention.py
       - name: measure one restore
         run: |
           set -euo pipefail

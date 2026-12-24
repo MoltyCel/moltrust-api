@@ -271,6 +271,29 @@ def test_offsite_copy_is_readable_without_the_age_identity(box):
 
 
 @real_restic
+def test_changed_secrets_come_back_from_the_offsite_copy(box, tmp_path_factory):
+    """ops DEFEKT-SECRETS-SICHERUNG-TAKT-1224: nobody started secrets_backup.sh,
+    and the change is in the snapshot all the same."""
+    env, real = offsite_repo(box)
+    vault = tmp_path_factory.mktemp("vault")            # outside of HOME, as the script demands
+    vault.chmod(0o700)
+    (vault / "moltrust_secrets.20261012T172552Z.age").write_text("x")
+    (box["tmp"] / ".moltrust_secrets").write_text("A=1\nB=2\n")
+    env.update(SECRETS_BACKUP_DIR=str(vault), SECRETS_BACKUP_IDENTITY=env["DB_BACKUP_IDENTITY"])
+    p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    listed = subprocess.run([real, "ls", "--tag", "daily", "latest"], env=env, check=True,
+                            capture_output=True, text=True).stdout.splitlines()
+    newest = max(ln for ln in listed if "/moltrust_secrets." in ln)
+    raw = subprocess.run([real, "dump", "--tag", "daily", "latest", newest], env=env, check=True,
+                         capture_output=True).stdout
+    assert raw.startswith(b"age-encryption.org/v1")
+    got = subprocess.run(["age", "-d", "-i", env["DB_BACKUP_IDENTITY"]], env=env, check=True,
+                         capture_output=True, input=raw).stdout
+    assert got == b"A=1\nB=2\n"
+
+
+@real_restic
 def test_old_snapshots_leave_under_the_policy(box):
     """ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223. Until 23.12.2026 the dump lay in the
     snapshot of tag daily as a file with the date in its name, so every day was a
