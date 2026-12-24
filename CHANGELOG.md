@@ -4,6 +4,18 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-FELDER-STILL-1223 — register routes name the fields they ignored
+
+- Live since 24.12.2026. `POST /identity/register`, `/identity/register-pop` and
+  `/identity/register-usage` answer with `ignored_fields`, the names of the body
+  fields the route does not know. Until now they were dropped without a word.
+  The `409` of a repeat call on `register-usage` names them too.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
 ## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
 
 - Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
