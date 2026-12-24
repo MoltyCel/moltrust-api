@@ -564,9 +564,53 @@ def _deliver_telegram(text: str, *, channel: str, parse_mode: str | None,
         from app import ablage
         ablage.ablegen(ein.art, channel, voll, vermerk="Volltext, gekuerzt gesendet")
 
+    # Quiet hours (ops VORSCHLAG-BREMSE-1224). After the throttle, so a finding
+    # that stands all night is held once; before the transport, so every sender
+    # passes here. A held message counts as handled: it goes out at 08:00.
+    from app import nachtruhe
+    nachts = None
+    if nachtruhe.ist_nacht():
+        nachts = nachtruhe.grund(ein.art, roh, antwort=reply_to is not None)
+        if not nachts:
+            stellvertreter = nachtruhe.halten(kanal=channel, art=ein.art, text=text,
+                                              parse_mode=parse_mode, reply_markup=reply_markup)
+            if stellvertreter is not None:
+                _record_sent(channel, False, None, fp, text, grund="nachtruhe", ein=ein)
+                return True, stellvertreter
+
+    ok, message_id, erster_status = _transport(
+        text, token=token, chat=chat, channel=channel, parse_mode=parse_mode,
+        chunk=chunk, timeout=timeout, reply_markup=reply_markup, reply_to=reply_to)
+    _record_sent(channel, ok, erster_status, fp, text, ein=ein, nachts=nachts)
+    return ok, message_id
+
+
+def nachtpost_senden(text: str, *, channel: str, art: str, parse_mode: str | None,
+                     reply_markup: dict | None = None) -> tuple[bool, int | None]:
+    """Deliver what app/nachtruhe.py held back. Class, throttle and cut were
+    decided when the message was held; only gate, token and transport are left."""
+    if not telegram_allowed(f"notify.nachtpost_senden[{channel}]"):
+        return False, None
+    token, chat = _resolve("TELEGRAM_BOT_TOKEN"), chat_id_for(channel)
+    if not token or not chat:
+        _vermerke_stumm(channel)
+        return False, None
+    ok, message_id, status = _transport(
+        text, token=token, chat=chat, channel=channel, parse_mode=parse_mode, chunk=True,
+        timeout=15, reply_markup=reply_markup, reply_to=None)
+    _record_sent(channel, ok, status, fingerprint(text), text,
+                 ein=_meldungsarten().einordnen(art, text))
+    return ok, message_id
+
+
+def _transport(text: str, *, token: str, chat: str, channel: str, parse_mode: str | None,
+               chunk: bool, timeout: int, reply_markup: dict | None,
+               reply_to: int | None) -> tuple[bool, int | None, int | None]:
+    """(ok, message_id of the first part, HTTP status of the first part)."""
     pieces = _chunk(text) if chunk else [text]
     ok = True
     message_id = None
+    erster_status = None
     for index, piece in enumerate(pieces):
         data = {"chat_id": chat, "text": piece, "disable_web_page_preview": "true"}
         if parse_mode:
@@ -601,8 +645,7 @@ def _deliver_telegram(text: str, *, channel: str, parse_mode: str | None,
             status = r.status_code
         if index == 0:
             erster_status = status
-    _record_sent(channel, ok, locals().get("erster_status"), fp, text, ein=ein)
-    return ok, message_id
+    return ok, message_id, erster_status
 
 
 
@@ -880,7 +923,8 @@ def letzter_grund() -> str:
 
 
 def _record_sent(kanal: str, erfolg: bool, http_status, fp: str, text: str,
-                 grund: str = "", path: str | None = None, ein=None) -> None:
+                 grund: str = "", path: str | None = None, ein=None,
+                 nachts: str | None = None) -> None:
     """Eine Zeile je Versuch, auch bei Fehlschlag und bei Unterdrueckung.
 
     Bis zum 08.10.2026 gab es keine. Ob eine Vorwarnung rausgegangen war,
@@ -898,6 +942,10 @@ def _record_sent(kanal: str, erfolg: bool, http_status, fp: str, text: str,
                  "text_anfang": text[:80]}
         if grund:
             zeile["grund"] = grund
+        if nachts is not None:
+            # Sent during quiet hours: the reason, empty when there was none
+            # (scripts/check_nachtruhe.py counts those).
+            zeile["nachts"] = nachts
         if ein is not None:
             # ops NOTIFY-4 criterion 6: the 24 hours after the deploy are read
             # by class, so the class is in the line and not reconstructed.
