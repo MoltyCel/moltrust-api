@@ -6378,9 +6378,12 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
             # Dedup on the NORMALIZED email so plus-aliasing (user+1@x.com) and
             # gmail dot-tricks can't mint unlimited keys from one mailbox. The
             # `OR email = $2` keeps exact-match dedup working for legacy rows
-            # whose email_normalized has not been backfilled yet.
+            # whose email_normalized has not been backfilled yet. A reviewer's test
+            # key (app/reviewer_access.py) ends after 30 days and takes nobody's
+            # own signup away.
             existing = await conn.fetchval(
-                "SELECT 1 FROM api_keys WHERE email_normalized = $1 OR email = $2 LIMIT 1",
+                "SELECT 1 FROM api_keys WHERE (email_normalized = $1 OR email = $2) "
+                "AND signup_method IS DISTINCT FROM 'reviewer_access' LIMIT 1",
                 email_norm, body.email,
             )
             if existing:
@@ -13825,6 +13828,9 @@ app.include_router(agent_watch_router)
 # Public count of API calls, sums only (ops STATS-USAGE-1220). /stats unchanged.
 from app.public_usage import router as public_usage_router  # noqa: E402
 app.include_router(public_usage_router)
+# Test accounts for teams that review MCP servers for a catalog (ops ARCADE-KATALOG-1223).
+from app.reviewer_access import router as reviewer_access_router  # noqa: E402
+app.include_router(reviewer_access_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
