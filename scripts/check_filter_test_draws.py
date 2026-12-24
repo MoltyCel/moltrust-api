@@ -9,10 +9,9 @@ no error in the change under test (run 51413493939, 23.12.2026).
 
 Read from tests/ with the AST: every function that hands a value to the filter and makes
 base64url, itself or through a function of the same file. It passes with a fixed seed,
-random.Random(<constant>), or with an entry in EXEMPT that says why no draw can fail. OPEN
-holds the places that still have the defect. An entry without a place is a problem too, so
-both lists can only shrink with the code. A value that code under app/ encodes is not seen
-here; config/base64_outputs.json lists those.
+random.Random(<constant>), or with an entry in EXEMPT that says why no draw can fail. An
+entry without a place is a problem too, so the list can only shrink with the code. A value
+that code under app/ encodes is not seen here; config/base64_outputs.json lists those.
 
 Last line is FILTER TESTS DRAW FIXED VALUES, or the number of problems. Exit 0, 1, and 2
 when tests/ cannot be read.
@@ -32,12 +31,6 @@ EXEMPT = {
         "the values go into fields the filter skips by name",
     "tests/test_scrub_sweep.py::test_the_registry_signature_is_exempt_by_name":
         "registry_signature is a field the filter skips by name",
-}
-OPEN = {
-    "tests/test_scrub_sweep.py::test_random_base64url_is_never_redacted":
-        "same defect, reported with ops FIX-TEST-ZUFALL-1223",
-    "tests/test_session_tokens_survive_scrub.py::test_the_old_format_would_arrive_too":
-        "same defect, reported with ops FIX-TEST-ZUFALL-1223",
 }
 
 
@@ -85,7 +78,7 @@ def check_tree(root: pathlib.Path) -> list[str]:
         text = path.read_text(encoding="utf-8")
         if any(name in text for name in FILTERS):
             places += find(path.relative_to(root).as_posix(), text)
-    return compare(places, {**EXEMPT, **OPEN})
+    return compare(places, EXEMPT)
 
 
 def main() -> int:
@@ -96,8 +89,6 @@ def main() -> int:
         return 2
     for p in problems:
         print(f"  {p}")
-    for place in sorted(OPEN):
-        print(f"  open: {place}")
     print(len(problems) if problems else "FILTER TESTS DRAW FIXED VALUES")
     return 1 if problems else 0
 
