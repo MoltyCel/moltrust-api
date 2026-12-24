@@ -1,5 +1,5 @@
 id: c-conformance-main-ruleset
-titel: did-moltrust-conformance takes changes to main only through a PR with green checks
+titel: did-moltrust-conformance and moltguard take changes to main only through a PR with green checks
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -23,3 +23,6 @@ herkunft: >
   rules GitHub enforces on that branch and names the missing ones. No autofix:
   a repository setting is changed by its owner. Trigger and silence:
   tests/test_check_conformance_main_ruleset.py.
+  24.12.2026, ops DEFEKT-GUARD-MAINSCHUTZ-1223: moltguard added. Every push to
+  main there deploys, and its ruleset asks for a pull request and a green
+  "Build & Test" from every account, the owner's included.
