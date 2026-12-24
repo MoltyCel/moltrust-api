@@ -220,6 +220,7 @@ def test_standing_finding_is_held_once(tg):
 
 def test_the_probe_delivers(tg, monkeypatch):
     from scripts import endpoint_probe
+    monkeypatch.setattr(endpoint_probe, "DRY_RUN", False)   # read from sys.argv at import, other tests set it
     monkeypatch.setattr(endpoint_probe, "ENDPOINTS", [])
     monkeypatch.setattr(endpoint_probe, "load_state", dict)
     monkeypatch.setattr(endpoint_probe, "save_state", lambda s: None)
