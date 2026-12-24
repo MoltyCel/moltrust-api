@@ -30,6 +30,7 @@ from app.internal_error import (
     internal_error as _internal_error,
 )
 from app.did_web_identity import require_document_for as require_did_web_document_for
+from app import ignored_fields as _ignored_fields
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import slot_gate as _slot_gate
@@ -1830,7 +1831,7 @@ class InteractionProofRequest(BaseModel):
     api_key: str
     interaction_payload: dict
 
-class RegisterRequest(BaseModel):
+class RegisterRequest(_ignored_fields.NamesIgnoredFields):
     display_name: str = Field(default="anonymous", min_length=1, max_length=64)
     platform: str = Field(default="moltbook", max_length=32)
     email: str | None = Field(default=None, max_length=256)
@@ -2146,11 +2147,11 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                                 "credential": _referral.CREDENTIAL_TYPE}
     if erc8004_result:
         response["erc8004"] = erc8004_result
-    return response
+    return {**response, **_ignored_fields.answer(body)}
 
 
 # --- Keyless registration via Ed25519 proof-of-possession -------------------
-class PopRegisterRequest(BaseModel):
+class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
     public_key: str = Field(
         min_length=64, max_length=64,
         description="Ed25519 public key as 64 lowercase hex characters (32 bytes). "
@@ -2440,10 +2441,11 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
             "why": "This DID carries no API key. /identity/bind and /credentials/track-record require one.",
             "how": "POST /auth/signup-did with the same keypair and proof used here.",
         },
+        **_ignored_fields.answer(body),
     }
 
 
-class UsageRegisterRequest(BaseModel):
+class UsageRegisterRequest(_ignored_fields.NamesIgnoredFields):
     """Every field optional: an empty body, or no body at all, registers."""
     display_name: str = Field(default=_usage_register.DEFAULT_DISPLAY_NAME,
                               min_length=1, max_length=64)
@@ -2570,7 +2572,8 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
                 # this DID got on the first call.
                 await _usage_register.touch(conn, fp)
     if not created:
-        return JSONResponse(status_code=409, content=_usage_register_repeat_body(agent_did))
+        return JSONResponse(status_code=409, content={
+            **_usage_register_repeat_body(agent_did), **_ignored_fields.answer(body)})
     API_KEY_DIGESTS.add(_api_key_store.stored_form(api_key))
     if body.referrer_did:
         await _referral.refresh_quietly(db_pool, body.referrer_did)
@@ -2594,6 +2597,7 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
             "how": "GET /identity/register-challenge, then POST /identity/register-pop.",
         },
         "note": "Save this key. It is shown once.",
+        **_ignored_fields.answer(body),
     }
 
 
