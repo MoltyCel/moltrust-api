@@ -82,7 +82,7 @@ def test_one_caller_does_not_use_up_the_limit_of_another(ports):
 
     second = through_mcp(mcp, check.as_nginx("192.0.2.44"))
     assert "429" not in second, second
-    assert "Total ratings" in second
+    assert "No ratings yet" in second
 
 
 def test_a_forged_address_gives_no_new_limit_through_mcp(ports):
