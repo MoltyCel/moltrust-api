@@ -43,6 +43,7 @@ from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
 from app import status_list as _status_list
+from app import jsonld_contexts as _jsonld_contexts
 from app import board as _board
 from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
@@ -4028,6 +4029,13 @@ async def credential_status_list(
     return revalidated_response(request, body, _status_list.MEDIA_TYPE)
 
 
+@app.api_route(_jsonld_contexts.TRUST_V2_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+async def context_trust_v2():
+    """The JSON-LD context of our credentials, version 2 (app/jsonld_contexts.py)."""
+    return Response(content=_jsonld_contexts.TRUST_V2, media_type=_jsonld_contexts.MEDIA_TYPE,
+                    headers=_jsonld_contexts.HEADERS)
+
+
 # SELECT clause used by both /identity/resolve and /identity/resolve-external
 # so they share the same column shape and the helper below can build a full document.
 _AGENT_DOC_COLUMNS = (
@@ -5463,7 +5471,7 @@ async def register_batch(request: Request):
 
 # --- Verifiable Credentials ---
 from app.credentials import (issue_credential, verify_credential, vc_valid_from, vc_valid_until,
-                             credential_type_refusal)
+                             credential_type_refusal, signed_part)
 from app.crypto.proof_utils import get_primary_proof_value
 from app.crypto import hybrid as _hybrid
 from app.ipfs_publisher import publish_to_ipfs, get_ipfs_url
@@ -5491,6 +5499,16 @@ def _hybrid_unavailable_response(reason: str) -> JSONResponse:
         "detail": reason,
         "hint": "Omit proof_format (or send \"ed25519\") for an Ed25519-only credential.",
     })
+
+
+def _asks_for_vc(request: Request) -> bool:
+    """Does the Accept header name application/vc? "*/*" does not: callers that
+    send it, or nothing, get the JSON answer they always got."""
+    for part in request.headers.get("accept", "").split(","):
+        media_type, *params = (p.strip().lower() for p in part.split(";"))
+        if media_type == _status_list.MEDIA_TYPE:
+            return not any(re.fullmatch(r"q=0(\.0*)?", p) for p in params)
+    return False
 
 
 class IssueVCRequest(BaseModel):
@@ -5549,7 +5567,11 @@ class VerifyVCRequest(BaseModel):
             raise ValueError("Credential payload too large (max 16KB)")
         return v
 
-@app.post("/credentials/issue", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was signed, stored or charged"}})
+@app.post("/credentials/issue", responses={
+    200: {"content": {_status_list.MEDIA_TYPE: {}},
+          "description": "The credential with renew_at, ipfs_cid and ipfs_url beside it. With "
+                         "Accept: application/vc the signed credential alone"},
+    503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was signed, stored or charged"}})
 @limiter.limit("10/minute")
 async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depends(verify_api_key)):
     # Only the subject's own key (or admin) may have the registry sign for it.
@@ -5584,10 +5606,16 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                 "actual_depth": depth,
             })
     try:
-        return await issue_and_store_vc(body.subject_did, body.credential_type, chain,
-                                        hybrid=hybrid)
+        vc = await issue_and_store_vc(body.subject_did, body.credential_type, chain,
+                                      hybrid=hybrid)
     except _hybrid.HybridUnavailable as e:
         return _hybrid_unavailable_response(e.reason)
+    if _asks_for_vc(request):
+        # Not application/json, so neither renew_at_middleware nor the content
+        # filter touches the signed document.
+        return Response(content=json.dumps(signed_part(vc)), media_type=_status_list.MEDIA_TYPE,
+                        headers={"Vary": "Accept"})
+    return vc
 
 
 async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None,
