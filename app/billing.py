@@ -109,7 +109,6 @@ FREE_TIER = {
     "floor_stacks": False,
     "first_credential_issuance_free": True,
     "anonymous_calls": "unchanged — no DID, no hourly allowance",
-    "retention_months": 0,
 }
 
 TIERS = {
@@ -118,7 +117,6 @@ TIERS = {
         "price": 19,
         "included_slots": 2,
         "addon_slot_price": 6,
-        "retention_months": 12,
         "lookup_key": "mt_v2_base_monthly",
         "annual_lookup_key": "mt_v2_base_annual",
         "sla": "99.5%",
@@ -128,7 +126,6 @@ TIERS = {
         "price": 299,
         "included_slots": 75,
         "overage_per_slot": 3.5,
-        "retention_months": 12,
         "lookup_key": "mt_v2_scale_monthly",
         "annual_lookup_key": "mt_v2_scale_annual",
         "sla": "99.9%",
@@ -137,7 +134,6 @@ TIERS = {
         "name": "MolTrust Additional Agent Slot",
         "price": 6,
         "included_slots": 1,
-        "retention_months": 12,
         "lookup_key": SLOT_LOOKUP_KEY,
         "sla": "99.5%",
     },
@@ -162,7 +158,9 @@ TIERS = {
 # for these plans do not exist yet (CHECKOUT-API-1216). Counting and the 402 at
 # the quota are BELEG-ZAEHLUNG-1216. The numbers must match moltrust.ch/pricing.html;
 # tests/test_billing_plans_verifier.py and moltrust-web
-# tests/test_pricing_consistency.py pin them on both sides.
+# tests/test_pricing_consistency.py pin them on both sides. No plan names a
+# retention period: the customer stores the receipts, MolTrust keeps no copy
+# (invariant c-plans-no-receipt-retention).
 VERIFIER_PLANS = {
     "unit": "receipt",
     "receipt": "A receipt is a signed check decision on another party's agent, "
@@ -198,7 +196,6 @@ VERIFIER_PLANS = {
             "receipts_per_month": 1_000_000,
             "overage_per_10k_receipts": 1,
             "sla": "99.9%",
-            "receipt_retention_months": 12,
             "multiple_users": True,
         },
     },
