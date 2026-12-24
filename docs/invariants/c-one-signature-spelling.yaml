@@ -27,5 +27,7 @@ herkunft: >
   neueste gespeicherte Credential und verlangt: wie gespeichert gueltig, in
   keiner anderen Schreibweise gueltig, ein Token-Segment nur in der Form des
   eigenen Kodierers lesbar, und kein gespeicherter proof_value ausserhalb der
-  kleinen Hex-Ziffern (Bestand bei Einfuehrung: 0). Test:
-  tests/test_one_signature_spelling.py.
+  kleinen Hex-Ziffern (Bestand bei Einfuehrung: 0). Seit ops
+  FIX-NACHWEIS-FORMAT-1223 stehen neue Credentials in base58 (z...); die
+  Pruefung nimmt je Credential die Schreibweise seines Formats und zaehlt
+  beide als ausgegeben. Test: tests/test_one_signature_spelling.py.

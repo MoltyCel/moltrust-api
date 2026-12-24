@@ -25,9 +25,8 @@ is which position belongs to which subject (`credential_status_entries`).
 Positions are drawn at random, as the standard recommends, so that a position
 says nothing about when a credential was issued.
 
-The list is signed with eddsa-jcs-2022, a W3C cryptosuite, and not with the
-older proof format of our credentials, which no common library verifies. The
-key is the issuer key both use.
+The list is signed with eddsa-jcs-2022, like the credentials that name it
+(app/crypto/data_integrity.py), with the issuer key both use.
 
 If the position cannot be reserved, nothing is issued (StatusUnavailable, 503):
 a credential outside the list could not be revoked visibly. If the register
@@ -41,7 +40,6 @@ import asyncio
 import base64
 import datetime
 import gzip
-import hashlib
 import json
 import secrets
 from typing import Any, Iterable, Optional
@@ -236,27 +234,10 @@ def list_credential(purpose: str, list_no: int, positions: Iterable[int],
 
 
 def sign_eddsa_jcs_2022(document: dict, signing_key, created: str) -> dict:
-    """`document` with a Data Integrity proof (VC-DI-EDDSA 3.3, eddsa-jcs-2022).
-
-    Signed are SHA-256 over the JCS form of the proof options followed by
-    SHA-256 over the JCS form of the document. `signing_key` is a
-    nacl.signing.SigningKey.
-    """
-    import jcs
-    from app.foreign_proof.common import b58encode
-
-    options = {
-        "type": "DataIntegrityProof",
-        "cryptosuite": "eddsa-jcs-2022",
-        "created": created,
-        "verificationMethod": VERIFICATION_METHOD,
-        "proofPurpose": "assertionMethod",
-        "@context": document["@context"],
-    }
-    payload = (hashlib.sha256(jcs.canonicalize(options)).digest()
-               + hashlib.sha256(jcs.canonicalize(document)).digest())
-    signature = signing_key.sign(payload).signature
-    return {**document, "proof": {**options, "proofValue": "z" + b58encode(signature)}}
+    """`document` with a Data Integrity proof, eddsa-jcs-2022."""
+    from app.crypto.data_integrity import eddsa_jcs_2022_proof
+    return {**document, "proof": eddsa_jcs_2022_proof(
+        document, signing_key, created=created, verification_method=VERIFICATION_METHOD)}
 
 
 #: (purpose, list_no) -> (positions, signed at, body). Saves a signature per

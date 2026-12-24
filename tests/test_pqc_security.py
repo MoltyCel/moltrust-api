@@ -416,7 +416,7 @@ class TestTypeConfusion:
         from app.crypto import hybrid
         _setup_pqc(available=False)
         ed_only = _sign(sample_credential, ed25519_key)
-        assert ed_only["proof"]["type"] == "Ed25519Signature2020"
+        assert ed_only["proof"]["type"] == "DataIntegrityProof"
         result = _verify(ed_only, ed25519_key.verify_key)
         assert result["valid"] is True
 
