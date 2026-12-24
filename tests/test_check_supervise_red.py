@@ -1,6 +1,7 @@
 """A red supervise run names its checks (ops SUPERVISE-ROT-1223, 23.12.2026)."""
 import datetime as dt
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -45,6 +46,41 @@ def test_the_failing_step_prints_the_names():
     step = next(s for s in wf["jobs"]["supervise"]["steps"] if s.get("name") == "Fail on red")
     assert "supervise_summary.py --red out/selftest.json" in step["run"]
     assert step["run"].rstrip().endswith("exit 1")
+
+
+# Runs 49898570450 (16.12.2026) and 49971213985 (17.12.) ended "yellow (exit 1)"
+# and therefore as success, three seconds after the call. The server has no row
+# for either, and the runs before and after were red on dep/linkedin.
+
+def step(tmp_path, answer, code):
+    """The real step of the workflow, with an ssh that prints `answer`."""
+    wf = yaml.safe_load((ROOT / ".github/workflows/supervise.yml").read_text())
+    run = next(s for s in wf["jobs"]["supervise"]["steps"] if s.get("id") == "check")["run"]
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "answer").write_text(answer)
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.write_text(f"#!/bin/sh\ncat '{tmp_path}/answer'\nexit {code}\n")
+    ssh.chmod(0o755)
+    (tmp_path / "ops").symlink_to(ROOT / "ops")
+    out = tmp_path / "github_output"
+    r = subprocess.run(["bash", "-e", "-c", run], cwd=tmp_path, capture_output=True, text=True,
+                       env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
+                            "DEPLOY_SSH_KEY": "k", "DEPLOY_HOST": "h", "DEPLOY_KNOWN_HOSTS": "n",
+                            "ORIGIN": "workflow:1"})
+    assert r.returncode == 0, r.stderr
+    return dict(z.split("=", 1) for z in out.read_text().splitlines())["light"]
+
+
+@pytest.mark.parametrize("answer,code", [
+    ("", 1), ("Traceback", 1), ("", 0), ('{"light": "red", "findings": []}', 1), ("[]", 1),
+])
+def test_an_exit_code_without_a_matching_result_is_broken(tmp_path, answer, code):
+    assert step(tmp_path, answer, code) == "broken"
+
+
+@pytest.mark.parametrize("light,code", [("green", 0), ("yellow", 1), ("red", 2)])
+def test_a_matching_result_keeps_its_light(tmp_path, light, code):
+    assert step(tmp_path, json.dumps({"light": light, "findings": []}), code) == light
 
 
 # ── the invariant ──
