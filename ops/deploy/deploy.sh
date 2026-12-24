@@ -555,6 +555,51 @@ dirty_tracked() {  # dirty_tracked <dir> [paths the service writes itself]
   done < <(git -C "$dir" status --porcelain --untracked-files=no)
 }
 
+# ------------------------------------------------------------- health probe
+# What a deployed service has to answer on /health: code 200 and
+# "database": "connected". Until 2026-12-24 the probe read the code alone. Both
+# services answer 200 when they cannot reach PostgreSQL, and the API starts
+# without it, so a deploy that broke the database connection counted as
+# successful and stayed live (ops DEFEKT-HEALTH-OHNE-DB-1223).
+#
+# The services keep their 200: other callers read the code as "the process
+# answers", among them the public status page. An answer without the field is
+# refused like "unavailable".
+#
+# health_verdict reads the body and, on the last line, the code, the way
+# probe_health has curl print them. It prints "<code> database=<state>".
+health_verdict() {
+  local answer code db
+  answer=$(cat)
+  code=${answer##*$'\n'}
+  db=$(printf '%s' "${answer%$'\n'*}" | python3 -c '
+import json, sys
+try:
+    state = json.load(sys.stdin)["database"]
+except (ValueError, KeyError, TypeError):
+    state = None
+print(state if state in ("connected", "unavailable") else "unknown")' 2>/dev/null)
+  printf '%s database=%s\n' "${code:-000}" "${db:-unknown}"
+  [ "$code" = 200 ] && [ "$db" = connected ]
+}
+
+health_ask() {  # health_ask <url> - one request, prints the verdict
+  curl -sS -m 5 -w '\n%{http_code}' "$1" 2>/dev/null | health_verdict
+}
+
+probe_health() {  # probe_health <url> - up to HEALTH_TRIES times, prints the last verdict
+  local verdict i
+  for ((i = 0; i < ${HEALTH_TRIES:-10}; i++)); do
+    [ "$i" -eq 0 ] || sleep 2
+    if verdict=$(health_ask "$1"); then
+      echo "$verdict"; return 0
+    fi
+  done
+  echo "$verdict"; return 1
+}
+
+probe_moltguard() { probe_health "http://127.0.0.1:$1/health"; }  # probe_moltguard <port>
+
 # ------------------------------------------------------- moltrust-api restart
 # Every merge used to restart the API, whatever it changed. On 2026-12-23 the
 # deploy of #1316, which touched CHANGELOG.md and nothing else, took it down for
@@ -602,15 +647,17 @@ seconds() { printf '%d.%d' "$(($1 / 1000))" "$(($1 % 1000 / 100))"; }
 # Every half second for up to 25 seconds, so the logged time is the outage and
 # not the pause between two probes.
 probe_api() {
-  local code end=$((SECONDS + 25))
+  local verdict end=$((SECONDS + ${HEALTH_SECONDS:-25}))
   while :; do
-    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$API_HEALTH" 2>/dev/null) || code=000
-    [ "$code" = 200 ] && { echo "$code"; return 0; }
+    verdict=$(health_ask "$API_HEALTH") && { echo "$verdict"; return 0; }
     [ "$SECONDS" -lt "$end" ] || break
     sleep 0.5
   done
-  echo "$code"; return 1
+  echo "$verdict"; return 1
 }
+
+# The last verdict restart_api or bring_api_up got, for the message.
+HEALTH_LAST=
 
 # restart_api <sha>: restarts the API, waits for /health and writes down how
 # long it did not answer. Used on the way up and in the rollback. The time until
@@ -619,6 +666,7 @@ probe_api() {
 RESTART_WARN_MS=20000
 restart_api() {
   local t0 t1 t2 code rc=0
+  HEALTH_LAST=
   rm -f "$API_RUNNING"
   t0=$(now_ms)
   sudo -n /usr/bin/systemctl restart moltstack.service \
@@ -627,9 +675,10 @@ restart_api() {
   code=$(probe_api) || rc=1
   t2=$(now_ms)
   log "health probe: $code"
+  HEALTH_LAST=$code
   RESTART_JSON=",\"restart\":true,\"stop_ms\":$((t1 - t0)),\"down_ms\":$((t2 - t0))"
   if [ "$rc" -ne 0 ]; then
-    log "restart: no answer from /health after $(seconds $((t2 - t0))) s"
+    log "restart: no healthy answer from /health after $(seconds $((t2 - t0))) s"
     return 1
   fi
   log "restart: /health answered after $(seconds $((t2 - t0))) s, $(seconds $((t1 - t0))) s of it stopping"
@@ -651,8 +700,18 @@ bring_api_up() {
   fi
   log "only documentation changed since the running commit $(cut -f1 "$API_RUNNING"), no restart"
   RESTART_JSON=',"restart":false'
-  code=$(probe_api) || { log "health probe: $code"; return 1; }
+  code=$(probe_api) && { log "health probe: $code"; return 0; }
   log "health probe: $code"
+  HEALTH_LAST=$code
+  [ "${code%% *}" = 200 ] || return 1
+  # Nothing the process runs has changed, so this commit did not lose the
+  # database. A rollback would restart the API, and one started without
+  # PostgreSQL stays without it until the next restart.
+  log "WARN the API answers without its database; nothing it runs changed, no restart and no rollback"
+  alert "MolTrust deploy: moltrust-api $1 is deployed, the API does not reach its database
+$code
+Nothing the process runs changed, so nothing was restarted or rolled back."
+  return 0
 }
 
 # The tests load the functions above and stop here. The deploy key's forced
@@ -872,7 +931,7 @@ deploy_api() {
     ./venv/bin/pip install -q -r requirements.txt || return 1
   fi
   lock_check || return 1
-  bring_api_up "$SHA" || return 1
+  bring_api_up "$SHA" || { HEALTH_FAILED=$HEALTH_LAST; return 1; }
   restart_mcp_if_changed
   write_server_card
 }
@@ -1002,16 +1061,6 @@ deploy_web() {
   return 0
 }
 
-probe_moltguard() {  # probe_moltguard <port>
-  local code
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1/health" 2>/dev/null || echo 000)
-    [ "$code" = 200 ] && { echo "$code"; return 0; }
-    sleep 2
-  done
-  echo "$code"; return 1
-}
-
 # The build runs on the server, from the checkout: the same two commands the
 # hand ran on 16.10., in an order a deploy can repeat. dist/ is not in git —
 # what is deployed is the source, and the compiled copy is a product of this
@@ -1047,7 +1096,7 @@ deploy_moltguard() {
   checkout "$SHA" || return 1
   if [ -z "$files" ]; then
     log "nothing the service runs changed between $PREV and $SHA — no build, no restart"
-    code=$(probe_moltguard "$port") || { log "health probe: $code"; return 1; }
+    code=$(probe_moltguard "$port") || { log "health probe: $code"; HEALTH_FAILED=$code; return 1; }
     log "health probe: $code"
     return 0
   fi
@@ -1061,9 +1110,14 @@ deploy_moltguard() {
   sudo -n /usr/bin/systemctl restart "$MOLTGUARD_UNIT" \
     || { log "FAIL systemctl restart $MOLTGUARD_UNIT"; return 1; }
   sleep 3
-  code=$(probe_moltguard "$port") || { log "health probe: $code"; return 1; }
+  code=$(probe_moltguard "$port") || { log "health probe: $code"; HEALTH_FAILED=$code; return 1; }
   log "health probe: $code"
 }
+
+# What /health said before and after the rollback, for the message at the end.
+# The same state on both sides means the commit was not the cause.
+HEALTH_FAILED=
+HEALTH_AFTER=
 
 rollback() {
   log "ROLLBACK to $PREV"
@@ -1072,8 +1126,9 @@ rollback() {
       # Always a restart, never the documentation shortcut: something failed, and
       # what the process runs right now is the open question.
       checkout "$PREV" || { log "rollback checkout failed"; return 1; }
-      if restart_api "$PREV"; then log "post-rollback health: 200"
-      else log "post-rollback health: the API does not answer"; fi
+      restart_api "$PREV" || true
+      log "post-rollback health: ${HEALTH_LAST:-not probed, the restart failed}"
+      HEALTH_AFTER=$HEALTH_LAST
       ;;
     moltguard)
       local port code
@@ -1084,6 +1139,7 @@ rollback() {
       port=$(moltguard_port "$MOLTGUARD_DIR/.env") || port=3000
       code=$(probe_moltguard "$port") || true
       log "post-rollback health: $code"
+      HEALTH_AFTER=$code
       ;;
     moltrust-web)
       local files; files=$(web_files "$PREV" "$SHA")
@@ -1144,6 +1200,8 @@ record "$PREV" "rolled-back-from:$SHA"
 log "ROLLED BACK $REPO to $PREV"
 record_deploy rolled-back "$SHA"
 telegram "MolTrust deploy FAILED — $REPO
-tried $SHA, rolled back to $PREV
+tried $SHA, rolled back to $PREV${HEALTH_FAILED:+
+health: $HEALTH_FAILED}${HEALTH_AFTER:+
+health after rollback: $HEALTH_AFTER}
 see $LOG"
 exit 1

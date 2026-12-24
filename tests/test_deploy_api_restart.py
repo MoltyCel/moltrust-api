@@ -35,7 +35,12 @@ LOG="$T/deploy.log"; DEPLOY_LOG="$T/deploy-log.jsonl"; API_RUNNING="$T/running"
 API_DIR="$T/repo"; REPO=moltrust-api
 : > "$T/calls"
 sudo() { echo "$*" >> "$T/calls"; [ ! -e "$T/restart-fails" ]; }
-curl() { if [ -e "$T/down" ]; then printf 000; return 7; fi; printf 200; }
+curl() {
+  if [ -e "$T/down" ]; then printf '\n000'; return 7; fi
+  local db=connected; [ ! -e "$T/no-database" ] || db=unavailable
+  printf '{"database":"%s"}\n200' "$db"
+}
+alert() { echo "$1" >> "$T/alerts"; }
 sleep() { SECONDS=$((SECONDS + 30)); }
 checkout() { git checkout -q "$1"; }
 lock_check() { :; }
@@ -198,7 +203,7 @@ def test_an_api_that_does_not_answer_fails_the_deploy(server):
     (server.tmp / "down").write_text("")
     sha = server.commit({"app/main.py": "2\n"})
     assert server.deploy(sha, server.first) == 1
-    assert "no answer from /health" in server.log
+    assert "no healthy answer from /health" in server.log
     assert not (server.tmp / "running").exists(), "the next deploy has to restart"
 
 
@@ -206,6 +211,25 @@ def test_a_documentation_merge_still_probes(server):
     (server.tmp / "down").write_text("")
     sha = server.commit({"CHANGELOG.md": "2\n"})
     assert server.deploy(sha, server.first) == 1
+
+
+def test_a_restart_without_a_database_fails_the_deploy(server):
+    (server.tmp / "no-database").write_text("")
+    sha = server.commit({"app/main.py": "2\n"})
+    assert server.deploy(sha, server.first) == 1
+    assert "health probe: 200 database=unavailable" in server.log
+    assert not (server.tmp / "running").exists()
+
+
+def test_a_documentation_merge_during_a_database_outage_is_not_rolled_back(server):
+    """A rollback restarts the API, and an API started without PostgreSQL
+    stays without it. Nothing the process runs changed: report it, leave it."""
+    (server.tmp / "no-database").write_text("")
+    sha = server.commit({"CHANGELOG.md": "2\n"})
+    assert server.deploy(sha, server.first) == 0
+    assert server.restarts == 0
+    assert "WARN the API answers without its database" in server.log
+    assert "200 database=unavailable" in (server.tmp / "alerts").read_text()
 
 
 def test_a_restart_systemd_refuses_fails_the_deploy(server):
