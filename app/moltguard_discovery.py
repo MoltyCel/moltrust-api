@@ -34,7 +34,7 @@ from typing import Optional
 
 import httpx
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("moltrust.moltguard_discovery")  # app/app_logging.py: only "moltrust" reaches the journal
 
 MOLTGUARD_OPENAPI_URL = "https://api.moltrust.ch/guard/openapi.json"
 FETCH_TIMEOUT_S = 3.0

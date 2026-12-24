@@ -124,6 +124,20 @@ def test_moltguard_is_read_once_or_twice_an_hour(guard):
     assert 24 <= live["reads"] <= 50
 
 
+def test_every_regular_read_is_logged_where_the_journal_sees_it(guard, caplog):
+    _, clock, live = guard
+
+    async def run():
+        await moltguard_discovery.warm_cache_on_startup()
+        await clock.minutes(60)
+
+    with caplog.at_level("INFO"):
+        asyncio.run(run())
+    lines = [r for r in caplog.records if "cache refreshed (regular)" in r.getMessage()]
+    assert len(lines) == live["reads"] - 1 > 0
+    assert all(r.name.startswith("moltrust.") for r in lines)
+
+
 def test_a_new_spec_at_the_address_of_the_old_one_is_merged(monkeypatch):
     """The merged schema was kept by id(); a freed spec leaves its id to a later one."""
     app = _App()
