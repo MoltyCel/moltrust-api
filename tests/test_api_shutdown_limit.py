@@ -28,12 +28,14 @@ VARIABLE = "UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN"
 REQUEST_S = 6
 
 APP = f'''
-import asyncio, time
+import asyncio, os, time
 
 async def app(scope, receive, send):
     if scope["type"] == "lifespan":
         while True:
             kind = (await receive())["type"]
+            if kind == "lifespan.shutdown":
+                await asyncio.sleep(float(os.environ.get("SLOW_HOOK", "0")))
             await send({{"type": kind + ".complete"}})
             if kind == "lifespan.shutdown":
                 return
@@ -54,12 +56,14 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def stop_with_open_request(tmp_path, path: str, limit: str | None) -> tuple[float, str]:
+def stop_with_open_request(tmp_path, path: str, limit: str | None,
+                           slow_hook: int = 0) -> tuple[float, str]:
     """Seconds from SIGTERM to exit, and the log, with one request to `path`
     sent before the signal on a connection that stays open."""
     (tmp_path / "slowapp.py").write_text(APP)
     port = _free_port()
     env = {k: v for k, v in os.environ.items() if k != VARIABLE}
+    env["SLOW_HOOK"] = str(slow_hook)
     if limit is not None:
         env[VARIABLE] = limit
     log = tmp_path / "log"
@@ -110,10 +114,17 @@ def test_an_idle_connection_does_not_hold_the_process(tmp_path):
     assert "Waiting for connections to close" not in log
 
 
-def test_a_thread_outlives_the_limit(tmp_path):
-    """Why the drop-in also sets TimeoutStopSec."""
+def test_a_call_in_a_thread_does_not_hold_the_process(tmp_path):
+    """asyncio.to_thread cannot be cancelled; the process ends all the same."""
     took, log = stop_with_open_request(tmp_path, "/thread", "1")
     assert "timeout graceful shutdown exceeded" in log
+    assert took < REQUEST_S - 2
+
+
+def test_the_limit_does_not_cover_the_shutdown_hook(tmp_path):
+    """Why the drop-in also sets TimeoutStopSec: the hook in app/main.py closes
+    the database pool, and that waits for every connection still in use."""
+    took, _ = stop_with_open_request(tmp_path, "/idle", "1", slow_hook=REQUEST_S)
     assert took > REQUEST_S - 1.5
 
 
