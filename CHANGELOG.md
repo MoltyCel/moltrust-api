@@ -54,6 +54,20 @@ deprecated field goes away.
   issuers to match has to allow this for these credentials.
 - Credentials issued under `/guard` do not carry the field yet.
 
+## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
+
+- Live since 23.12.2026. `GET /identity/spiffe/{spiffe_uri}` and
+  `GET /attestations/{attestation_id}` answer a withheld score with `null`
+  (`trust_score` and `value`), grade `N/A` and `"withheld": true`. Until now they
+  answered `-1.0` and grade `F`. The field `withheld` is new on both.
+- Both routes compute an expired score again before they hand it out. For a bound
+  DID that had not been scored yet, the SPIFFE route now computes the score;
+  until now `trust_score` and `grade` were `null`.
+- `GET /attestations/{attestation_id}`: `issued_at` and `expires_at` are the
+  validity period of the score, as in `/skill/trust-score/{did}`. Until now
+  `expires_at` was one hour after the call.
+- For a revoked DID only the new field is added, with `"withheld": false`.
+
 ## Live with the deploy of ops FIX-IMPORT-ENDORSER-1223 — a score import counts as no endorser
 
 - Live since 23.12.2026. The trust score no longer reads an imported score
