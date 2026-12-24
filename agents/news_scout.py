@@ -485,7 +485,7 @@ def _has_ai_agent_context(low: str) -> bool:
 DEALS_TOPIC = "Deals"
 DACH_TOPIC = "DACH"
 GITHUB_TOPIC = "GitHub"
-OWN_FILTER_TOPICS = (DEALS_TOPIC, DACH_TOPIC, GITHUB_TOPIC)
+OWN_FILTER_TOPICS = (DEALS_TOPIC, DACH_TOPIC)
 
 _ACQ_WORDS = (
     r"acquir\w*|acquisition|takeover|buys?|bought|to buy|merger|merges?|snaps? up|"
@@ -830,6 +830,10 @@ def mark_unbelegt(results: dict[str, list[dict]], pool: list[dict]) -> None:
 
 
 def keep_item(item: dict, topic_name: str) -> bool:
+    if topic_name == GITHUB_TOPIC:
+        # The sources are picked by hand. The rules below are for news: "Travel
+        # agent sample" is an AI agent in the AP2 repository.
+        return github_relevant(item)
     if is_no_editorial(item):
         return False
     if is_imda_story(item):
@@ -845,8 +849,6 @@ def keep_item(item: dict, topic_name: str) -> bool:
     if topic_name == DEALS_TOPIC and not deals_relevant(item):
         return False
     if topic_name == DACH_TOPIC and not dach_relevant(item):
-        return False
-    if topic_name == GITHUB_TOPIC and not github_relevant(item):
         return False
     return True
 
@@ -1037,7 +1039,7 @@ def item_score(item: dict, topic: dict) -> int:
 
 
 def collapse_stories(items: list[dict], topic_name: str) -> list[dict]:
-    """One line per story in Deals, DACH, GitHub and Competitors: a deal reported by
+    """One line per story in Deals, DACH and Competitors: a deal reported by
     six outlets shows once, with the count of the others. In the other sections
     only the same headline twice is one line. Items arrive sorted by score."""
     by_story = topic_name in OWN_FILTER_TOPICS + (COMPETITORS_TOPIC,)

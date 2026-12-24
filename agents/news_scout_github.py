@@ -32,7 +32,7 @@ TITLE_LENGTH = 120
 _LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 _REPO = re.compile(r"[A-Za-z0-9-]+/[\w.-]+")
 _THREAD_LINK = re.compile(r"^https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|discussions)/\d+$")
-_GIST_LINK = re.compile(r"^https://gist\.github\.com/([\w-]+)/[0-9a-f]+$")
+_GIST_LINK = re.compile(r"^https://gist\.github\.com/([\w-]+)/[0-9a-f]+(?:#[\w-]+)?$")
 
 _GISTS = """query($login: String!, $first: Int!, $after: String) {
   user(login: $login) { login
@@ -88,7 +88,10 @@ def load_config(path: Path | None = None) -> dict:
     for key in ("authors", "repos", "protocols", "topics"):
         if not isinstance(data.get(key), list) or not data[key]:
             raise GithubConfigError(f"GitHub list without {key!r}: {path}")
-    for login in data["authors"]:
+    ignore = data.get("ignore_authors") or []
+    if not isinstance(ignore, list):
+        raise GithubConfigError(f"ignore_authors is not a list: {path}")
+    for login in data["authors"] + ignore:
         if not isinstance(login, str) or not _LOGIN.fullmatch(login):
             raise GithubConfigError(f"no GitHub login: {login!r}")
     for entry in data["repos"]:
@@ -99,18 +102,21 @@ def load_config(path: Path | None = None) -> dict:
         **{key: data[key] for key in NUMBERS},
         "authors": list(data["authors"]),
         "repos": {e["repo"]: e.get("all", False) for e in data["repos"]},
-        "ignore": {str(a).lower() for a in data.get("ignore_authors") or []},
+        "ignore": {login.lower() for login in ignore},
         "protocols": _phrases(data["protocols"]),
         "topics": _phrases(data["topics"]),
     }
 
 
 def _phrases(entries: list) -> re.Pattern:
+    """Whole words, where "-" and "_" end a word: "x402-flow.md" names x402. An
+    entry in capitals matches as written, the others in either case."""
     phrases = [str(e or "").strip() for e in entries]
     if not all(phrases):
         raise GithubConfigError("empty entry under protocols or topics")
-    alternatives = "|".join(sorted(map(re.escape, phrases), key=len, reverse=True))
-    return re.compile(rf"(?<![\w-])(?:{alternatives})(?![\w-])", re.IGNORECASE)
+    escaped = sorted((re.escape(p) if p.isupper() else f"(?i:{re.escape(p)})" for p in phrases),
+                     key=len, reverse=True)
+    return re.compile(rf"(?<![^\W_])(?:{'|'.join(escaped)})(?![^\W_])")
 
 
 # ── Relevance ───────────────────────────────────────────────────────────────
@@ -120,7 +126,8 @@ def relevant(title: str, link: str, conf: dict) -> bool:
     """True for a gist of a watched author that names a protocol or topic, and
     for a thread of a watched repository that names a topic, or any thread if
     the entry says `all`. Reads title and link only, so the digest check can
-    repeat it."""
+    repeat it. A negated phrase counts: a thread "no signature check on
+    webhooks" is about signatures."""
     m = _GIST_LINK.match(link)
     if m:
         return (m.group(1).lower() in {a.lower() for a in conf["authors"]}
@@ -227,7 +234,11 @@ def _read_gists(client: _Client, login: str, since: datetime, conf: dict, out: l
             files = [f["name"] for f in g["files"] or []]
             title = _title(g["description"]) or (files[0] if files else g["name"])
             out.append({
-                "title": title, "link": f"https://gist.github.com/{login}/{g['name']}",
+                # The time of the update is part of the link: a new version is
+                # news, and the cache of sent links would hide it otherwise. A
+                # thread shows once.
+                "title": title, "link": f"https://gist.github.com/{login}/{g['name']}"
+                                        f"#updated-{re.sub('[-:]', '', g['updatedAt'])}",
                 "published": g["updatedAt"], "source": "GitHub",
                 "summary": f"Gist von {login}: {', '.join(files)}",
                 "gh_source": login, "gh_author": login, "gh_comments": 0, "gh_new": True,

@@ -71,20 +71,25 @@ ignore_authors:
   - VCOne-AI
   - moltrust-agent
 
-# Phrases matched on word boundaries in the title, case-insensitive.
+# Phrases matched as whole words in the title. An entry in capitals ("DID",
+# "PAP") matches only in capitals, "did" is an English verb. All others match in
+# either case.
 protocols:
   - personal-agent-protocol
   - Personal Agent Protocol
   - PAP
   - Poppy
   - AP2
+  - ap2
   - Agent Payments Protocol
   - ACP
   - Agentic Commerce Protocol
   - UCP
   - A2A
+  - a2a
   - x402
   - ERC-8004
+  - erc-8004
   - Trusted Agent Protocol
   - AAT
   - Web Bot Auth
@@ -96,6 +101,7 @@ topics:
   - agent card
   - identity
   - DID
+  - DIDs
   - verifiable credential
   - verifiable credentials
   - authorization

@@ -119,7 +119,7 @@ def test_a_new_author_and_repo_need_only_a_line_in_the_file(tmp_path, monkeypatc
     monkeypatch.setenv("MOLTYCEL_GH_TOKEN", "test-token")
     monkeypatch.setattr(ns, "LOOKBACK_HOURS", 24 * 365 * 100)
     links = {i["link"] for i in ns.fetch_topic({"name": ns.GITHUB_TOPIC, "keywords": [], "feeds": []})}
-    assert f"https://gist.github.com/new-author/{GIST_ID}" in links
+    assert any(link.startswith(f"https://gist.github.com/new-author/{GIST_ID}") for link in links)
     assert "https://github.com/new-org/new-protocol/issues/7" in links
 
 
@@ -128,6 +128,7 @@ def test_a_new_author_and_repo_need_only_a_line_in_the_file(tmp_path, monkeypatc
     {"max_requests": 0}, {"max_requests": True}, {"per_source": "2"},
     {"authors": ["not a login"]}, {"repos": ["owner/name"]}, {"repos": [{"repo": "name"}]},
     {"repos": [{"repo": "owner/name", "all": "yes please"}]},
+    {"ignore_authors": "MoltyCel"}, {"ignore_authors": [7]},
 ])
 def test_a_malformed_list_stops_the_run(tmp_path, change):
     data = yaml.safe_load(github.CONFIG_FILE.read_text(encoding="utf-8"))
@@ -236,7 +237,7 @@ def test_a_gist_outside_the_window_or_without_a_topic_stays_out(api):
                                 gist("Not about anything here", name="cd"),
                                 gist(hours_ago=49, name="ef")])
     items, _ = api.fetch(conf(repos={}))
-    assert {i["link"].rsplit("/", 1)[1] for i in items} == {GIST_ID, "ab", "cd"}
+    assert [i["link"].rsplit("/", 1)[1].split("#")[0] for i in items] == [GIST_ID, "ab", "cd"]
     assert [ns.keep_item(i, ns.GITHUB_TOPIC) for i in items] == [True, False, False]
 
 
@@ -244,6 +245,21 @@ def test_a_gist_without_description_shows_its_first_file(api):
     api.gists["aeoess"] = page([gist(None, files=("x402-flow.md",))])
     items, _ = api.fetch(conf(repos={}))
     assert items[0]["title"] == "x402-flow.md"
+    assert ns.keep_item(items[0], ns.GITHUB_TOPIC)
+
+
+def test_a_new_version_of_a_gist_shows_again_and_the_same_version_does_not(api):
+    def shown(hours_ago, sent):
+        api.gists["aeoess"] = page([gist(hours_ago=hours_ago)])
+        items, _ = api.fetch(conf(repos={}))
+        kept, _ = ns.select_items({"name": ns.GITHUB_TOPIC}, items, cutoff=SINCE, sent=sent,
+                                  seen_urls=set())
+        return {ns.url_key(i["link"]) for i in kept}
+
+    first = shown(20, set())
+    assert len(first) == 1
+    assert shown(20, first) == set()
+    assert len(shown(2, first)) == 1
 
 
 def test_threads_new_ones_and_busy_old_ones_no_bots_none_of_ours(api):
@@ -271,6 +287,36 @@ def test_the_protocol_name_alone_is_no_topic_in_its_own_repository():
     assert github.relevant("Session handling", f"https://github.com/{PAP}/issues/9", c)
     assert not github.relevant("Payment receipts", "https://github.com/a/b/issues/9", c)
     assert not github.relevant("PAP cases", f"https://gist.github.com/other/{GIST_ID}", c)
+
+
+@pytest.mark.parametrize("title,hit", [
+    ("Agent did not respond to task", False),   # the verb, no identifier
+    ("Resolve a DID in the agent card", True),
+    ("Swatches for product option values", False),
+    ("DPoP-bound tokens", True),
+    ("Webhooks arrive with no signature check", True),  # negated, still the topic
+])
+def test_topics_of_a_mixed_repository(title, hit):
+    link = "https://github.com/x402-foundation/x402/issues/9"
+    assert github.relevant(title, link, conf()) is hit
+
+
+def test_different_issues_with_similar_titles_stay_two_lines(api):
+    api.issues[PAP] = page([
+        thread(1, "Cart mandate signature verification fails in Python SDK"),
+        thread(2, "Intent mandate signature verification missing in Kotlin SDK")])
+    items, _ = api.fetch(conf(authors=[]))
+    kept, dropped = ns.select_items({"name": ns.GITHUB_TOPIC}, items, cutoff=SINCE, sent=set(),
+                                    seen_urls=set())
+    assert len(kept) == 2 and dropped == 0
+
+
+def test_a_travel_agent_sample_in_a_watched_repository_stays(api):
+    api.issues[PAP] = page([thread(1, "Travel agent sample: intent mandate rejected")])
+    items, _ = api.fetch(conf(authors=[]))
+    assert ns.keep_item(items[0], ns.GITHUB_TOPIC)
+    digest = ns.format_telegram({ns.GITHUB_TOPIC: items})
+    assert check.off_filter(check.last_digest(digest.split("\n"))[1]) == []
 
 
 def test_a_fresh_gist_comes_before_a_busy_old_thread_and_no_source_fills_the_section():
