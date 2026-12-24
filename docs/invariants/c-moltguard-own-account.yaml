@@ -1,0 +1,29 @@
+id: c-moltguard-own-account
+titel: MoltGuard runs under its own account with its own database role
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them. A deploy
+  # restarts the service for a few seconds, so a missing answer is asked again.
+  wert: |
+    for i in 1 2 3; do
+      out=$(python3 -I /home/moltstack/moltstack/scripts/check_moltguard_account.py)
+      case "$out" in UNREADABLE*) sleep 10 ;; *) break ;; esac
+    done
+    printf '%s\n' "$out"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-MOLTGUARD-KONTO-1223, ASVS 5.0 V13.2.2). MoltGuard gets an
+  operating system account and a database role of its own, due by 31.03.2027. As
+  long as the role does not exist, this check stays silent until that day and
+  reports it afterwards. Once it exists, the check compares account, role, rights
+  and file modes every day. Account, unit and grants live on the host, so only
+  the host can answer. The code side is held by src/invariants/db-role.test.ts in
+  moltguard.
