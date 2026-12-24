@@ -12,7 +12,9 @@
 #     with its own key. So the copy can be read without this server and without
 #     the age identity, and restic still finds the parts that did not change.
 # The second, tag daily, only after the first succeeded:
-#   - the age-encrypted secrets from /var/backups/moltstack-secrets,
+#   - the age-encrypted secrets from /var/backups/moltstack-secrets. This run
+#     adds a new file there first when the secrets changed since the newest one
+#     (secrets_backup.sh --if-changed, ops DEFEKT-SECRETS-SICHERUNG-TAKT-1224),
 #   - /etc/nginx and /etc/systemd/system,
 #   - the live crontab of this user,
 #   - the source trees ~/moltstack, ~/moltguard and /var/www/html, without
@@ -49,6 +51,7 @@ DUMPS="${OFFSITE_DUMP_DIR:-${HOME}/backups}"
 IDENT="${DB_BACKUP_IDENTITY:-${HOME}/.config/age/secrets.key}"
 PATH="$PATH:/usr/local/bin:${HOME}/bin"
 STATE="${OFFSITE_STATE_DIR:-${HOME}/.local/state/offsite-backup}"
+SECRETS_DIR="${SECRETS_BACKUP_DIR:-/var/backups/moltstack-secrets}"
 WAIT_MIN="${OFFSITE_WAIT_MIN:-60}"
 
 die() { printf 'offsite_backup: %s\n' "$1" >&2; exit 1; }
@@ -93,6 +96,14 @@ fi
 
 crontab -l > "$STATE/crontab.txt"
 
+# A failure here must not cost the copy of the database and the rest; the
+# invariant c-secrets-backup-current reports it half an hour later. Code 3 means
+# the file was written and a plaintext copy lies in $HOME, which
+# c-secrets-no-plaintext-copy reports.
+rc=0
+"$HERE/secrets_backup.sh" --if-changed 2>&1 || rc=$?
+case "$rc" in 0|3) ;; *) say "Zugangsdaten nicht neu gesichert (Code $rc), die Kopie laeuft weiter" ;; esac
+
 # restic starts age itself and saves nothing when age fails.
 "$RESTIC" backup --tag daily-db --host moltstack --stdin-filename moltstack.sql \
   --stdin-from-command -- age --decrypt --identity "$IDENT" "$dump"
@@ -101,7 +112,7 @@ crontab -l > "$STATE/crontab.txt"
   --exclude '.env*' --exclude 'venv' --exclude '.venv' --exclude 'node_modules' \
   --exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' \
   --exclude "${HOME}/moltstack/logs" \
-  /var/backups/moltstack-secrets \
+  "$SECRETS_DIR" \
   /etc/nginx /etc/systemd/system \
   "$STATE/crontab.txt" \
   "${HOME}/moltstack" "${HOME}/moltguard" /var/www/html
