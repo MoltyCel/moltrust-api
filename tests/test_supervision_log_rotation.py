@@ -149,6 +149,10 @@ def test_a_paused_pipeline_is_not_below_its_cost_band(sv, monkeypatch):
     now = at(23, 22, 24)
     assert {f["check"]: f["light"] for f in sv.check_costs(now, spec)
             }["cost/reply_radar"] == "green"
+    monkeypatch.setattr(sv, "source_spend", lambda sources, now: 99.0)
+    assert {f["check"]: f["light"] for f in sv.check_costs(now, spec)
+            }["cost/reply_radar"] == "yellow"
+    monkeypatch.setattr(sv, "source_spend", lambda sources, now: 0.0)
     monkeypatch.setattr(x_meter, "posting_paused", lambda *a: None)
     assert {f["check"]: f["light"] for f in sv.check_costs(now, spec)
             }["cost/reply_radar"] == "yellow"
