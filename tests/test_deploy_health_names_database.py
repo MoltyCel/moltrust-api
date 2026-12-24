@@ -7,8 +7,9 @@ recorded as ok and stayed live.
 The whole of deploy.sh runs here, against throwaway checkouts: a good commit is
 live, a second one takes the database away, and the test reads what deploy.sh
 recorded and which commit is checked out afterwards. Only the machine around
-it is replaced: the home directory, sudo, npm, sleep and the API port. The API's
-answers come from the real /health handler.
+it is replaced: the home directory, the API port, the Telegram sender, and the
+commands sudo, npm, sleep, systemctl and flock. The API's answers come from the
+real /health handler.
 """
 from __future__ import annotations
 
@@ -26,8 +27,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEPLOY_SH = ROOT / "ops" / "deploy" / "deploy.sh"
 
 pytestmark = pytest.mark.skipif(
-    any(shutil.which(t) is None for t in ("git", "curl", "flock", "sha256sum")),
-    reason="needs git, curl, flock and sha256sum",
+    any(shutil.which(t) is None for t in ("git", "curl", "sha256sum")),
+    reason="needs git, curl and sha256sum",
 )
 
 
@@ -104,10 +105,16 @@ class Machine:
         self._deployed("moltrust-api", git(self.api, "rev-parse", "HEAD"))
         self._deployed("moltguard", git(self.guard, "rev-parse", "HEAD"))
         self.watched = self.api / "database"
+        # deploy.sh hands its message to app/notify.py on stdin.
+        self.message = self.home / "message"
+        sender = self.api / "venv" / "bin" / "python"
+        sender.parent.mkdir(parents=True)
+        sender.write_text(f'#!/bin/sh\ncat > "{self.message}"\n')
+        sender.chmod(0o755)
 
     def _stubs(self, bin_: pathlib.Path):
         bin_.mkdir()
-        for name in ("sudo", "npm", "sleep", "systemctl"):
+        for name in ("sudo", "npm", "sleep", "systemctl", "flock"):
             (bin_ / name).write_text("#!/bin/sh\nexit 0\n")
             (bin_ / name).chmod(0o755)
 
@@ -162,7 +169,8 @@ class Machine:
 
     def deploy(self, repo: str, sha: str):
         r = subprocess.run(["bash", str(self.script), repo, sha],
-                           capture_output=True, text=True, env={"HOME": str(self.home)}, timeout=120)
+                           capture_output=True, text=True, env={"HOME": str(self.home), "HEALTH_SECONDS": "1"},
+                           timeout=120)
         state = (self.home / ".deployed" / repo).read_text().rstrip("\n").split("\t")
         return r, state
 
@@ -234,8 +242,10 @@ def test_the_message_shows_when_the_commit_was_not_the_cause(machine, api_answer
     m = machine(api_answers)
     m.outage = True
     r, state = m.deploy("moltrust-api", m.merge("moltstack", "README", "x"))
-    assert state[2].startswith("rolled-back-from:")
-    assert "post-rollback health: 200 database=unavailable" in r.stderr
+    assert state[2].startswith("rolled-back-from:"), r.stderr
+    message = m.message.read_text()
+    assert "\nhealth: 200 database=unavailable\n" in message
+    assert "\nhealth after rollback: 200 database=unavailable\n" in message
 
 
 # ------------------------------------------------- the hourly check (invariant)
@@ -244,6 +254,8 @@ def _invariant(tmp_path, m) -> str:
     yaml = pytest.importorskip("yaml")
     inv = yaml.safe_load((ROOT / "docs/invariants/c-health-names-database.yaml").read_text())
     query = inv["abfrage"]["wert"].replace("/home/moltstack", str(m.home))
+    assert "HEALTH_SECONDS=8" in query
+    query = query.replace("HEALTH_SECONDS=8", "HEALTH_SECONDS=1")
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "HOME": str(m.home)}
     out = subprocess.run(["bash", "-c", query], capture_output=True, text=True, env=env).stdout.strip()
     return "ok" if inv["erwartung"]["wert"] in out else out
