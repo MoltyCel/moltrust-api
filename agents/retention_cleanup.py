@@ -124,6 +124,12 @@ async def main():
     finally:
         await conn.close()
 
+    # The mail copies of the two web forms, same period as contact_inbox. Last,
+    # and without raising: its result is in its own status file, which the
+    # invariant c-form-mails-within-retention reads.
+    from agents import form_mail_retention
+    form_mail_retention.run(loeschen=True)
+
 
 if __name__ == "__main__":
     asyncio.run(main())
