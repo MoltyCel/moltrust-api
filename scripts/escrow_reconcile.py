@@ -47,6 +47,12 @@ Escrow-Vertrag, in dessen Transaktion der Vertrag diese Aufgabe nennt. Bis zum
 23.12.2026 entschied der Status des Marktes. Der heisst nach dem Ablauf
 `expired`, und so standen 5,41 USDC aus Runde 2 fuenf Wochen nach ihrer
 Rueckkehr noch als „liegt wirklich" im Bericht.
+Eine Kampagne kennt keine Awards, sie zahlt je Eintrag. Dort zaehlen die
+Ueberweisungen des Escrow-Vertrags, die er selbst dieser Aufgabe zuschreibt.
+Bis zum 24.12.2026 las das Skript nur `awards`, und 7,50 USDC standen als
+ungeklaert da, obwohl alle 150 Einheiten bezahlt waren. Ist eine Kampagne nur
+zum Teil ausgezahlt und geschlossen, traegt die Zeile zwei Zustaende: das wird
+mit beiden Betraegen gemeldet und nicht geschrieben.
 Nichts hier nimmt an, zahlt, erstattet, verlaengert oder loescht.
 """
 from __future__ import annotations
@@ -57,7 +63,9 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
+from collections import Counter
 
 USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 # Transfer(address,address,uint256)
@@ -70,6 +78,12 @@ HEX32 = re.compile(r"0x[0-9a-f]{64}\b")
 # (docs.taskmarket.dev, „Paid Routes", gelesen am 24.12.2026). `campaign
 # top-up` kostet nur die Einheiten.
 GEBUEHR = 1000
+
+# GET /tasks/{taskId}/campaign/entries, https://api.taskmarket.dev/openapi.json,
+# gelesen am 24.12.2026: ohne Anmeldung, hoechstens 100 je Seite. Direkt und
+# nicht ueber die CLI, weil 1.13.0 den Befehl `campaign entries` nicht hat.
+MARKT_API = "https://api.taskmarket.dev/api"
+MAX_SEITEN = 40
 
 # Die Zustaende, die diese Datei schreiben darf. `escrowed` steht nicht darin:
 # ein Escrow entsteht beim Anlegen der Aufgabe, nicht beim Abgleich.
@@ -336,6 +350,77 @@ def _vertrag_nennt(receipt, vertrag, task_id):
             and len(log.get("topics") or []) > 1 and _klein(log["topics"][1]) == task_id]
 
 
+def escrow_vertraege(task, escrow_receipt):
+    """Die Vertraege, bei denen die Einzahlung zu dieser Aufgabe ankam."""
+    task_id = _klein(task.get("id"))
+    vertraege = {an for _, an, _ in _usdc_transfers(escrow_receipt)
+                 if _vertrag_nennt(escrow_receipt, an, task_id)}
+    if not vertraege or not task.get("requester"):
+        raise RuntimeError("Escrow-Vertrag oder Auftraggeber nicht bestimmbar")
+    return vertraege
+
+
+def kampagne_eintraege(task_id):
+    """Alle bezahlten Eintraege einer Kampagne, ueber alle Seiten.
+
+    Am Seitendeckel wirft die Funktion: eine halbe Liste hiesse weniger
+    ausgezahlt, als es war.
+    """
+    eintraege, cursor = [], None
+    for _ in range(MAX_SEITEN):
+        abfrage = {"state": "paid", "order": "asc", "limit": "100"}
+        if cursor:
+            abfrage["cursor"] = cursor
+        url = (f"{MARKT_API}/tasks/{urllib.parse.quote(task_id, safe='')}/campaign/entries?"
+               f"{urllib.parse.urlencode(abfrage)}")
+        req = urllib.request.Request(url, headers={"accept": "application/json",
+                                                   "user-agent": "escrow-reconcile/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310  # nosec B310 - feste https-Adresse
+            seite = json.loads(r.read())
+        eintraege += seite["entries"]
+        if not seite["hasMore"]:
+            return eintraege
+        cursor = seite["nextCursor"]
+    raise RuntimeError(f"mehr als {MAX_SEITEN} Seiten Eintraege, Liste unvollstaendig")
+
+
+def kampagne_ausgezahlt(task, escrow_receipt, hole_receipt, hole_eintraege):
+    """{mikro, zahl, txs}: was eine Kampagne laut Kette an Teilnehmer auszahlte.
+
+    Vom Markt kommen nur die Hashes. Gezaehlt wird ein USDC-Transfer vom
+    Escrow-Vertrag, zu dem der Vertrag in derselben Transaktion diese Aufgabe
+    mit diesem Empfaenger und diesem Betrag nennt, je Nennung einmal. Was an
+    den Auftraggeber geht, ist eine Rueckgabe und keine Auszahlung.
+
+    Wirft, wenn die Liste kuerzer ist als der Zaehler des Marktes oder ein
+    Beleg fehlt: „nicht gelesen" ist nicht „nicht ausgezahlt".
+    """
+    task_id, wallet = _klein(task.get("id")), _klein(task.get("requester"))
+    vertraege = escrow_vertraege(task, escrow_receipt)
+    eintraege = hole_eintraege(task_id)
+    soll = int((task.get("campaign") or {}).get("settledCount") or 0)
+    if len(eintraege) < soll:
+        raise RuntimeError(f"{len(eintraege)} von {soll} bezahlten Eintraegen gelesen")
+    mikro_summe, zahl, txs = 0, 0, []
+    for tx in dict.fromkeys(e.get("settledTxHash") for e in eintraege):
+        receipt = hole_receipt(tx) if tx else None
+        if not receipt:
+            raise RuntimeError(f"kein Receipt zu {str(tx)[:12]}, Auszahlung nicht pruefbar")
+        if str(receipt.get("status")) != "0x1":
+            continue
+        genannt = Counter((v, _klein(log.get("data"))) for v in vertraege
+                          for log in _vertrag_nennt(receipt, v, task_id))
+        for von, an, betrag in _usdc_transfers(receipt):
+            beleg = (von, f"0x{an[2:]:0>64}{betrag:064x}")
+            if an == wallet or not genannt[beleg]:
+                continue
+            genannt[beleg] -= 1
+            mikro_summe, zahl = mikro_summe + betrag, zahl + 1
+            if tx not in txs:
+                txs.append(tx)
+    return {"mikro": mikro_summe, "zahl": zahl, "txs": txs}
+
+
 def rueckzahlung_zu(task, escrow_receipt, mikro_soll, hole_receipt, hole_verlauf):
     """Die Transaktion, die dieses Escrow an den Auftraggeber zurueckgab, oder None.
 
@@ -351,10 +436,7 @@ def rueckzahlung_zu(task, escrow_receipt, mikro_soll, hole_receipt, hole_verlauf
     Rueckzahlung sein, und „nicht gelesen" ist nicht „nicht zurueck".
     """
     task_id, wallet = _klein(task.get("id")), _klein(task.get("requester"))
-    vertraege = {an for _, an, _ in _usdc_transfers(escrow_receipt)
-                 if _vertrag_nennt(escrow_receipt, an, task_id)}
-    if not vertraege or not wallet:
-        raise RuntimeError("Escrow-Vertrag oder Auftraggeber nicht bestimmbar")
+    vertraege = escrow_vertraege(task, escrow_receipt)
     for t in hole_verlauf(wallet):
         von = _klein(t.get("fromAddress"))
         if (_klein(t.get("contractAddress")) != USDC or _klein(t.get("toAddress")) != wallet
@@ -381,11 +463,33 @@ def markt_haelt_noch(task):
     return str((task.get("escrow") or {}).get("booked")) != "0"
 
 
-def befund(zeile, task, receipts, rueckzahlung=None):
+def ist_kampagne(task):
+    return (task or {}).get("mode") == "campaign"
+
+
+def kampagne_befund(zeile, task, ausgezahlt):
+    """(neuer_zustand oder None, text) fuer eine Kampagne mit Auszahlungen."""
+    ist, soll = ausgezahlt["mikro"], zeile["mikro"]
+    if ist == soll:
+        txs = ausgezahlt["txs"]
+        return "spent", (f"Kampagne ausgezahlt — {ausgezahlt['zahl']} Auszahlungen, {ist} "
+                         f"Mikro-USDC, {len(txs)} tx von {txs[0][:12]} bis {txs[-1][:12]}")
+    stand = f"Kampagne, {ist} von {soll} Mikro-USDC ausgezahlt"
+    if ist > soll:
+        return None, f"{stand} — mehr, als diese Zeile traegt"
+    if markt_haelt_noch(task):
+        return None, f"{stand}, {zeile['alter_tage']:.1f} Tage — der Rest liegt wirklich"
+    zurueck = (task.get("campaign") or {}).get("refunded")
+    return None, (f"{stand}, der Rest liegt nicht mehr im Escrow (laut Markt {zurueck} "
+                  f"erstattet) — ein Zustand traegt beides nicht, die Zeile ist zu teilen")
+
+
+def befund(zeile, task, receipts, rueckzahlung=None, ausgezahlt=None):
     """(neuer_zustand oder None, text) fuer eine Escrow-Zeile.
 
-    `rueckzahlung` ist die belegte Transaktion aus rueckzahlung_zu. Der Status
-    des Marktes allein setzt keine Zeile auf `refunded`.
+    `rueckzahlung` ist die belegte Transaktion aus rueckzahlung_zu,
+    `ausgezahlt` das Ergebnis aus kampagne_ausgezahlt. Der Status des Marktes
+    allein setzt keine Zeile auf `refunded` oder `spent`.
     """
     if task is None:
         return None, "keine Aufgabe zu dieser Escrow-Transaktion gefunden"
@@ -398,6 +502,9 @@ def befund(zeile, task, receipts, rueckzahlung=None):
         if gedeckt:
             return "spent", f"{ref}: {status}/{phase}, abgerechnet — {wie}"
         return None, f"{ref}: {status}/{phase}, Awards ohne volle Deckung — {wie}"
+    if ausgezahlt and ausgezahlt["mikro"]:
+        neu, wie = kampagne_befund(zeile, task, ausgezahlt)
+        return neu, f"{ref}: {status}/{phase}, {wie}"
     if rueckzahlung:
         return "refunded", (f"{ref}: {status}/{phase}, kein Award — Escrow zurueck, "
                             f"tx {rueckzahlung[:12]}")
@@ -408,7 +515,8 @@ def befund(zeile, task, receipts, rueckzahlung=None):
                   f"Tage — Escrow liegt wirklich")
 
 
-def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None, task=None):
+def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None, hole_eintraege=None,
+              task=None):
     """(neuer_zustand oder None, text, task, ungeklaert) fuer ein Escrow.
 
     `zeile` traegt den Betrag im Escrow und die Transaktion der Anlage. Wirft,
@@ -417,17 +525,23 @@ def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None, task=
     hole_receipt = hole_receipt or (lambda h: rpc("eth_getTransactionReceipt", [h]))
     hole_verlauf = hole_verlauf or transferverlauf
     task = task or aufgabe_zu(zeile["tx"], hole_receipt, hole_task)
-    receipts, zurueck = {}, None
+    receipts, zurueck, ausgezahlt = {}, None, None
     awards = (task or {}).get("awards") or []
     for a in awards:
         h = a.get("settlementTxHash")
         if h and h not in receipts:
             receipts[h] = hole_receipt(h)
     if task and not awards:
-        zurueck = rueckzahlung_zu(task, hole_receipt(zeile["tx"]) or {}, zeile["mikro"],
-                                  hole_receipt, hole_verlauf)
-    neu, text = befund(zeile, task, receipts, zurueck)
-    ungeklaert = neu is None and (task is None or bool(awards) or not markt_haelt_noch(task))
+        einzahlung = hole_receipt(zeile["tx"]) or {}
+        if ist_kampagne(task):
+            ausgezahlt = kampagne_ausgezahlt(task, einzahlung, hole_receipt,
+                                             hole_eintraege or kampagne_eintraege)
+        if not (ausgezahlt and ausgezahlt["mikro"]):
+            zurueck = rueckzahlung_zu(task, einzahlung, zeile["mikro"], hole_receipt, hole_verlauf)
+    neu, text = befund(zeile, task, receipts, zurueck, ausgezahlt)
+    zu_viel = bool(ausgezahlt) and ausgezahlt["mikro"] > zeile["mikro"]
+    ungeklaert = neu is None and (task is None or bool(awards) or zu_viel
+                                  or not markt_haelt_noch(task))
     return neu, text, task, ungeklaert
 
 

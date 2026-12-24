@@ -32,6 +32,14 @@ herkunft: >
   Escrow-Vertrag, mit dieser Aufgabe in derselben Transaktion. Ein Verlauf, der
   nicht zum Kontostand passt, ergibt UNREADABLE. Ausloeser und Schweigeprobe:
   tests/test_escrow_rueckzahlung.py.
+  24.12.2026: auch fuer Kampagnen war sie blind. TSK-RXW7WB5T hatte am 22.12.
+  alle 150 Einheiten ausgezahlt, 7,50 USDC in 110 Transaktionen, und gelesen
+  wurden nur Awards, die es bei Kampagnen nicht gibt. Ab dem 05.01.2027 haette
+  f-no-stale-escrow die Zeile als liegendes Escrow gemeldet. Seitdem zaehlen die
+  Ueberweisungen des Escrow-Vertrags, die er dieser Aufgabe zuschreibt. Ist eine
+  Kampagne geschlossen und nur zum Teil ausgezahlt, meldet die Pruefung sie
+  ebenfalls, mit dem Wort „von Hand": die Zeile ist dann zu teilen. Ausloeser und
+  Schweigeprobe: tests/test_escrow_kampagne.py.
   24.12.2026 (ops FIX-ESCROW-AUFSTOCKUNG-1223): eine Aufstockung waere als Zeile
   ohne Aufgabe liegen geblieben und haette die Zeile der Anlage mitgenommen,
   weil der Markt die erhoehte Summe auszahlt. Diese Pruefung haette „gleich"

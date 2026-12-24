@@ -15,6 +15,7 @@ Gebuehr folgen der Doku des Marktes (docs.taskmarket.dev, „Paid Routes",
 gelesen am 24.12.2026): `update` kostet 0.001 USDC plus die Erhoehung in einer
 Zahlung, `campaign top-up` nur die Einheiten.
 """
+import io
 import json
 import re
 import sys
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_escrow_rueckzahlung import (
-    FREMD, RELAY, VERTRAG, WALLET, aufgabe, einzahlung, er, rueckzahlung, transfer, usdc_log, wache, wr)
+    FREMD, RELAY, VERTRAG, WALLET, aufgabe, einzahlung, er, rueckzahlung, transfer, usdc_log, wache, wort, wr)
 
 AUFGABE = "0x" + "a1" * 32
 ANLAGE = "0x" + "b1" * 32          # Escrow-Transaktion der Anlage, Relay -> Vertrag
@@ -32,6 +33,7 @@ EINZAHLUNG_2 = "0x" + "c2" * 32    # Wallet -> Relay, zur Aufstockung
 ABRECHNUNG = "0x" + "d1" * 32
 ZURUECK = "0x" + "e1" * 32
 NONCE = "0x" + "f1" * 32
+HELFER = "0x" + "8" * 40
 
 # 0.541 bei der Anlage, dann auf 1.000 erhoeht: 0.459 dazu und 0.001 Gebuehr.
 ZEILE_ANLAGE = ["140", "0.541000", ANLAGE, "6.0",
@@ -59,6 +61,7 @@ def welt(monkeypatch):
         "markt": {AUFGABE: aufgabe("TSK-AUFSTOCK", AUFGABE, ANLAGE, 1000000,
                                    status="open", phase="active", booked=1000000)},
         "marktfehler": None,
+        "eintraege": [],
         "kette": {ANLAGE: einzahlung(AUFGABE, 541000),
                   EINZAHLUNG_2: zahlung(460000)},
         "verlauf": [transfer("0x1", FREMD, WALLET, 5000000),
@@ -93,7 +96,13 @@ def welt(monkeypatch):
         return sum(int(t["valueRawInteger"]) * (1 if t["toAddress"] == wallet.lower() else -1)
                    for t in w["verlauf"]) / 1e6
 
+    def urlopen(anfrage, timeout=None):
+        """GET /tasks/{id}/campaign/entries, die bezahlten Eintraege."""
+        assert f"/api/tasks/{AUFGABE}/campaign/entries?" in anfrage.full_url
+        return io.BytesIO(json.dumps({"entries": w["eintraege"], "hasMore": False, "nextCursor": None}).encode())
+
     monkeypatch.setattr(er, "subprocess", SimpleNamespace(run=run))
+    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(er, "rpc", lambda methode, p: w["kette"].get(p[0]))
     monkeypatch.setattr(wr, "ankr_multichain_url", lambda: "https://rpc.ankr.com/multichain/test")
     monkeypatch.setattr(wr, "_ankr_transfers", lambda wallet, url: list(w["verlauf"]))
@@ -155,6 +164,20 @@ def test_eine_kampagne_zahlt_beim_aufstocken_keine_gebuehr(welt, monkeypatch, ca
     erstatten(welt, 1001000)
     _, marken, aus = abgleich(monkeypatch, capsys)
     assert marken == {140: "ERSTATTET", 141: "ERSTATTET"}, aus.out
+
+
+def test_eine_aufgestockte_kampagne_ist_ausgezahlt(welt, monkeypatch, capsys):
+    welt["markt"][AUFGABE].update(mode="campaign", reward="1001000", status="completed", phase="resolved",
+                                  escrow={"booked": "0"}, campaign={"settledCount": 2})
+    welt["kette"][ABRECHNUNG] = {"status": "0x1", "logs": [
+        log for an, mikro in ((FREMD, 541000), (HELFER, 460000)) for log in (
+            usdc_log(VERTRAG, an, mikro),
+            {"address": VERTRAG, "topics": ["0x731d", AUFGABE, wort(an)],
+             "data": wort(an) + format(mikro, "064x")})]}
+    welt["eintraege"] = [{"state": "paid", "settledTxHash": ABRECHNUNG}] * 2
+    _, marken, aus = abgleich(monkeypatch, capsys, "--apply")
+    assert marken == {140: "ABGERECHNET", 141: "ABGERECHNET"}, aus.out
+    assert welt["geschrieben"] == [(140, "spent"), (141, "spent")]
 
 
 def test_mehrere_aufstockungen_derselben_aufgabe(welt, monkeypatch, capsys):

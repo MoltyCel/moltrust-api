@@ -55,8 +55,14 @@ def main() -> int:
         # Buchhaltung, sondern eine Pruefung, die nicht gelesen hat.
         print(f"UNREADABLE #{exc.zeile_id}: {exc}")
         return 0
-    abweichend = [f"#{z['id']} {neu if neu in er.SCHREIBBAR else 'ohne Aufgabe'} — {text}"
-                  for z, neu, text, task, _ in urteile if neu in er.SCHREIBBAR or task is None]
+    abweichend = []
+    for z, neu, text, task, offen in urteile:
+        # Eine teils ausgezahlte und geschlossene Kampagne schreibt der Abgleich
+        # nicht fort. Schwiege die Wache dazu, zaehlte f-no-stale-escrow die
+        # Zeile nach 14 Tagen als liegendes Escrow.
+        if neu in er.SCHREIBBAR or task is None or (offen and er.ist_kampagne(task)):
+            was = neu or ("von Hand" if task else "ohne Aufgabe")
+            abweichend.append(f"#{z['id']} {was} — {text}")
 
     if abweichend:
         print("ABWEICHUNG " + "; ".join(abweichend)[:800])
