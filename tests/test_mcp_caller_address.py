@@ -14,9 +14,11 @@ import os
 import pathlib
 import subprocess
 import sys
+import types
 import urllib.error
 import urllib.request
 
+import httpx
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -122,3 +124,37 @@ def test_the_check_names_a_missing_a_wrong_and_an_unseen_address():
     assert len(check.judge("t", "198.51.100.7", [("/p", None, None)])) == 2
     assert len(check.judge("t", "198.51.100.7", [("/p", "192.0.2.44", "198.51.100.7")])) == 1
     assert len(check.judge("t", "198.51.100.7", [])) == 1
+
+
+@pytest.fixture()
+def caller_address(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "services"))
+    import caller_address
+    return caller_address
+
+
+@pytest.mark.parametrize("url", ["https://api.moltrust.ch/x", "https://example.com/x",
+                                 "http://127.0.0.1.example.com/x", "http://192.168.1.4/x"])
+def test_the_address_does_not_leave_the_machine(caller_address, url):
+    # As after a redirect: the headers of the first request are already set.
+    request = httpx.Request("GET", url, headers=check.as_nginx("198.51.100.7"))
+    caller_address.stamp(request, "198.51.100.7")
+    assert not {"x-real-ip", "x-forwarded-for"} & set(request.headers)
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8000/x", "http://localhost:3003/x",
+                                 "http://[::1]:3006/x"])
+def test_our_services_get_the_address(caller_address, url):
+    request = httpx.Request("GET", url)
+    caller_address.stamp(request, "198.51.100.7")
+    assert [request.headers[h] for h in caller_address.HEADERS] == ["198.51.100.7"] * 2
+
+
+@pytest.mark.parametrize("peer,expected", [
+    ("198.51.100.7", "198.51.100.7"), ("2001:db8::9", "2001:db8::9"),
+    ("127.0.0.1", None), ("::1", None), ("testclient", None), (None, None)])
+def test_only_an_outside_address_is_a_caller(caller_address, peer, expected):
+    client = types.SimpleNamespace(host=peer) if peer else None
+    context = types.SimpleNamespace(request=types.SimpleNamespace(client=client))
+    mcp = types.SimpleNamespace(_mcp_server=types.SimpleNamespace(request_context=context))
+    assert caller_address.caller_of(mcp) == expected
