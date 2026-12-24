@@ -23,7 +23,7 @@ herkunft: >
   24.12.2026 (ops FIX-MOLTGUARD-KONTO-1223, ASVS 5.0 V13.2.2). MoltGuard gets an
   operating system account and a database role of its own, due by 31.03.2027. As
   long as the role does not exist, this check stays silent until that day and
-  reports it afterwards. Once it exists, the check compares account, role, rights
-  and file modes every day. Account, unit and grants live on the host, so only
-  the host can answer. The code side is held by src/invariants/db-role.test.ts in
-  moltguard.
+  reports it afterwards. Once it exists, the check compares account, role, rights,
+  file modes and MoltGuard's own copy of the payment address every day. Account,
+  unit and grants live on the host, so only the host can answer. The code side is
+  held by src/invariants/db-role.test.ts in moltguard.

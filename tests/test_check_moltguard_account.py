@@ -20,6 +20,8 @@ GRANT SELECT (key, owner_did) ON api_keys TO moltguard;
 GRANT INSERT, DELETE ON request_log TO moltguard;
     EXECUTE format('GRANT USAGE ON SEQUENCE %s TO moltguard', s);
 """
+ADDRESS = "0x" + "aA" * 20
+SECRETS = f'OTHER=1\nBASE_ADDR=0xold\nexport BASE_ADDR="{ADDRESS.lower()}"\n'
 RIGHTS = [["api_keys", "SELECT", "key"], ["api_keys", "SELECT", "owner_did"],
           ["request_log", "INSERT", "id"], ["request_log", "INSERT", "ip"], ["request_log", "DELETE", ""]]
 
@@ -29,9 +31,10 @@ def host(monkeypatch, tmp_path):
     """The server after the switch; a test changes one answer."""
     secrets = tmp_path / "secrets"
     secrets.touch(mode=0o600)
+    secrets.write_text(SECRETS)
     role_file = tmp_path / "role.sql"
     role_file.write_text(ROLE_FILE)
-    state = {"account": "moltguard", "role": [["1"]], "groups": ["moltguard"], "tcp": 0,
+    state = {"account": "moltguard", "role": [["1"]], "groups": ["moltguard"], "wallet": ADDRESS,
              "sessions": [["moltguard", "2"]], "attributes": [], "rights": RIGHTS, "secrets": secrets}
 
     def ask(sql):
@@ -44,8 +47,7 @@ def host(monkeypatch, tmp_path):
     monkeypatch.setattr(cma, "ask", ask)
     monkeypatch.setattr(cma, "process_account", lambda: state["account"])
     monkeypatch.setattr(cma, "groups", lambda: state["groups"])
-    monkeypatch.setattr(cma, "tcp_connections", lambda: state["tcp"])
-    monkeypatch.setattr(cma, "wake", lambda: None)
+    monkeypatch.setattr(cma, "moltguard", lambda path: {"payment": {"wallet": state["wallet"]}})
     monkeypatch.setattr(cma, "SECRETS", secrets)
     monkeypatch.setattr(cma, "ROLE_FILE", role_file)
     return state
@@ -67,7 +69,7 @@ def test_before_the_switch_the_deadline_decides(host):
     ({"account": "moltstack"}, "runs as moltstack"),
     ({"groups": ["moltguard", "moltstack"]}, "in group moltstack"),
     ({"sessions": [["moltguard", "1"], ["moltstack", "3"]]}, "3 database session(s) of MoltGuard use role moltstack"),
-    ({"tcp": 1}, "1 TCP connection(s)"),
+    ({"wallet": "0x" + "bb" * 20}, "asks for payment to 0xbbbb"),
     ({"attributes": [["role moltguard is a member of moltstack"]]}, "member of moltstack"),
     ({"rights": RIGHTS + [["agents", "SELECT", "did"]]}, "has SELECT on agents"),
     ({"rights": RIGHTS + [["api_keys", "SELECT", "email"]]}, "has SELECT on api_keys.email"),
@@ -98,14 +100,10 @@ def test_a_role_file_without_grants_is_unreadable(host, capsys):
     assert capsys.readouterr().out.startswith("UNREADABLE")
 
 
-def test_connections_are_counted_by_account(monkeypatch):
-    # `ss -tneH` as an account that owns none of the three processes.
-    lines = ["ESTAB 0 0 127.0.0.1:40112 127.0.0.1:5432 uid:1002 ino:1 sk:1 <->",
-             "ESTAB 0 0 127.0.0.1:40114 127.0.0.1:5432 uid:10021 ino:2 sk:2 <->",
-             "ESTAB 0 0 127.0.0.1:40116 127.0.0.1:5432 ino:3 sk:3 <->"]
-    monkeypatch.setattr(cma.pwd, "getpwnam", lambda _n: type("P", (), {"pw_uid": 1002}))
-    monkeypatch.setattr(cma.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "\n".join(lines)}))
-    assert cma.tcp_connections() == 1
+def test_a_missing_payment_address_is_unreadable(host, capsys):
+    host["wallet"] = None
+    assert cma.main() == 2
+    assert "payment address" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(os.environ.get("MOLTRUST_ENV") != "ci", reason="creates roles, only on the CI database")
@@ -137,10 +135,10 @@ def test_a_plain_role_gets_the_answers_from_postgresql(monkeypatch):
         monkeypatch.setattr(cma, "ask", lambda sql: psql("plain_check", "ci-plain", sql))
         monkeypatch.setattr(cma, "process_account", lambda: "moltguard")
         monkeypatch.setattr(cma, "groups", lambda: ["moltguard"])
-        monkeypatch.setattr(cma, "tcp_connections", lambda: 0)
-        monkeypatch.setattr(cma, "wake", lambda: None)
+        monkeypatch.setattr(cma, "moltguard", lambda path: {"payment": {"wallet": ADDRESS}})
         secrets = pathlib.Path(os.environ["HOME"], ".check-moltguard-account-test")
         secrets.touch(mode=0o600)
+        secrets.write_text(SECRETS)
         monkeypatch.setattr(cma, "SECRETS", secrets)
         role_file = secrets.with_suffix(".sql")
         role_file.write_text(ROLE_FILE)

@@ -6,12 +6,14 @@ Runs on the server as moltstack (ops FIX-MOLTGUARD-KONTO-1223). Asks:
 1. Which account owns the MoltGuard process, and is it in the group moltstack?
 2. Which role do MoltGuard's database sessions use? They carry
    `application_name = moltguard`, which PostgreSQL shows to every role.
-3. Does the account hold a TCP connection to port 5432? `ss -e` names the
-   account of a connection; process ids of another account are hidden from us.
-4. Are the rights of the role those of `ops/account/moltguard_role.sql` in the
+3. Are the rights of the role those of `ops/account/moltguard_role.sql` in the
    deployed MoltGuard, no more and no less? Less means the file changed and was
    not applied.
-5. Can other accounts read ~/.moltrust_secrets?
+4. Can other accounts read ~/.moltrust_secrets?
+5. Does MoltGuard ask for payment to BASE_ADDR? It reads the address from a file
+   of its own, which has to follow when the address changes.
+
+scripts/check_db_login.py asks how both services log in.
 
 Prints one line per finding and the number of findings last. UNREADABLE and
 exit 2 when one of the questions had no answer.
@@ -22,6 +24,7 @@ due by 2027-03-31. From the next day on a missing role is a finding.
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import pathlib
 import pwd
@@ -128,18 +131,24 @@ def groups() -> list[str]:
     return r.stdout.split()
 
 
-def wake() -> None:
-    """MoltGuard closes idle sessions after 30 s; /health opens one."""
-    ports = re.findall(r"^(?:export\s+)?PORT=[\"']?(\d+)", ENV_FILE.read_text(), re.M)
-    url = f"http://127.0.0.1:{ports[-1] if ports else 3000}/health"
-    urllib.request.urlopen(url, timeout=10).read()  # nosec B310 - fixed scheme and host
+def line_value(path: pathlib.Path, name: str) -> str | None:
+    """The value of one named line, never the whole file."""
+    hits = re.findall(rf"^\s*(?:export\s+)?{name}=(.*)$", path.read_text(), re.M)
+    return re.sub(r"[\"'\s]", "", hits[-1]) if hits else None
 
 
-def tcp_connections() -> int:
-    """Connections of the account to port 5432, by the uid `ss -e` prints."""
-    uid = pwd.getpwnam(ACCOUNT).pw_uid
-    r = subprocess.run(["ss", "-tneH", "dport = :5432"], capture_output=True, text=True, timeout=30, check=True)
-    return sum(f"uid:{uid}" in line.split() for line in r.stdout.splitlines())
+def moltguard(path: str) -> dict:
+    url = f"http://127.0.0.1:{int(line_value(ENV_FILE, 'PORT') or 3000)}{path}"
+    with urllib.request.urlopen(url, timeout=10) as r:  # nosec B310 - fixed scheme and host
+        return json.load(r)
+
+
+def payment_finding() -> list[str]:
+    want = line_value(SECRETS, "BASE_ADDR")
+    have = moltguard("/api/info").get("payment", {}).get("wallet")
+    if not want or not have:
+        raise Unreadable("payment address of MoltGuard or BASE_ADDR is missing")
+    return [] if want.lower() == have.lower() else [f"MoltGuard asks for payment to {have}, BASE_ADDR is {want}"]
 
 
 def findings(today: datetime.date) -> list[str]:
@@ -154,24 +163,22 @@ def findings(today: datetime.date) -> list[str]:
         out.append(f"MoltGuard runs as {account}, expected {ACCOUNT}")
     if SHARED in groups():
         out.append(f"account {ACCOUNT} is in group {SHARED}")
-    wake()
+    moltguard("/health")  # idle sessions close after 30 s, this opens one
     sessions = ask("select usename, count(*) from pg_stat_activity where application_name = 'moltguard' group by 1 order by 1")
     if not sessions:
         raise Unreadable("MoltGuard has no database session")
     out += [f"{n} database session(s) of MoltGuard use role {role}" for role, n in sessions if role != ACCOUNT]
-    if n := tcp_connections():
-        out.append(f"account {ACCOUNT} holds {n} TCP connection(s) to PostgreSQL")
     out += [row[0] for row in ask(ROLE_SQL) if row[0]]
     out += rights_findings(granted(ROLE_FILE.read_text()), ask(RIGHTS_SQL))
     if SECRETS.stat().st_mode & 0o077:
         out.append(f"{SECRETS} is open to other accounts")
-    return out
+    return out + payment_finding()
 
 
 def main() -> int:
     try:
         found = findings(datetime.datetime.now(datetime.timezone.utc).date())
-    except (Unreadable, OSError, subprocess.SubprocessError) as e:
+    except (Unreadable, OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"UNREADABLE: {e}")
         return 2
     for f in found:
