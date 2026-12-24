@@ -204,7 +204,7 @@ BLEIBT = {
     ("scripts/evergreen_verify.py", "main"): (
         1, "Only when the cooldown is broken or more than one post went out."),
     ("scripts/linkedin_auth_check.py", "main"): (
-        3, "Re-authorisation by hand, a failed renewal, or an unhealthy token."),
+        2, "A failed renewal, or an unhealthy token."),
     ("scripts/linkedin_metrics.py", "main"): (
         1, "Asks Lars to enter the LinkedIn numbers from the panel."),
     ("scripts/post_video.py", "post_to_bluesky"): (
