@@ -61,6 +61,35 @@ async def test_self_signed_svid_with_a_bundle_is_403(async_client, credit_test_a
         await _cleanup(uri)
 
 
+async def test_a_bundle_whose_only_ca_has_expired_is_503(async_client, credit_test_agent, _no_rate_limit,
+                                                         monkeypatch, tmp_path):
+    """The SVID is fine; the bundle is ours to renew (ops FIX-SPIFFE-BUNDLE-ABLAUF-1223)."""
+    old = CA(days=1, start_days=-10)
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [old]})
+    uri = _uri()
+    try:
+        r = await _bind(async_client, await credit_test_agent(), uri, *make_svid(uri, ca=old))
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"]["code"] == "trust_bundle_unreadable"
+        assert await _stored(uri) == (0, 0)
+    finally:
+        await _cleanup(uri)
+
+
+async def test_a_trust_domain_too_long_for_a_file_name_is_422(async_client, credit_test_agent, _no_rate_limit,
+                                                              monkeypatch, tmp_path):
+    """255 characters are a valid trust domain and, with .crt, no file name."""
+    configure(monkeypatch, tmp_path, {})
+    uri = _uri("a" * 255)
+    try:
+        r = await _bind(async_client, await credit_test_agent(), uri, *make_svid(uri))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "trust_bundle_missing"
+        assert await _stored(uri) == (0, 0)
+    finally:
+        await _cleanup(uri)
+
+
 @pytest.mark.parametrize("weak", ["rsa1024", "secp256k1", "p224"])
 async def test_svid_with_a_weak_key_is_403(weak, async_client, credit_test_agent, _no_rate_limit,
                                            monkeypatch, tmp_path):
