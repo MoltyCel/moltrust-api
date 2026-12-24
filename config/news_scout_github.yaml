@@ -1,0 +1,129 @@
+# Watched GitHub authors and repositories for the News Scout section "GitHub"
+# (ops NEWS-SCOUT-GITHUB-QUELLE-1223).
+#
+# agents/news_scout_github.py reads this file on every run. A new author or
+# repository is one line here; no code change. A missing or malformed file
+# stops the run with an error, like config/news_scout_watchlist.yaml.
+#
+# How many lines the digest shows is set in config/news_scout_watchlist.yaml
+# under limits, entry GitHub.
+
+# Requests to the GitHub API per run. Each author and each repository costs one
+# request, a second page one more. When the number is reached, the remaining
+# sources are not read, and the digest names their count.
+max_requests: 40
+# Pages of 50 entries read per source. More entries than that in 48 hours also
+# count as a source not read in full.
+pages_per_source: 3
+
+# An issue or discussion opened within the last 48 hours always counts. An
+# older one that was updated counts only from this number of comments on.
+min_comments: 10
+
+# Lines of one author or repository that come first. Further ones follow after
+# the other sources, so one busy repository does not fill the section.
+per_source: 2
+
+# Public gists of these accounts. A gist counts when its description names one
+# of the protocols or topics below: the same people also publish logs and data
+# exports.
+authors:
+  - aeoess          # Agent Passport System, cases for PAP, AP2, A2A
+  - getscelto       # Scelto, cases for PAP and ACP
+  - giskard09       # Agent Authority Conformance lab
+  - Selliksss       # x402
+  - babyblueviper1  # evidence records
+  - chopmob-cloud   # decision provenance
+  - suirindo        # agent trust, receipts
+  - nutstrut        # settlement and operation binding
+
+# Issues and discussions of these public repositories. `all: true` takes every
+# thread, for repositories that are about agent identity, authority or payments
+# as a whole. The others pass the topic list below; the protocol names do not
+# count there, since every thread in the x402 repository is about x402.
+repos:
+  - repo: personal-agent-protocol/personal-agent-protocol
+    all: true
+  - repo: google-agentic-commerce/AP2
+    all: true
+  - repo: w3c-cg/ai-agent-protocol
+    all: true
+  - repo: NOSAI-Federation/community
+    all: true
+  - repo: NOSAI-Federation/agent-governance-vocabulary
+    all: true
+  - repo: erc-8004/erc-8004-contracts
+    all: true
+  - repo: trustoverip/aimwg-trust-enabled-agents
+    all: true
+  - repo: visa/trusted-agent-protocol
+    all: true
+  - repo: agentic-commerce-protocol/agentic-commerce-protocol
+  - repo: Universal-Commerce-Protocol/ucp
+  - repo: a2aproject/A2A
+  - repo: x402-foundation/x402
+  - repo: modelcontextprotocol/modelcontextprotocol
+  - repo: OWASP/Top-10-for-Personal-Agents
+
+# Our own accounts. Their threads and gists are no news for us.
+ignore_authors:
+  - MoltyCel
+  - VCOne-AI
+  - moltrust-agent
+
+# Phrases matched on word boundaries in the title, case-insensitive.
+protocols:
+  - personal-agent-protocol
+  - Personal Agent Protocol
+  - PAP
+  - Poppy
+  - AP2
+  - Agent Payments Protocol
+  - ACP
+  - Agentic Commerce Protocol
+  - UCP
+  - A2A
+  - x402
+  - ERC-8004
+  - Trusted Agent Protocol
+  - AAT
+  - Web Bot Auth
+topics:
+  # identity and authority
+  - DPoP
+  - zcap
+  - agent identity
+  - agent card
+  - identity
+  - DID
+  - verifiable credential
+  - verifiable credentials
+  - authorization
+  - authorisation
+  - authentication
+  - delegation
+  - delegated
+  - mandate
+  - mandates
+  - revocation
+  - consent
+  - passport
+  # evidence
+  - attestation
+  - attestations
+  - evidence
+  - provenance
+  - audit trail
+  - receipt
+  - receipts
+  - signed
+  - signature
+  - signatures
+  - key discovery
+  - trust
+  - verification
+  # payments
+  - payment
+  - payments
+  - settlement
+  - dispute

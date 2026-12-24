@@ -106,6 +106,8 @@ def off_filter(items: list[tuple[str, dict]]) -> list[tuple[str, str, dict]]:
             bad.append(("deals", section, item))
         elif section == ns.DACH_TOPIC and not ns.dach_relevant(item):
             bad.append(("dach", section, item))
+        elif section == ns.GITHUB_TOPIC and not ns.github_relevant(item):
+            bad.append(("github", section, item))
     return bad
 
 
