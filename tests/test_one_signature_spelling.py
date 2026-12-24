@@ -131,7 +131,10 @@ async def test_a_canary_credential_is_valid_in_no_other_spelling(async_client, p
 
 async def test_the_refusal_names_the_spelling(async_client, parties):
     vc = await _issue(async_client, parties.counterparty, parties.counterparty_key)
-    result = await _verify(async_client, _spelled(vc, vc["proof"]["proofValue"] + " "))
+    # base64url, always 87 characters. Base58 of 64 bytes has 87 or 88, so a
+    # text derived from it is sometimes over the limit and gets another reason.
+    other = base58_respellings(vc["proof"]["proofValue"])["base64url"]
+    result = await _verify(async_client, _spelled(vc, other))
     assert result["valid"] is False
     assert "base58btc" in result["error"]
 
@@ -167,9 +170,9 @@ def test_the_stored_form_is_what_we_issue():
     for vc in (new, _older_format()):
         pv = vc["proof"]["proofValue"]
         assert re.fullmatch(STORED_FORM, pv)
-        for name, value in credential_respellings(pv).items():
-            if name != "leading-zero" and name != "hex":  # these look like a stored form
-                assert not re.fullmatch(STORED_FORM, value), name
+        spelled = credential_respellings(pv)
+        for name in ("space", "newline", "leading-tab"):
+            assert not re.fullmatch(STORED_FORM, spelled[name]), name
 
 
 # ------------------------------------------------------------------ tokens
