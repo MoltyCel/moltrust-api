@@ -3215,7 +3215,8 @@ def test_the_gate_runs_with_immutable_from_prev_when_it_knows_the_option():
 def test_mcp_restart_only_when_its_code_changed_and_never_fatal():
     src = _DEPLOY_SH.read_text()
     api = src[src.index("deploy_api() {"):src.index("restart_mcp_if_changed() {")]
-    assert api.index('bring_api_up "$SHA" || return 1') < api.index("restart_mcp_if_changed")
+    up = 'bring_api_up "$SHA" || { HEALTH_FAILED=$HEALTH_LAST; return 1; }'
+    assert api.index(up) < api.index("restart_mcp_if_changed")
     fn = src[src.index("restart_mcp_if_changed() {"):]
     fn = fn[:fn.index("\n}\n")]
     assert 'git diff --quiet "$PREV" "$SHA" -- services/ requirements.txt' in fn
