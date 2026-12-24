@@ -871,9 +871,10 @@ async def reseller_billing(payer_ref: str = Depends(require_reseller)):
 # ---------------------------------------------------------------------------
 # Reseller applications (POST /reseller/apply) — intake only, no account
 # ---------------------------------------------------------------------------
-# An application is a row in reseller_applications plus a Telegram notice to
-# the operator. It NEVER creates an accounts or reseller_accounts row: becoming
-# a reseller stays a manual step (scripts/create_reseller.py / admin tab).
+# An application is a row in reseller_applications, a mail copy, and a Telegram
+# notice to the operator that names the row id and nothing the applicant typed.
+# It NEVER creates an accounts or reseller_accounts row: becoming a reseller
+# stays a manual step (scripts/create_reseller.py / admin tab).
 #
 # Rate limit: a local slowapi limiter (precedent: app/caep.py), keyed on the
 # CIDR-gated client IP resolver from app.main, imported lazily because main
@@ -949,20 +950,16 @@ def _ip_hash(request: Request) -> str:
     return "sha256:" + hashlib.sha256(f"reseller-apply|{anon}".encode()).hexdigest()
 
 
-def _application_notice(body: ApplyBody) -> str:
-    """Plain text (sent with parse_mode=None), so nothing the applicant typed can
-    be interpreted as Telegram markup. Long free text is truncated."""
-    desc = body.product_description
-    if len(desc) > 600:
-        desc = desc[:600] + " [...]"
-    return (
-        "New reseller application (stored in reseller_applications, status=new)\n"
-        f"Company: {body.company}\n"
-        f"Contact: {body.contact_name}\n"
-        f"Email: {body.email}\n"
-        f"Expected agents: {body.expected_agent_count}\n"
-        f"Product: {desc}"
-    )
+def _application_notice(app_id) -> str:
+    """The Telegram notice: the number of the application and where to read it.
+
+    Takes the row id and nothing else, so no field of the form can get in
+    (ops FIX-FORMULAR-KOPIEN-1223). The text is kept outside the database as
+    well: in the decision queue, its register and the daily filing.
+    """
+    return (f"Neuer Reseller-Antrag {app_id}. Lesen und beantworten im Postfach "
+            f"{RESELLER_APPLY_MAIL_TO}; fehlt die Mail, steht der Antrag in der "
+            "Tabelle reseller_applications.")
 
 
 def _send_application_notice(text: str) -> bool:
@@ -1079,7 +1076,7 @@ async def reseller_apply(request: Request, body: ApplyBody,
         )
     sent = False
     try:
-        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(body)))
+        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(app_id)))
     except Exception as e:  # never fail the request on a notification problem
         log.error("reseller apply: telegram notice failed: %s", type(e).__name__)
     if sent:

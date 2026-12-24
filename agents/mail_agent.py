@@ -222,6 +222,22 @@ SYSTEM_MAILS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (r"^MolTrust Daily Stats\b", "scripts/daily_stats.sh", ("daily_stats", "Daily Stats")),
 )
 
+# ── Mail copies of our web forms (ops FIX-FORMULAR-KOPIEN-1223) ──
+#
+# app/reseller.py and app/contact.py send every submission to a mailbox read
+# here, from our own address. Until 24.12.2026 the subject (company or name), a
+# model summary and a draft went to Telegram and into the proposal store. The
+# draft was addressed to ourselves: the agent answers the From address, and the
+# visitor stands in Reply-To only. Such a mail is now announced by its number;
+# it is read and answered in the mailbox. A forged one is cut the same way.
+FORMULAR_MAILS: tuple[tuple[str, str], ...] = (
+    # (start of the subject, name of the form in the message)
+    ("Reseller application:", "Reseller-Antrag"),
+    ("[MolTrust Contact]", "Kontaktformular"),
+)
+_FORMULAR_NR = re.compile(r"(?m)^(?:Application|Submission) ID: "
+                          r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\s*$")
+
 # ── Account notices (Lars, 17.12.2026, issue comment 7801998597) ──
 DIENSTE = ("github.com", "infomaniak.com", "infomaniak.ch", "stripe.com", "coinbase.com",
            "pypi.org", "npmjs.com", "npmjs.org")
@@ -854,6 +870,22 @@ def system_mail(mail: Mail) -> tuple[str, str, tuple[str, ...]] | None:
     return None
 
 
+def formular_mail(mail: Mail) -> str | None:
+    """"Reseller-Antrag <number>" for a mail copy of one of our forms, or None.
+
+    The last number in the mail counts: the forms write theirs below the free
+    text, so a number typed into the form does not replace it.
+    """
+    if mail.absender not in EIGENE_ABSENDER:
+        return None
+    betreff = " ".join(mail.betreff.split())
+    for anfang, name in FORMULAR_MAILS:
+        if betreff.startswith(anfang):
+            nummern = _FORMULAR_NR.findall(mail.text)
+            return f"{name} {nummern[-1] if nummern else 'ohne Nummer'}"
+    return None
+
+
 def standard_liste(mail: Mail) -> bool:
     """A W3C or IETF list (List-Id). Lars writes there himself: no draft."""
     m = re.search(r"<([^<>\s]+)>", mail.kopf.get("List-Id", ""))
@@ -959,12 +991,19 @@ def konto_namen(mail: Mail) -> list[str]:
 def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     """Priority, category, one reason. `modell(system, user) -> dict | None`.
 
-    Order: list mail, failed sender authentication, reporter list, our own
-    system mail, account notice, the other phishing rules, then the model.
+    Order: mail copy of a web form, list mail, failed sender authentication,
+    reporter list, our own system mail, account notice, the other phishing
+    rules, then the model.
     `abgleich` looks names up in the coordination issue; without it an account
     notice is reported at once, the louder side.
     """
     lang = sprache(f"{mail.betreff}\n{mail.text}")
+    formular = formular_mail(mail)
+    if formular:
+        # Before every rule that quotes the subject, and without a model call:
+        # what a visitor typed stays in the mailbox and the database.
+        return Einordnung("heute", "Kunde/Anfrage", "Formular auf moltrust.ch.",
+                          f"{formular}, Inhalt nur im Postfach.", lang, False, "regel (Formular)")
     kurz = f"Mail von {mail.absender} mit Betreff „{mail.betreff[:80]}“."
     liste = listenpost(mail)
     if liste:
@@ -1331,7 +1370,7 @@ def anbieten(vid: str, send=None) -> bool:
         text = nachricht(v)
         v["weg"] = weg(v.get("kategorie", ""))
         markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")),
-                     mit_aendern=not v.get("noreply"),
+                     mit_aendern=not (v.get("noreply") or v.get("formular")),
                      mit_chat=v["weg"] == WEG_CHAT and bool(v.get("entwurf")))
         mid = send(text, channel=notify.STATS, parse_mode="HTML", reply_markup=markup,
                    art="mail-entwurf")
@@ -2439,6 +2478,7 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     """
     e = einordnen(mail, modell, abgleich)
     liste = listenpost(mail)
+    formular = formular_mail(mail)
     gemeldet = None
     an_chat = ist_melder(mail)
     nr = noreply_adresse(mail)
@@ -2470,7 +2510,13 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
          "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick,
          # Both keys mark a proposal made after MAIL-NOREPLY-1; pruefe_noreply reads them.
          "reply_to": (reply_to(mail) or [""])[0], "noreply": plattform(nr) if nr else None}
-    if an_chat:
+    if formular:
+        # Subject and Reply-To hold what the visitor typed; neither is stored.
+        v.update({"formular": True, "betreff": formular, "reply_to": "",
+                  "status": "beantwortet" if beantwortet else "wartet",
+                  "hinweis": "von Lars beantwortet" if beantwortet
+                  else f"Lesen und beantworten im Postfach {mail.empfaenger}."})
+    elif an_chat:
         v["hinweis"] = AN_CHAT
     elif beantwortet:
         v.update({"status": "beantwortet", "hinweis": "von Lars beantwortet"})
@@ -3881,7 +3927,8 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     finally:
         with contextlib.suppress(Exception):
             c.logout()
-    if not roh or stand is None:
+    # No draft for a form mail, not on request either: it would carry the content.
+    if not roh or stand is None or formular_mail(mail):
         return None
     if stand["juenger"] or not stand["geprueft"]:
         with _vorschlaege_gesperrt() as dd:
