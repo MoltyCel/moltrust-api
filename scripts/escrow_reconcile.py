@@ -30,6 +30,13 @@ angenommen, wenn dessen `escrowTxHash` wieder genau diese Transaktion nennt.
 Eine Liste im Code waere eine zweite Wahrheit neben task_watch.py und haette
 die Runde-2-Aufgabe nicht gekannt, die dort nie stand.
 
+Eine Aufstockung nennt der Markt nicht: `escrowTxHash` bleibt die Anlage. Sie
+steht unter ihrer Einzahlung im Buch, mit der Task-ID im Zweck
+(scripts/taskmarket_pay.py). Der Zweck ist Text. Er gilt nur, wenn der Markt die
+Aufgabe kennt und die Transaktion der Zeile genau ihren Betrag aus der Wallet
+des Auftraggebers bewegt. Alle Zeilen einer Aufgabe werden zusammen beurteilt,
+denn ausgezahlt und erstattet wird ihre Summe.
+
 Geschrieben wird nur `spent` oder `refunded`, nur auf Zeilen, die noch
 `escrowed` sind, und nur wenn die Kette die Abrechnung bestaetigt: jede
 Award-Transaktion existiert, ist erfolgreich, und sie bewegt mindestens den
@@ -47,6 +54,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -55,6 +63,13 @@ USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 # Transfer(address,address,uint256)
 XFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 ZERO32 = "0x" + "0" * 64
+HEX32 = re.compile(r"0x[0-9a-f]{64}\b")
+
+# `task update` kostet 0.001 USDC plus die Erhoehung, in einer Zahlung. Die
+# Gebuehr steht damit in der Zeile der Aufstockung und nie im Escrow
+# (docs.taskmarket.dev, „Paid Routes", gelesen am 24.12.2026). `campaign
+# top-up` kostet nur die Einheiten.
+GEBUEHR = 1000
 
 # Die Zustaende, die diese Datei schreiben darf. `escrowed` steht nicht darin:
 # ein Escrow entsteht beim Anlegen der Aufgabe, nicht beim Abgleich.
@@ -95,7 +110,29 @@ def cli(*args, timeout=120):
     try:
         return json.loads(out.stdout)
     except ValueError:
-        return {}
+        pass
+    # Einen Fehler nennt die CLI auf stderr, als letzte JSON-Zeile.
+    for zeile in reversed((out.stderr or "").splitlines()):
+        try:
+            return dict(json.loads(zeile))
+        except (ValueError, TypeError):
+            continue
+    return {}
+
+
+def markt_aufgabe(task_id):
+    """Die Aufgabe beim Markt, oder None, wenn er sie nicht kennt.
+
+    Jede andere Antwort ohne Aufgabe wirft. Ein Markt, der nicht antwortet, sah
+    vorher aus wie eine Zeile ohne Aufgabe, und die Wache blieb gruen.
+    """
+    antwort = cli("task", "get", task_id)
+    if antwort.get("data"):
+        return antwort["data"]
+    grund = str(antwort.get("error") or "")
+    if "data" in antwort or "not found" in grund.lower():
+        return None
+    raise RuntimeError(f"Markt nicht lesbar ({grund[:80] or 'keine Antwort'})")
 
 
 def psql(sql):
@@ -140,7 +177,7 @@ def offene_zeilen():
             for r in psql("""
         SELECT id, usdc, coalesce(tx_hash, ''),
                round((extract(epoch from (now()-spent_at))/86400)::numeric, 2),
-               left(purpose, 60)
+               regexp_replace(purpose, '[[:space:]]+', ' ', 'g')
           FROM pool_spend WHERE state = 'escrowed' ORDER BY spent_at, id""")]
 
 
@@ -181,7 +218,7 @@ def task_id_kandidaten(receipt):
 def aufgabe_zu(tx_hash, hole_receipt=None, hole_task=None):
     """Die Aufgabe, deren Escrow genau diese Transaktion ist, oder None."""
     hole_receipt = hole_receipt or (lambda h: rpc("eth_getTransactionReceipt", [h]))
-    hole_task = hole_task or (lambda t: (cli("task", "get", t) or {}).get("data"))
+    hole_task = hole_task or markt_aufgabe
     receipt = hole_receipt(tx_hash)
     if not receipt:
         return None
@@ -190,6 +227,47 @@ def aufgabe_zu(tx_hash, hole_receipt=None, hole_task=None):
         if d and str(d.get("escrowTxHash", "")).lower() == tx_hash.lower():
             return d
     return None
+
+
+def aufgabe_aus_zweck(zeile, hole_receipt=None, hole_task=None):
+    """Die Aufgabe, zu der diese Zeile eingezahlt hat, oder None.
+
+    Der Beleg einer Einzahlung nennt keine Aufgabe, das tut nur der Zweck.
+    Deshalb muss die Transaktion zu beidem passen: zum Betrag der Zeile und zur
+    Wallet des Auftraggebers.
+    """
+    hole_receipt = hole_receipt or (lambda h: rpc("eth_getTransactionReceipt", [h]))
+    hole_task = hole_task or markt_aufgabe
+    kandidaten = [k for k in dict.fromkeys(HEX32.findall(_klein(zeile.get("zweck"))))
+                  if k != _klein(zeile["tx"])]
+    receipt = hole_receipt(zeile["tx"]) if kandidaten else None
+    if not receipt or str(receipt.get("status")) != "0x1":
+        return None
+    zahler = {von for von, _, mikro_usdc in _usdc_transfers(receipt) if mikro_usdc == zeile["mikro"]}
+    for kandidat in kandidaten:
+        d = hole_task(kandidat)
+        if d and _klein(d.get("id")) == kandidat and _klein(d.get("requester")) in zahler:
+            return d
+    return None
+
+
+def escrow_betrag(task, zeilen):
+    """(Mikro-USDC im Escrow, Gebuehren in den Zeilen, ob der Markt das bestaetigt).
+
+    Ohne Aufstockung ist es der Betrag der Zeile, wie er dasteht. Sonst zaehlt je
+    Aufstockung hoechstens eine Gebuehr als nicht eingezahlt, und nur, wenn die
+    Rechnung dann das Preisgeld ergibt, das der Markt nennt. Geht sie nicht auf,
+    fehlt eine Zeile oder das Preisgeld wurde gesenkt: dann bleibt die Summe
+    stehen, und geschrieben wird nichts.
+    """
+    summe = sum(z["mikro"] for z in zeilen)
+    dazu = sum(_klein(z["tx"]) != _klein(task.get("escrowTxHash")) for z in zeilen)
+    if not dazu:
+        return summe, 0, True
+    for gebuehren in range(0, dazu * GEBUEHR + 1, GEBUEHR):
+        if str(summe - gebuehren) == str(task.get("reward")):
+            return summe - gebuehren, gebuehren, True
+    return summe, 0, False
 
 
 def abrechnung_gedeckt(task, receipts, mikro_soll):
@@ -330,15 +408,15 @@ def befund(zeile, task, receipts, rueckzahlung=None):
                   f"Tage — Escrow liegt wirklich")
 
 
-def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None):
-    """(neuer_zustand oder None, text, task, ungeklaert) fuer eine Escrow-Zeile.
+def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None, task=None):
+    """(neuer_zustand oder None, text, task, ungeklaert) fuer ein Escrow.
 
-    Der eine Weg fuer Abgleich und Wache (check_escrow_abschluss.py). Wirft,
+    `zeile` traegt den Betrag im Escrow und die Transaktion der Anlage. Wirft,
     wenn Markt, Knoten oder Verlauf keine Auskunft geben.
     """
     hole_receipt = hole_receipt or (lambda h: rpc("eth_getTransactionReceipt", [h]))
     hole_verlauf = hole_verlauf or transferverlauf
-    task = aufgabe_zu(zeile["tx"], hole_receipt, hole_task)
+    task = task or aufgabe_zu(zeile["tx"], hole_receipt, hole_task)
     receipts, zurueck = {}, None
     awards = (task or {}).get("awards") or []
     for a in awards:
@@ -351,6 +429,60 @@ def beurteile(zeile, hole_receipt=None, hole_task=None, hole_verlauf=None):
     neu, text = befund(zeile, task, receipts, zurueck)
     ungeklaert = neu is None and (task is None or bool(awards) or not markt_haelt_noch(task))
     return neu, text, task, ungeklaert
+
+
+class NichtLesbar(RuntimeError):
+    """Markt, Knoten oder Verlauf gaben zu einer Zeile keine Auskunft."""
+
+    def __init__(self, zeile, grund):
+        super().__init__(f"{type(grund).__name__}: {grund}")
+        self.zeile_id = zeile["id"]
+
+
+def usdc(mikro_usdc):
+    return f"{mikro_usdc // 1_000_000}.{mikro_usdc % 1_000_000:06d}"
+
+
+def _beurteile_aufgabe(task, zeilen):
+    """(neuer_zustand oder None, text, ungeklaert) fuer alle Zeilen einer Aufgabe."""
+    betrag, gebuehren, bestaetigt = escrow_betrag(task, zeilen)
+    if not bestaetigt:
+        return None, (f"{task.get('referenceCode') or '?'}: die Zeilen "
+                      f"{' '.join('#' + str(z['id']) for z in zeilen)} ergeben {usdc(betrag)} USDC, der Markt "
+                      f"nennt {usdc(int(task.get('reward') or 0))} — eine Buchung fehlt oder das Preisgeld "
+                      f"wurde gesenkt"), True
+    escrow = {**zeilen[0], "mikro": betrag, "tx": task["escrowTxHash"],
+              "alter_tage": max(z["alter_tage"] for z in zeilen)}
+    neu, text, _, ungeklaert = beurteile(escrow, task=task)
+    if len(zeilen) > 1:
+        text += (f"; {' '.join('#' + str(z['id']) for z in zeilen)} zusammen {usdc(betrag)} USDC im Escrow"
+                 + (f", dazu {usdc(gebuehren)} Gebuehr" if gebuehren else ""))
+    return neu, text, ungeklaert
+
+
+def beurteile_alle(zeilen):
+    """Je Zeile (zeile, neuer_zustand oder None, text, task, ungeklaert).
+
+    Der eine Weg fuer Abgleich und Wache (check_escrow_abschluss.py). Die Zeilen
+    einer Aufgabe bekommen dasselbe Urteil. Wirft NichtLesbar mit der Zeile, an
+    der eine Quelle keine Auskunft gab.
+    """
+    gruppen = {}
+    for z in zeilen:
+        try:
+            task = aufgabe_zu(z["tx"]) or aufgabe_aus_zweck(z)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt oder Knoten
+            raise NichtLesbar(z, exc) from exc
+        gruppen.setdefault(_klein(task["id"]) if task else z["id"], (task, []))[1].append(z)
+    urteil = {}
+    for task, gruppe in gruppen.values():
+        try:
+            neu, text, ungeklaert = (_beurteile_aufgabe(task, gruppe) if task
+                                     else (*befund(gruppe[0], None, {}), True))
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt, Knoten oder Verlauf
+            raise NichtLesbar(gruppe[0], exc) from exc
+        urteil.update({z["id"]: (z, neu, text, task, ungeklaert) for z in gruppe})
+    return [urteil[z["id"]] for z in zeilen]
 
 
 def main() -> int:
@@ -366,19 +498,17 @@ def main() -> int:
         print(f"Datenbank nicht lesbar: {exc}", file=sys.stderr)
         return 2
 
-    bericht = []
-    for z in zeilen:
-        if not z["tx"]:
-            bericht.append({**z, "neu": None, "text": "Zeile ohne tx_hash", "ungeklaert": True})
-            continue
-        try:
-            neu, text, task, offen = beurteile(z)
-        except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt, Knoten oder Verlauf
-            # Vor dem ersten Schreiben: ein halb gelesener Lauf schreibt nichts.
-            print(f"#{z['id']} nicht lesbar: {type(exc).__name__}: {exc}", file=sys.stderr)
-            return 2
-        bericht.append({**z, "neu": neu, "text": text, "ungeklaert": offen,
-                        "ref": (task or {}).get("referenceCode")})
+    bericht = [{**z, "neu": None, "text": "Zeile ohne tx_hash", "ungeklaert": True}
+               for z in zeilen if not z["tx"]]
+    try:
+        urteile = beurteile_alle([z for z in zeilen if z["tx"]])
+    except NichtLesbar as exc:
+        # Vor dem ersten Schreiben: ein halb gelesener Lauf schreibt nichts.
+        print(f"#{exc.zeile_id} nicht lesbar: {exc}", file=sys.stderr)
+        return 2
+    bericht += [{**z, "neu": neu, "text": text, "ungeklaert": offen,
+                 "ref": (task or {}).get("referenceCode")}
+                for z, neu, text, task, offen in urteile]
     ungeklaert = sum(b["ungeklaert"] for b in bericht)
 
     geschrieben = []

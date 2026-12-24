@@ -5,6 +5,7 @@ Eine Zeile fuer `f-escrow-abschluss-gebucht`. Liest, schreibt nichts.
 
     gleich 2 Escrow-Zeilen, keine abgerechnete darunter
     ABWEICHUNG #95 spent — TSK-09GC1Y9D: completed/resolved, abgerechnet …
+    ABWEICHUNG #141 ohne Aufgabe — keine Aufgabe zu dieser Escrow-Transaktion …
     UNREADABLE psql: …
 
 f-no-stale-escrow meldet, dass ein Escrow liegt. Diese Pruefung meldet das
@@ -15,6 +16,10 @@ ohne selbst eine zu erzeugen. Am 16.10.2026 standen drei seit dem 9.10.
 ausgezahlte Zeilen weiter auf `escrowed`, und nur ihr Alter hielt sie aus der
 Meldung heraus. Drei Tage spaeter haette die Invariante fuenf statt zwei
 gezeigt und keine Stelle dieser Zahl angesehen, dass drei davon falsch sind.
+
+Eine Zeile ohne Aufgabe ist seit dem 24.12.2026 ein Befund. Sie wird nie
+fortgeschrieben, und bis dahin stand das nur im Bericht des Abgleichs, den
+niemand taeglich liest (ops FIX-ESCROW-AUFSTOCKUNG-1223).
 
 Die Beurteilung kommt aus `escrow_reconcile.py` und nicht aus einer zweiten
 Abfrage: eine Wache mit eigener Rechnung laeuft gegen den Abschlussweg
@@ -37,28 +42,26 @@ def main() -> int:
         print(f"UNREADABLE {exc}")
         return 0
 
-    abweichend, gelesen = [], 0
     for z in zeilen:
         if not z["tx"]:
             # Eine Zeile ohne Escrow-Transaktion ist nicht beurteilbar, und
             # b-pool-spend-has-state ist nicht die Stelle, die das faengt.
             print(f"UNREADABLE #{z['id']} ohne tx_hash")
             return 0
-        try:
-            neu, text, _, _ = er.beurteile(z)
-        except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt oder Kette
-            # SystemExit mit: ein fehlendes BASE_RPC ist keine Abweichung in
-            # der Buchhaltung, sondern eine Prüfung, die nicht gelesen hat.
-            print(f"UNREADABLE #{z['id']}: {type(exc).__name__}: {exc}")
-            return 0
-        gelesen += 1
-        if neu in er.SCHREIBBAR:
-            abweichend.append(f"#{z['id']} {neu} — {text}")
+    try:
+        urteile = er.beurteile_alle(zeilen)
+    except er.NichtLesbar as exc:
+        # Auch ein fehlendes BASE_RPC: das ist keine Abweichung in der
+        # Buchhaltung, sondern eine Pruefung, die nicht gelesen hat.
+        print(f"UNREADABLE #{exc.zeile_id}: {exc}")
+        return 0
+    abweichend = [f"#{z['id']} {neu if neu in er.SCHREIBBAR else 'ohne Aufgabe'} — {text}"
+                  for z, neu, text, task, _ in urteile if neu in er.SCHREIBBAR or task is None]
 
     if abweichend:
         print("ABWEICHUNG " + "; ".join(abweichend)[:800])
     else:
-        print(f"gleich {gelesen} Escrow-Zeilen, keine abgerechnete darunter")
+        print(f"gleich {len(urteile)} Escrow-Zeilen, keine abgerechnete darunter")
     return 0
 
 

@@ -32,5 +32,12 @@ herkunft: >
   Escrow-Vertrag, mit dieser Aufgabe in derselben Transaktion. Ein Verlauf, der
   nicht zum Kontostand passt, ergibt UNREADABLE. Ausloeser und Schweigeprobe:
   tests/test_escrow_rueckzahlung.py.
+  24.12.2026 (ops FIX-ESCROW-AUFSTOCKUNG-1223): eine Aufstockung waere als Zeile
+  ohne Aufgabe liegen geblieben und haette die Zeile der Anlage mitgenommen,
+  weil der Markt die erhoehte Summe auszahlt. Diese Pruefung haette „gleich"
+  gesagt, ebenso bei einem Markt, der nicht antwortet. Seitdem gelten alle
+  Zeilen einer Aufgabe zusammen, eine Zeile ohne Aufgabe ist eine Abweichung,
+  und ein Markt ohne Antwort ergibt UNREADABLE. Ausloeser und Schweigeprobe:
+  tests/test_escrow_aufstockung.py.
   Abschlussweg und Beurteilung: scripts/escrow_reconcile.py, Wache:
   scripts/check_escrow_abschluss.py.
