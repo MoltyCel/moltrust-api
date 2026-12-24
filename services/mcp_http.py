@@ -61,6 +61,11 @@ register_ads_tools(mcp)
 from canary_mcp_tools import register_canary_tools  # noqa: E402
 register_canary_tools(mcp)
 
+# Our services count limits per address: tell them who is calling, not that it
+# was this process (ops FIX-MCP-RATELIMIT-1223).
+from caller_address import install as _name_the_caller  # noqa: E402
+_name_the_caller(mcp)
+
 # Override settings for HTTP deployment behind nginx
 # serverInfo.version in the initialize answer (ops REGISTRY-MCP, 01.12.2026).
 # FastMCP leaves it unset, and the low-level server then reports the version of
