@@ -4,6 +4,17 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
+
+- Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
+  `revoked`) and `GET /wallet/{address}` (a wallet with payments on record and no
+  DID) answer with
+  `register_url: https://api.moltrust.ch/identity/register-pop`. Until now it was
+  `https://moltrust.ch/register`, a page that answers 404.
+- The address takes a `POST`. Fetch the challenge first with
+  `GET /identity/register-challenge`.
+- `/wallet/{address}` no longer appends `?wallet=` to it.
+
 ## Live with the deploy of ops FIX-FELDER-STILL-1223 — register routes name the fields they ignored
 
 - Live since 24.12.2026. `POST /identity/register`, `/identity/register-pop` and
