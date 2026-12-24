@@ -23,6 +23,7 @@ import sys
 import threading
 import urllib.parse
 
+import httpx
 import pytest
 
 from tests.test_deploy_health_names_database import Machine, git, moltguard_answers
@@ -34,6 +35,7 @@ INVARIANT = ROOT / "docs/invariants/c-web-deploy-only-reviewed.yaml"
 GATE = ".github/workflows/predeploy-gate.yml"
 DRIFT = ".github/workflows/drift-check.yml"
 REPO = "/repos/MoltyCel/moltrust-web"
+NO_PR = "no pull request merged into main brought it"
 
 pytestmark = pytest.mark.skipif(
     any(shutil.which(t) is None for t in ("git", "curl", "sha256sum")),
@@ -122,9 +124,11 @@ class WebMachine(Machine):
             text = text.replace(old, new)
         self._install_api(text)
         # app/notify.py gets its text on stdin; anything else is a real script.
+        # HOME is another one here, so a user-installed httpx has to be named.
+        site = pathlib.Path(httpx.__file__).parent.parent
         sender = self.api / "venv" / "bin" / "python"
         sender.write_text(f'#!/bin/sh\nif [ "$1" = -m ]; then cat > "{self.message}"; '
-                          f'else exec "{sys.executable}" "$@"; fi\n')
+                          f'else PYTHONPATH="{site}" exec "{sys.executable}" "$@"; fi\n')
 
     def _install_api(self, deploy_sh: str):
         """deploy.sh and what it calls, committed as the deployed moltrust-api."""
@@ -137,7 +141,7 @@ class WebMachine(Machine):
             files[CHECK] = text
             files[ACCEPTED] = (ROOT / ACCEPTED).read_text()
         self._write(self.api, files)
-        git(self.api, "commit", "-qm", "deploy.sh")
+        git(self.api, "commit", "-qm", "deploy.sh", "--allow-empty")
         self.script.write_text(deploy_sh)
         self._deployed("moltrust-api", git(self.api, "rev-parse", "HEAD"))
 
@@ -150,9 +154,8 @@ class WebMachine(Machine):
 
     def patience(self, seconds: int):
         """How long a deploy waits for GitHub, 300 seconds in deploy.sh."""
-        text = self.script.read_text()
-        if "WEB_REVIEW_WAIT=300" in text:
-            self._install_api(text.replace("WEB_REVIEW_WAIT=300", f"WEB_REVIEW_WAIT={seconds}"))
+        self._install_api(re.sub(r"(?m)^WEB_REVIEW_WAIT=\d+", f"WEB_REVIEW_WAIT={seconds}",
+                                 self.script.read_text()))
 
 
 @pytest.fixture()
@@ -166,14 +169,15 @@ def web(tmp_path):
         s.server_close()
 
 
-def refused(web, r, state, good: str):
-    """Nothing moved: not the page, not the record, not the checkout."""
+def refused(web, r, state, good: str, why: str):
+    """Nothing moved: not the page, not the record, not the checkout. And the
+    message gives the reason, so a check that crashed does not pass for a no."""
     assert web.live() == "good", r.stderr
     assert (r.returncode, state[0], state[2]) == (1, good, "ok"), r.stderr
     assert git(web.web, "rev-parse", "HEAD") == good
     log = [json.loads(x) for x in (web.home / "selftest/deploy-log.jsonl").read_text().splitlines()]
     assert log[-1]["status"] == "refused"
-    assert "moltrust-web" in web.message.read_text()
+    assert why in web.message.read_text()
 
 
 # ------------------------------------------------------------------ refused
@@ -181,7 +185,7 @@ def refused(web, r, state, good: str):
 def test_a_direct_push_does_not_reach_the_website(web):
     good = git(web.web, "rev-parse", "HEAD")
     r, state = web.deploy("moltrust-web", web.push("pushed"))
-    refused(web, r, state, good)
+    refused(web, r, state, good, NO_PR)
 
 
 def test_a_direct_push_does_not_ride_along_with_the_next_pull_request(web):
@@ -190,25 +194,25 @@ def test_a_direct_push_does_not_ride_along_with_the_next_pull_request(web):
     merged = web.push("x", "docs.md")
     web.hub.merged(merged, run("success"))
     r, state = web.deploy("moltrust-web", merged)
-    refused(web, r, state, good)
-    assert direct[:8] in web.message.read_text()
+    refused(web, r, state, good, f"{direct[:8]}: {NO_PR}")
 
 
-@pytest.mark.parametrize("runs", [
-    [run("failure")],
-    [run("success"), run("failure", DRIFT)],
-    [run("success", number=1), run("failure", number=2)],
-    [run("success", DRIFT)],
-    [run("cancelled")],
-    [run(None)],
-    [],
-], ids=["red gate", "red other check", "red after green", "no gate", "cancelled", "unfinished", "no run"])
-def test_a_merge_without_green_checks_does_not_reach_the_website(web, runs):
+@pytest.mark.parametrize("runs, why", [
+    ([run("failure")], "predeploy-gate.yml ended failure"),
+    ([run("success"), run("failure", DRIFT)], "drift-check.yml ended failure"),
+    ([run("success", number=1), run("failure", number=2)], "predeploy-gate.yml ended failure"),
+    ([run("success", DRIFT)], "predeploy-gate.yml has not run"),
+    ([run("skipped")], "predeploy-gate.yml ended skipped"),
+    ([run("cancelled")], "predeploy-gate.yml ended cancelled"),
+    ([run(None)], "predeploy-gate.yml has not finished"),
+    ([], "predeploy-gate.yml has not run"),
+], ids=["red gate", "red other check", "red after green", "no gate", "skipped gate", "cancelled", "unfinished", "no run"])
+def test_a_merge_without_green_checks_does_not_reach_the_website(web, runs, why):
     good = git(web.web, "rev-parse", "HEAD")
     sha = web.push("merged")
     web.hub.merged(sha, *runs)
     r, state = web.deploy("moltrust-web", sha)
-    refused(web, r, state, good)
+    refused(web, r, state, good, why)
 
 
 @pytest.mark.parametrize("pr", [{"base": "staging"}, {"merge_commit": "b" * 40}],
@@ -218,7 +222,7 @@ def test_a_pull_request_that_did_not_bring_this_commit_does_not_count(web, pr):
     sha = web.push("pushed")
     web.hub.merged(sha, run("success"), **pr)
     r, state = web.deploy("moltrust-web", sha)
-    refused(web, r, state, good)
+    refused(web, r, state, good, NO_PR)
 
 
 def test_an_open_pull_request_does_not_count(web):
@@ -227,7 +231,7 @@ def test_an_open_pull_request_does_not_count(web):
     web.hub.merged(sha, run("success"))
     web.hub.pulls[sha][0]["merged_at"] = None
     r, state = web.deploy("moltrust-web", sha)
-    refused(web, r, state, good)
+    refused(web, r, state, good, NO_PR)
 
 
 def test_no_answer_from_github_is_not_a_yes(web):
@@ -236,7 +240,7 @@ def test_no_answer_from_github_is_not_a_yes(web):
     web.hub.merged(sha, run("success"))
     web.hub.status = 500
     r, state = web.deploy("moltrust-web", sha)
-    refused(web, r, state, good)
+    refused(web, r, state, good, "HTTP 500")
 
 
 def test_a_missing_token_is_not_a_yes(web):
@@ -245,7 +249,7 @@ def test_a_missing_token_is_not_a_yes(web):
     web.hub.merged(sha, run("success"))
     (web.home / ".moltrust_secrets").write_text("")
     r, state = web.deploy("moltrust-web", sha)
-    refused(web, r, state, good)
+    refused(web, r, state, good, "MOLTYCEL_GH_TOKEN is not set")
 
 
 # ----------------------------------------------------------------- deployed
@@ -337,8 +341,15 @@ def test_the_daily_check_names_a_live_commit_that_nobody_reviewed(web):
 
 def test_the_daily_check_notices_a_deploy_check_that_lets_everything_through(web):
     web.hub.merged(git(web.web, "rev-parse", "HEAD"), run("success"))
-    (web.api / CHECK).write_text("")
+    (web.api / CHECK).write_text("print('reviewed')")
     assert "BLIND" in _invariant(web)
+
+
+@pytest.mark.parametrize("script", ["", "raise RuntimeError"], ids=["silent", "crash"])
+def test_the_daily_check_does_not_take_a_broken_check_for_a_no(web, script):
+    web.hub.merged(git(web.web, "rev-parse", "HEAD"), run("success"))
+    (web.api / CHECK).write_text(script)
+    assert _invariant(web).startswith("UNREADABLE")
 
 
 def test_the_daily_check_is_unreadable_without_github(web):
