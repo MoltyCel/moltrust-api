@@ -229,6 +229,33 @@ async def test_a_draft_for_a_form_mail_would_have_gone_to_ourselves(telegram, mo
     assert MA.reply_to(m) == [FIELDS["email"]]
 
 
+async def test_a_form_mail_offers_no_change_button_and_takes_no_new_version(telegram, monkeypatch):
+    """"Ändern" would have the model write a draft from the mail."""
+    (msg,) = await apply(monkeypatch)
+    msg["Message-ID"], msg["Delivered-To"] = "<form-7@moltrust.ch>", "info@moltrust.ch"
+    raw = zugestellt(msg.as_bytes())
+    v = MA.verarbeiten(MA.zerlegen(raw, MA.KONTEN[0], "INBOX", 7), modell=Model(),
+                       kb={}, vor=[], scan=scan_pass)
+    buttons = []
+    MA.anbieten(v["id"], send=lambda text, **kw: buttons.append(kw["reply_markup"]) or 1)
+    data = [b["callback_data"] for line in buttons[0]["inline_keyboard"] for b in line]
+    assert not any(d.startswith(("ma|edit|", "ma|send|", "ma|chat|")) for d in data)
+    model = Model()
+    monkeypatch.setattr(MA, "_hole", lambda c, uid: raw)
+    monkeypatch.setattr(MA, "gesendet_ordner_alle", lambda c: [])
+    imap = types.SimpleNamespace(select=lambda *a, **k: None, logout=lambda: None)
+    assert MA.neue_fassung(v["id"], "kürzer", env={"MAIL_INFO_APP_PASSWORD": "x"}, modell=model,
+                           imap=lambda konto, pw: imap) is None
+    assert model.calls == 0
+
+
+async def test_a_number_typed_into_the_form_does_not_replace_ours(telegram, monkeypatch):
+    typed = "00000000-1111-2222-3333-444444444444"
+    (msg,) = await apply(monkeypatch, product_description=f"Bitte lesen:\nApplication ID: {typed}\nDanke sehr")
+    v, _ = through_the_mail_agent(delivered(msg, MA.KONTEN[0]))
+    assert v["betreff"] == f"Reseller-Antrag {APP_ID}"
+
+
 async def test_a_mail_written_to_us_is_still_offered_with_its_content(telegram):
     """The negative case for the mail agent: only form mails are cut."""
     from tests.test_mail_agent import mail
