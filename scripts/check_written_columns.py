@@ -14,6 +14,8 @@ Collected are the column list of each INSERT and the SET list of each UPDATE
 information_schema.columns. Findings:
   - a table the database does not have;
   - a column its table does not have.
+A missing table that every writing file also creates (CREATE TABLE IF NOT
+EXISTS, as app/admin_totp.py does at the first login) is named and not counted.
 
 Not seen: a table or column name put together at run time, an INSERT without a
 column list, and SQL in .sql, .sh and .js files. The statements with a name put
@@ -37,7 +39,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 DIRS = ("agent", "agents", "app", "lib", "moltbook", "monitor", "operator", "ops",
@@ -55,6 +57,7 @@ UPSERT = re.compile(r"\bdo\s+update\s+set\s", re.IGNORECASE)
 OPEN_NAME = re.compile(r"\b(?:insert\s+into|update)\s+(?:\w+\.)?" + HOLE, re.IGNORECASE)
 SET_END = re.compile(r"\b(?:where|from|returning)\b|;", re.IGNORECASE)
 COLUMN = re.compile(r"^" + NAME + r"$", re.IGNORECASE)
+CREATE = re.compile(r"\bcreate\s+table\s+if\s+not\s+exists\s+(?:public\.)?" + NAME, re.IGNORECASE)
 SQL_COMMENT = re.compile(r"--[^\n]*")
 
 
@@ -141,17 +144,38 @@ def writes_in(source: str, rel: str) -> tuple[list[Write], int]:
     return writes, open_names
 
 
+def sources(root: Path = ROOT) -> Iterator[tuple[str, str]]:
+    for d in DIRS:
+        for path in sorted((root / d).rglob("*.py")):
+            if "node_modules" not in path.parts:
+                yield str(path.relative_to(root)), path.read_text(encoding="utf-8")
+
+
 def writes(root: Path = ROOT) -> tuple[list[Write], int]:
     out: list[Write] = []
     open_names = 0
-    for d in DIRS:
-        for path in sorted((root / d).rglob("*.py")):
-            if "node_modules" in path.parts:
-                continue
-            found, n = writes_in(path.read_text(encoding="utf-8"), str(path.relative_to(root)))
-            out += found
-            open_names += n
+    for rel, source in sources(root):
+        found, n = writes_in(source, rel)
+        out += found
+        open_names += n
     return out, open_names
+
+
+def on_demand(found: list[Write], have: dict[str, set[str]],
+              created: dict[str, set[str]]) -> set[str]:
+    """Missing tables that every file writing them creates first."""
+    return {t for t in {w.table for w in found} - set(have)
+            if {w.where.rpartition(":")[0] for w in found if w.table == t} <= created.get(t, set())}
+
+
+def creators(root: Path = ROOT) -> dict[str, set[str]]:
+    """The files that create a table themselves, per table."""
+    out: dict[str, set[str]] = {}
+    for rel, source in sources(root):
+        for _, text in sql_strings(ast.parse(source)):
+            for m in CREATE.finditer(text):
+                out.setdefault(m.group(1).lower(), set()).add(rel)
+    return out
 
 
 def schema(db: str) -> dict[str, set[str]]:
@@ -194,11 +218,14 @@ def main(argv: list[str] | None = None) -> int:
         if not found:
             raise RuntimeError("no INSERT or UPDATE found in the sources")
         have = schema(args.db)
+        later = on_demand(found, have, creators())
     except (OSError, RuntimeError, SyntaxError, subprocess.SubprocessError) as e:
         print(f"UNREADABLE: {type(e).__name__}: {e}", file=sys.stderr)
         print(-1)
         return 2
-    result = findings(found, have)
+    result = findings([w for w in found if w.table not in later], have)
+    for table in sorted(later):
+        print(f"{table}: not there yet, created by the file that writes it")
     for line in result:
         print(line)
     print(f"{len({(w.table, w.column) for w in found})} columns of "

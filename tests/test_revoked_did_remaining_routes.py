@@ -279,8 +279,7 @@ async def test_incident_silence_probe(async_client, agents):
 # ── GET /music/verify/{credential_id} ───────────────────────────────────────
 
 class _MusicConn:
-    """The real connection, except that a music_credentials lookup returns
-    `row`: init_db.sql declares that table in a shape the route does not read."""
+    """The real connection, except that a music_credentials lookup returns `row`."""
 
     def __init__(self, conn, row):
         self._conn, self._row = conn, row

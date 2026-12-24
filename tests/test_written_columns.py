@@ -24,6 +24,10 @@ def _ci_schema():
 # app_with_lifespan, because some tables are created by the app at startup.
 @pytest.mark.asyncio
 async def test_every_written_column_exists(app_with_lifespan):
+    from app import admin_totp
+    from app.main import db_pool
+    async with db_pool.acquire() as conn:
+        await admin_totp.ensure_table(conn)  # created at the first login, not at startup
     found, _ = check.writes()
     # A reader that finds next to nothing would pass as well.
     assert len({w.table for w in found}) > 50, "the reader no longer sees the writes"
@@ -136,6 +140,25 @@ def test_names_put_together_at_run_time_are_counted():
                                'U = f"UPDATE t SET {pairs} WHERE b = 1"\n')
     assert got == {("t", "a")}
     assert open_names == 4
+
+
+def test_only_a_table_its_own_writer_creates_may_be_missing():
+    found = [check.Write("a", "x", "app/a.py:1"), check.Write("b", "x", "app/a.py:2"),
+             check.Write("b", "x", "app/b.py:3"), check.Write("c", "x", "app/c.py:4")]
+    created = {"a": {"app/a.py"}, "b": {"app/a.py"}}
+    assert check.on_demand(found, {}, created) == {"a"}
+    assert check.on_demand(found, {"a": set()}, created) == set()
+
+
+def test_a_missing_column_is_red_on_the_command_line(monkeypatch, capsys):
+    monkeypatch.setattr(check, "writes", lambda: ([check.Write("t", "a", "app/a.py:1")], 0))
+    monkeypatch.setattr(check, "schema", lambda db: {"t": {"b"}})
+    assert check.main([]) == 1
+    out = capsys.readouterr().out.strip().splitlines()
+    assert out[0] == "t.a: no such column, written at app/a.py:1" and out[-1] == "1"
+    monkeypatch.setattr(check, "schema", lambda db: {"t": {"a"}})
+    assert check.main([]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "0"
 
 
 def test_an_unreadable_schema_is_not_green(monkeypatch, capsys):
