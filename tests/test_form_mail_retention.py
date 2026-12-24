@@ -127,3 +127,16 @@ def test_the_period_is_the_one_of_the_database():
 def test_both_forms_mail_the_mailbox_this_step_reads():
     from app import reseller
     assert contact.CONTACT_RECIPIENT == reseller.RESELLER_APPLY_MAIL_TO == F.konto().login
+
+
+def test_without_the_variable_the_password_comes_from_the_secrets_file(state, monkeypatch):
+    """The cron line of the daily job does not have to load the secrets file."""
+    from app import notify
+    secrets = state / "secrets"
+    secrets.write_text("MAIL_INFO_APP_PASSWORD='from-the-file'\n", encoding="utf-8")
+    monkeypatch.delenv("MAIL_INFO_APP_PASSWORD", raising=False)
+    monkeypatch.setenv("MOLTRUST_SECRETS_FILE", str(secrets))
+    monkeypatch.setattr(notify, "_ENV_CACHE", {})
+    b, seen = box(), []
+    doc = go(b, env=None, imap=lambda k, pw: seen.append(pw) or b)
+    assert doc["ok"] is True and seen == ["from-the-file"]

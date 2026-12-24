@@ -41,7 +41,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agents import mail_agent as MA  # noqa: E402
-from app import paths  # noqa: E402
+from app import notify, paths  # noqa: E402
 
 log = logging.getLogger("retention")
 
@@ -151,7 +151,9 @@ def run(*, loeschen: bool, env=None, imap=None, now: dt.datetime | None = None) 
     now = now or dt.datetime.now(dt.timezone.utc)
     doc = {"ts": now.isoformat(timespec="seconds"), "ok": False, "error": ""}
     try:
-        pw = MA.passwort(konto(), env)
+        # The cron line of the daily job need not load the secrets file: without the
+        # variable the same fallback as for Telegram reads it (app/notify.py).
+        pw = MA.passwort(konto(), env) or (notify._resolve(konto().passwort_var) if env is None else "")
         if not pw:
             raise MailboxError(f"{konto().passwort_var} not set")
         c = (imap or MA._imap)(konto(), pw)
