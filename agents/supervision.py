@@ -53,7 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import httpx
 import yaml
-from app import gh
+from app import gh, rotated_logs
 from scripts.check_external_runs import cron_matches
 
 log = logging.getLogger("supervision")
@@ -93,6 +93,25 @@ def tail(path: str, n: int = TAIL_LINES) -> list[str]:
         return f.read().splitlines()[-n:]
 
 
+# The start of a stamped line. logging writes the T, a print() of a datetime
+# writes a space (agents/traffic_monitor.py).
+STAMP = re.compile(r"^\[?(\d{4}-\d\d-\d\d)[T ](\d\d:[\d:.]+)")
+
+
+def log_lines(path: str) -> tuple[list[str], list[str]]:
+    """(the tail reaching into rotated copies, the tail of the live file alone).
+
+    logrotate empties logs/*.log on Sundays at 04:00. A reader of the live file
+    then took every pipeline for silent until its next run: from 20.12. to
+    22.12.2026 supervise named syndicate_evergreen, dauerrunde_woche and
+    traffic_monitor red while all three were on time (ops SUPERVISE-ROT-1223).
+    The live tail stays separate because only its lines may be dated by the
+    file's mtime: copytruncate sets that time too, and it is not a run.
+    """
+    lines = rotated_logs.tail_lines(path, TAIL_LINES)
+    return lines, tail(path) if os.path.exists(path) else []
+
+
 # ── part 1: every pipeline against its declaration ──
 
 def log_evidence(spec: dict, now: datetime.datetime) -> dict:
@@ -104,11 +123,11 @@ def log_evidence(spec: dict, now: datetime.datetime) -> dict:
     last_run = last_out = None
     reason = None
     try:
-        lines = tail(path)
+        lines, live = log_lines(path)
     except OSError as e:
         return {"error": f"{os.path.basename(path)}: {type(e).__name__}",
                 "missing": isinstance(e, FileNotFoundError)}
-    # Not every log stamps its lines — traffic_monitor prints bare text. The
+    # Not every log stamps its lines, some print bare text. The
     # file's mtime is then the only evidence of when it last ran, and it is
     # real evidence: the process wrote to it. It is used only as a floor, so a
     # stamped line always wins.
@@ -118,8 +137,8 @@ def log_evidence(spec: dict, now: datetime.datetime) -> dict:
     except OSError:
         mtime = None
     for line in lines:
-        m = re.match(r"^\[?(\d{4}-\d\d-\d\dT[\d:.]+)", line)
-        stamp = m.group(1) if m else None
+        m = STAMP.match(line)
+        stamp = f"{m.group(1)}T{m.group(2)}" if m else None
         if run_re and run_re.search(line):
             last_run, reason = stamp or last_run, None
         if out_re and out_re.search(line):
@@ -127,10 +146,10 @@ def log_evidence(spec: dict, now: datetime.datetime) -> dict:
         for name, rx in reasons.items():
             if rx.search(line):
                 reason = name
-    if mtime and run_re and any(run_re.search(l) for l in lines[-200:]):
+    if mtime and run_re and any(run_re.search(l) for l in live[-200:]):
         stamp = mtime.isoformat()
         last_run = max(last_run or stamp, stamp)
-        if out_re and any(out_re.search(l) for l in lines[-200:]):
+        if out_re and any(out_re.search(l) for l in live[-200:]):
             last_out = max(last_out or stamp, stamp)
     return {"last_run": last_run, "last_output": last_out, "reason": reason,
             "mtime": mtime.isoformat() if mtime else None}
@@ -223,7 +242,7 @@ def _log_output_count(spec: dict, since: datetime.datetime) -> int | None:
     out_re = re.compile(spec["output_marker"])
     path = os.path.join(BASE, spec["log"])
     try:
-        lines = tail(path)
+        lines, live = log_lines(path)
     except OSError:
         return None
     n = stamped = 0
@@ -236,11 +255,22 @@ def _log_output_count(spec: dict, since: datetime.datetime) -> int | None:
             n += 1
     if n or stamped:
         return n
-    # An unstamped log cannot be windowed line by line, so the window is the
-    # file: if it was written inside it and the marker is in the tail, the run
-    # produced its artefact in that window. Coarser than counting, and the
-    # alternative is reporting a working job as silent, which traffic_monitor
-    # was for exactly this reason.
+    # Only the line that starts a run carries a time: its output belongs to it.
+    run_re = re.compile(spec["run_marker"]) if spec.get("run_marker") else None
+    run_at = None
+    for line in lines:
+        if run_re and run_re.search(line):
+            m = STAMP.match(line)
+            run_at = parse_ts(f"{m.group(1)}T{m.group(2)}") if m else None
+            stamped += run_at is not None
+        if run_at and run_at >= since and out_re.search(line):
+            n += 1
+    if stamped:
+        return n
+    # A log without any time cannot be windowed line by line, so the window is
+    # the file: if it was written inside it and the marker is in the tail, the
+    # run produced its artefact in that window. Coarser than counting, and the
+    # alternative is reporting a working job as silent.
     try:
         mtime = datetime.datetime.fromtimestamp(os.path.getmtime(path),
                                                 datetime.timezone.utc)
@@ -248,7 +278,7 @@ def _log_output_count(spec: dict, since: datetime.datetime) -> int | None:
         return None
     if mtime < since:
         return 0
-    return sum(1 for line in lines[-200:] if out_re.search(line))
+    return sum(1 for line in live[-200:] if out_re.search(line))
 
 
 def first_due(spec: dict) -> datetime.datetime | None:
@@ -938,6 +968,13 @@ def check_costs(now: datetime.datetime, spec: dict) -> list[dict]:
             continue
         spent = source_spend(sources, now)
         lo, hi = band.get("min", 0.0), band.get("max", 0.0)
+        paused = x_paused(pl)
+        if paused and spent <= hi:
+            # Nothing is spent because Lars paused it, not because a leg is dead.
+            # Read as "below the band" it was yellow in every run from 16.12. to
+            # 23.12.2026. Spending above the band is a finding, paused or not.
+            out.append(finding(f"cost/{pl['name']}", GREEN, paused["detail"], fix=None))
+            continue
         if spent > hi:
             light, note = YELLOW, f"über dem Band (${lo:.2f}–${hi:.2f})"
         elif spent < lo:

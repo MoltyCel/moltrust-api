@@ -378,7 +378,9 @@ pipelines:
     min_output:
       # Two runs a day, so the window is the day. A three-hour window against
       # a 07:00/18:00 schedule measures the gap between them, not the job.
-      - window_hours: 24
+      # 25 rather than 24: at 07:00 the run of the day before has just left a
+      # 24-hour window and today's has not printed its output yet.
+      - window_hours: 25
         count: 2
     silence_ok: {}
     quellen:
@@ -598,6 +600,9 @@ pipelines:
     since: "2026-10-27T09:08:30Z"
     evidence: heartbeat
     heartbeat: data/dauerrunde_heartbeat.json
+    # logrotate empties the log on Sunday, a day before the weekly run; the
+    # heartbeat keeps the result (ops SUPERVISE-ROT-1223).
+    output_from_heartbeat: true
     ok_status: [ok, unveraendert]
     log: logs/dauerrunde.log
     run_marker: "^Dauerrunde \\d{4}-W\\d{2}"
