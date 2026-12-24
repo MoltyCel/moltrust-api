@@ -1,9 +1,11 @@
-"""main of did-moltrust-conformance takes changes only through a PR with green checks.
+"""main of the repos in REQUIRED takes changes only through a PR with green checks.
 
-The daily report brings its clone of that repo to main before every run and runs
-the checks in it (scripts/conformance_checkout.py). What main holds there is
-therefore reviewed the same way as this repo: a ruleset asks for a pull request
-and for the checks in REQUIRED, and refuses force pushes and deletion.
+What main holds in these repos runs on our server. The daily report brings its
+clone of did-moltrust-conformance to main before every run and runs the checks
+in it (scripts/conformance_checkout.py). moltguard deploys every push to main
+(its .github/workflows/deploy.yml). Both are therefore reviewed the same way as
+this repo: a ruleset asks for a pull request and for the checks in REQUIRED, and
+refuses force pushes and deletion.
 
 The rules come from GET /repos/{owner}/{repo}/rules/branches/main, which lists
 only rules that are enforced now
@@ -11,7 +13,7 @@ only rules that are enforced now
 counts only if its ruleset cannot be bypassed by the account asking, which
 owns the repo.
 
-A check is required under its job name. Renaming a job in that repo needs the
+A check is required under its job name. Renaming a job in such a repo needs the
 same change in the ruleset and here, or its PRs wait for a check that never
 reports.
 
@@ -32,6 +34,7 @@ from scripts.check_scheduled_workflows_idle import OWNER, Unlesbar, _get  # noqa
 
 REQUIRED = {
     "did-moltrust-conformance": {"vectors against the live services", "reserved names"},
+    "moltguard": {"Build & Test"},
 }
 RULES = ("deletion", "non_fast_forward", "pull_request")
 PAGE = 100
