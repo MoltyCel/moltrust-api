@@ -1107,7 +1107,9 @@ def debounce(observations: list, state: dict,
 # else's index being down for an hour is not our outage. Until ops
 # WATCHDOG-BLIND-DAUER-1223 nothing counted how long that went on. The Smithery
 # registry stopped resolving, the checks on it printed ❔ run after run, and
-# nobody was told, because the log was the only place that said so.
+# nobody was told, because the log was the only place that said so. Measured in
+# that log on 2026-12-24: the hourly Smithery check blind without a break since
+# 2026-12-16, the weekly Glama check on all six Mondays from 2026-11-16 to 12-21.
 #
 # So the state carries, per key, since when a check has been blind. Past
 # BLIND_HOURS it is a finding: one line, then silence until the source answers
