@@ -42,6 +42,24 @@ def test_random_base64url_is_never_redacted():
         assert scrub_secrets({"x": tag}) == {"x": tag}
 
 
+# The draw that made CI run 51434231673 (23.12.2026) red: "sk-" and 30 letters or digits, the
+# form of an API key.
+UNLUCKY = ("sk-" + "YlR1fK2f4VfwlGzEEjw1BlZyklxT7I", "-bPW-XM7D0")
+
+
+def test_an_unlucky_draw_does_not_fail_the_test_above(monkeypatch):
+    raw = base64.urlsafe_b64decode("".join(UNLUCKY) + "=")
+    monkeypatch.setattr(secrets, "token_bytes", lambda n=None: raw)
+    test_random_base64url_is_never_redacted()
+
+
+def test_a_value_in_the_form_of_an_api_key_is_still_redacted():
+    """The filter cannot tell such a draw from a key and keeps the key safe."""
+    key, rest = UNLUCKY
+    assert scrub_secrets({"x": key + rest}) == {"x": "[REDACTED]" + rest}
+    assert scrub_secrets({"x": key}) == {"x": "[REDACTED]"}
+
+
 def test_the_challenge_nonce_is_never_redacted():
     for _ in range(N):
         ch = sb.issue_challenge("urn:aae:probe")

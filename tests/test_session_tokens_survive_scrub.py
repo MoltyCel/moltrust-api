@@ -41,6 +41,23 @@ def test_the_old_format_would_arrive_too():
         assert scrub_secrets({"token": tok}) == {"token": tok}
 
 
+# A 32-byte value whose base64url form is "sk-" and 20 letters or digits, the form of an API
+# key. One of the 38 found among 20,000,000 (tests/test_register_challenge_survives_scrub.py).
+UNLUCKY = ("sk-" + "D7GG2Pu28FFq3TzpXAZk", "-VM9bNXNyQ8Jdg4HSm08")
+
+
+def test_an_unlucky_draw_does_not_fail_the_test_above(monkeypatch):
+    monkeypatch.setattr(secrets, "token_urlsafe", lambda n=None: "".join(UNLUCKY))
+    test_the_old_format_would_arrive_too()
+
+
+def test_a_token_in_the_form_of_an_api_key_is_still_redacted():
+    """The filter cannot tell such a token from a key and keeps the key safe. Another reason
+    why the issuers use hex."""
+    key, rest = UNLUCKY
+    assert scrub_secrets({"token": key + rest}) == {"token": "[REDACTED]" + rest}
+
+
 def test_the_filter_is_on():
     """The negative case: without it the tests above would pass against a
     scrubber that redacts nothing."""
