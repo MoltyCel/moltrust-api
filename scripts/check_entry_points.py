@@ -50,7 +50,7 @@ SURFACES = [
     {"name": "OpenAPI", "url": f"{API}/openapi.json", "kind": "text", "at": ["info", "description"]},
     {"name": "API 401", "url": f"{API}/agent/me", "kind": "offers", "at": ["register_hint", "offers"]},
     {"name": "MoltGuard 402", "url": f"{API}/guard/api/agent/score/{WALLET}", "kind": "offers",
-     "at": ["moltrustGate", "offers"]},
+     "at": ["moltrustGate", "offers"], "until": "2026-12-31", "why": "deploy of MoltGuard"},
     {"name": "API llms.txt", "url": f"{API}/llms.txt", "kind": "text", "until": "2027-01-15", "why": _WEB},
     {"name": "agent card", "url": f"{API}/.well-known/agent-card.json", "kind": "offers",
      "extension": "https://moltrust.ch/extensions/registration/v1", "at": ["params", "offers"],

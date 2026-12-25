@@ -17,10 +17,16 @@ Since ops WM-3 the first step is the one-call registration: an empty POST to
 /identity/register-usage returns a DID and a free API key. The two-call path
 with a key the caller holds stays listed after it as the alternative, for an
 identity that can prove key possession.
+
+Since ops EINSTIEG-UMSETZUNG-1225 the sentence and `offers` name the three offers
+of config/entry_points.json in their order. `steps` stays as it was: a client
+walks it to get a key, and the first step is the one it can take right away.
 """
 from __future__ import annotations
 
 import copy
+
+from app import entry_points
 
 DOCS_URL ="https://api.moltrust.ch/docs"
 PROBE_URL = "https://github.com/MoltyCel/moltrust-api/blob/main/scripts/gate_probe.py"
@@ -29,9 +35,10 @@ PROBE_URL = "https://github.com/MoltyCel/moltrust-api/blob/main/scripts/gate_pro
 ONE_CALL_PATH = "/identity/register-usage"
 
 HINT_TEXT = (
-    f"A MolTrust identity takes one call and no account: POST {ONE_CALL_PATH} "
-    "with an empty body returns a DID and a free API key. "
-    "To hold the key yourself: POST /identity/register-pop, then POST /identity/bind. "
+    "Check another agent: GET /identity/verify/{did}, no account. "
+    "Identity: a DID from your own Ed25519 key, GET /identity/register-challenge, "
+    "then POST /identity/register-pop. "
+    f"Trial access: POST {ONE_CALL_PATH} with an empty body returns a DID and a free API key. "
     f"Docs {DOCS_URL}."
 )
 
@@ -69,6 +76,7 @@ HINT_OBJECT = {
     "why": "An identified caller is priced separately on endpoints that offer it.",
     "cost": "free",
     "account_required": False,
+    "offers": entry_points.offers(),
     "steps": [
         ONE_CALL_STEP,
         {"method": "POST", "path": "/identity/register-pop",
@@ -80,6 +88,7 @@ HINT_OBJECT = {
              "no body is sent at all: all four fields are required, see example_body",
              "public_key is base64, base58 or multibase: it is 64 hex characters "
              "(32 bytes), and 44 characters is base64 of the same key",
+             "signature is hex: it is base64url without padding, 86 characters",
          ]},
         {"method": "POST", "path": "/identity/bind",
          "note": "sign a nonce with the wallet to bind it to the DID"},
@@ -106,6 +115,7 @@ OWN_KEY_TEXT = (
 def own_key_hint(*, source: str | None = None) -> dict:
     """The register-pop path out of HINT_OBJECT, without the one-call step."""
     hint = copy.deepcopy(HINT_OBJECT)
+    del hint["offers"]
     hint["steps"] = [s for s in hint["steps"] if s["path"] != ONE_CALL_PATH]
     for s in hint["steps"]:
         s.pop("alternative", None)

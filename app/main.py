@@ -32,6 +32,7 @@ from app.internal_error import (
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ignored_fields as _ignored_fields
 from app import ip_anon as _ip_anon
+from app import entry_points as _entry_points
 from app import register_hint as _register_hint
 from app import slot_gate as _slot_gate
 from app import accounts as _accounts
@@ -110,7 +111,7 @@ from app.enforcement import envelope_proof as _envelope
 from app.enforcement import receipt as _receipt
 from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
-from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key
+from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key, hex_signature_problem
 from app.did_derivation import derive_did
 from app import key_rotation as _key_rotation
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
@@ -149,7 +150,8 @@ from app.moltguard_discovery import (
     build_moltguard_discovery_skill as _build_moltguard_discovery_skill,
 )
 
-app = FastAPI(title="MolTrust API", version="2.5", docs_url=None)
+app = FastAPI(title="MolTrust API", version="2.5", docs_url=None,
+              description=_entry_points.markdown())
 # Before the first route: a priced route records its answer (app/paid_calls.py).
 app.router.route_class = _paid_calls.PaidRoute
 
@@ -171,6 +173,12 @@ _app_logging.configure()
 
 # Custom Swagger UI with dark mode
 from fastapi.responses import HTMLResponse as _HTMLResp
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def api_root():
+    """The three offers and where to read on. Agents start here: 3,469 calls in 30 days met a 404."""
+    return _entry_points.root()
+
 
 @app.get("/docs", include_in_schema=False)
 async def custom_swagger_ui():
@@ -2213,6 +2221,14 @@ class CreditTransferRequest(BaseModel):
 @app.post("/identity/register")
 @limiter.limit("10/minute")
 async def register_agent(request: Request, body: RegisterRequest, api_key: str = Depends(verify_api_key)):
+    """Register a DID with an API key you already hold.
+
+    The DID is assigned and has no key of its own; POST /identity/first-key
+    enters your Ed25519 key once. Without an API key there are two ways in:
+    Identity, a DID derived from your own key (GET /identity/register-challenge,
+    then POST /identity/register-pop), and Trial access, a DID and an API key in
+    one call (POST /identity/register-usage).
+    """
     check_registration_rate(api_key)
     agent_did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     reg_ip = _anonymize_ip(_get_client_ip(request))
@@ -2371,7 +2387,8 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
         examples=["469c5b9f3a3cf1295cd33bddbcb40fc03ad8e163f443218fac4fadf0951ee65f"],
     )
     challenge: str = Field(max_length=256, description="Challenge from GET /identity/register-challenge")
-    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string")
+    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string, "
+                                                       "86 characters without padding. Not hex.")
     pow_nonce: str = Field(max_length=64, description="PoW nonce: sha256(pow_seed || nonce) must have >= difficulty_bits leading zero bits")
     display_name: str = Field(default="anonymous", min_length=1, max_length=64)
     platform: str = Field(default="a2a", max_length=32)
@@ -2478,12 +2495,13 @@ async def register_challenge(request: Request):
         "challenge": ch["challenge"],
         "expires_at": ch["expires_at"],
         "algorithm": "Ed25519",
+        "encoding": _entry_points.encoding(),
         "pow": {
             "difficulty_bits": POW_DIFFICULTY_BITS,
             "seed": pow_seed(ch["challenge"]),
             "rule": "find pow_nonce (<=64 chars) such that sha256(seed + pow_nonce) has >= difficulty_bits leading zero bits",
         },
-        "message": "Generate an Ed25519 keypair, sign this exact challenge string, solve the PoW, then POST {public_key, challenge, signature, pow_nonce, display_name} to /identity/register-pop. No API key required.",
+        "message": "Generate an Ed25519 keypair, sign this exact challenge string, solve the PoW, then POST {public_key, challenge, signature, pow_nonce, display_name} to /identity/register-pop: public_key in hex, signature in base64url. No API key required.",
         "after_registration": "register-pop returns a DID and no API key. Binding a wallet (/identity/bind) and writing a track record (/credentials/track-record) both need one: POST /auth/signup-did with the same keypair and proof.",
     }
 
@@ -2805,7 +2823,8 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
         "upgrade": {
             "why": "This DID is not bound to a key you hold, so it cannot prove key possession.",
             "how": "GET /identity/register-challenge, then POST /identity/first-key with this API key. "
-                   "It enters your own Ed25519 key for this DID, once.",
+                   "It enters your own Ed25519 key for this DID, once. "
+                   "A credential and an anchor do not follow from it.",
         },
         "note": "Save this key. It is shown once.",
         **_ignored_fields.answer(body),
@@ -6655,8 +6674,9 @@ class DidSignupRequest(BaseModel):
                     "the same key the DID was registered with.",
         examples=["469c5b9f3a3cf1295cd33bddbcb40fc03ad8e163f443218fac4fadf0951ee65f"],
     )
-    challenge: str = Field(max_length=256)
-    signature: str = Field(max_length=256)
+    challenge: str = Field(max_length=256, description="Challenge from GET /identity/register-challenge")
+    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string, "
+                                                       "86 characters without padding. Not hex.")
     pow_nonce: str = Field(max_length=64)
 
     @field_validator("public_key", mode="before")
@@ -9868,6 +9888,9 @@ async def rotate_key(
         new_hex = _key_rotation.decode_public_key(body.new_public_key)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    problem = hex_signature_problem(body.signature)
+    if problem:
+        raise HTTPException(401, problem)
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -9978,6 +10001,9 @@ async def first_key(
     ok, err = verify_challenge(body.challenge)
     if not ok:
         raise HTTPException(400, f"invalid challenge: {err}")
+    problem = hex_signature_problem(body.signature)
+    if problem:
+        raise HTTPException(401, problem)
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 

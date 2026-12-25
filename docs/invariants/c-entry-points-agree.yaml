@@ -1,0 +1,26 @@
+id: c-entry-points-agree
+titel: Every public surface names the same three offers, in the order of config/entry_points.json
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads the live surfaces as an agent does and writes nothing. moltrust_register
+  # is called without a key; such a call is refused before it reaches the API.
+  # A surface that waits for a signature, a tag or a website merge carries a date
+  # in the script; it is printed as "waiting" and counts from that date on.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_entry_points.py --selftest
+erwartung:
+  operator: contains
+  wert: "ENTRY POINTS AGREE"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops EINSTIEG-UMSETZUNG-1225, decided by Lars on 25.12.2026 after ops
+  EINSTIEG-STRATEGIE-1223). Thirteen ways led in, and the surfaces contradicted
+  each other: the website named the e-mail signup first, the agent card the own
+  key, the 401 the one call, the MCP tool an address that answers 404, the root
+  of the API nothing. All twelve surfaces deviated when the check first ran
+  (run 51848307451). Trigger and silence: tests/test_entry_points.py.
