@@ -21,6 +21,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 import asyncpg
 
+from app.api_key_store import lookup_forms
+
 ENDORSEMENT_EXPIRY_DAYS = 90
 EVIDENCE_MAX_AGE_HOURS = 72
 
@@ -61,8 +63,8 @@ async def issue_endorsement(
 
     # 1. Endorser via API Key auflösen
     endorser = await conn.fetchrow(
-        "SELECT owner_did AS did FROM api_keys WHERE key = $1 AND active = true",
-        endorser_api_key
+        "SELECT owner_did AS did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+        lookup_forms(endorser_api_key)
     )
     if not endorser or not endorser["did"]:
         raise ValueError("Invalid API key")
@@ -175,6 +177,10 @@ async def issue_endorsement(
                 "vertical": vertical
             }
         }
+
+        # A verifier sees a revocation in the published lists (ops STATUSLISTE-1223).
+        from app import status_list
+        vc["credentialStatus"] = await status_list.reserve(conn, endorsed_did)
 
         # 11. Ed25519 via JCS; Ed25519 + ML-DSA-65 only on request (ops PQC-LIVE-W2)
         from app.credentials import get_signing_key

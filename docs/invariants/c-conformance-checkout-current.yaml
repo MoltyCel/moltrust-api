@@ -1,0 +1,30 @@
+id: c-conformance-checkout-current
+titel: The daily report runs the checks did-moltrust-conformance has on main
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/conformance_checkout.py --check
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops DEFEKT-CONF-CHECKOUT-1223. scripts/daily_report.py runs its
+  two checks out of the clone ~/did-moltrust-conformance, and nothing updated
+  that clone, so a fix merged there never reached the report. Since then
+  scripts/conformance_checkout.py brings it to main before every report run.
+  It leaves the clone alone when a tracked file other than deviations.json was
+  changed by hand, when it carries a commit main does not have, and when the
+  fetch fails. Each of these would let the report fall behind again without a
+  word. This check asks origin for main and compares. A difference counts once
+  the last successful update is more than three hours old (the report runs
+  hourly at :17), a changed tool counts at once. deviations.json may differ,
+  because artefact_check.py closes entries in it. No autofix: discarding
+  somebody's uncommitted work is not a tool's decision. Trigger and silence:
+  tests/test_conformance_checkout.py.

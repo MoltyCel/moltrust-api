@@ -1,0 +1,24 @@
+id: c-radar-data-fresh
+titel: GET /guard/radar/clusters answers and its data is at most 12 hours old
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_radar_fresh.py
+erwartung:
+  operator: contains
+  wert: "RADAR FRESH"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-RADAR-STAND-1223). Polymarket retired its Data API v1
+  on 02.11.2026. The six-hourly refresh of MoltRadar then found no active
+  wallet, kept the old store and ended with exit code 3, which
+  moltradar.service counts as success. MoltGuard signed the data of 02.11. for
+  51 days and sold it on /radar/market. Nothing looked at the age. Since
+  moltguard#135 the routes answer 503 once the data is older than 12 hours;
+  this check reports it within the hour.

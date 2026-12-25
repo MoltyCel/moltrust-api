@@ -313,13 +313,16 @@ def test_register_is_signed_by_the_kms_signer(kms_env, monkeypatch, high_s):
     assert fake.sign_calls == 1
 
 
-def test_register_without_kms_configuration_sends_nothing(kms_env, monkeypatch):
-    """BASE_WRITE_KEY is set; without SIGNER_* the registration does not happen."""
+def test_register_without_kms_configuration_sends_nothing(kms_env, monkeypatch, caplog):
+    """BASE_WRITE_KEY is set; without SIGNER_* the registration does not happen.
+    The log names the missing variable, the answer carries the id of that line."""
     _install(monkeypatch, FakeKms())
     monkeypatch.delenv("SIGNER_KMS_KEY_ID")
     erc8004, w3 = _wire(monkeypatch)
     out = erc8004.register_onchain_agent("did:moltrust:0123456789abcdef")
-    assert "SIGNER_KMS_KEY_ID" in out.get("error", ""), out
+    assert "SIGNER_KMS_KEY_ID" not in str(out) and "Reference: err_" in out.get("error", ""), out
+    assert any("SIGNER_KMS_KEY_ID" in r.getMessage() and out["error"].split()[-1] in r.getMessage()
+               for r in caplog.records)
     assert w3.eth.sent == [] and w3.eth.nonce_for == []
 
 

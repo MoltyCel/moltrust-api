@@ -1,0 +1,38 @@
+id: c-internal-error-text-stays-in-log
+titel: Kein Ausnahmetext in einer Antwort, der Text steht im Log unter einer ID
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest die Python-Dateien unter app/ im Checkout (= deployter Stand), fuehrt
+  # nichts aus und schreibt nichts. Zaehlt Stellen, an denen der Text einer
+  # gefangenen Ausnahme etwas anderes erreicht als das Log.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_internal_error_text.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-13, ASVS 5.0.0 V16.5.1, gefunden am 21.12.2026 in der
+  Gegenprobe zu NACHWEIS-ASVS). Sieben Routen antworteten mit 500 und dem Text
+  der Ausnahme, darunter /skill/trust-score, /swarm/stats und /swarm/graph. Ein
+  Datenbankfehler nennt darin Tabellen und Spalten, ein Fehler von web3 die
+  Adresse des RPC-Knotens samt Pfad, in dem manche Anbieter den Schluessel
+  fuehren. Auf dem Stand davor (f4fd2bc)
+  meldet die Pruefung 33 Stellen, neben den Routen auch Ergebnisfelder, die eine
+  Route weitergibt (onchain_reputation, /credits/deposit, Credential-Pruefung).
+
+  Der gemeinsame Weg: app/error_log.py schreibt das Log mit ID,
+  app/internal_error.py antwortet {"error": "internal_error", "id": ...}. Der
+  Text einer im Repo definierten Ausnahme darf in eine 4xx-Antwort, er ist fuer
+  den Aufrufer geschrieben. Texte eingebauter Klassen wie ValueError stehen
+  einzeln mit Grund in der Liste REVIEWED des Skripts; ein Eintrag ohne
+  Fundstelle zaehlt als Befund.
+
+  Die Pruefung ist statisch. Sie sieht nicht, wenn eine Bibliothek ihren
+  Fehlertext in einem Rueckgabewert liefert. Beide Proben:
+  tests/test_check_internal_error_text.py. Nachstellung: tests/test_internal_error.py.

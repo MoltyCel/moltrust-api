@@ -119,7 +119,7 @@ def read_owner_onchain(agent_id: int) -> str:
     except Exception as exc:  # noqa: BLE001 - classified below; never read as an owner
         if _is_transport_error(exc):
             raise OwnerUnreadable(type(exc).__name__) from exc
-        raise TokenAbsent(str(exc)[:120]) from exc
+        raise TokenAbsent(type(exc).__name__) from exc
 
 
 async def recheck(conn, read_owner: Callable[[int], str] = read_owner_onchain,
@@ -191,10 +191,8 @@ def summary_line(r: dict) -> str:
 
 async def _cli() -> int:
     """python -m app.erc8004_binding: one run against the live database and Base."""
-    import os
-    conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"), user="moltstack",
-                                 database=os.getenv("DB_NAME", "moltstack"),
-                                 password=os.getenv("MOLTSTACK_DB_PW"))
+    from app.db_login import db_login
+    conn = await asyncpg.connect(**db_login())
     try:
         r = await recheck(conn)
     finally:

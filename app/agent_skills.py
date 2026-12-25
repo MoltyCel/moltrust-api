@@ -112,7 +112,7 @@ def resolve_and_check(host: str, port: int) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise SkillFetchRefused(f"host does not resolve: {exc}") from exc
+        raise SkillFetchRefused("host does not resolve") from exc
     if not infos:
         raise SkillFetchRefused("host resolves to nothing")
 
@@ -220,7 +220,7 @@ def fetch_json(url: str, host_allowlist: tuple[str, ...] | None = None) -> dict:
         except (SkillFetchFailed, SkillFetchRefused):
             raise
         except Exception as exc:  # noqa: BLE001 - try the next address
-            last_error = exc
+            last_error = type(exc).__name__
         finally:
             if conn is not None:
                 try:

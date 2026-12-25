@@ -108,7 +108,8 @@ async function* lineBlocks(handle, size) {
  * The files of an NDJSON ledger, opened, oldest first, the current one last.
  * The current file is opened before the directory is read: if the ledger
  * rotates in between, the open handle still holds those rows, and the renamed
- * file is recognised by its inode and not read twice.
+ * file is recognised by its inode and not read twice. A rotated file that is
+ * gone when its turn comes was past its time: only a retention run deletes one.
  */
 async function openNdjson(target) {
   const open = [];
@@ -125,7 +126,13 @@ async function openNdjson(target) {
     }
     const files = [];
     for (const f of await listRotated(target)) {
-      const handle = await fs.promises.open(f.path, 'r');
+      let handle;
+      try {
+        handle = await fs.promises.open(f.path, 'r');
+      } catch (err) {
+        if (err.code === 'ENOENT') continue;
+        throw err;
+      }
       const entry = { path: f.path, handle };
       open.push(entry);
       entry.stat = await handle.stat({ bigint: true });

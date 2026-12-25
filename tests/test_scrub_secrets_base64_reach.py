@@ -1,11 +1,13 @@
 """Which SENSITIVE_PATTERNS can fire inside a long base64 or base64url field
 (ops FILTER-SCAN-1209). Documents the filter as it is; it changes nothing.
 
-Each pattern gets one base64 case and one base64url case. A case is either a
-string made only of that alphabet in which the pattern matches (scrub_secrets
-changes it), or the structural reason it cannot match. Incident behind this:
-on 2026-12-09 the 40-character pattern replaced part of the ML-DSA-87 JWK in
-/.well-known/did.json (fixed by keeping that path out of the filter, #1127).
+Each pattern gets one base64 case and one base64url case. A case is a string
+made only of that alphabet in which the pattern matches (scrub_secrets changes
+it), a string that holds the shape of the secret and passes because a border of
+the pattern refuses it, or the structural reason it cannot match. Incident
+behind this: on 2026-12-09 the 40-character pattern replaced part of the
+ML-DSA-87 JWK in /.well-known/did.json (fixed by keeping that path out of the
+filter, #1127). The borders came with ops OPENAPI-FILTER-1209.
 """
 import re
 import string
@@ -31,24 +33,35 @@ def _assert_fires(source: str, value: str, alphabet: set):
     assert main.scrub_secrets({"field": value})["field"] != value
 
 
+def _assert_passes(source: str, value: str, alphabet: set):
+    """The shape is in there, inside a longer run, and the filter leaves it."""
+    assert set(value) <= alphabet, "test value leaves the alphabet"
+    bare = re.sub(r"\(\?<?![^)]*\)", "", source)
+    assert bare != source and re.search(bare, value), source
+    assert main.scrub_secrets({"field": value})["field"] == value
+
+
 def _assert_cannot(source: str, needed: str, alphabet: set):
     """The pattern needs a literal character outside the alphabet."""
     assert needed in source.replace("\\s", " ")
     assert not set(needed) & alphabet
 
 
-# (pattern, base64 case, base64url case). A case is ("fires", value) or
-# ("cannot", character the pattern needs that the alphabet lacks).
+# (pattern, base64 case, base64url case). A case is ("fires", value),
+# ("passes", value) or ("cannot", character the pattern needs that the alphabet
+# lacks).
 CASES = [
     (r"sk-ant-api[a-zA-Z0-9\-_]{20,}",
      ("cannot", "-"),
      ("fires", "x9sk-ant-api" + "A" * 24 + "_Z")),
-    (r"sk-[a-zA-Z0-9]{20,}",
+    (r"(?<![A-Za-z0-9_\-])sk-[a-zA-Z0-9]{20,}",
      ("cannot", "-"),
-     ("fires", "Tmask-" + "a1" * 12 + "_")),
-    (r"xprv[a-zA-Z0-9]{50,}",
+     ("passes", "Tmask-" + "a1" * 12 + "_")),
+    # "+" and "/" may stand before the prefix: 2 of 64 characters, on top of a
+    # prefix that is four characters long. Measured: 0 of 20,000 at 3309 bytes.
+    (r"(?<![A-Za-z0-9_\-])xprv[a-zA-Z0-9]{50,}",
      ("fires", "ab+xprv" + "Z" * 52 + "/c="),
-     ("fires", "ab-xprv" + "Z" * 52 + "_c")),
+     ("passes", "ab-xprv" + "Z" * 52 + "_c")),
     (r"password\s*[:=]\s*\S+",
      ("fires", "cGFzc3dvcmQ" + "password=="),
      ("cannot", "=")),
@@ -58,16 +71,15 @@ CASES = [
     (r"AKIA[0-9A-Z]{16}",
      ("fires", FILLER + "AKIA" + "Q2W3E4R5T6Y7U8I9" + "/x"),
      ("fires", FILLER + "AKIA" + "Q2W3E4R5T6Y7U8I9" + "-x")),
-    (r"(?<![A-Za-z0-9])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9])",
-     # base64: "/" and "+" belong to the class, so any 40 characters right
-     # after a "/" or "+" and right before one of "/+=" match.
-     ("fires", "/" + "aB3d" * 10 + "+"),
+    (r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+_\-])",
+     # Until 23.12.2026 both matched. base64: 40 characters between "/" and "+".
+     ("passes", "/" + "aB3d" * 10 + "+"),
      # base64url: a run of exactly 40 letters and digits between two of "-_".
      # This is the did.json case of 2026-12-09.
-     ("fires", FILLER + "-" + "aB3d" * 10 + "-" + FILLER)),
-    (r"gh[pousr]_[A-Za-z0-9]{36,}",
+     ("passes", FILLER + "-" + "aB3d" * 10 + "-" + FILLER)),
+    (r"(?<![A-Za-z0-9_\-])gh[pousr]_[A-Za-z0-9]{36,}",
      ("cannot", "_"),
-     ("fires", "Zghp_" + "k" * 40 + "-")),
+     ("passes", "Zghp_" + "k" * 40 + "-")),
     (r"(sk|rk)_live_[A-Za-z0-9]{20,}",
      ("cannot", "_"),
      ("fires", "q" + "rk_live_" + "9" * 24)),
@@ -92,6 +104,8 @@ def test_base64(source, case):
     kind, arg = case
     if kind == "fires":
         _assert_fires(source, arg, B64)
+    elif kind == "passes":
+        _assert_passes(source, arg, B64)
     else:
         _assert_cannot(source, arg, B64)
 
@@ -101,30 +115,30 @@ def test_base64url(source, case):
     kind, arg = case
     if kind == "fires":
         _assert_fires(source, arg, B64URL)
+    elif kind == "passes":
+        _assert_passes(source, arg, B64URL)
     else:
         _assert_cannot(source, arg, B64URL)
 
 
-def test_forty_hex_characters_are_hit_too():
-    # A bare git SHA-1 (40 hex) between non-alphanumerics, e.g. in a URL path.
+def test_a_value_of_exactly_forty_characters_is_hit():
+    # 30 bytes in base64 or base64url have the shape of an AWS secret.
+    assert main.scrub_secrets({"x": "aB3d" * 10}) == {"x": "[REDACTED]"}
+    # So does a bare git SHA-1 (40 hex); in a URL path it is left alone.
     sha = "0123456789abcdef0123456789abcdef01234567"
-    assert main.scrub_secrets(f"/blob/{sha}/x") != f"/blob/{sha}/x"
+    assert main.scrub_secrets(sha) == "[REDACTED]"
+    assert main.scrub_secrets(f"/blob/{sha}/x") == f"/blob/{sha}/x"
     # With the 0x prefix of an address the run starts after an alphanumeric.
     addr = "0x" + sha
     assert main.scrub_secrets(addr) == addr
 
 
-def test_openapi_component_refs_are_hit():
+def test_openapi_component_refs_pass():
     # What /openapi.json served on 2026-12-09 in five $ref values: after "#"
     # the path "/components/schemas/<name>" is exactly 40 characters of the
-    # class when the schema name has 20, and the end of the string borders it.
+    # class when the schema name has 20. Served documents and other lengths:
+    # tests/test_response_filter_leaves_data_alone.py.
     ref = "#/components/schemas/" + "CreditsTransferBody0"
     assert len(ref) - 1 == 40
-    assert main.scrub_secrets({"$ref": ref})["$ref"] == "#[REDACTED]"
-    # "/" is in the class and also a non-alphanumeric border, so a window may
-    # start after "#", after either "/" or at the name. With the end of the
-    # string as the other border, names of 20, 21, 32 and 40 characters are hit.
-    for n in range(1, 61):
-        r = "#/components/schemas/" + "N" * n
-        hit = main.scrub_secrets({"$ref": r})["$ref"] != r
-        assert hit == (n in (20, 21, 32, 40)), n
+    assert main.scrub_secrets({"$ref": ref}) == {"$ref": ref}
+    assert main.scrub_secrets(ref + " ") == "#[REDACTED] "

@@ -1,0 +1,27 @@
+id: c-mcp-refusal-is-error
+titel: A refused call at the hosted MCP endpoint is marked as an error
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Starts services/mcp_http.py on a free port with the installed packages and one
+  # stand-in that refuses every request. Nothing is written and no running service
+  # is called.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_refusals.py 2>/dev/null | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-MCP-ISERROR-1223), seen during ARCADE-KATALOG-1223 when all
+  64 tools were called. A 401, 402, 404 or 503 came back as ordinary text with
+  isError false, so a client that reads only the mark took the refusal for the
+  answer. FastMCP sets the mark only when a tool raises, and nothing complains
+  about one that returns its error. The check calls every tool from services/ of
+  the assembled server, and a new one it does not know is a finding too. The
+  tools of the moltrust-mcp-server package have tests/test_refusals_are_errors.py
+  in their own repository. Trigger and silence: tests/test_mcp_hosted_refusals.py.

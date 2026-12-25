@@ -1,0 +1,27 @@
+id: c-api-key-stored-as-digest
+titel: Seit der Umstellung traegt jede neue Zeile in api_keys nur den Digest
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: sql
+  # Zaehlt Zeilen ohne Digest, die nicht aelter sind als die aelteste Zeile mit
+  # Digest. Vor scripts/hash_api_keys.py --apply ist das die erste Ausgabe nach
+  # dem Deploy; die Zeilen davor sind der Bestand und zaehlen nicht. Nach der
+  # Umstellung traegt auch die aelteste Zeile einen Digest, dann zaehlt jede.
+  wert: |
+    SELECT count(*) FROM api_keys
+     WHERE key NOT LIKE 'sha256:%'
+       AND created_at >= (SELECT min(created_at) FROM api_keys WHERE key LIKE 'sha256:%')
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-APIKEY-HASH, Nebenbefund aus NACHWEIS-PAKET vom
+  21.12.2026). Die Abfrage faengt jeden Weg, der wieder einen Schluessel
+  eintraegt, auch einen ausserhalb dieses Repos, den
+  c-api-key-storage-one-path nicht sieht. Nach hash_api_keys.py --restore
+  schlaegt sie an, solange Zeilen mit Digest uebrig sind: der alte Zustand ist
+  dann gewollt, aber nur voruebergehend. Test: tests/test_hash_api_keys.py.
