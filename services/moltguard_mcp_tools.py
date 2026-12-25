@@ -8,6 +8,8 @@ from typing import Annotated, Any
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from mcp_refusal import next_step
+
 MOLTGUARD_URL = "http://127.0.0.1:3003"
 
 
@@ -32,6 +34,10 @@ _REFUSED = {
 }
 
 
+class MoltGuardError(Exception):
+    """MoltGuard gave no answer to the question. Raised, so the client sees isError."""
+
+
 def _credential_verdict(status: int, data: dict) -> str:
     """The text for one answer of POST /api/credential/verify.
 
@@ -39,10 +45,10 @@ def _credential_verdict(status: int, data: dict) -> str:
     `reason` when the signature does not verify.
     """
     if status == 503 and data.get("error") == "revocation_status_unavailable":
-        return ("NO VERDICT — the revocation status could not be read. Try again later.\n\n"
-                "error: revocation_status_unavailable")
+        raise MoltGuardError("NO VERDICT — the revocation status could not be read.\n\n"
+                             f"error: revocation_status_unavailable\nNext step: {next_step(503)}")
     if status != 200:
-        return f"Error {status}: {json.dumps(data)}"
+        raise MoltGuardError(f"Error {status}: {json.dumps(data)}\nNext step: {next_step(status)}")
     if data.get("valid") is True:
         return f"VALID credential\n\n{json.dumps(data['payload'], indent=2)}"
     reason = data.get("reason")
@@ -204,7 +210,8 @@ def register_moltguard_tools(mcp):
         except ValueError:
             data = None
         if not isinstance(data, dict):
-            return f"Error {r.status_code}: MoltGuard did not answer with a JSON object."
+            raise MoltGuardError(f"Error {r.status_code}: MoltGuard did not answer with a JSON "
+                                 f"object.\nNext step: {next_step(503)}")
         return _credential_verdict(r.status_code, data)
 
     # --- MT Shopping Tools ---
