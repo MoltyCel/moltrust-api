@@ -1,0 +1,24 @@
+id: c-reseller-applications-within-retention
+titel: No reseller application is older than twelve months
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # One day on top: agents/retention_cleanup.py deletes once a day at 03:30 UTC,
+  # so right before a run a row can be twelve months and 24 hours old.
+  wert: |
+    SELECT count(*) FROM reseller_applications WHERE ts < now() - interval '12 months 1 day'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-RESELLER-ANTRAG-FRIST-1223). POST /reseller/apply stores
+  company, contact name, e-mail address and free text, since 16.10.2026. No
+  program deleted a row and the privacy notice gave no period for them, while the
+  contact form with the same details had twelve months. The daily job now deletes
+  an application after the same time. This query catches what no test sees: a job
+  that stopped, or one that skips the table. Behaviour of the job:
+  tests/test_reseller_application_retention.py, in the whole-suite CI job.
