@@ -34,7 +34,6 @@ Invariant: docs/invariants/c-charge-has-an-outcome.yaml.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextvars
 import functools
 import hashlib
@@ -350,7 +349,7 @@ async def sweep(pool) -> int:
 
 def _pack(result) -> bytes:
     if isinstance(result, Response):
-        out = {"status": result.status_code, "body": base64.b64encode(result.body).decode(),
+        out = {"status": result.status_code, "body": bytes(result.body).hex(),
                "headers": [[k.decode("latin-1"), v.decode("latin-1")]
                            for k, v in result.raw_headers]}
     else:
@@ -361,7 +360,7 @@ def _pack(result) -> bytes:
 def _unpack(kept: dict):
     if "value" in kept:
         return kept["value"]
-    response = Response(content=base64.b64decode(kept["body"]), status_code=kept["status"])
+    response = Response(content=bytes.fromhex(kept["body"]), status_code=kept["status"])
     response.raw_headers = [(k.encode("latin-1"), v.encode("latin-1")) for k, v in kept["headers"]]
     return response
 

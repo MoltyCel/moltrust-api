@@ -1219,16 +1219,15 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
     except Exception as e:
         logger.error("free tier check failed for %s: %s", caller_did, type(e).__name__)
     if claimed:
-        raised = None
         try:
             resp = await call_next(request)
-        except Exception as e:
-            resp, raised = None, e
-        if resp is None or resp.status_code >= 400:
+        except Exception:
             async with db_pool.acquire() as conn:
                 await release_first_credential(conn, caller_did)
-        if raised:
-            raise raised
+            raise
+        if resp.status_code >= 400:
+            async with db_pool.acquire() as conn:
+                await release_first_credential(conn, caller_did)
         return resp
     if free or covered:
         return await call_next(request)

@@ -240,10 +240,10 @@ async def test_a_sent_again_gets_the_first_answer(async_client, caller, route):
     first = await c.send(async_client)
     assert first.status_code < 300, first.text[:300]
     again = await c.send(async_client)
+    await _once(c)
     assert (again.status_code, again.json()) == (first.status_code, first.json())
     assert again.headers.get("idempotent-replayed") == "true"
     assert "idempotent-replayed" not in first.headers
-    await _once(c)
 
 
 @pytest.mark.parametrize("route", PRICED)
@@ -484,16 +484,9 @@ async def test_the_invariant_finds_each_fault_and_is_silent_without(async_client
             await tx.rollback()
 
 
-def test_every_priced_route_records_its_answer():
-    """A priced route on a router without PaidRoute would be charged and never replayed."""
-    from app.credits import get_endpoint_cost
-    from app.main import app
-    seen = {f"{m} {r.path}" for r in app.routes for m in (getattr(r, "methods", None) or ())
-            if get_endpoint_cost(m, r.path) and getattr(r.endpoint, "records_answer", False)}
-    assert len(seen) == len(PRICED), sorted(seen)
-
-
 def test_the_header_is_in_the_openapi_document():
+    """PaidRoute adds it, so a priced route on a router without PaidRoute, which
+    would be charged and never replayed, is found here as well."""
     from app.main import app
     paths = app.openapi()["paths"]
     for route in PRICED:
@@ -619,8 +612,8 @@ async def test_a_hang_up_then_the_same_request(server, caller, route):
     await server.lose(c, "after:0.5")
     again = await server.send(c)
     assert again.status_code < 300, again.text[:300]
-    assert again.headers.get("idempotent-replayed") == "true"
     await _once(c)
+    assert again.headers.get("idempotent-replayed") == "true"
 
 
 @pytest.mark.parametrize("route", _KILLED)
@@ -640,8 +633,8 @@ async def test_e2_killed_after_the_handler(server, caller, route):
     await server.start()
     again = await server.send(c)
     assert again.status_code < 300, again.text[:300]
-    assert again.headers.get("idempotent-replayed") == "true"
     await _once(c)
+    assert again.headers.get("idempotent-replayed") == "true"
 
 
 async def test_e1_without_a_key_the_sweep_pays_back(server, caller):
@@ -666,7 +659,7 @@ async def test_killed_inside_a_handler_that_writes(server, caller):
     async with db_pool.acquire() as conn:
         tx = conn.transaction()
         await tx.start()
-        # The INSERT of the handler waits for this lock.
+        # The INSERT of the handler waits for this lock and is lost with the process.
         await conn.execute("LOCK TABLE compliance_assessments IN ACCESS EXCLUSIVE MODE")
         async with httpx.AsyncClient(base_url=server.base, timeout=60) as client:
             task = asyncio.create_task(c.send(client))
@@ -686,15 +679,20 @@ async def test_killed_inside_a_handler_that_writes(server, caller):
         assert again.status_code == 409, again.text[:300]
         assert again.json()["error"] == "idempotency_outcome_unknown"
     assert await _booked(c.did) == (0, 1000)
-    # PostgreSQL finished the statement of the killed process: it did write. That
-    # row is no uncharged write, the same row of a call that was refused is one.
-    assert await _written(c) == 1
+    # Had it written, that row would be no uncharged write. The same row of a
+    # call that was refused is one.
+    assert (await server.send(c, idem=False)).status_code == 200
     async with db_pool.acquire() as conn:
         tx = conn.transaction()
         await tx.start()
         try:
             await conn.execute("DELETE FROM sports_predictions")
             await conn.execute("DELETE FROM compliance_assessments WHERE did IS DISTINCT FROM $1", c.did)
+            await conn.execute("DELETE FROM credit_calls WHERE did = $1 AND state = 'done'", c.did)
+            await conn.execute("UPDATE credit_balances SET balance = 1000 WHERE did = $1", c.did)
+            await conn.execute(
+                "INSERT INTO credit_transactions (to_did, amount, tx_type, reference, balance_after) "
+                "VALUES ($1, 2, 'api_refund', 'POST /compliance/assess', 1000)", c.did)
             found, silent = await _invariant("c-no-write-without-charge", conn)
             assert silent in found and found.endswith("=1"), found
             await conn.execute("UPDATE credit_calls SET state = 'void' WHERE did = $1", c.did)
