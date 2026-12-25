@@ -104,3 +104,9 @@ for _name, (_method, _path, _summary) in ENDPOINTS.items():
 from app.foreign_proof.routes import router as _foreign_proof_router  # noqa: E402
 
 router.include_router(_foreign_proof_router)
+
+# The decision on such a proof: allow, deny or step_up with a MolCheck record, one
+# receipt of the caller's verifier quota per call (AP2 and ACK-ID).
+from app.foreign_proof.decision_routes import router as _foreign_decision_router  # noqa: E402
+
+router.include_router(_foreign_decision_router)

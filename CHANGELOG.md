@@ -4,18 +4,232 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
-## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
-- `POST /identity/erc8004/register` now answers `429` in the same three cases
-  as `POST /identity/register`, with the same messages: more than two
-  registrations per API key in an hour (with the escalating backoff), the
-  network limit of new agents per anonymized network (IPv4 /24, IPv6 /64)
-  in 24 hours, and the limit per
-  non-public email domain in 24 hours. Both routes count against one shared
-  limit per network and per domain.
-- A refused request creates no agent, grants no credits and sends nothing
-  on-chain. Accepted requests answer as before.
-- Reported externally on 19.12.2026.
+- Live since 25.12.2026. New: `POST /identity/first-key` enters the first
+  Ed25519 key of a DID that was registered without one. It needs the API key of
+  that DID and a signature by the new key: body `did`, `public_key` (64 hex),
+  `challenge` from `GET /identity/register-challenge` and `signature`
+  (base64url) over `moltrust-first-key/v1`, the DID, the public key in lowercase
+  hex and the challenge, joined by newlines.
+- It works once. A later call answers `409`; from then on the key is replaced
+  only with `POST /identity/rotate-key`. Another DID's API key gets `403`, a
+  wrong signature `401`, a challenge that does not verify `400`, and a revoked
+  DID or a key that is or was in use `409`.
+- `POST /identity/rotate-key` on a DID without a key still answers `409`; the
+  message now names the new route, and so does `upgrade` in the answer of
+  `POST /identity/register-usage`.
+- `GET /identity/key/{did}` does not report the anchor of the registration for a
+  key entered this way, because that anchor is older than the key.
+
+## Live with the deploy of ops FIX-FELDER-ERC8004-1224 — `erc8004/register` names the fields it ignored
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` answers with
+  `ignored_fields`, the names of the body fields the route does not know, as
+  the three other register routes do. Until now they were dropped without a
+  word.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
+## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
+
+- Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
+  `revoked`) and `GET /wallet/{address}` (a wallet with payments on record and no
+  DID) answer with
+  `register_url: https://api.moltrust.ch/identity/register-pop`. Until now it was
+  `https://moltrust.ch/register`, a page that answers 404.
+- The address takes a `POST`. Fetch the challenge first with
+  `GET /identity/register-challenge`.
+- `/wallet/{address}` no longer appends `?wallet=` to it.
+
+## Live with the deploy of ops FIX-FELDER-STILL-1223 — register routes name the fields they ignored
+
+- Live since 24.12.2026. `POST /identity/register`, `/identity/register-pop` and
+  `/identity/register-usage` answer with `ignored_fields`, the names of the body
+  fields the route does not know. Until now they were dropped without a word.
+  The `409` of a repeat call on `register-usage` names them too.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
+## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
+
+- Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
+  not reversed violation now lowers the trust score: by 15 points for
+  `authorization-abuse` and by 25 for `behavioral-fraud`. Each new endorser
+  after the confirmation takes away a fifth of that. Until now the penalty was
+  not applied, and for such an agent the penalty for breached constraints was
+  dropped with it.
+- The principal of the violation and an imported score do not count as a new
+  endorser.
+- `breakdown.violation_penalty` and `breakdown.violation_breakdown` report the
+  amounts. A score cached before the deploy was served for at most one more
+  hour.
+
+## Live with the deploy of ops STATUSLISTE-1223 — credentials carry their revocation status
+
+- Live since 23.12.2026. Every newly signed credential has a `credentialStatus`
+  after [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/),
+  with two entries: `revocation` (this credential was revoked) and `suspension`
+  (the subject's DID is revoked; `POST /identity/unrevoke/{did}` clears it). A
+  credential with either bit set should be refused.
+- `GET /status-lists/{purpose}/{list_no}` is new and needs no API key. It returns
+  the signed list as `application/vc` with an `eddsa-jcs-2022` proof; the key is
+  in `/.well-known/did.json`. A revocation is in the next fetch. A kept copy is
+  valid for at most 24 hours (`validUntil`).
+- Credentials issued before this date do not change and name no status list. For
+  them, `POST /credentials/verify` remains the way to learn of a revocation.
+  `POST /credentials/renew` (from 30 days before expiry) and
+  `POST /credentials/issue` return credentials with the field.
+- Issuing routes answer 503 `credential_status_unavailable` if no list position
+  can be reserved. Nothing is signed, stored or charged then. On the
+  registration routes the DID already exists at that point.
+- The proof on the credential itself keeps its current format.
+- In an endorsement credential the issuer is the endorsing agent, while the
+  status list is issued by MolTrust. A verifier library that requires both
+  issuers to match has to allow this for these credentials.
+- Credentials issued under `/guard` do not carry the field yet.
+
+## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
+
+- Live since 23.12.2026. `GET /identity/spiffe/{spiffe_uri}` and
+  `GET /attestations/{attestation_id}` answer a withheld score with `null`
+  (`trust_score` and `value`), grade `N/A` and `"withheld": true`. Until now they
+  answered `-1.0` and grade `F`. The field `withheld` is new on both.
+- Both routes compute an expired score again before they hand it out. For a bound
+  DID that had not been scored yet, the SPIFFE route now computes the score;
+  until now `trust_score` and `grade` were `null`.
+- `GET /attestations/{attestation_id}`: `issued_at` and `expires_at` are the
+  validity period of the score, as in `/skill/trust-score/{did}`. Until now
+  `expires_at` was one hour after the call.
+- For a revoked DID only the new field is added, with `"withheld": false`.
+
+## Live with the deploy of ops FIX-IMPORT-ENDORSER-1223 — a score import counts as no endorser
+
+- Live since 23.12.2026. The trust score no longer reads an imported score
+  (`POST /identity/import-score`, `POST /identity/register-batch`) as an
+  endorser: it counts neither toward the minimum of three endorsers nor in the
+  score. Until now two endorsers and an import met the minimum.
+- `endorser_count` no longer includes the import. An agent with an import and no
+  endorsements has `endorser_count: 0` and is treated like any agent without
+  endorsements, including the opt-in cold-start answer.
+- A low imported value no longer lowers a score either.
+- The import routes answer as before, and `GET /skill/endorsements/{did}` still
+  lists the row.
+
+## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
+
+- `http://api.moltrust.ch` answers an API path with 403 and
+  `{"error": "https_required", "detail": …}`. Until now it redirected to HTTPS
+  with a 301, and a client set to `http://` sent its API key in clear text on
+  every call before the redirect. Set the base URL to
+  `https://api.moltrust.ch`. If a client has used `http://` with a key, replace
+  the key.
+- `/docs` and `/redoc` still redirect to HTTPS.
+- The SVG badges (`/badge/{did}`, `/identity/badge/{did}.svg`,
+  `/sports/signals/badge/{provider_id}.svg`) are sent as
+  `image/svg+xml; charset=utf-8`. The `charset` is new; the images are the same.
+
+## Live with the deploy of ops FIX-ASVS-8 — a SPIFFE ID is bound only with an SVID from its trust domain
+
+- `POST /identity/spiffe/bind` accepts an SVID only if it chains to the CA
+  certificates configured for its trust domain. Until now a certificate the
+  caller had signed itself was enough. New answers: 422 `trust_bundle_missing`
+  when no CA certificates are configured for the trust domain, 403
+  `svid_chain_invalid` when the SVID does not chain to them, 503
+  `trust_bundle_unreadable` when they cannot be used. No trust domain is
+  configured at the time of this change.
+- Accepted keys: EC P-256 and P-384, RSA with 2048, 3072 or 4096 bits. The
+  challenge message is signed with ECDSA/SHA-256 (P-256), ECDSA/SHA-384 (P-384)
+  or RSA-PSS/SHA-256. Ed25519 and RSA with PKCS#1 v1.5 are no longer accepted.
+- `svid` may carry intermediate certificates after the leaf.
+- `GET /identity/spiffe/{spiffe_uri}` and `GET /identity/spiffe` carry
+  `svid_chain`: `verified`, or `not_checked` for a binding made before this
+  change.
+
+## Live with the deploy of ops ENFORCE-ECHTHEIT-1222 — a signed mandate is verified, an unsigned one is marked
+
+- `POST /enforce/check` and `POST /enforce/check-with-evidence` accept the signed
+  envelope as `aae_jws` instead of a bare `mandate`, with `ancestor_jws` for a
+  delegated one and `expected_issuer` to pin who may grant. Signature, key in force,
+  issuer, delegation chain, validity window and revocation are verified. What does not
+  hold, or cannot be determined, is `200` with `"verdict": "DENY"`, the reason, and a
+  stable code in `authenticity.code`.
+- Every answer of both endpoints, and every receipt, carries `authenticity`. For a bare
+  `mandate` its `status` is `not_checked`: the mandate is decided as before and its
+  origin was not verified. Verdicts, `record` and `core_digest` are unchanged.
+- Until now an `aae_jws` next to a `mandate` on `/enforce/check` was ignored. A
+  `mandate` that differs from the signed one is now a DENY.
+- `503` with `registry_unavailable` when the signing keys cannot be read.
+- `POST /vc/aae/evaluate`: `validity.revocation_check` is looked up. Until now an
+  envelope that carries it was always denied. An answer that names another `id`, any
+  error and a timeout are a DENY.
+- `moltrust-verify` repeats the signature check from the receipt (V5), from
+  moltrust-enforce 0.12.0.
+
+## Live with the deploy of ops FIX-WIDERRUF-REST-1217 — more routes refuse a revoked DID
+
+- `POST /vc/aae/submit`, `POST /compliance/assess` and
+  `POST /compliance/incident`: the API key of a revoked DID is answered 403
+  `did_revoked` with `revoked: {at, reason}`. `/compliance/assess` also refuses
+  a revoked DID named in `did`.
+- `POST /vc/aae/evaluate`: an envelope whose issuer has been revoked is answered
+  403 `did_revoked` with `role: "issuer"`. Until now it was evaluated.
+- `GET /music/verify/{credential_id}`: `valid` is `false` when the agent's DID
+  has been revoked, and `subject_revoked` names when and why. The field is
+  `null` for a live DID.
+- All five answer 503 `revocation_status_unavailable` when the status cannot be
+  read.
+- `/guard` (MoltyCel/moltguard): a signature with the key of a revoked DID no
+  longer counts as holder binding.
+  `/guard/vc/{skill,prediction,buyer-agent,travel-agent}/issue`,
+  `/guard/prediction/wallet-link`, `/guard/api/wallet/attest`,
+  `/guard/vc/register-key` and `/guard/vc/verify-binding` answer 403
+  `did_revoked`. `GET /guard/skill/verify/{skillHash}` answers
+  `verified: false` with `authorRevoked: {at, reason}` for a revoked author, and
+  503 when the status cannot be read.
+
+## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
+
+- New: `POST /molcheck/foreign/check` takes an AP2 payment mandate or an ACK-ID
+  credential and answers `allow`, `deny` or `step_up` with a MolCheck record.
+  It checks signature, issuer, validity and that the proof belongs to the agent
+  that made the request. An unknown format, a missing binding or a signature
+  that cannot be checked is `deny` with the reason. Guide:
+  [docs/foreign-proofs.md](docs/foreign-proofs.md).
+- Each call draws one receipt from the caller's verifier quota; there is no
+  separate price. Recomputing an answer is free.
+- `POST /molcheck/foreign/verify`: `ap2` also takes the token as it goes over
+  the wire, `{"mandate_chain": "<open>~~<closed>"}`; `ack-id` reads the
+  handshake key of agents that are neither did:key nor did:jwk from
+  `context.agent_did_document` and accepts the credential object the ACK SDK
+  puts into the handshake; `context.agent` adds a check that the proof belongs
+  to that agent.
+- `POST /molcheck/foreign/verify` is stricter in these cases, `INVALID` where it
+  was `VALID` or `UNVERIFIED`. `ap2`: `payment.allowed_pisps` and no `pisp`; a
+  payee that shares only its name with an allowed entry; a budget in another
+  currency or already exceeded by this payment; a recurrence without a frequency
+  AP2 defines. `ack-id`: a handshake older than 300 seconds or dated ahead; an
+  expired `expirationDate`; a `credentialSubject.id` other than `sub`; credential
+  members beside `vc`, except `credentialStatus`, which is now read there as well.
+- `POST /molcheck/foreign/verify` accepts execution dates written as plain dates.
+
+## Live with the deploy of ops DEFEKT-API-1222 — a signature is accepted only as issued
+
+- `POST /credentials/verify`: a `proofValue` that is not lower-case hex, the
+  form every credential is issued in, is answered `"valid": false` with the
+  reason in `error`. Until now upper case and whitespace were accepted, and a
+  revoked credential respelled that way was answered `"valid": true`.
+- `POST /delegation/verify`: the signature part of a token, and of every proof
+  inside it, must be unpadded base64url as issued. Any other spelling is
+  `"valid": false`.
+- Credentials and tokens presented as issued keep their answers.
+- Live since 22.12.2026, 16:56 UTC. Reported externally on 22.12.2026.
 
 ## Live with the deploy of ops DEFEKT-API-1219 — on-chain rating feedback counts against the daily anchor budget
 

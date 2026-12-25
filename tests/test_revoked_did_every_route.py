@@ -316,15 +316,21 @@ async def test_swarm_graph_revoked(async_client, agent):
     assert target["score"] is None
 
 
-async def test_swarm_propagate_live(async_client, agent):
+# Takes the admin key since ops FIX-ASVS-6 (tests/test_swarm_propagate_writes.py).
+
+async def test_swarm_propagate_live(async_client, agent, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "test-admin-rv")
     a = await agent()
-    body = (await async_client.get(f"/swarm/propagate/{a['did']}")).json()
+    body = (await async_client.post(f"/swarm/propagate/{a['did']}",
+                                    headers={"x-admin-key": "test-admin-rv"})).json()
     assert body["grade"] == "A"
 
 
-async def test_swarm_propagate_revoked(async_client, agent):
+async def test_swarm_propagate_revoked(async_client, agent, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "test-admin-rv")
     a = await agent(revoked=True)
-    body = (await async_client.get(f"/swarm/propagate/{a['did']}")).json()
+    body = (await async_client.post(f"/swarm/propagate/{a['did']}",
+                                    headers={"x-admin-key": "test-admin-rv"})).json()
     assert body["grade"] == "REVOKED"
     assert body["trust_score"] is None
     _assert_revoked_info(body["revoked"])

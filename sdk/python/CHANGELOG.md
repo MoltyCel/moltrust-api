@@ -6,6 +6,51 @@ break is listed under **BREAKING** with the migration line next to it.
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-23, tag sdk-v0.12.0 (set at release)
+
+### Added
+
+- **V5 of `moltrust-verify`: the signature of the mandate.** A receipt from
+  `POST /enforce/check-with-evidence` now carries `authenticity`: whether the service
+  verified the signed envelope, and the envelopes themselves. V5 repeats the check
+  offline: signature, issuer, delegation chain and validity window, against keys of your
+  own trust list. The issuer is a source in that list like any other, with its DID as the
+  source id and its `kid` as the `keyid`. Whether a key was in force and the revocation
+  status stay the statement of the service, and V5 says so.
+- A receipt about a mandate sent without its signature shows `V5 NOT_CHECKED`. It still
+  passes V1 to V4. `--require-signed`, or `verify_record(..., require_signed=True)`, makes
+  it fail. A receipt from before this change has no `authenticity`; the command line says so.
+- `verify_record(..., authenticity=receipt["authenticity"])` and
+  `AerVerifyResult.mandate_signature_verified`.
+- **`EnforceClient.check_envelope(aae_jws, transaction, ancestor_jws=(),
+  expected_issuer=None)`** sends the signed form to `POST /enforce/check`. An answer that
+  is not a DENY and does not say `verified` becomes a local DENY, so a server that ignores
+  the envelope cannot permit anything.
+- `Verdict.authenticity` and `Verdict.mandate_verified`; `envelope_mandate(aae_jws)` reads
+  the mandate out of an envelope for `verify()`, without verifying it.
+
+### Unchanged
+
+- `core_digest`, `ENFORCE_VERSION` and `AER_VERSION`. The new statement stands next to the
+  record. 0.11.1 verifies the new receipts with V1 to V4 and ignores `authenticity`.
+
+## [0.11.1] — 2026-12-22, tag sdk-v0.11.1 (set at release)
+
+### Fixed
+
+- **`require_moltrust` with a replay store refuses a used proof in every spelling.** The
+  store passed as `seen` was called with the text of `X-MolTrust-Proof`. base64url text
+  can be written in several ways that decode to the same signature (spare bits in the last
+  character, padding, `+/` instead of `-_`, characters outside the alphabet), so a proof
+  that was already used passed again in another spelling, within `max_age_seconds`.
+  `seen` is now called with the verified signature as unpadded base64url. Affected: every
+  release up to 0.11.0, only where `seen` is set. Upgrade.
+
+### Unchanged
+
+- A proof sent as unpadded base64url keeps the key it had, so an existing store stays
+  valid. Other spellings are still accepted as a first request.
+
 ## [0.11.0] — 2026-12-16, tag sdk-v0.11.0 (set at release)
 
 ### BREAKING

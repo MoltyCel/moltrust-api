@@ -8,7 +8,12 @@
  * Hook handlers live in src/hooks/ — each exposes a makeXxxHandler(deps)
  * factory so they're independently unit-testable without an OpenClaw host.
  */
-import { MolTrustClient } from "./client.js";
+import {
+  gateScore,
+  MolTrustClient,
+  type TrustScoreResult,
+  type WalletScoreResult,
+} from "./client.js";
 import { makeBeforeInstallHandler } from "./hooks/before-install.js";
 import { makeBeforeToolCallHandler } from "./hooks/before-tool-call.js";
 import { makeGatewayStartHandler } from "./hooks/gateway-start.js";
@@ -24,6 +29,16 @@ function gradeColor(score: number): string {
   if (score >= 60) return "🟡";
   if (score >= 40) return "🟠";
   return "🔴";
+}
+
+function didLine(r: TrustScoreResult): string {
+  const s = gateScore(r);
+  if (s === null) return `⚪ ${r.did} → score withheld (no score yet)`;
+  return `${gradeColor(s)} ${r.did} → ${s}/100 (${r.grade ?? "?"})`;
+}
+
+function walletLine(r: WalletScoreResult): string {
+  return `${gradeColor(r.score)} Score: ${r.score}/100 — wallet ${r.wallet}`;
 }
 
 function resolveConfig(api: OpenClawPluginApi): Required<MolTrustConfig> {
@@ -121,11 +136,9 @@ export default function register(api: OpenClawPluginApi): void {
       const identifier = String((args as { identifier?: unknown }).identifier ?? "");
       try {
         if (identifier.startsWith("0x")) {
-          const r = await client.getWalletScoreFree(identifier);
-          return `${gradeColor(r.score)} Score: ${r.score}/100 (${r.grade}) — wallet ${r.address}`;
+          return walletLine(await client.getWalletScoreFree(identifier));
         }
-        const r = await client.getTrustScore(identifier);
-        return `${gradeColor(r.score)} ${r.did} → ${r.score}/100 (${r.grade})`;
+        return didLine(await client.getTrustScore(identifier));
       } catch (err) {
         return `❌ MolTrust trust score failed: ${(err as Error).message}`;
       }
@@ -213,13 +226,9 @@ export default function register(api: OpenClawPluginApi): void {
       if (!id) return { text: "Usage: /trustscore <DID or 0x...>" };
       try {
         if (id.startsWith("0x")) {
-          const r = await client.getWalletScoreFree(id);
-          return {
-            text: `${gradeColor(r.score)} ${r.score}/100 (${r.grade}) — ${r.address}`,
-          };
+          return { text: walletLine(await client.getWalletScoreFree(id)) };
         }
-        const r = await client.getTrustScore(id);
-        return { text: `${gradeColor(r.score)} ${r.did} → ${r.score}/100 (${r.grade})` };
+        return { text: didLine(await client.getTrustScore(id)) };
       } catch (err) {
         return { text: `MolTrust error: ${(err as Error).message}` };
       }
@@ -314,13 +323,11 @@ export default function register(api: OpenClawPluginApi): void {
         const idStr = String(id);
         try {
           if (idStr.startsWith("0x")) {
-            const r = await client.getWalletScoreFree(idStr);
             // eslint-disable-next-line no-console
-            console.log(`Score: ${r.score}/100 (${r.grade})`);
+            console.log(walletLine(await client.getWalletScoreFree(idStr)));
           } else {
-            const r = await client.getTrustScore(idStr);
             // eslint-disable-next-line no-console
-            console.log(`Score: ${r.score}/100 (${r.grade})`);
+            console.log(didLine(await client.getTrustScore(idStr)));
           }
         } catch (err) {
           // eslint-disable-next-line no-console

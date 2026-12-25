@@ -55,7 +55,8 @@ class Conn:
         if s.startswith("SELECT COUNT(*) FROM email_path_registrations WHERE email_domain"):
             return sum(1 for r in self.db.epr if r[1] == args[0])
         if s.startswith("SELECT email FROM api_keys WHERE key"):
-            return self.db.keys.get(args[0])
+            # Looked up by every form the key may be stored in (app/api_key_store.py).
+            return next((self.db.keys[k] for k in args[0] if k in self.db.keys), None)
         if "COUNT(" in s.upper():
             return 0
         return None
@@ -114,7 +115,7 @@ class Archive:
 
 
 @pytest.fixture
-def lab(monkeypatch):
+def lab(monkeypatch, status_position):
     db = DB()
 
     async def none(*a, **k):
@@ -144,7 +145,7 @@ def lab(monkeypatch):
     monkeypatch.setattr(m, "anchor_registration", anchor)
     monkeypatch.setattr(m, "erc8004_register_for_platform", registry)
     monkeypatch.setattr(m, "issue_credential",
-                        lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
+                        lambda did, typ, claims, **kw: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "vc_valid_from", lambda vc: "2026-12-19T00:00:00Z")
     monkeypatch.setattr(m, "vc_valid_until", lambda vc: "2027-12-19T00:00:00Z")
     monkeypatch.setattr(m, "get_primary_proof_value", lambda vc: "z")

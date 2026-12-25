@@ -95,8 +95,10 @@ record_deploy() {
   dir=$(dirname "$DEPLOY_LOG")
   mkdir -p "$dir"
   if [ $? -ne 0 ]; then log "deploy-log: mkdir $dir fehlgeschlagen"; return 0; fi
-  printf '{"ts":"%s","dienst":"%s","sha":"%s","status":"%s"}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${REPO:-?}" "$sha" "$status" >> "$DEPLOY_LOG"
+  # RESTART_JSON: what this run did to the API, see restart_api. Empty for the
+  # other two repositories and for a run that never got that far.
+  printf '{"ts":"%s","dienst":"%s","sha":"%s","status":"%s"%s}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${REPO:-?}" "$sha" "$status" "${RESTART_JSON:-}" >> "$DEPLOY_LOG"
   if [ $? -ne 0 ]; then log "deploy-log: schreiben fehlgeschlagen"; return 0; fi
   chmod 600 "$DEPLOY_LOG"
   if [ $? -ne 0 ]; then log "deploy-log: chmod fehlgeschlagen"; fi
@@ -300,8 +302,12 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # data a blog post publishes next to itself, blog/data/<slug>/ with scripts,
 # CSV, text and checksum files one level deep (since 2026-12-16, ops
 # X402-OPTION: moltrust-web#428 merged with a green deploy, and the five data
-# files the post links stayed a 404). A
-# new folder of pages is a change to this list, by PR.
+# files the post links stayed a 404), and the security page in both languages,
+# security/index.html and security/de/index.html (since 2026-12-22, ops
+# NACHWEIS-SEITE: moltrust-web#475 merged with a green deploy that shipped
+# llms.txt, sitemap.xml and four footers linking to /security/, while
+# /security/ stayed a 404). A new folder of pages is a change to this list, by
+# PR; sitemap_unshipped below names a sitemap page that is not on it.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
 ^(img|assets|\.well-known)/
@@ -320,6 +326,7 @@ WEB_ALLOW='^[^/]+\.html$
 ^billing/(success|cancel)/index\.html$
 ^investors/index\.html$
 ^participation/index\.html$
+^security/(de/)?index\.html$
 ^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|txt|sha256)$'
 
 # /.well-known/x402.json carries the receiving address, and the address lives
@@ -404,18 +411,59 @@ WEB_DOCS_PAGES='docs/caep.html'
 # /participation/ stayed a 404 (ops WEB-TRUST-1, 2026-12-15).
 # blog/data/ was merged (moltrust-web#428) before WEB_ALLOW named it, the same
 # case (ops X402-OPTION, 2026-12-16).
-WEB_SYNC_DIRS='use-cases extensions billing participation blog/data'
+# security/ was merged (moltrust-web#475) before WEB_ALLOW named it, the same
+# case (ops NACHWEIS-SEITE, 2026-12-22).
+WEB_SYNC_DIRS='use-cases extensions billing participation blog/data security'
 
-web_files() {
-  { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . \
-    | grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
+# web_allowed: reads paths on stdin, prints those a web deploy ships. One
+# filter for web_files and sitemap_unshipped, so the two cannot disagree.
+web_allowed() {
+  grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
     | grep -v -E '^(docs|scripts|checks|partials|test|tests|\.github)/' \
     | grep -v -E '(^|/)CLAUDE\.md$' \
     | grep -v -E '^blog/index\.html$' \
     | grep -E -f <(printf '%s\n' "$WEB_ALLOW")
+}
+
+web_files() {
+  { git diff --name-only --diff-filter=ACMRT "$1" "$2" -- . | web_allowed
     # shellcheck disable=SC2086 # a list of fixed paths, split on purpose
     git diff --name-only --diff-filter=ACMRT "$1" "$2" -- $WEB_DOCS_PAGES
   } || true
+}
+
+# sitemap_unshipped: the pages sitemap.xml lists that no web deploy ships.
+# Run from the web checkout; prints one checkout path per line, nothing when
+# every listed page is shipped. A URL ending in / is its index.html; a URL
+# without an extension is the file itself, else <path>.html, else
+# <path>/index.html. blog/index.html is written by the index cron, not by a
+# deploy (website-deploy.md section 3), and counts as shipped.
+#
+# Four times a web merge added a page in a folder WEB_ALLOW did not name, the
+# deploy was green, and the page stayed a 404 while the sitemap and other pages
+# already linked to it: billing/ (moltrust-web#399), participation/ (#456),
+# blog/data/ (#428), security/ (#475, 2026-12-22). deploy_web logs what this
+# prints, and the invariant c-sitemap-pages-shipped runs it every hour.
+sitemap_unshipped() {
+  [ -f sitemap.xml ] || return 0
+  local u p f
+  grep -o '<loc>[^<]*</loc>' sitemap.xml \
+    | sed -e 's#^<loc>##' -e 's#</loc>$##' \
+    | while read -r u; do
+        case $u in https://moltrust.ch/*|https://moltrust.ch) : ;; *) continue ;; esac
+        p=${u#https://moltrust.ch}; p=${p#/}; p=${p%%[?#]*}
+        case $p in
+          ''|*/) f=${p}index.html ;;
+          *) if [ -f "$p" ]; then f=$p
+             elif [ -f "$p.html" ]; then f=$p.html
+             elif [ -f "$p/index.html" ]; then f=$p/index.html
+             else f=$p; fi ;;
+        esac
+        [ "$f" = blog/index.html ] && continue
+        case " $WEB_DOCS_PAGES " in *" $f "*) continue ;; esac
+        [ -n "$(printf '%s\n' "$f" | web_allowed)" ] || printf '%s\n' "$f"
+      done | sort -u
+  return 0
 }
 
 # web_sync_files: the docs pages whose web-root bytes are not the checkout's.
@@ -505,6 +553,188 @@ dirty_tracked() {  # dirty_tracked <dir> [paths the service writes itself]
     if [ -n "$own" ] && [[ $path =~ $own ]]; then continue; fi
     printf '%s\n' "$line"
   done < <(git -C "$dir" status --porcelain --untracked-files=no)
+}
+
+# ------------------------------------------------------------- health probe
+# What a deployed service has to answer on /health: code 200 and
+# "database": "connected". Until 2026-12-24 the probe read the code alone. Both
+# services answer 200 when they cannot reach PostgreSQL, and the API starts
+# without it, so a deploy that broke the database connection counted as
+# successful and stayed live (ops DEFEKT-HEALTH-OHNE-DB-1223).
+#
+# The services keep their 200: other callers read the code as "the process
+# answers", among them the public status page. An answer without the field is
+# refused like "unavailable".
+#
+# health_verdict reads the body and, on the last line, the code, the way
+# probe_health has curl print them. It prints "<code> database=<state>".
+health_verdict() {
+  local answer code db
+  answer=$(cat)
+  code=${answer##*$'\n'}
+  db=$(printf '%s' "${answer%$'\n'*}" | python3 -c '
+import json, sys
+try:
+    state = json.load(sys.stdin)["database"]
+except (ValueError, KeyError, TypeError):
+    state = None
+print(state if state in ("connected", "unavailable") else "unknown")' 2>/dev/null)
+  printf '%s database=%s\n' "${code:-000}" "${db:-unknown}"
+  [ "$code" = 200 ] && [ "$db" = connected ]
+}
+
+health_ask() {  # health_ask <url> - one request, prints the verdict
+  curl -sS -m 5 -w '\n%{http_code}' "$1" 2>/dev/null | health_verdict
+}
+
+probe_health() {  # probe_health <url> - up to HEALTH_TRIES times, prints the last verdict
+  local verdict i
+  for ((i = 0; i < ${HEALTH_TRIES:-10}; i++)); do
+    [ "$i" -eq 0 ] || sleep 2
+    if verdict=$(health_ask "$1"); then
+      echo "$verdict"; return 0
+    fi
+  done
+  echo "$verdict"; return 1
+}
+
+probe_moltguard() { probe_health "http://127.0.0.1:$1/health"; }  # probe_moltguard <port>
+
+# ------------------------------------------------------- moltrust-api restart
+# Every merge used to restart the API, whatever it changed. On 2026-12-23 the
+# deploy of #1316, which touched CHANGELOG.md and nothing else, took it down for
+# 42 seconds: uvicorn waited 38 of them for one open GET /stats/usage (ops
+# DEFEKT-NEUSTART-502-1223).
+#
+# These paths never reach the running process: the documentation folder and the
+# Markdown files at the root. The list names what does NOT restart, the other
+# way round from MOLTGUARD_RUN, so a path nobody thought of restarts.
+# skills/**/SKILL.md is Markdown the API serves and reads once; it is not at the
+# root and therefore restarts. tests/test_deploy_api_restart.py imports the app
+# and fails when it opens a file this list calls documentation.
+API_NO_RESTART='^docs/
+^[^/]+\.md$'
+
+# The commit the running process was started on, written after a restart that
+# answered. The comparison starts there and not at the last deployed commit:
+# after a rollback whose restart failed those two differ, and the next
+# documentation merge would leave the wrong code running.
+API_RUNNING=${API_RUNNING:-/home/moltstack/.api-running}
+
+# api_restart_paths <sha>: why a deploy of <sha> restarts the API, one path or
+# reason per line. Empty: nothing the process runs has changed. Not knowing is a
+# reason to restart. --no-renames, so a file moved from app/ into docs/ still
+# shows the path it left.
+api_restart_paths() {
+  local running all
+  running=$(cut -f1 "$API_RUNNING" 2>/dev/null)
+  [[ $running =~ ^[0-9a-f]{40}$ ]] || { echo "(running commit unknown)"; return 0; }
+  # The same commit again is a run somebody started by hand, and the reason to
+  # do that is the restart.
+  [ "$running" != "$1" ] || { echo "(same commit deployed again)"; return 0; }
+  all=$(git diff --name-only --no-renames "$running" "$1" -- 2>/dev/null) \
+    || { echo "(cannot compare with the running commit $running)"; return 0; }
+  [ -n "$all" ] || return 0
+  printf '%s\n' "$all" | grep -v -E -f <(printf '%s\n' "$API_NO_RESTART") || true
+}
+
+# The system-wide monotonic clock: two calls are two processes, and a wall clock
+# may be set between them.
+now_ms() { python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1000))'; }
+
+seconds() { printf '%d.%d' "$(($1 / 1000))" "$(($1 % 1000 / 100))"; }
+
+# Every half second for up to 25 seconds, so the logged time is the outage and
+# not the pause between two probes.
+probe_api() {
+  local verdict end=$((SECONDS + ${HEALTH_SECONDS:-25}))
+  while :; do
+    verdict=$(health_ask "$API_HEALTH") && { echo "$verdict"; return 0; }
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 0.5
+  done
+  echo "$verdict"; return 1
+}
+
+# The last verdict restart_api or bring_api_up got, for the message.
+HEALTH_LAST=
+
+# restart_api <sha>: restarts the API, waits for /health and writes down how
+# long it did not answer. Used on the way up and in the rollback. The time until
+# systemctl returns is the old process finishing its open requests, the rest is
+# the new one starting.
+RESTART_WARN_MS=20000
+restart_api() {
+  local t0 t1 t2 code rc=0
+  HEALTH_LAST=
+  rm -f "$API_RUNNING"
+  t0=$(now_ms)
+  sudo -n /usr/bin/systemctl restart moltstack.service \
+    || { log "FAIL systemctl restart moltstack.service"; return 1; }
+  t1=$(now_ms)
+  code=$(probe_api) || rc=1
+  t2=$(now_ms)
+  log "health probe: $code"
+  HEALTH_LAST=$code
+  RESTART_JSON=",\"restart\":true,\"stop_ms\":$((t1 - t0)),\"down_ms\":$((t2 - t0))"
+  if [ "$rc" -ne 0 ]; then
+    log "restart: no healthy answer from /health after $(seconds $((t2 - t0))) s"
+    return 1
+  fi
+  log "restart: /health answered after $(seconds $((t2 - t0))) s, $(seconds $((t1 - t0))) s of it stopping"
+  [ $((t2 - t0)) -le "$RESTART_WARN_MS" ] \
+    || log "WARN restart took longer than $((RESTART_WARN_MS / 1000)) s, journalctl -u moltstack shows what it waited for"
+  printf '%s\t%s\n' "$1" "$(ts)" > "$API_RUNNING" \
+    || log "running commit: could not write $API_RUNNING, the next deploy restarts"
+  return 0
+}
+
+# bring_api_up <sha>: the restart, or the reason there is none.
+bring_api_up() {
+  local why code
+  why=$(api_restart_paths "$1")
+  if [ -n "$why" ]; then
+    log "restarting the API: $(printf '%s\n' "$why" | wc -l | tr -d ' ') path(s) or reason(s), first $(printf '%s\n' "$why" | head -n 1)"
+    restart_api "$1"
+    return $?
+  fi
+  log "only documentation changed since the running commit $(cut -f1 "$API_RUNNING"), no restart"
+  RESTART_JSON=',"restart":false'
+  code=$(probe_api) && { log "health probe: $code"; return 0; }
+  log "health probe: $code"
+  HEALTH_LAST=$code
+  [ "${code%% *}" = 200 ] || return 1
+  # Nothing the process runs has changed, so this commit did not lose the
+  # database. A rollback would restart the API, and one started without
+  # PostgreSQL stays without it until the next restart.
+  log "WARN the API answers without its database; nothing it runs changed, no restart and no rollback"
+  alert "MolTrust deploy: moltrust-api $1 is deployed, the API does not reach its database
+$code
+Nothing the process runs changed, so nothing was restarted or rolled back."
+  return 0
+}
+
+# ------------------------------------------------------- moltrust-web commits
+# A ruleset on main refuses a direct push in moltrust-api and moltguard.
+# moltrust-web is private and its plan has no rulesets, so any push reaches its
+# main and starts a deploy. The rule sits here instead (ops
+# FIX-WEB-MAINSCHUTZ-1224): a commit deploys when a merged pull request with
+# green checks brought it. Not knowing is a no.
+WEB_REVIEW_WAIT=300  # seconds, for a check that is still running after a quick merge
+WEB_REVIEW_WHY=
+
+# web_reviewed <prev> <sha> <wait>: 0 reviewed, 3 not, anything else not known.
+web_reviewed() {
+  local rc
+  WEB_REVIEW_WHY=$(cd "$API_DIR" && ./venv/bin/python scripts/web_commit_reviewed.py \
+    --checkout "$WEB_DIR" --wait "$3" "$1" "$2" 2>&1)
+  rc=$?
+  # A script that says nothing has not looked.
+  if [ -z "$WEB_REVIEW_WHY" ]; then
+    WEB_REVIEW_WHY="web_commit_reviewed.py said nothing (exit $rc)"
+    return 2
+  fi
+  return $rc
 }
 
 # The tests load the functions above and stop here. The deploy key's forced
@@ -667,6 +897,20 @@ PREV=$(prev_recorded)
 [ -n "$PREV" ] || PREV=$(git rev-parse HEAD)
 log "previous=$PREV target=$SHA"
 
+if [ "$REPO" = moltrust-web ]; then
+  web_reviewed "$PREV" "$SHA" "$WEB_REVIEW_WAIT"; reviewed=$?
+  printf '%s\n' "$WEB_REVIEW_WHY" | while IFS= read -r l; do log "review: $l"; done
+  if [ "$reviewed" -ne 0 ]; then
+    log "FAIL review: no merged pull request with green checks for every commit — nothing deployed"
+    record_deploy refused "$SHA"
+    alert "MolTrust deploy abgelehnt — moltrust-web ${SHA:0:8}
+Die Website bleibt auf ${PREV:0:8}. Es fehlt ein gemergter PR mit grünen Checks, oder GitHub hat nicht geantwortet:
+$WEB_REVIEW_WHY
+Was tun: Roten oder abgebrochenen Check wiederholen und den Deploy neu starten. Einen direkten Push prüfen und per PR in moltrust-api in ops/deploy/web-accepted-commits.txt eintragen."
+    exit 1
+  fi
+fi
+
 checkout() {  # checkout <sha>, fast-forward only on the way up, hard on the way back
   local want=$1 rc
   git checkout -q main || return 1
@@ -683,16 +927,6 @@ checkout() {  # checkout <sha>, fast-forward only on the way up, hard on the way
 }
 
 # ------------------------------------------------------------------ deploy
-probe_api() {
-  local code
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$API_HEALTH" 2>/dev/null || echo 000)
-    [ "$code" = 200 ] && { echo "$code"; return 0; }
-    sleep 2
-  done
-  echo "$code"; return 1
-}
-
 # What is installed, against what requirements.lock pins, before the service
 # restarts on it. Every divergence that existed on 2026-10-17 is written down
 # in ops/lockdrift-bekannt.txt with its version pair; anything else stops the
@@ -734,10 +968,7 @@ deploy_api() {
     ./venv/bin/pip install -q -r requirements.txt || return 1
   fi
   lock_check || return 1
-  sudo -n /usr/bin/systemctl restart moltstack.service || return 1
-  sleep 3
-  local code; code=$(probe_api) || { log "health probe: $code"; return 1; }
-  log "health probe: $code"
+  bring_api_up "$SHA" || { HEALTH_FAILED=$HEALTH_LAST; return 1; }
   restart_mcp_if_changed
   write_server_card
 }
@@ -855,16 +1086,16 @@ deploy_web() {
       [ -n "$cl" ] && log "gate: $cl"
     done
   fi
-}
-
-probe_moltguard() {  # probe_moltguard <port>
-  local code
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1/health" 2>/dev/null || echo 000)
-    [ "$code" = 200 ] && { echo "$code"; return 0; }
-    sleep 2
-  done
-  echo "$code"; return 1
+  # Reported, never fatal: a rollback would take back the pages that did ship,
+  # and the missing one is a change to WEB_ALLOW in moltrust-api, not here.
+  local miss
+  miss=$(cd "$WEB_DIR" && sitemap_unshipped)
+  if [ -n "$miss" ]; then
+    printf '%s\n' "$miss" | while IFS= read -r m; do
+      log "WARN sitemap lists $m, which no web deploy ships (WEB_ALLOW in moltrust-api ops/deploy/deploy.sh)"
+    done
+  fi
+  return 0
 }
 
 # The build runs on the server, from the checkout: the same two commands the
@@ -902,7 +1133,7 @@ deploy_moltguard() {
   checkout "$SHA" || return 1
   if [ -z "$files" ]; then
     log "nothing the service runs changed between $PREV and $SHA — no build, no restart"
-    code=$(probe_moltguard "$port") || { log "health probe: $code"; return 1; }
+    code=$(probe_moltguard "$port") || { log "health probe: $code"; HEALTH_FAILED=$code; return 1; }
     log "health probe: $code"
     return 0
   fi
@@ -916,17 +1147,25 @@ deploy_moltguard() {
   sudo -n /usr/bin/systemctl restart "$MOLTGUARD_UNIT" \
     || { log "FAIL systemctl restart $MOLTGUARD_UNIT"; return 1; }
   sleep 3
-  code=$(probe_moltguard "$port") || { log "health probe: $code"; return 1; }
+  code=$(probe_moltguard "$port") || { log "health probe: $code"; HEALTH_FAILED=$code; return 1; }
   log "health probe: $code"
 }
+
+# What /health said before and after the rollback, for the message at the end.
+# The same state on both sides means the commit was not the cause.
+HEALTH_FAILED=
+HEALTH_AFTER=
 
 rollback() {
   log "ROLLBACK to $PREV"
   case $REPO in
     moltrust-api)
-      checkout "$PREV" && sudo -n /usr/bin/systemctl restart moltstack.service && sleep 3
-      local code; code=$(probe_api) || true
-      log "post-rollback health: $code"
+      # Always a restart, never the documentation shortcut: something failed, and
+      # what the process runs right now is the open question.
+      checkout "$PREV" || { log "rollback checkout failed"; return 1; }
+      restart_api "$PREV" || true
+      log "post-rollback health: ${HEALTH_LAST:-not probed, the restart failed}"
+      HEALTH_AFTER=$HEALTH_LAST
       ;;
     moltguard)
       local port code
@@ -937,6 +1176,7 @@ rollback() {
       port=$(moltguard_port "$MOLTGUARD_DIR/.env") || port=3000
       code=$(probe_moltguard "$port") || true
       log "post-rollback health: $code"
+      HEALTH_AFTER=$code
       ;;
     moltrust-web)
       local files; files=$(web_files "$PREV" "$SHA")
@@ -997,6 +1237,8 @@ record "$PREV" "rolled-back-from:$SHA"
 log "ROLLED BACK $REPO to $PREV"
 record_deploy rolled-back "$SHA"
 telegram "MolTrust deploy FAILED — $REPO
-tried $SHA, rolled back to $PREV
+tried $SHA, rolled back to $PREV${HEALTH_FAILED:+
+health: $HEALTH_FAILED}${HEALTH_AFTER:+
+health after rollback: $HEALTH_AFTER}
 see $LOG"
 exit 1

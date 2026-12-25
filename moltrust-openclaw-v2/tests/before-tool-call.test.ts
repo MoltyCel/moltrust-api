@@ -14,7 +14,9 @@ function makeClient(scoreByDid: Record<string, number>) {
     async getTrustScore(did: string) {
       const score = scoreByDid[did];
       if (score === undefined) throw new Error(`unknown DID: ${did}`);
-      return { did, score, grade: "X" };
+      // Shape of /skill/trust-score (trust_score, not score): see
+      // trust-score-api-shape.test.ts for why the stub must match it.
+      return { did, trust_score: score, grade: "X", withheld: false };
     },
   };
 }

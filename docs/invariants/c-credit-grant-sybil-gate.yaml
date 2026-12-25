@@ -32,7 +32,8 @@ herkunft: >
   check_registration_rate, the gate (above the grant) and the record, or that
   inserts into agents without registration_ip. The list of exceptions is a
   positive list with a reason each (the primitive, paid credits from an
-  invoice or a USDC deposit, the ADMIN_KEY batch route); a stale entry is a
+  invoice or a USDC deposit, the ADMIN_KEY batch route, the reviewer account
+  behind a code mailed to a listed catalog domain); a stale entry is a
   finding. Trigger and silence: tests/test_check_credit_grant_sybil_gate.py;
   behaviour of both routes against one shared count:
   tests/test_erc8004_register_sybil_gate.py.

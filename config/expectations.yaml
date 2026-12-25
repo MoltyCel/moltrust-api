@@ -378,7 +378,9 @@ pipelines:
     min_output:
       # Two runs a day, so the window is the day. A three-hour window against
       # a 07:00/18:00 schedule measures the gap between them, not the job.
-      - window_hours: 24
+      # 25 rather than 24: at 07:00 the run of the day before has just left a
+      # 24-hour window and today's has not printed its output yet.
+      - window_hours: 25
         count: 2
     silence_ok: {}
     quellen:
@@ -556,8 +558,9 @@ pipelines:
     fix: none
 
   - name: geo_db_refresh
-    # Ops UC-VID: the monthly copy of the DB-IP "IP to Country Lite" database
-    # behind GET /geo/lang (scripts/geo_db_refresh.py). DB-IP publishes on the
+    # Ops UC-VID: the monthly copies of the DB-IP databases "IP to Country Lite"
+    # (GET /geo/lang, request log) and "IP to ASN Lite" (request log, ops
+    # FIX-IP-DRITTANBIETER-1223), scripts/geo_db_refresh.py. DB-IP publishes on the
     # 1st; the run on the 3rd takes that month, or the previous one if it is
     # not out. A failed run keeps the last good file in place.
     cron:
@@ -597,6 +600,9 @@ pipelines:
     since: "2026-10-27T09:08:30Z"
     evidence: heartbeat
     heartbeat: data/dauerrunde_heartbeat.json
+    # logrotate empties the log on Sunday, a day before the weekly run; the
+    # heartbeat keeps the result (ops SUPERVISE-ROT-1223).
+    output_from_heartbeat: true
     ok_status: [ok, unveraendert]
     log: logs/dauerrunde.log
     run_marker: "^Dauerrunde \\d{4}-W\\d{2}"
@@ -726,13 +732,39 @@ pipelines:
       max: 0.0
     fix: none
 
+  - name: zugang_ablauf
+    # Ops ZUGANG-ABLAUF-1221: the daily expiry warning for credentials
+    # (scripts/zugang_ablauf.py). The line stood in ops/crontab.txt from
+    # 16.11.2026 and never ran, and nothing here expected it. `partial` means an
+    # expiry could not be read, `error` that a warning was not delivered; both
+    # are findings. The detail carries counts and a date, no names: this
+    # register's findings are printed into a public workflow log.
+    cron:
+      - "45 4 * * *"
+    since: "2026-12-23T18:00:00Z"
+    evidence: heartbeat
+    heartbeat: data/zugang_ablauf_heartbeat.json
+    ok_status: [ok]
+    log: logs/zugang_ablauf.log
+    run_marker: "^zugang ablauf: Lauf "
+    output_marker: "^zugang ablauf: ok: "
+    # Daily; 24 hours plus a margin, like the other daily pipelines.
+    max_silence_minutes: 1560
+    min_output: []
+    silence_ok: {}
+    kosten_erwartung:
+      min: 0.0
+      max: 0.0
+    fix: none
+
   - name: mail_agent
     # Ops MAIL-AGENT-1216 (Lars, 16.12.2026): agents/mail_agent.py reads the
     # mailboxes behind lars@, hello@, info@moltrust.ch and
     # kersten.kroehl@cryptokri.ch every 15 minutes (read-only, nothing deleted,
     # moved or flagged), classifies each new mail and offers a draft on
     # Telegram. It sends only on Lars' Senden button; during the three-day
-    # trial VERSAND_FREIGESCHALTET is False and nothing is sent at all.
+    # trial (17.12. to 20.12.2026) VERSAND_FREIGESCHALTET was False and nothing
+    # was sent at all. Opened after Lars' go on the trial report.
     # --sammel at 08:00 and 20:00 UTC is the digest for everything below
     # "sofort". Both write the same heartbeat; `fehler` is a finding.
     cron:

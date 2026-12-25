@@ -1,0 +1,27 @@
+id: c-card-verifier-binds-jku-host
+titel: scripts/verify_card_jku.py nimmt einen Schluessel nur vom Host, von dem die Karte stammt
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: eine gefaelschte
+  # Karte, deren jku auf den Schluesselsatz des Faelschers zeigt, muss scheitern;
+  # dieselbe Karte geht durch, wenn ihr eigener Host erwartet wird (Schweigeprobe).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_verify_card_jku.py >/tmp/inv-card-jku-host.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-card-jku-host.out; echo "card-jku-host-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "card-jku-host-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K6-22. verify_card nahm die
+  jku-URL aus dem geschuetzten Kopf der Karte selbst und verglich ihren Host
+  mit nichts. Eine gefaelschte Karte, signiert mit dem eigenen Schluessel und
+  mit jku auf den eigenen Schluesselsatz, ergab "OK verified". Seit dem Fix ist
+  der erwartete Host Pflicht: bei einer URL ihr Host, bei einer Datei die
+  Angabe --expect-host. Test: tests/test_verify_card_jku.py.

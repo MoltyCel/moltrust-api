@@ -90,6 +90,78 @@ def test_the_minimum_routes_are_in_the_list():
         assert path in GUARDED
 
 
+# ── ops FIX-WIDERRUF-REST-1217: the remaining routes ────────────────────────
+
+def test_the_remaining_routes_are_in_the_list():
+    from scripts.check_revoked_did_issues_nothing import GUARDED, GUARDED_GET, REQUIRED_ROLES
+    for path in ("/vc/aae/submit", "/vc/aae/evaluate", "/compliance/assess",
+                 "/compliance/incident"):
+        assert path in GUARDED
+    assert "/music/verify/{credential_id}" in GUARDED_GET
+    assert REQUIRED_ROLES["/vc/aae/evaluate"] == "issuer"
+
+
+_FETCHVAL_INSERT = '''
+@app.post("/x/issue")
+async def issue(request):
+    n = await conn.fetchval("""INSERT INTO t (a) VALUES ($1) RETURNING id""", did)
+    refused = await _revocation_guard.refusal(conn, did)
+'''
+
+_FETCHVAL_READ = '''
+@app.post("/x/issue")
+async def issue(request):
+    n = await conn.fetchval("SELECT 1 FROM t WHERE a = $1", did)
+    refused = await _revocation_guard.refusal(conn, did)
+    await conn.fetchval("INSERT INTO t (a) VALUES ($1) RETURNING id", did)
+'''
+
+
+def test_an_insert_through_fetchval_is_a_write():
+    from scripts.check_revoked_did_issues_nothing import check
+    out = check(_FETCHVAL_INSERT, guarded=("/x/issue",))
+    assert len(out) == 1 and "INSERT" in out[0]
+
+
+def test_a_read_through_fetchval_is_not_a_write():
+    from scripts.check_revoked_did_issues_nothing import check
+    assert check(_FETCHVAL_READ, guarded=("/x/issue",)) == []
+
+
+_WITH_ROLE = '''
+@app.post("/x/evaluate")
+async def evaluate(request):
+    refused = await did_revoked_refusal(conn, principal)
+    refused = await _revocation_guard.refusal(conn, None, {"issuer": issuer})
+    await evaluate_envelope(ref, ctx, conn)
+'''
+
+
+def test_a_route_that_does_not_ask_about_the_required_party_is_reported():
+    from scripts.check_revoked_did_issues_nothing import check
+    roles = {"/x/evaluate": "issuer"}
+    assert check(_WITH_ROLE, guarded=("/x/evaluate",), roles=roles) == []
+    without = "\n".join(ln for ln in _WITH_ROLE.splitlines() if '"issuer"' not in ln)
+    out = check(without, guarded=("/x/evaluate",), roles=roles)
+    assert len(out) == 1 and "issuer" in out[0]
+
+
+_GET_ROUTE = '''
+@app.get("/x/verify/{i}")
+async def verify(i):
+    return dict(valid=not row["revoked"])
+'''
+
+
+def test_a_get_route_is_checked_as_a_get_route():
+    from scripts.check_revoked_did_issues_nothing import check
+    out = check(_GET_ROUTE, guarded=(), guarded_get=("/x/verify/{i}",))
+    assert len(out) == 1 and "no revocation guard" in out[0]
+    # A POST handler on the same path does not stand in for the GET one.
+    out = check(_GUARDED, guarded=(), guarded_get=("/x/issue",))
+    assert out == ["/x/issue: handler not found"]
+
+
 def test_invariant_file_reads():
     """In the catalogue scripts/selftest.py loads, and it runs this checker."""
     import yaml

@@ -119,13 +119,23 @@ async def policy_problem(conn, delegator_did: str, n_proofs: int) -> tuple[int, 
 
 
 # --- Verification -----------------------------------------------------------
+class TokenFormatError(ValueError):
+    """The token as presented is not one we issue. The text goes to the caller."""
+
+
 def _decode_token(token: str) -> tuple[dict, dict, bytes, bytes]:
     parts = token.split(".")
     if len(parts) != 3:
-        raise ValueError("not a compact JWT (need 3 segments)")
+        raise TokenFormatError("not a compact JWT (need 3 segments)")
     header = json.loads(_b64url_decode(parts[0]))
     payload = json.loads(_b64url_decode(parts[1]))
     sig = _b64url_decode(parts[2])
+    # One spelling per signature (ops DEFEKT-API-1222). The decoder also reads
+    # padding, foreign characters and set spare bits in the last character, but
+    # the leak canary looks the token up by the SHA-256 of its text. The first
+    # two segments are covered by the signature as text; this one is not.
+    if _b64url_encode(sig) != parts[2]:
+        raise TokenFormatError("signature is not canonical base64url, the form the token was issued in")
     signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
     return header, payload, sig, signing_input
 
@@ -146,8 +156,11 @@ def verify_ucan(token: str, *, expected_audience: str | None = None,
     checks: dict[str, bool] = {}
     try:
         header, payload, sig, signing_input = _decode_token(token)
-    except Exception as e:
+    except TokenFormatError as e:
         return {"valid": False, "errors": [f"decode: {e}"], "checks": {}}
+    except Exception:  # the caller's own bytes: not base64url, not JSON
+        return {"valid": False, "errors": ["decode: header or payload is not base64url JSON"],
+                "checks": {}}
 
     checks["header_typ_alg"] = header.get("typ") == "JWT" and header.get("alg") == "EdDSA"
     if header.get("alg") == "none":

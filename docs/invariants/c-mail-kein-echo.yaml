@@ -1,0 +1,31 @@
+id: c-mail-kein-echo
+titel: No stored draft of the mail agent passes the pre-send scan while it hands the incoming mail back, announces its own reading without a date or confirms the channel (rule (u))
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-echo
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026 (ops VOICEGATE-ECHO-1221). A draft of the mail agent answering a
+  mail with an investor list (info UID 4817) passed the pre-send scan. It
+  handed the sender back his own mail ("It covers agent trust, AI governance
+  and agentic payments, which is the area I asked about"), announced its own
+  reading without date or result ("I will read through the profiles ... and
+  come back to you") and closed with a coda confirming the channel ("Mail
+  remains the easiest way to reach me"). Lars: naive and purely mechanical.
+  Rule (u) in ops/sprachregeln.md: what stays is a decision, a date or a
+  concrete request. The scan now runs voice_gate.echo_pruefen against the mail
+  being answered (rule g_echo) and fails without it. This check reads the
+  stored records, independently of that code path: every offerable proposal
+  carrying the key "echo" whose scan passed must carry a passing rule (u)
+  verdict, and the parts of the rule that need no incoming mail are run again
+  over the stored draft. Exit 1 lists the proposals. Outward mail under Lars'
+  name is red class: no autofix.

@@ -12,7 +12,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass, zugestellt
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +45,7 @@ def agentproto(betreff: str, mid: str, von="participant <participant.a@gmail.com
     raw = AGENTPROTO + roh(von=von, an="agentproto@ietf.org", betreff=betreff, mid=mid,
                            text="On B1-7: the replacement participant has to carry the dialog id.",
                            kopf=LISTE_KOPF)
-    return MA.zerlegen(raw, KONTO, "INBOX", 4692)
+    return MA.zerlegen(zugestellt(raw), KONTO, "INBOX", 4692)
 
 
 FAELLE = [
@@ -97,15 +97,17 @@ def test_any_list_server_counts(kopf, liste):
 def test_phishing_without_list_headers_stays_phishing():
     m = mail(von="Infomaniak Support <alert@mailbox-verify.example>", betreff="Ihr Postfach wird gesperrt",
              text="Dringend: bestätigen Sie Ihr Passwort, sonst wird das Postfach gesperrt. "
-                  "https://mailbox-verify.example/login")
+                  "https://mailbox-verify.example/login",
+             kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=mailbox-verify.example"})
     assert MA.listenpost(m) is None
     assert MA.einordnen(m, Modell()).kategorie == "Phishing-Verdacht"
 
 
-def test_auth_failure_without_list_headers_stays_phishing():
+def test_auth_failure_alone_without_list_headers_is_no_phishing():
+    """Since 7821211317 a failed authentication needs pressure or a foreign sign-in link."""
     m = mail(von="Bank <service@bank.example>", betreff="Konto",
              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=bank.example"})
-    assert MA.einordnen(m, Modell(kategorie="Kunde/Anfrage")).kategorie == "Phishing-Verdacht"
+    assert MA.einordnen(m, Modell(kategorie="Kunde/Anfrage")).kategorie == "Kunde/Anfrage"
 
 
 def test_newsletter_without_list_headers_stays_advert():

@@ -1,0 +1,28 @@
+id: c-oauth-flows-bound
+titel: Only the browser that started an OAuth flow finishes it, and only the expected LinkedIn member's token is kept
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_oauth_flows_bound.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "OAUTH FLOWS BOUND"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-5, from the ASVS 5.0 self-assessment of
+  21.12.2026, V10.1.2). GET /oauth/linkedin/start answered without a login and
+  the callback stored the token before it looked at the member, so any LinkedIn
+  member could replace the stored token with their own. GET /auth/github gave
+  its state to anybody and the callback took it from any browser. Since then a
+  flow is bound to a cookie of the starting browser (app/oauth_flow.py), the
+  LinkedIn start needs an admin session, and save_tokens refuses every member
+  but LINKEDIN_EXPECTED_MEMBER_SUB. This check reads the routes and the store
+  with the AST and asks the running API twice without credentials: the LinkedIn
+  start has to answer 401, a GitHub callback without the starting browser's
+  cookie 403. The probe's code is made up and is refused before GitHub is
+  called.

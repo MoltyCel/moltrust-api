@@ -1,0 +1,43 @@
+id: c-foreign-decision-fail-closed
+titel: Ein fremder Agenten-Nachweis bekommt nur dann allow, wenn Signatur, Aussteller, Gueltigkeit und Bindung an den anfragenden Agenten geprueft sind - sonst deny mit Grund
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Zwei Teile, beide muessen halten:
+  #  1. tests/test_foreign_decision.py, _review.py und _route.py gegen
+  #     den deployten Checkout, ohne Netz und ohne Datenbank (Speicher-Zaehler aus
+  #     tests/ads_fakes.py). Ausloeser: unbekanntes Format, fremder oder fehlender
+  #     Agent, fehlende oder falsche Nonce und Audience, nicht pruefbare oder falsche
+  #     Signatur, abgelaufen, Limit ueberschritten -> deny mit Grund. Schweigeprobe:
+  #     ein vollstaendiger AP2- und ein vollstaendiger ACK-ID-Nachweis -> allow, ein
+  #     Limit, das nur der Pruefer auswerten kann -> step_up. Zaehlung: ein Beleg je
+  #     Aufruf, Nachrechnen keiner, ohne Zaehler 503.
+  #  2. Live: ein Aufruf ohne Zugangsdaten muss 401 sein. Liest und schreibt nichts,
+  #     verbraucht keinen Beleg.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_foreign_decision.py tests/test_foreign_decision_review.py tests/test_foreign_decision_route.py >/tmp/inv-foreign-decision.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-foreign-decision.out; \
+    u=$(curl -s -o /dev/null -w '%{http_code}' -m 20 -X POST https://api.moltrust.ch/molcheck/foreign/check \
+      -H 'Content-Type: application/json' -d '{"format":"ap2"}'); \
+    echo "tests-rc=$rc no-credentials=$u"; \
+    [ "$rc" = 0 ] && [ "$u" = 401 ] && echo "foreign-decision-fail-closed=ok"
+erwartung:
+  operator: contains
+  wert: "foreign-decision-fail-closed=ok"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  22.12.2026, Job FREMDNACHWEIS-ENDPUNKT-1222 (Entscheidung Lars 22.12.2026). Der Endpunkt
+  aus FREMDNACHWEIS-PRUEFUNG (#1173, POST /molcheck/foreign/verify) meldet VALID, INVALID
+  oder UNVERIFIED und ueberlaesst dem Aufrufer, was UNVERIFIED heisst. Er prueft ausserdem
+  nicht, ob der Nachweis zu dem Agenten gehoert, der gerade anfragt, und bei AP2 nicht, wer
+  das offene Mandat unterschrieben hat. Fuer ein Urteil reicht das nicht: wer einen fremden
+  Nachweis kopiert, legt einen echten vor. POST /molcheck/foreign/check entscheidet deshalb
+  mit einer festen Policy im Kern von /enforce/check. Faellt eine der Pruefungen weg oder
+  zaehlt eine offene als bestanden, wird aus einem kopierten oder unpruefbaren Nachweis ein
+  allow. Zaehlung: c-evidence-quota-rules.

@@ -1,0 +1,43 @@
+id: c-mail-auth-kopf-vom-eigenen-mx
+titel: A sender's own Authentication-Results header never turns our MX's failed or missing sender check into a pass
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-auth-kopf
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  21.12.2026 (ops DEFEKT-API-1221, external report of the same day against
+  a38b1d7). auth_fehler() joined all Authentication-Results values with
+  " | ", split them again and returned "passed" as soon as any value whose
+  first token was mx.infomaniak.com carried dmarc=pass. The authserv-id is
+  the sender's to choose, and Infomaniak delivers earlier-hop headers (info
+  UID 4602). One added header, or " | mx.infomaniak.com; dmarc=pass" inside a
+  header addressed to any server, made a mail our MX had marked dmarc=fail
+  count as authenticated: the phishing rule did not fire, a forged address on
+  the reporter list was filed as a report and became a job, a forged
+  info@moltrust.ch [ALERT] mail counted as internal. Reproduced against the
+  deployed fbc8d43 (6 of 11 lab cases). The agent now keeps every header value
+  on its own (Mail.auth_results), and a second header for the same method,
+  two different DMARC or SPF verdicts, or a DMARC pass without an SPF or DKIM
+  pass counts as failed. This check runs fixed probe mails through the
+  deployed zerlegen() and auth_fehler(): the three forged shapes stay failed,
+  our MX's own pass stays a pass (silence probe). Exit 1 lists the probe that
+  broke. No autofix: a forged pass is a finding about the parser.
+  23.12.2026 (ops FIX-DMARC-FEHLT-1221). Without a DMARC result of our MX,
+  auth_fehler() read the sender's: one added dmarc=pass was enough, and a mail
+  with no result at all passed too (7 of 10 lab cases against 5b42870). Now
+  only results above the Received line of our MX's acceptance count for DMARC,
+  and a mail without one is unchecked, which is not passed. Counted the same
+  day over the stored mail of both mailboxes: 4 of 4392 mails lack the
+  result, none since 09.12. The check therefore carries four probes without
+  our DMARC result, and it reads the stored classifications: three newest
+  mails of one mailbox in a row without it mean that Infomaniak changed its
+  headers or server names, and every sender there counts as unchecked.

@@ -2,12 +2,14 @@
 
 import asyncpg
 from web3 import Web3
+from web3.exceptions import TransactionNotFound
 import logging
 
 log = logging.getLogger("moltrust.usdc")
 
 # --- Config ---
 from app.base_rpc import base_rpc_url
+from app.error_log import reference
 from app.payment_address import payment_address
 
 USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -139,10 +141,35 @@ async def verify_usdc_transfer(tx_hash: str) -> dict:
         result["error"] = "No USDC transfer to MolTrust wallet found in this transaction"
         return result
 
-    except Exception as e:
-        log.error(f"USDC verification error: {e}")
-        result["error"] = f"Verification failed: {str(e)}"
+    except TransactionNotFound:
+        result["error"] = "Transaction not found. Is it confirmed?"
         return result
+    except Exception as e:
+        result["error"] = f"The transaction could not be read from Base. {reference('usdc deposit', e)}"
+        return result
+
+
+DEPOSIT_RECEIPT_PATH = "credits/deposit"
+
+
+async def claim_transfer(conn, tx_hash: str, usdc_amount: float) -> bool:
+    """Claim a transfer to BASE_ADDR for a deposit. False if any rail has it.
+
+    BASE_ADDR is also the x402 payTo, and MoltGuard claims every transfer it
+    accepts in x402_receipts (PRIMARY KEY tx_hash, lower case; claimTxHash in
+    moltguard src/services/x402-verify.ts). A deposit that claims the same row
+    makes the two rails exclusive: one transfer pays for one thing (ops
+    KLASSEN-SWEEP-1219, K6-04). Call it inside the transaction that grants the
+    credits, so a refused grant also gives the claim back.
+    """
+    claimed = await conn.fetchval(
+        """INSERT INTO x402_receipts (tx_hash, path, amount_usdc)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (tx_hash) DO NOTHING
+           RETURNING 1""",
+        canonical_tx_hash(tx_hash), DEPOSIT_RECEIPT_PATH, usdc_amount,
+    )
+    return claimed == 1
 
 
 async def record_deposit(conn, tx_hash: str, from_address: str, to_did: str,
@@ -153,6 +180,10 @@ async def record_deposit(conn, tx_hash: str, from_address: str, to_did: str,
     caller passes, so UNIQUE(tx_hash) sees every spelling of one transaction.
     Only a unique violation means "already claimed"; any other database error
     propagates. Until 19.12.2026 every exception read as "already claimed".
+
+    A hash that an x402 rail already redeemed counts as claimed too
+    (claim_transfer). The caller runs this inside its transaction and raises
+    on False, which rolls back the usdc_deposits row as well.
     """
     tx_hash = canonical_tx_hash(tx_hash)
     try:
@@ -162,9 +193,9 @@ async def record_deposit(conn, tx_hash: str, from_address: str, to_did: str,
                VALUES ($1, $2, $3, $4, $5, $6)""",
             tx_hash, from_address, to_did, usdc_amount, credits, block_number,
         )
-        return True
     except asyncpg.exceptions.UniqueViolationError:
         return False
+    return await claim_transfer(conn, tx_hash, usdc_amount)
 
 
 async def get_deposits(conn, did: str, limit: int = 50) -> list[dict]:

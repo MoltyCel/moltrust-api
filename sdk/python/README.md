@@ -71,6 +71,35 @@ from moltrust_enforce import enforce_check
 local = enforce_check(mandate, transaction)
 ```
 
+## A signed mandate
+
+`check()` sends the mandate as plain JSON. The server decides over it and does not verify where it comes from; `verdict.authenticity["status"]` is then `not_checked`. If the owner signed the mandate as an AAE envelope, send the envelope:
+
+```python
+verdict = client.check_envelope(aae_jws, transaction,
+                                ancestor_jws=[parent_jws],       # only for a delegated mandate
+                                expected_issuer="did:moltrust:<owner>")
+
+if verdict.permitted:                # implies verdict.mandate_verified
+    execute(transaction)
+```
+
+The server verifies the signature against the key in force of the issuer's `did:moltrust`, the delegation chain, the validity window and the revocation endpoint the envelope names. Anything that does not hold, or cannot be determined, is a DENY; the code is in `verdict.authenticity["code"]`:
+
+| Code | Meaning |
+|---|---|
+| `mandate_signature_invalid` | changed after signing, or signed by another key |
+| `signing_key_not_in_force` | DID unknown or revoked, key retired, or not a `did:moltrust` |
+| `envelope_invalid` | malformed, or the signer is not the issuer |
+| `delegation_chain_invalid` | a parent is missing, or the child is broader than its parent |
+| `outside_validity_window` | not yet valid, or expired |
+| `mandate_revoked` / `revocation_unknown` | revoked, or no clear answer from the revocation endpoint |
+| `envelope_condition_not_evaluated` | single-use, or a required CONSTRAINTS entry; `/enforce/check` keeps no state and evaluates grants only |
+| `mandate_differs_from_envelope` | a `mandate` sent along is not the signed one |
+| `issuer_not_expected` | the root of the chain is not `expected_issuer` |
+
+Set `expected_issuer`. Without it a valid signature by any registered DID counts as verified. The check does not establish that the presenting agent is the subject of the envelope; `authenticity["not_checked"]` lists what was left out.
+
 ## Fail-closed
 
 A PERMIT arises exclusively from a 200 response that was read and says PERMIT. Everything else is DENY:
@@ -185,13 +214,14 @@ V1 PASS bundle commit and input binding hold
 V2 PASS every item carries a signature from a trusted source
 V3 PASS every item window covers the decision timestamp
 V4 PASS recomputed PERMIT from the same inputs
+V5 --   the receipt does not say whether the mandate signature was checked
 
 PASS — recomputed verdict PERMIT
 ```
 
 A finished decision to try out sits in [`examples/aer/`](examples/aer/) — `decision.json`, `trust.json` and the script that produces both.
 
-V1 checks that the commit matches the bundle content and that bundle and record mean the same mandate and the same transaction. V2 checks per item an Ed25519 signature over the DSSE PAE against a key from the trust list. V3 checks per item the validity window against the decision timestamp. V4 recomputes `f_ext` and compares `core_digest` and verdict. Exit code 0 means all four hold; 1 means at least one fails; 2 means the input was not readable in the first place. The same checks as a library: `verify_record(record, bundle, mandate, transaction, trust_list)`.
+V1 checks that the commit matches the bundle content and that bundle and record mean the same mandate and the same transaction. V2 checks per item an Ed25519 signature over the DSSE PAE against a key from the trust list. V3 checks per item the validity window against the decision timestamp. V4 recomputes `f_ext` and compares `core_digest` and verdict. V5 runs where the receipt carries `authenticity`: it repeats the check of the signed mandate, with the issuer's key from your trust list (source id: the DID, `keyid`: the `kid`). `NOT_CHECKED` means the service got the mandate without its signature; `--require-signed` turns that into a failure. Exit code 0 means no check fails; 1 means at least one does; 2 means the input was not readable in the first place. The same checks as a library: `verify_record(record, bundle, mandate, transaction, trust_list, authenticity=...)`.
 
 What this establishes: the operator used exactly this evidence, it was valid at the decision timestamp, and exactly this verdict follows from it. What stays open: whether a named source told the truth. Whoever holds the key of a listed source can sign a wrong value inside the window, and a fact can change within a valid window — against that a short window helps, or a fresh fetch immediately before execution. Trust is thereby moved onto named, auditable sources and not removed.
 
@@ -205,7 +235,8 @@ The SDK is coupled to the signature from [PR #306](https://github.com/MoltyCel/m
 
 - Request `{"mandate": …, "transaction": …, "prev_core_digest": "sha256:<64 hex>"|null}`
   plus, for a delegated mandate, an optional `"ancestors": [<parent mandate>, …]` (root first). Each hop is checked for grant attenuation and recorded as a `grant_attenuation` predicate; without `ancestors` the core is unchanged.
-- Response `{"verdict", "reason", "grant_index", "trace", "record": {"core", "core_digest"}}`
+- Or, instead of `mandate`, the signed form: `"aae_jws"`, optional `"ancestor_jws"` and `"expected_issuer"`.
+- Response `{"verdict", "reason", "grant_index", "trace", "record": {"core", "core_digest"}, "authenticity"}`. `authenticity.status` is `verified`, `refused` or `not_checked`; it stands outside the digested core.
 
 `src/moltrust_enforce/_core.py` is an unchanged copy of `app/enforcement/enforce_check.py`. Exactly one line differs: the import of the JCS canonicalization points at `moltrust_enforce._jcs` here instead of at `app.signature`, because the SDK has to work without the server package. Both refuse an integer outside ±(2^53−1) before calling `jcs`, which would otherwise hash it as its rounded neighbour (since 0.7.1; server since moltrust-api #788/#819). `tests/test_core_parity.py` checks both — that no second line differs, and that both versions deliver the same digests over a case corpus.
 
@@ -306,8 +337,9 @@ batch has run.
 
 The proof is fresh within `max_age_seconds` (default 300). Inside that window
 the same proof can be presented twice unless you pass `seen`, a callable that
-records a proof and returns `False` if it has seen it before. Without it the
-gate is replay-resistant, not replay-proof.
+records a proof and returns `False` if it has seen it before. It is called with
+the verified signature as unpadded base64url, so a proof has one key however the
+header spelled it. Without it the gate is replay-resistant, not replay-proof.
 
 ### Keeping the key set current
 

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""What the hosted MCP endpoint says about its own tools (ops ARCADE-KATALOG-1223).
+
+Reads tools/list of the running server and makes one call that MolCheck refuses.
+Findings:
+
+  annotations   a tool without readOnlyHint
+  title         a tool from services/ without a title (HOSTED_PREFIXES)
+  parameter     a parameter of such a tool without a description
+  refusal       the refused call is not marked as an error, or its text names an
+                internal address
+
+Catalogs review tools/list, and a new tool in services/ arrives there without any
+of this unless somebody adds it. Last line is the number of findings. Exit 0 with
+none, 1 with some, 2 when the endpoint cannot be read or lists no tool.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from scripts.gen_mcp_server_card import DEFAULT_URL, _rpc, live_tools  # noqa: E402
+
+HOSTED_PREFIXES = ("molcheck_", "moltproof_", "ads_", "canary_")
+INTERNAL = re.compile(r"127\.0\.0\.1|localhost|://10\.|:\d{4}/")
+REFUSED_CALL = {"name": "molcheck_verify", "arguments": {
+    "agent": "0x0000000000000000000000000000000000000001", "mandate": {}, "actions": []}}
+
+
+def definition_findings(tools: list[dict]) -> list[str]:
+    out = []
+    for t in tools:
+        name = t["name"]
+        if (t.get("annotations") or {}).get("readOnlyHint") is None:
+            out.append(f"annotations: {name}")
+        if not name.startswith(HOSTED_PREFIXES):
+            continue
+        if not t.get("title"):
+            out.append(f"title: {name}")
+        out += [f"parameter: {name}.{p}"
+                for p, s in (t.get("inputSchema") or {}).get("properties", {}).items()
+                if not s.get("description")]
+    return out
+
+
+def refusal_findings(answer: dict | None) -> list[str]:
+    result = (answer or {}).get("result")
+    if not isinstance(result, dict):
+        return ["refusal: no result"]
+    out = [] if result.get("isError") is True else ["refusal: not marked as an error"]
+    if INTERNAL.search(json.dumps(result)):
+        out.append("refusal: names an internal address")
+    return out
+
+
+def main(argv: list[str]) -> int:
+    url = argv[1] if len(argv) > 1 else DEFAULT_URL
+    try:
+        tools = live_tools(url)
+        answer = _rpc(url, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                            "params": REFUSED_CALL})
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"cannot read {url}: {type(e).__name__}")
+        return 2
+    if not tools:
+        print("tools/list is empty")
+        return 2
+    found = definition_findings(tools) + refusal_findings(answer)
+    for line in found:
+        print(f"  {line}")
+    print(len(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

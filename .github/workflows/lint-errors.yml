@@ -1,0 +1,49 @@
+# Gating lint for the error class only: syntax errors (E9), invalid comparisons
+# and print syntax (F63), misplaced statements (F7) and undefined or
+# unbound names (F82). These are not style; each one is code that fails when
+# the line runs. The broad ruff job in fork-ci.yml stays informational.
+#
+# Added for the OpenSSF Best Practices criteria "warnings" and
+# "warnings_fixed" (ops NACHWEIS-OPENSSF, 21.12.2026). On that day the broad
+# ruff run on main reported 2751 findings, two of them in this class:
+# scripts/crontab_inventar.py:323 (F823, a local name shadowing the function
+# im_repo, so main() raised UnboundLocalError on the first resolvable crontab
+# line) and agents/voice_gate.py:854 (F821 on a string annotation that names a
+# function-local import, a false positive marked in the source).
+#
+# It reads the whole repository since 24.12.2026 (ops FIX-SEED-SKRIPT-1224).
+# Until then it named four directories, and seed_ecosystem.py in the root used
+# `os` without importing it: it had failed on every start since March.
+#
+# Separate file, not a job in fork-ci.yml, so it can be made a required check
+# without renaming anything there. Guarded by
+# docs/invariants/c-lint-error-class-gated.yaml.
+
+name: lint (error class)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Event in the key for the same reason as fork-ci.yml: a shared group would
+  # let the push run and the pull_request run cancel each other.
+  group: lint-errors-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruff-errors:
+    name: ruff (error class, gating)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install ruff==0.17.8
+      - name: ruff check --select E9,F63,F7,F82
+        run: ruff check --select E9,F63,F7,F82 --output-format=concise .

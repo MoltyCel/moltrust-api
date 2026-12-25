@@ -51,6 +51,9 @@ EXEMPT = {
         "credits bought with a verified USDC deposit",
     ("app/main.py", "register_batch"):
         "admin-only (ADMIN_KEY), not reachable with a self-service key",
+    ("app/reviewer_access.py", "claim_reviewer_access"):
+        "needs a one-time code mailed to a listed catalog domain, has its own cap "
+        "per domain, and its credits cannot be transferred",
 }
 
 

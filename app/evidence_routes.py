@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from app import evidence_quota as eq
 
 router = APIRouter(tags=["Evidence quota"])
-admin_router = APIRouter(prefix="/admin/evidence", tags=["billing-admin"])
+admin_router = APIRouter(prefix="/admin/evidence", tags=["billing-admin"],
+                         include_in_schema=False)
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _OP_RE = re.compile(r"^[0-9a-f]{64}$")
