@@ -13,7 +13,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass, zugestellt
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +27,7 @@ def root(tmp_path, monkeypatch):
 
 
 def mit_kopf(auth: bytes, **kw) -> MA.Mail:
-    return MA.zerlegen(auth + roh(**kw), KONTO, "INBOX", 4602)
+    return MA.zerlegen(zugestellt(auth + roh(**kw)), KONTO, "INBOX", 4602)
 
 
 # info UID 4602, 16.12.2026: IETF datatracker relay, From rewritten to dmarc.ietf.org,
@@ -123,14 +123,16 @@ def test_only_our_own_mx_decides_not_an_earlier_hop():
 
 
 @pytest.mark.parametrize("auth,fehler", [
-    ("mx.infomaniak.com; spf=fail smtp.mailfrom=x.example", True),
-    ("mx.infomaniak.com; spf=fail smtp.mailfrom=x.example; dkim=pass header.d=x.example", False),
-    ("mx.infomaniak.com; dkim=fail header.d=x.example", True),
-    ("mx.infomaniak.com; spf=pass smtp.mailfrom=x.example", False),
-    ("", False),
+    ("dmarc=none; spf=fail smtp.mailfrom=x.example", True),
+    ("dmarc=none; spf=fail smtp.mailfrom=x.example; dkim=pass header.d=x.example", False),
+    ("dmarc=none; dkim=fail header.d=x.example", True),
+    ("dmarc=none; spf=pass smtp.mailfrom=x.example", False),
+    # No DMARC result at all: unchecked, not passed (ops FIX-DMARC-FEHLT-1221).
+    ("spf=pass smtp.mailfrom=x.example", True),
+    ("spf=fail smtp.mailfrom=x.example; dkim=pass header.d=x.example", True),
 ])
 def test_without_dmarc_verdict_spf_or_dkim_decide(auth, fehler):
-    m = mail(kopf={"Authentication-Results": auth} if auth else None)
+    m = mail(kopf={"Authentication-Results": "mx.infomaniak.com; " + auth})
     assert MA.auth_fehler(m) is fehler
 
 

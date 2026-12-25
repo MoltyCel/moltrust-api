@@ -1,0 +1,38 @@
+id: c-status-list-matches-register
+titel: Die oeffentlichen Statuslisten sagen dasselbe wie das Register
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # Holt did.json und beide Listen ueber die oeffentliche Adresse, liest das
+  # Register ueber den lokalen Socket (nur lesend) und schreibt nichts. Zaehlt
+  # jede Abweichung, die bei einer zweiten Lesung nach drei Sekunden noch steht.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_status_list.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops STATUSLISTE-1223. Bis dahin galt ein Credential 365 Tage,
+  und ein Widerruf stand nur in der Antwort von POST /credentials/verify. Wer
+  Signatur und Laufzeit selbst pruefte, nahm ein widerrufenes Credential an.
+  Seitdem nennt jedes neue Credential seinen Platz in zwei Listen nach W3C
+  Bitstring Status List: revocation fuer den Widerruf des Credentials
+  (credentials.revoked), suspension fuer den Widerruf der DID
+  (agents.revoked_at), weil der zuruecknehmbar ist. Fremde Pruefer entscheiden
+  allein nach diesen Listen und fragen nicht nach.
+
+  Geprueft wird deshalb die ausgelieferte Liste: Signatur gegen den Schluessel
+  aus did.json, Laufzeit, Zweck, und jeder gesetzte Platz gegen das Register,
+  in beide Richtungen. Dazu: ein Platz gehoert zum Subjekt seines Credentials
+  und ist nur einmal vergeben, und seit der ersten Vergabe ging kein signiertes
+  Credential ohne Status hinaus (vc_archive). Am Quelltext: jede Ausstellung
+  reicht credential_status durch. Die Musik-Nachweise tragen keine Signatur und
+  zaehlen nicht mit; ihr Widerruf steht in /music/verify.
+
+  Verhalten der Routen: tests/test_credential_status_routes.py. Beide Proben
+  fuer diesen Pruefer: tests/test_check_status_list.py.

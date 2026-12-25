@@ -1,0 +1,37 @@
+id: c-enforce-envelope-authenticity
+titel: Eine gefaelschte, abgelaufene oder widerrufene Vollmacht bekommt an /enforce nie PERMIT, und jede Antwort sagt, ob die Signatur geprueft wurde
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Faehrt die beiden Regressionstests gegen den deployten Checkout. Kein Netz, keine
+  # Datenbank: Register und Widerrufsstelle sind Stellvertreter im Prozess, die
+  # Schluessel sind Wegwerfschluessel.
+  # Geprueft wird:
+  #  - ein nach dem Signieren geaendertes Mandat ist DENY mit mandate_signature_invalid;
+  #  - jeder weitere Ablehnungsgrund ist DENY mit eigenem Code, und der Record dazu
+  #    entscheidet ueber kein Mandat;
+  #  - ein unbekannter Widerrufsstand (Fehler, Zeitablauf, fremde id, abgeschaltete
+  #    Abfrage) ist DENY, ein nicht erreichbares Register 503;
+  #  - das blanke Mandat wird weiter entschieden und traegt authenticity.status
+  #    not_checked;
+  #  - moltrust-verify kommt aus dem Beleg zum selben Ergebnis (V5).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_enforce_forged_envelope.py tests/test_enforce_envelope_proof.py >/tmp/inv-envelope.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-envelope.out; echo "envelope-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "envelope-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, Job ENFORCE-ECHTHEIT-1222 (Lars 23.12.2026). POST /enforce/check
+  entschied ueber das Mandat, das der Aufrufer schickte, und pruefte nicht, woher es
+  kommt. Ein Mandat, dessen Obergrenze nach dem Signieren von 100 auf 100000
+  angehoben war, bekam PERMIT, auch mit der nicht mehr passenden Signatur daneben
+  (roter Lauf 51305065501 auf moltrust-api#1294). Seitdem prueft der Endpunkt eine
+  mitgeschickte signierte Vollmacht, und ein ungeprueftes Mandat ist in jeder
+  Antwort und in jedem Beleg als ungeprueft ausgewiesen.

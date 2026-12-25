@@ -67,6 +67,8 @@ with `write(row)`, or an array of these. NDJSON also takes `rotate`, see below.
 - **SQLite** (path ending in `.db`, `.sqlite`, `.sqlite3`): table `ledger`, one
   column per field, `credential_types` as JSON text. Uses `node:sqlite`, so
   Node 22.13 or newer.
+- **CEF over syslog, OCSF**: `syslogSink` and `siemFileSink` from
+  `@moltrust/ledger/siem`, see [docs/siem.md](docs/siem.md).
 
 Writes are queued and happen after the response; nothing on the request path
 waits for a disk. A failed write loses those rows and counts them. The queue is
@@ -74,7 +76,8 @@ capped (`maxPending`, default 10000); rows beyond it are dropped and counted.
 Neither sink stays broken: the next batch tries again.
 
 ```js
-book.stats();   // { rows, sinkErrors, dropped, pending, rotateErrors, rowErrors, gateErrors }
+book.stats();   // { rows, sinkErrors, dropped, pending, rotateErrors, rowErrors, gateErrors,
+                //   purged, retentionErrors }
 await book.flush();
 await book.close();
 ```
@@ -95,12 +98,12 @@ ledger.2026-12-21.0002.ndjson
 
 Point a log forwarder at `ledger*.ndjson`. Change the limits with
 `{ type: 'ndjson', path, rotate: { maxBytes: 50 * 1024 * 1024, daily: true } }`;
-`rotate: false` keeps one file, for hosts that run logrotate. The directory must
-be writable. If a rename fails, writing goes on in the current file and
+`rotate: false` keeps one file. Leave rotation to the ledger: files renamed by
+logrotate are unknown to it, and `verify-chain` reports their rows as missing.
+The directory must be writable. If a rename fails, writing goes on in the current file and
 `rotateErrors` counts it. Several processes may write to the same path (Node
 cluster); a file can then exceed `maxBytes` by the rows in flight. Rotated files
-are never deleted: retention is a later version, until then delete them
-yourself. The SQLite sink does not rotate.
+are deleted by retention, see below. The SQLite sink does not rotate.
 
 ## Export
 
@@ -162,7 +165,7 @@ order.
 | `decision` | enum | `pass`, `allow`, `deny` |
 | `reason` | string | reason from the gate (`ok`, `attestation_missing`, `proof_invalid`, `score_withheld`, …) |
 | `mode` | enum | `log`, `enforce` |
-| `prev` | hex | reserved for the hash chain, always `null` in 0.1.0 |
+| `prev` | hex | SHA-256 of the row before, see "Hash chain"; `null` in the first row and in rows handed to your own sink |
 | `site` | string | your `site` option |
 
 ### Identity levels
@@ -185,16 +188,83 @@ key seeds and a pinned clock. Expected values are written out by hand in the
 generator, not computed by the ledger. A port of the ledger replays the same
 file and must produce the same fields (except `ts`, `id`, `ms`).
 
-## Data protection defaults
+## Data protection
 
 IP only as network, query and claimed DIDs only as hashes, User-Agent clipped,
 no other headers, no body. You are the controller of the rows; MolTrust
-receives none.
+receives none. The path is stored as it is: an API that puts personal data into
+paths has it in the ledger too.
+
+### Retention
+
+Rows older than `retentionDays` are removed from the file sinks when the ledger
+starts and once a day after that, also under `moltrust-ledger serve`
+(`--retention-days`). The default is 90, the range 7 to 730. With
+`profile: 'regulated'` (`--profile regulated`) the default is 184 days, and a
+shorter `retentionDays` is refused.
+
+```js
+ledger({ sink, site, jwks, retentionDays: 30 });
+```
+
+By hand: `moltrust-ledger purge --retention-days 30 --ledger <path>`. A row can
+be up to a day older than the limit, and longer if the process does not run.
+`stats().purged` counts the rows removed, `stats().retentionErrors` the runs that
+failed. Your own sink has to do this itself, and the files of `siemFileSink`
+are not covered.
+
+### Erasure
+
+```
+moltrust-ledger erase --did did:web:agent.example --ledger <path>
+moltrust-ledger erase --ip-net 203.0.113.0/24 --ledger <path>
+moltrust-ledger erase --payer 0x... --ledger <path>
+```
+
+`--did` covers rows verified as that DID, rows that only claimed it, and rows
+that name one of its keys as signer. `--ip-net` erases everyone in that network: the
+ledger does not know the single address. If the DID or address also stands in
+the path of other callers' rows, the command says how many; `--include-path`
+erases those too.
+
+The rows are replaced in the files, and SQLite overwrites their content. CSV
+exports, backups, files of `siemFileSink` and rows already sent to a SIEM are
+yours to clean. An NDJSON file that was changed is a new file to a log
+forwarder, which may read it again.
+
+Both commands work while the ledger is running.
+
+### Hash chain
+
+`prev` holds the SHA-256 of the row before, so a changed or missing row shows:
+
+```
+$ moltrust-ledger verify-chain --ledger <path>
+OK: 1204 rows, 3 erased, 2 erasure and retention rows
+head 5cf9c38f8b2d5bd18b0b04a14d944c020e79f699f505a4f987c4c02bc7d4f14e
+```
+
+Exit code 0 means the chain holds, 1 that it does not, with the places. For
+NDJSON the hash is that of the line without its line feed, and `sha256sum` gives
+the same.
+
+Retention and erasure do not break the chain. They leave control rows, which
+have `reason` set to `erased`, `erasure` or `retention`, a further key `chain`,
+and `null` in the fields about the call. They appear in exports. An erasure row
+says how the rows were selected (`did`, `ip_net`, `payer`) and never for whom.
+
+The chain contains no secret. Someone who can write to the ledger can cut off its
+end, or write it anew from some row on, and it will verify. Store the printed
+head somewhere they cannot write, once a day for example, and check against it:
+`verify-chain --expect <head>`. A head older than the retention limit is no
+longer found.
+
+An NDJSON ledger has a lock file next to it, `<ledger>.lock`. It lets several
+processes write one chain. Leave it there.
 
 ## Not in 0.1.0
 
-CEF/syslog, OCSF, the local view, retention and erasure, the hash chain, Hono
-and Python ports.
+The local view, signed chain heads, Hono and Python ports.
 
 ## Tests
 

@@ -161,13 +161,13 @@ async def test_revocation_lookup_uses_the_stored_vc_id(tx_conn, monkeypatch, rev
     from app import egress
     monkeypatch.setattr(evaluator, "REVOCATION_FETCH", True)
     calls = []
+    vc = f"test:vc:{uuid.uuid4().hex[:12]}"
 
     async def afetch(url, **kwargs):
         calls.append(url)
         return egress.Response(status=200, url=url,
-                               body=json.dumps({"id": "x", "revoked": revoked}).encode())
+                               body=json.dumps({"id": vc, "revoked": revoked}).encode())
     monkeypatch.setattr(evaluator.egress, "afetch", afetch)
-    vc = f"test:vc:{uuid.uuid4().hex[:12]}"
     ref = await _insert_envelope(tx_conn, constraints=[], aae_id=vc,
                                  validity={"revocation_check": "https://status.example/r/{id}"})
     res = await evaluate_envelope(ref, _ctx(ref), tx_conn)

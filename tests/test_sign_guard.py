@@ -91,7 +91,7 @@ async def _slot_granted():
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     pool = Pool()
     calls = {"sign": [], "calldata": [], "music": [], "feedback": [], "onchain": []}
     real_issue = m.issue_credential

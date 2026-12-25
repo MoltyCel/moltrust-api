@@ -13,7 +13,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh, zugestellt
 
 AR = b"Authentication-Results: "
 UNSER_FAIL = (AR + b"mx.infomaniak.com; dmarc=fail (p=none dis=none) header.from=shop.example\r\n"
@@ -39,7 +39,7 @@ def root(tmp_path, monkeypatch):
 
 
 def zerlegt(auth: bytes, **kw) -> MA.Mail:
-    return MA.zerlegen(auth + roh(**kw), KONTO, "INBOX", 1221)
+    return MA.zerlegen(zugestellt(auth + roh(**kw)), KONTO, "INBOX", 1221)
 
 
 def test_control_our_dmarc_fail_plus_pressure_is_phishing():
@@ -136,4 +136,5 @@ def test_invariant_probe_finds_the_old_rule(monkeypatch):
         return "pass" not in " ".join(eigene or teile)
     monkeypatch.setattr(MA, "auth_fehler", alt)
     befunde = MA.pruefe_auth_kopf()
-    assert len(befunde) == 3 and all("erwartet True" in b for b in befunde)
+    # The three forged shapes and the four mails without a DMARC result of ours.
+    assert len(befunde) == 7 and all("erwartet True" in b for b in befunde)

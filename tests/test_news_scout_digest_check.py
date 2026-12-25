@@ -133,3 +133,43 @@ def test_deals_and_dach_off_filter_items_are_reported(tmp_path, capsys):
     assert "news-scout-off-filter=2 items=2" in out
     assert "deals [Deals] Cohu" in out
     assert "dach [DACH] Zürich" in out
+
+
+# ops NEWS-SCOUT-BREITE-1220: the digests of 21.12. and 22.12.2026 shared two
+# links, because the cache of sent URLs dropped them right after sending.
+YESTERDAY = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+
+
+def test_link_of_the_previous_digest_is_a_repeat(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(chk, "REPEATS_FROM", YESTERDAY)
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(YESTERDAY, CLEAN) + digest(TODAY, CLEAN))
+    assert chk.main([str(log)]) == 1
+    out = capsys.readouterr().out
+    assert "news-scout-off-filter=0 items=3" in out
+    assert "news-scout-repeats=3" in out
+    assert "repeat [Research] SudoBench" in out
+
+
+def test_new_links_are_no_repeat(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(chk, "REPEATS_FROM", YESTERDAY)
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(YESTERDAY, DEALS_CLEAN) + digest(TODAY, CLEAN))
+    assert chk.main([str(log)]) == 0
+    assert "news-scout-repeats=0" in capsys.readouterr().out
+
+
+def test_second_run_on_one_day_is_no_repeat(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(chk, "REPEATS_FROM", YESTERDAY)
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(TODAY, CLEAN) + digest(TODAY, CLEAN))
+    assert chk.main([str(log)]) == 0
+    assert "news-scout-repeats=0" in capsys.readouterr().out
+
+
+def test_digests_written_with_the_old_cache_are_not_compared(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(chk, "REPEATS_FROM", TODAY)
+    log = tmp_path / "news_scout.log"
+    log.write_text(digest(YESTERDAY, CLEAN) + digest(TODAY, CLEAN))
+    assert chk.main([str(log)]) == 0
+    assert "news-scout-repeats=0" in capsys.readouterr().out

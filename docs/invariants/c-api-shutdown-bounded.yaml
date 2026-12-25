@@ -1,0 +1,24 @@
+id: c-api-shutdown-bounded
+titel: The running API waits at most 15 seconds for open requests when it stops
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The limit is a systemd drop-in installed by root
+  # (ops/systemd/moltstack.service.d/shutdown-limit.conf). Until the date below a
+  # missing limit is a HINWEIS in the report; afterwards it is red.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_api_restarts.py --shutdown --pending-until 2027-01-15
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-NEUSTART-502-1223). uvicorn waits without a limit for
+  open requests when it is told to stop, and nobody can connect meanwhile: 38
+  seconds that day. The limit lives outside this repository, so only the running
+  process can tell whether it is still there after the next edit of the unit.
