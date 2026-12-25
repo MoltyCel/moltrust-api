@@ -114,15 +114,55 @@
       },
       {
         "uri": "https://moltrust.ch/extensions/registration/v1",
-        "description": "How a caller without a MolTrust identity gets one. Two calls, no account.",
+        "description": "Three offers, in this order. Check: look up another agent, no account. Identity: a DID derived from your own Ed25519 key, two calls, no account. Trial access: a DID and an API key in one call.",
         "required": false,
         "params": {
+          "offers": [
+            {
+              "id": "check",
+              "name": "Check",
+              "gives": "The record of another agent: whether its DID is registered or revoked, its credentials, its trust score.",
+              "needs": "nothing, no account and no key",
+              "steps": [
+                "GET https://api.moltrust.ch/identity/verify/{did}",
+                "GET https://api.moltrust.ch/skill/trust-score/{did}"
+              ]
+            },
+            {
+              "id": "identity",
+              "name": "Identity",
+              "gives": "A DID derived from your own Ed25519 key, a signed credential and an anchor on Base.",
+              "needs": "an Ed25519 key pair you generate and keep, no account",
+              "steps": [
+                "GET https://api.moltrust.ch/identity/register-challenge",
+                "POST https://api.moltrust.ch/identity/register-pop"
+              ],
+              "then": "POST /auth/signup-did with the same key returns an API key for this DID."
+            },
+            {
+              "id": "trial",
+              "name": "Trial access",
+              "gives": "A DID and an API key in one call, to try the API.",
+              "needs": "nothing, an empty JSON body is enough",
+              "steps": [
+                "POST https://api.moltrust.ch/identity/register-usage"
+              ],
+              "limits": "This DID has no key of its own, no credential and no anchor. POST /identity/first-key enters your own key once; a credential and an anchor do not follow from it."
+            }
+          ],
+          "encoding": {
+            "public_key": "hex: 64 characters for the 32 bytes",
+            "signature": "base64url without padding: 86 characters for the 64 bytes. A signature in hex is refused.",
+            "signed": "on /identity/register-pop and /auth/signup-did the challenge string exactly as received, as ASCII bytes"
+          },
           "register_endpoint": "https://api.moltrust.ch/identity/register-pop",
           "challenge_endpoint": "https://api.moltrust.ch/identity/register-challenge",
+          "trial_endpoint": "https://api.moltrust.ch/identity/register-usage",
+          "first_key_endpoint": "https://api.moltrust.ch/identity/first-key",
           "bind_endpoint": "https://api.moltrust.ch/identity/bind",
           "script": "https://github.com/MoltyCel/moltrust-api/blob/main/scripts/gate_probe.py",
           "docs": "https://api.moltrust.ch/docs",
-          "source_hint": "pass source=<where you found this> to /identity/register-pop",
+          "source_hint": "pass source=<where you found this> to /identity/register-pop or /identity/register-usage",
           "cost": "free"
         }
       }
@@ -133,7 +173,7 @@
       "type": "apiKey",
       "in": "header",
       "name": "X-API-Key",
-      "description": "Free API key from POST /auth/signup (email only, no card). Paid plans raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and change subscriptions of the key in one call; POST /caep/subscriptions creates one."
+      "description": "Free API key, three ways: POST /auth/signup-did for a DID with a key of its own, POST /identity/register-usage for a DID and a key in one call, POST /auth/signup with an e-mail address for a person. Paid plans raise usage limits but are not required to register. GET /agent/me returns the DID, credit balance, plan and change subscriptions of the key in one call; POST /caep/subscriptions creates one."
     },
     "moltrust-did": {
       "type": "apiKey",
