@@ -4,6 +4,7 @@ The routes run for real against the test database; only the mail is caught. Each
 limit listed in the module has a test that reaches it, and one that shows the
 normal case next to it passes.
 """
+import asyncio
 import json
 import pathlib
 import re
@@ -124,14 +125,53 @@ async def test_an_address_that_is_not_one_plain_address_is_refused(async_client,
     assert mails == []
 
 
-async def test_one_mail_per_address_and_five_per_domain(async_client, domain, mails):
-    first = await async_client.post(ASK, json={"email": f"a@{domain}"})
-    assert first.status_code == 202
-    assert (await async_client.post(ASK, json={"email": f"a@{domain}"})).status_code == 429
+def _net(i: int) -> dict:
+    """Headers of a call from the i-th of many networks."""
+    return _from(f"2001:db8:{i:x}::1")
+
+
+async def test_one_mail_per_address_and_a_ceiling_per_domain(async_client, domain, mails):
+    async def ask(name, i):
+        return (await async_client.post(ASK, json={"email": f"{name}@{domain}"}, headers=_net(i))).status_code
+
+    assert await ask("a", 1) == 202
+    assert await ask("a", 2) == 429  # the same address from elsewhere
     for i in range(ra.MAILS_PER_DOMAIN - 1):
-        assert (await async_client.post(ASK, json={"email": f"b{i}@{domain}"})).status_code == 202
-    assert (await async_client.post(ASK, json={"email": f"c@{domain}"})).status_code == 429
+        assert await ask(f"b{i}", 10 + i) == 202
+    assert await ask("c", 99) == 429
     assert len(mails) == ra.MAILS_PER_DOMAIN
+
+
+async def test_a_network_has_its_own_limit_also_in_parallel(async_client, domain, mails):
+    async def ask(name, ip):
+        return (await async_client.post(ASK, json={"email": f"{name}@{domain}"}, headers=_from(ip))).status_code
+
+    # One IPv4 /24, then one IPv6 /48, each call from another address in it.
+    for k, ips in enumerate(([f"203.0.113.{i}" for i in range(1, 7)],
+                             [f"2001:db8:77:{i:x}::1" for i in range(1, 7)])):
+        got = await asyncio.gather(*(ask(f"n{k}-{i}", ip) for i, ip in enumerate(ips)))
+        assert got.count(202) == ra.MAILS_PER_NETWORK and got.count(429) == 6 - ra.MAILS_PER_NETWORK, got
+    assert len(mails) == 2 * ra.MAILS_PER_NETWORK
+    assert ra.MAILS_PER_DOMAIN > 5 * ra.MAILS_PER_NETWORK
+
+
+async def test_the_network_is_stored_as_a_hash_and_goes_after_two_days(async_client, domain, mails):
+    await _account(async_client, mails, f"a@{domain}")
+    r = await async_client.post(ASK, json={"email": f"b@{domain}"}, headers=_from("203.0.113.7"))
+    assert r.status_code == 202
+    async with m.db_pool.acquire() as conn:
+        rows = await conn.fetch("SELECT * FROM reviewer_access WHERE email_domain = $1", domain)
+        assert len(rows) == 2 and all(x["ip_hash"].startswith("sha256:") for x in rows)
+        assert "203.0.113" not in str([dict(x) for x in rows])
+        await ra.expire_due(conn)
+        kept = "SELECT count(ip_hash) FROM reviewer_access WHERE email_domain = $1"
+        assert await conn.fetchval(kept, domain) == 2
+        await conn.execute("UPDATE reviewer_access SET requested_at = now() - interval '49 hours' "
+                           "WHERE email_domain = $1", domain)
+        await ra.expire_due(conn)
+        assert await conn.fetchval(kept, domain) == 0
+        # The account stays, the unclaimed request does not.
+        assert await conn.fetchval("SELECT count(*) FROM reviewer_access WHERE email_domain = $1", domain) == 1
 
 
 def _from(ip: str) -> dict:
@@ -153,22 +193,33 @@ async def test_five_requests_of_a_stranger_do_not_lock_out_the_team(async_client
 
 
 async def test_a_refusal_names_the_mailbox_that_helps(async_client, domain, mails):
-    await async_client.post(ASK, json={"email": f"a@{domain}"})
-    again = await async_client.post(ASK, json={"email": f"a@{domain}"})
-    assert again.status_code == 429
-    assert "info@moltrust.ch" in again.json()["detail"]
+    async def refused(name, headers):
+        r = await async_client.post(ASK, json={"email": f"{name}@{domain}"}, headers=headers)
+        assert r.status_code == 429, r.text
+        assert "info@moltrust.ch" in r.json()["detail"]
+
+    for i in range(ra.MAILS_PER_DOMAIN):
+        headers = _from("203.0.113.7") if i < ra.MAILS_PER_NETWORK else _net(i)
+        assert (await async_client.post(ASK, json={"email": f"a{i}@{domain}"}, headers=headers)).status_code == 202
+        if i == 0:
+            await refused("a0", _net(99))               # the address had its mail
+        if i == ra.MAILS_PER_NETWORK - 1:
+            await refused("b", _from("203.0.113.8"))    # the network had its mails
+    await refused("c", _net(99))                        # the domain had its mails
 
 
 async def test_three_accounts_per_domain_also_when_the_codes_are_older(async_client, domain, mails):
     for i in range(ra.ACCOUNTS_PER_DOMAIN + 1):
-        assert (await async_client.post(ASK, json={"email": f"a{i}@{domain}"})).status_code == 202
+        assert (await async_client.post(ASK, json={"email": f"a{i}@{domain}"}, headers=_net(i))).status_code == 202
     codes = [_code(t) for _, _, t in mails]
     for code in codes[:ra.ACCOUNTS_PER_DOMAIN]:
         assert (await async_client.post(CLAIM, json={"code": code})).status_code == 200
     late = await async_client.post(CLAIM, json={"code": codes[-1]})
     assert late.status_code == 429
     assert "api_key" not in late.json()
-    assert (await async_client.post(ASK, json={"email": f"z@{domain}"})).status_code == 429
+    asked = await async_client.post(ASK, json={"email": f"z@{domain}"}, headers=_net(9))
+    assert asked.status_code == 429
+    assert all("info@moltrust.ch" in r.json()["detail"] for r in (late, asked))
 
 
 async def test_a_mail_that_was_not_sent_does_not_use_up_the_day(async_client, domain, monkeypatch, mails):
@@ -268,6 +319,32 @@ async def test_the_invariant_is_silent_and_sees_a_key_past_its_end(async_client,
         await conn.execute("UPDATE api_keys SET active = false WHERE owner_did = $1", body["did"])
 
 
+@pytest.mark.parametrize("name, count, networks, age", [
+    ("taken", ra.MAILS_PER_NETWORK, 1, "1 hour"), ("flooded", ra.MAILS_PER_DOMAIN, 100, "1 hour"),
+    ("kept", 0, 1, "50 hours")])
+async def test_the_invariant_sees_a_mail_limit_that_does_not_hold(async_client, domain, name, count, networks, age):
+    inv = yaml.safe_load((ROOT / "docs/invariants/c-reviewer-access-limits.yaml").read_text())
+    async with m.db_pool.acquire() as conn:
+        async def row(i):
+            await conn.execute(
+                "INSERT INTO reviewer_access (email, email_domain, code_sha256, code_expires_at, requested_at, ip_hash) "
+                "VALUES ($1, $2, $3, now(), now() - $4::text::interval, $5)",
+                f"a{i}@{domain}", domain, uuid.uuid4().hex, age, f"sha256:{domain}{i % networks}")
+
+        tx = conn.transaction()
+        await tx.start()
+        try:
+            for i in range(count):
+                await row(i)
+            quiet = await conn.fetchval(inv["abfrage"]["wert"])
+            assert inv["erwartung"]["wert"] in quiet, quiet
+            await row(count)
+            found = await conn.fetchval(inv["abfrage"]["wert"])
+            assert f" {name}=1" in found and inv["erwartung"]["wert"] not in found, found
+        finally:
+            await tx.rollback()
+
+
 def test_the_list_holds_plain_domains_and_no_public_mail_provider():
     data = json.loads(ra.DOMAINS_FILE.read_text())
     domains = [d["domain"] for d in data["domains"]]
@@ -279,4 +356,6 @@ def test_the_list_holds_plain_domains_and_no_public_mail_provider():
 
 def test_the_invariant_uses_the_limit_of_the_code():
     inv = (ROOT / "docs/invariants/c-reviewer-access-limits.yaml").read_text()
-    assert f"HAVING count(*) > {ra.ACCOUNTS_PER_DOMAIN})" in inv
+    assert f"HAVING count(*) > {ra.ACCOUNTS_PER_DOMAIN}) d)" in inv
+    assert f"HAVING count(*) > {ra.MAILS_PER_NETWORK}) n)" in inv
+    assert f"HAVING count(*) > {ra.MAILS_PER_DOMAIN}) f)" in inv
