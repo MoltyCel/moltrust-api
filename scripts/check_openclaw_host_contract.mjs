@@ -20,6 +20,12 @@
 //
 // Then it drives the two gates from register() against a 127.0.0.1 stub shaped
 // like GET /skill/trust-score: score 10 and withheld block, score 85 passes.
+//
+// Then installAllowlist and installBlocklist (ops DEFEKT-OPENCLAW-1224, external
+// report 24.12.2026: skills, bundles and packages without a name passed both).
+// The before_install events below have the fields OpenClaw 2026.4.24 and
+// 2026.12.21 fill in for each kind of install, recorded from their installer.
+//
 // It cannot see a rule the host adds later; .github/workflows/openclaw-host.yml
 // runs the plugin inside npm's latest host every week for that.
 //
@@ -38,6 +44,37 @@ const BODIES = {
   [GOOD]: { trust_score: 85.0, grade: "A", withheld: false, flags: [] },
   [LOW]: { trust_score: 10.0, grade: "D", withheld: false, flags: [] },
 };
+
+// Each kind of install with every name the host gives for it. The blocklist has
+// to match any of them, the allowlist has to stop all of them.
+const plugin = (plugin, requestedSpecifier) => ({
+  targetType: "plugin",
+  targetName: plugin.pluginId,
+  request: { mode: "install", requestedSpecifier },
+  plugin,
+});
+const INSTALLS = [
+  ["a package", plugin({ pluginId: "probe-plugin", packageName: "@probe/pkg" }, "@probe/pkg@1.0.0"), ["@probe/pkg", "probe-plugin"]],
+  ["a bundle or a package without a name", plugin({ pluginId: "probe-plugin" }, "/tmp/probe"), ["probe-plugin"]],
+  ["a bundle from npm", plugin({ pluginId: "probe-plugin" }, "@probe/pkg@1.0.0"), ["probe-plugin", "@probe/pkg"]],
+  ["a skill", { targetType: "skill", targetName: "probe-skill", request: { mode: "install" } }, ["probe-skill"]],
+];
+
+async function openInstalls(hookWith) {
+  const open = [];
+  const other = ["@other/pkg", "other"];
+  for (const [what, event, names] of INSTALLS) {
+    const blocked = async (lists) => (await (await hookWith(lists))(event, {}))?.block === true;
+    for (const name of names) {
+      if (!(await blocked({ installBlocklist: [name] }))) open.push(`${what} passes the blocklist by ${name}`);
+    }
+    if (!(await blocked({ installAllowlist: other }))) open.push(`${what} passes the allowlist`);
+    if (await blocked({ installAllowlist: [names[0]] })) open.push(`${what} is blocked while on the allowlist`);
+    if (await blocked({ installBlocklist: other })) open.push(`${what} is blocked by other names`);
+    if (await blocked({})) open.push(`${what} is blocked without lists`);
+  }
+  return open;
+}
 
 async function verdict(dir) {
   const read = (name) => JSON.parse(readFileSync(path.join(dir, name), "utf8"));
@@ -94,9 +131,26 @@ async function verdict(dir) {
       }
       if (blocks(await hooks[hook](event(GOOD), {}))) open.push(`${what} is blocked at score 85`);
     }
+
+    // register() reads the lists, so each case registers its own copy.
+    const installHook = (lists) => {
+      let hook;
+      register({
+        pluginConfig: lists,
+        logger: silent,
+        on: (name, handler) => {
+          if (name === "before_install") hook = handler;
+        },
+        registerTool() {},
+      });
+      return hook;
+    };
+    if (hooks.before_install) open.push(...(await openInstalls(installHook)));
+    else open.push("no before_install hook");
+
     return open.length
       ? `openclaw-host=OPEN ${open.join("; ")}; ${pkg.version}`
-      : `openclaw-host=gates; ${tools.length} tools, calls and messages, ${pkg.version}`;
+      : `openclaw-host=gates; ${tools.length} tools, calls, messages and installs, ${pkg.version}`;
   } finally {
     stub.close();
   }
