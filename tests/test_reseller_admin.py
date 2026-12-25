@@ -12,6 +12,8 @@ Runs against moltstack_sandbox (conftest default).
 import os
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
+
 import pytest
 import pytest_asyncio
 
@@ -24,7 +26,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 LISTED = "lars-test"
 UNLISTED = "other-admin-test"
 TOTP_KEY = "test-totp-key-xyz"
-START_PW = "harbour crane lifts nine crates"
+OWN_PW = "harbour crane lifts nine crates"
 
 
 def _pool():
@@ -121,6 +123,14 @@ async def _enroll_and_confirm(env, tok):
     return secret
 
 
+async def _elevated(env, tok):
+    secret = await _enroll_and_confirm(env, tok)
+    r = await env.req("POST", "/admin/reseller/elevate", admin_tok=tok,
+                      json={"code": RA.totp_at(secret, time.time())})
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
+
+
 # 1 — reseller login token NEVER reaches admin endpoints
 async def test_reseller_token_cannot_reach_admin(admin_env):
     # a random/reseller-style bearer is not in the in-memory admin SESSIONS
@@ -166,11 +176,8 @@ async def test_totp_flow_and_admin_actions(admin_env):
 
     # cross-tenant: create a reseller, see it in /list, drill down
     login = f"tcadm_{uuid.uuid4().hex[:8]}"
-    weak = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-                               json={"login": login, "password": "pw", "wholesale_price_cents": 400})
-    assert weak.status_code == 422 and "15 characters" in weak.json()["detail"]
     cr = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-                             json={"login": login, "password": START_PW, "wholesale_price_cents": 400,
+                             json={"login": login, "wholesale_price_cents": 400,
                                    "display_name": login.upper(), "email": f"{login}@t.local", "vat_id": "DE811569869"})
     assert cr.status_code == 200, cr.text
     pr = cr.json()["payer_ref"]; admin_env.made_payers.append(pr)
@@ -248,7 +255,7 @@ async def test_admin_active_pending_counts(admin_env):
     elev = (await admin_env.req("POST", "/admin/reseller/elevate", admin_tok=tok, json={"code": RA.totp_at(secret, time.time())})).json()["token"]
     login = f"tcadm_{uuid.uuid4().hex[:8]}"
     pr = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-          json={"login": login, "password": START_PW, "wholesale_price_cents": 400})).json()["payer_ref"]
+          json={"login": login, "wholesale_price_cents": 400})).json()["payer_ref"]
     admin_env.made_payers.append(pr)
     did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/agents", elevated=elev, json={"did": did})
@@ -278,8 +285,9 @@ async def test_admin_suspend_reactivate(admin_env):
     secret = await _enroll_and_confirm(admin_env, tok)
     elev = (await admin_env.req("POST", "/admin/reseller/elevate", admin_tok=tok,
                                 json={"code": RA.totp_at(secret, time.time())})).json()["token"]
-    pr = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-          json={"login": login, "password": START_PW, "wholesale_price_cents": 400})).json()["payer_ref"]
+    created = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
+               json={"login": login, "wholesale_price_cents": 400})).json()
+    pr, start = created["payer_ref"], created["start_password"]
     admin_env.made_payers.append(pr)
     did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/agents", elevated=elev, json={"did": did})
@@ -310,12 +318,12 @@ async def test_admin_suspend_reactivate(admin_env):
         assert after[k] == before[k], k
 
     # reseller login is now 403
-    lg = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": START_PW})
+    lg = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": start})
     assert lg.status_code == 403 and lg.json()["detail"] == "reseller account suspended"
 
     re_ = await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/reactivate", elevated=elev, json={"reason": "test done"})
     assert re_.status_code == 200 and re_.json()["status"] == "active"
-    lg2 = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": START_PW})
+    lg2 = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": start})
     # no longer suspended; the start password still opens no session
     assert lg2.status_code == 403 and lg2.json()["detail"] == "password change required"
 
@@ -327,3 +335,92 @@ async def test_admin_suspend_reactivate(admin_env):
     import json as _json
     got = [(r["actor"], r["action"], (_json.loads(r["detail"]) if isinstance(r["detail"], str) else r["detail"])["reason"]) for r in rows]
     assert got == [(LISTED, "suspend", "admin test suspend"), (LISTED, "reactivate", "test done")]
+
+
+# RESELLER-PW-RESET-1223 — start passwords come from the server, with an expiry
+def _shown(response):
+    """The answer that shows a start password: not cached, valid for seven days."""
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    left = datetime.fromisoformat(body["start_password_expires_at"]) - datetime.now(timezone.utc)
+    assert timedelta(days=6, hours=23) < left <= timedelta(days=7)
+    return body["start_password"]
+
+
+async def test_create_ignores_a_typed_password_and_shows_a_generated_one(admin_env):
+    elev = await _elevated(admin_env, admin_env.admin_token(LISTED))
+    login = f"tcadm_{uuid.uuid4().hex[:8]}"
+    r = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
+                            json={"login": login, "password": OWN_PW, "wholesale_price_cents": 400})
+    admin_env.made_payers.append(r.json()["payer_ref"])
+    start = _shown(r)
+
+    async def answer(password):
+        r = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": password})
+        return r.status_code, r.json()["detail"]
+
+    assert await answer(OWN_PW) == (401, "invalid credentials")
+    assert await answer(start) == (403, "password change required")
+    listed = await admin_env.req("GET", "/admin/reseller/list", elevated=elev)
+    assert login in listed.text and start not in listed.text
+
+
+async def test_admin_resets_a_forgotten_password(admin_env):
+    tok = admin_env.admin_token(LISTED)
+    elev = await _elevated(admin_env, tok)
+    login = f"tcadm_{uuid.uuid4().hex[:8]}"
+    created = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
+               json={"login": login, "wholesale_price_cents": 400})).json()
+    pr, first = created["payer_ref"], created["start_password"]
+    admin_env.made_payers.append(pr)
+
+    async def change(old, new):
+        return (await admin_env.req("POST", "/reseller/password", json={
+            "login": login, "password": old, "new_password": new})).status_code
+
+    async def session(password):
+        return await admin_env.req("POST", "/reseller/login", json={"login": login, "password": password})
+
+    async def alive(token):
+        return (await admin_env.req("GET", "/reseller/me", admin_tok=token)).status_code == 200
+
+    assert await change(first, OWN_PW) == 200
+    open_sessions = [(await session(OWN_PW)).json()["token"] for _ in range(2)]
+
+    # the second factor: neither the admin session nor a token in the other slot
+    path = f"/admin/reseller/tenant/{pr}/password"
+    for slot in ({}, {"admin_tok": tok}, {"elevated": tok}, {"elevated": open_sessions[0]}):
+        assert (await admin_env.req("POST", path, **slot)).status_code == 401
+    assert all([await alive(t) for t in open_sessions])
+
+    r = await admin_env.req("POST", path, elevated=elev)
+    second = _shown(r)
+    assert second != first and r.json()["ended_sessions"] == 2 and r.json()["login"] == login
+    assert not any([await alive(t) for t in open_sessions])
+    assert (await session(OWN_PW)).status_code == 401
+    opened = await session(second)
+    assert opened.status_code == 403 and opened.json()["detail"] == "password change required"
+    assert await change(second, "violet tram stops at seven bridges") == 200
+
+    async with _pool().acquire() as conn:
+        rows = await conn.fetch("SELECT actor, detail::text AS d FROM reseller_admin_audit "
+                                "WHERE target_payer_ref = $1 AND action = 'start_password_set'", pr)
+    assert [x["actor"] for x in rows] == [LISTED]
+    assert '"revoked_sessions": 2' in rows[0]["d"]
+    assert second not in rows[0]["d"] and "$2" not in rows[0]["d"]
+
+    nobody = await admin_env.req("POST", "/admin/reseller/tenant/pyr_nope/password", elevated=elev)
+    assert nobody.status_code == 404
+
+
+async def test_a_reset_does_not_reactivate_a_suspended_reseller(admin_env):
+    elev = await _elevated(admin_env, admin_env.admin_token(LISTED))
+    login = f"tcadm_{uuid.uuid4().hex[:8]}"
+    pr = (await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
+          json={"login": login, "wholesale_price_cents": 400})).json()["payer_ref"]
+    admin_env.made_payers.append(pr)
+    await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/suspend", elevated=elev, json={"reason": "test"})
+    start = _shown(await admin_env.req("POST", f"/admin/reseller/tenant/{pr}/password", elevated=elev))
+    r = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": start})
+    assert r.status_code == 403 and r.json()["detail"] == "reseller account suspended"

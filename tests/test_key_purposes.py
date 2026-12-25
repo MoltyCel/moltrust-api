@@ -179,6 +179,101 @@ def test_the_internal_quota_token_has_a_reader_and_a_rotation_date():
     datetime.date.fromisoformat(purpose["gesetzt_am"])
 
 
+# ── MoltGuard's register (ops MG-SCHLUESSELFRIST-1223) ───────────────────────
+
+API_REGISTER = "MoltyCel/moltrust-api:config/key_purposes.json"
+
+
+def _moltguard(rotation: dict, *variables: str) -> dict:
+    return {"purposes": {"x": {"variables": {v: {} for v in variables or ("JWT_SECRET",)},
+                               "rotation": rotation}}}
+
+
+def _moltguard_findings(register: dict, today: str) -> list[str]:
+    return checker.moltguard_rotation_findings(
+        register, _config(), datetime.date.fromisoformat(today))
+
+
+@pytest.mark.parametrize("today,expected", [
+    ("2026-12-24", []),
+    ("2027-02-07", []),                                      # 31 days left: silent
+    ("2027-02-08", ["moltguard x: JWT_SECRET: rotation due on 2027-03-10"]),
+    ("2027-03-10", ["moltguard x: JWT_SECRET: rotation due on 2027-03-10"]),
+    ("2027-03-11", ["moltguard x: JWT_SECRET: rotation overdue since 2027-03-10"]),
+])
+def test_a_moltguard_rotation_is_reported_from_thirty_days_before(today, expected):
+    register = _moltguard({"months": 12, "set_on": {"JWT_SECRET": "2026-03-10"}})
+    assert _moltguard_findings(register, today) == expected
+
+
+def test_each_moltguard_key_has_its_own_date():
+    register = _moltguard({"months": 12, "set_on": {"A_KEY": "2026-01-10", "B_KEY": "2026-12-01"}},
+                          "A_KEY", "B_KEY")
+    assert _moltguard_findings(register, "2026-12-24") == [
+        "moltguard x: A_KEY: rotation due on 2027-01-10"]
+
+
+@pytest.mark.parametrize("set_on,months,due", [
+    ("2026-01-31", 1, "2026-02-28"),
+    ("2026-11-30", 3, "2027-02-28"),
+    ("2028-02-29", 12, "2029-02-28"),
+    ("2026-12-16", 12, "2027-12-16"),
+])
+def test_months_are_calendar_months(set_on, months, due):
+    assert checker.add_months(datetime.date.fromisoformat(set_on), months).isoformat() == due
+
+
+@pytest.mark.parametrize("rotation", [
+    {"months": 12},                                                  # no date at all
+    {"set_on": {"JWT_SECRET": "2026-03-10"}},                        # no interval
+    {"months": 0, "set_on": {"JWT_SECRET": "2026-03-10"}},
+    {"months": 12, "set_on": {"JWT_SECRET": "soon"}},
+    {"months": 12, "set_on": {"JWT_SECRET": "2062-03-10"}},          # a typo would silence it
+    {"months": 12, "set_on": {"OTHER_KEY": "2026-12-01"}},           # date of another key
+    {"months": 12, "undated": {"JWT_SECRET": ""}},                   # no reason
+    {"register": "MoltyCel/elsewhere:keys.json"},
+    {"register": API_REGISTER},                                      # not listed there
+])
+def test_a_moltguard_key_without_a_usable_date_is_a_finding(rotation):
+    assert len(_moltguard_findings(_moltguard(rotation), "2026-12-24")) == 1
+
+
+@pytest.mark.parametrize("rotation,variable", [
+    ({"months": 12, "undated": {"KMS_KEY_ID": "an identifier"}}, "KMS_KEY_ID"),
+    ({"register": API_REGISTER}, "MOLTRUST_INTERNAL_QUOTA_TOKEN"),
+])
+def test_a_moltguard_key_dated_elsewhere_or_with_a_reason_is_silent(rotation, variable):
+    assert _moltguard_findings(_moltguard(rotation, variable), "2099-01-01") == []
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]", "{}", '{"purposes": {}}'])
+def test_an_unreadable_moltguard_register_is_a_finding(tmp_path, content):
+    path = tmp_path / "key_purposes.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    out = checker.moltguard_register_findings(str(path), _config(), datetime.date(2026, 12, 24))
+    assert len(out) == 1 and str(path) in out[0], out
+
+
+def test_the_command_reports_a_due_moltguard_key(tmp_path):
+    """The whole way: file, option, output line, exit code."""
+    path = tmp_path / "key_purposes.json"
+    path.write_text(json.dumps(_moltguard({"months": 12, "set_on": {"JWT_SECRET": "2020-01-01"}})),
+                    encoding="utf-8")
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "key_purposes_check.py"),
+                        "--moltguard-register", str(path)], capture_output=True, text=True)
+    assert "moltguard x: JWT_SECRET: rotation overdue since 2021-01-01" in p.stdout, p.stdout + p.stderr
+    assert p.returncode == 1
+
+
+def test_the_daily_invariant_reads_the_moltguard_register():
+    path = os.path.join(ROOT, "docs", "invariants", "c-schluessel-nach-zweck.yaml")
+    text = open(path, encoding="utf-8").read()
+    assert "tempo: daily" in text
+    assert ("key_purposes_check.py --live "
+            "--moltguard-register /home/moltstack/moltguard/config/key_purposes.json") in text
+
+
 # ---------------------------------------------------------------------------
 # 2 — die Challenge-HMACs stehen für sich
 # ---------------------------------------------------------------------------

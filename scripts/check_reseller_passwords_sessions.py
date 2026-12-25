@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 """Reseller passwords pass the policy, and idle portal sessions end
-(ops FIX-ASVS-4, ASVS 5.0 V6.2.1, V6.2.4, V6.2.11, V6.2.12, V6.4.1, V7.3.1, V7.5.2).
+(ops FIX-ASVS-4, ASVS 5.0 V6.2.1, V6.2.4, V6.2.11, V6.2.12, V6.4.1, V7.3.1, V7.5.2;
+start passwords: ops RESELLER-PW-RESET-1223).
 
 Until 23.12.2026 a reseller password could be one character long, nobody could
 change it, and a login of the admin page or the reseller portal lasted 24 hours
-whether it was used or not.
+whether it was used or not. Until 24.12.2026 an admin typed in the start password,
+and it stayed valid until somebody used it.
 
 Read from the source with the AST:
 
   writers    every statement that sets reseller_accounts.password_hash is in a
-             function that calls password_policy.check before it
+             function that calls password_policy.check before it, and records
+             when a start password expires
+  generated  every file that calls create_reseller takes the password from
+             password_policy.new_start_password
   sessions   _resolve_session (reseller) and verify_session (admin) ask
              session_policy.idle
-  start      _authenticate refuses a session for a start password
+  start      _authenticate refuses a session for a start password, and
+             _account_for refuses an expired one
 
 Run: the policy refuses a short, a common and a company-name password and takes
-a good one, and the idle limit is at most MAX_IDLE_MINUTES.
+a good one, two generated passwords differ and pass, a start password is valid for
+at most MAX_START_DAYS, and the idle limit is at most MAX_IDLE_MINUTES.
 
 With --live, without credentials: the new routes answer 401, and every admin
 route the served admin page reloads on a timer is in admin_auth.POLLED_PATHS.
@@ -38,11 +45,13 @@ sys.path.insert(0, str(ROOT))
 from app import password_policy, session_policy  # noqa: E402
 
 MAX_IDLE_MINUTES = 30
+MAX_START_DAYS = 7
 RESELLER, ADMIN = "app/reseller.py", "app/admin_auth.py"
 SETS_HASH = re.compile(
     r"\binsert\s+into\s+(?:public\.)?reseller_accounts\b[^)]*\bpassword_hash\b"
     r"|\bupdate\s+(?:public\.)?reseller_accounts\s+set\b(?:(?!\bwhere\b).)*\bpassword_hash\s*=",
     re.I | re.S)
+CHOSEN = re.compile(r"\bpassword_change_required\s*=\s*false\b", re.I)
 TIMER = re.compile(r"setInterval\(.*", re.M)
 ADMIN_CALL = re.compile(r"""api\(\s*['"](/admin/[^'"?]*)""")
 
@@ -74,7 +83,17 @@ def hash_writers(rel: str, source: str) -> tuple[list[str], int]:
                       for f in around for c in ast.walk(f) if isinstance(c, ast.Call))
         if not checked:
             problems.append(f"{rel}:{node.lineno}: sets a reseller password without password_policy.check")
+        if "start_password_expires_at" not in node.value and not CHOSEN.search(node.value):
+            problems.append(f"{rel}:{node.lineno}: sets a start password without an expiry")
     return problems, seen
+
+
+def typed_start_password(rel: str, source: str) -> list[str]:
+    """A caller of create_reseller that does not generate the password."""
+    called = {_name(c).rsplit(".", 1)[-1] for c in ast.walk(ast.parse(source)) if isinstance(c, ast.Call)}
+    if "create_reseller" in called and "new_start_password" not in called:
+        return [f"{rel}: calls create_reseller without password_policy.new_start_password"]
+    return []
 
 
 def function_calls(rel: str, source: str, function: str, call: str) -> list[str]:
@@ -95,11 +114,14 @@ def check_tree(root: pathlib.Path) -> list[str]:
                 found, seen = hash_writers(p.relative_to(root).as_posix(), source)
                 problems += found
                 writers += seen
+            if "create_reseller" in source:
+                problems += typed_start_password(p.relative_to(root).as_posix(), source)
     if not writers:
         problems.append("no statement that sets a reseller password found")
     reseller = (root / RESELLER).read_text(encoding="utf-8")
     problems += function_calls(RESELLER, reseller, "_resolve_session", "session_policy.idle")
     problems += function_calls(RESELLER, reseller, "_authenticate", "PasswordChangeRequired")
+    problems += function_calls(RESELLER, reseller, "_account_for", "StartPasswordExpired")
     problems += function_calls(ADMIN, (root / ADMIN).read_text(encoding="utf-8"),
                                "verify_session", "session_policy.idle")
     return problems
@@ -121,6 +143,12 @@ def check_policy() -> list[str]:
             problems.append(f"policy: {label} is accepted")
     if refused("seven grey herons cross the canal"):
         problems.append("policy: a long passphrase is refused")
+    first, second = password_policy.new_start_password(), password_policy.new_start_password()
+    if first == second or refused(first):
+        problems.append("policy: generated start passwords repeat or are refused")
+    if password_policy.START_PASSWORD_VALID.days > MAX_START_DAYS:
+        problems.append(f"a start password is valid for {password_policy.START_PASSWORD_VALID.days} days, "
+                        f"more than {MAX_START_DAYS}")
     if session_policy.IDLE_MINUTES > MAX_IDLE_MINUTES:
         problems.append(f"idle limit is {session_policy.IDLE_MINUTES} minutes, more than {MAX_IDLE_MINUTES}")
     return problems
@@ -149,6 +177,7 @@ def check_live(api: str, web: str, request) -> list[str]:
     nobody = {"login": "invariant-probe-no-such-login", "password": "x", "new_password": "x"}
     for method, path, body in (("GET", "/reseller/sessions", None),
                                ("GET", "/admin/sessions", None),
+                               ("POST", "/admin/reseller/tenant/invariant-probe/password", None),
                                ("POST", "/reseller/password", nobody)):
         status = request(method, api + path, json=body).status_code
         if status != 401:

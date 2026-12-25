@@ -8,7 +8,9 @@ the SPIFFE ID, including one the caller had signed itself.
   behaviour  app/spiffe_proof.py is asked with throwaway certificates: one
              issued by the configured CA is accepted, and one that signed
              itself, one from another CA, one with a weak key and one whose
-             trust domain has no bundle are refused
+             trust domain has no bundle are refused; a bundle without a CA in
+             force is answered as our fault (503), a trust domain too long for
+             a file name as one without a bundle (422)
   bundles    every file in config/spiffe_trust_bundles is named after a trust
              domain, can be used, and holds a CA that is valid today
   writers    every statement that inserts into spiffe_bindings stands in a
@@ -36,7 +38,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from app import spiffe_proof
+from app import error_log, spiffe_proof
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FOLDERS = ("app", "agents", "scripts", "monitor")
@@ -47,9 +49,9 @@ DID = "did:moltrust:0000000000000000"
 SECRET = "probe"  # signs nothing but the probe's own nonce
 
 
-def _cert(key, issuer_key, subject: str, issuer: str, uri: str, *, ca: bool) -> str:
-    now = datetime.datetime.now(datetime.UTC)
+def _cert(key, issuer_key, subject: str, issuer: str, uri: str, *, ca: bool, ended: bool = False) -> str:
     day = datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.UTC) - (3 * day if ended else 0 * day)
 
     def name(text):
         return x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, text)])
@@ -85,21 +87,27 @@ def _answer(key, svid: str, uri: str = URI) -> str:
 
 @contextlib.contextmanager
 def _bundle_dir(path: pathlib.Path):
-    before = spiffe_proof.BUNDLE_DIR
-    spiffe_proof.BUNDLE_DIR = path
+    """The app reads its bundles from `path`. Its error log stays quiet: this
+    check prints what it finds, and a probe that works is no error."""
+    before, was_disabled = spiffe_proof.BUNDLE_DIR, error_log.logger.disabled
+    spiffe_proof.BUNDLE_DIR, error_log.logger.disabled = path, True
     try:
         yield
     finally:
-        spiffe_proof.BUNDLE_DIR = before
+        spiffe_proof.BUNDLE_DIR, error_log.logger.disabled = before, was_disabled
 
 
 def check_behaviour() -> list[str]:
     ca, other, leaf = (ec.generate_private_key(ec.SECP256R1()) for _ in range(3))
     weak = ec.generate_private_key(ec.SECP256K1())
     unknown = "spiffe://no-bundle.invalid/workload"
+    expired = "spiffe://expired.invalid/workload"
+    too_long = f"spiffe://{'a' * 255}/workload"
     with tempfile.TemporaryDirectory() as tmp, _bundle_dir(pathlib.Path(tmp)):
         (pathlib.Path(tmp) / f"{DOMAIN}{spiffe_proof.BUNDLE_SUFFIX}").write_text(
             _cert(ca, ca, "ca", "ca", f"spiffe://{DOMAIN}", ca=True))
+        (pathlib.Path(tmp) / f"expired.invalid{spiffe_proof.BUNDLE_SUFFIX}").write_text(
+            _cert(ca, ca, "ca", "ca", "spiffe://expired.invalid", ca=True, ended=True))
         cases = [
             ("an SVID issued by the configured CA", "accepted",
              _answer(leaf, _cert(leaf, ca, "w", "ca", URI, ca=False))),
@@ -111,6 +119,10 @@ def check_behaviour() -> list[str]:
              _answer(weak, _cert(weak, ca, "w", "ca", URI, ca=False))),
             ("an SVID of a trust domain without a bundle", "422 trust_bundle_missing",
              _answer(leaf, _cert(leaf, ca, "w", "ca", unknown, ca=False), unknown)),
+            ("an SVID whose bundle holds only an expired CA", "503 trust_bundle_unreadable",
+             _answer(leaf, _cert(leaf, ca, "w", "ca", expired, ca=False), expired)),
+            ("an SVID of a trust domain too long for a file name", "422 trust_bundle_missing",
+             _answer(leaf, _cert(leaf, ca, "w", "ca", too_long, ca=False), too_long)),
         ]
     return [f"{what}: {got}, expected {want}" for what, want, got in cases if got != want]
 
@@ -133,7 +145,7 @@ def check_bundles(folder: pathlib.Path) -> list[str]:
                 # The operator gets the reason; the error's own message is the API's answer.
                 problems.append(f"{p.name}: {exc.__cause__ or exc}")
                 continue
-            if not any(c.not_valid_before_utc <= now <= c.not_valid_after_utc for c in certs):
+            if not any(spiffe_proof.in_force(c, now) for c in certs):
                 problems.append(f"{p.name}: no CA in it is valid today")
     return problems
 

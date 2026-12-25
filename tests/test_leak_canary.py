@@ -442,7 +442,7 @@ class FakeMCP:
     def __init__(self):
         self.tools = {}
 
-    def tool(self):
+    def tool(self, title=None, annotations=None):
         def deco(fn):
             self.tools[fn.__name__] = fn
             return fn

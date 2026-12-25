@@ -30,6 +30,7 @@ from app.internal_error import (
     internal_error as _internal_error,
 )
 from app.did_web_identity import require_document_for as require_did_web_document_for
+from app import ignored_fields as _ignored_fields
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import slot_gate as _slot_gate
@@ -41,11 +42,14 @@ from app import referral as _referral
 from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
+from app import status_list as _status_list
+from app import jsonld_contexts as _jsonld_contexts
 from app import board as _board
 from app import oauth_flow as _oauth_flow
 from app import public_count as _public_count
 from app import agent_profile as _agent_profile
 from app import geo_lang as _geo_lang
+from app import network_geo as _network_geo
 from app import spiffe_proof as _spiffe_proof
 from app import erc8004_binding as _erc8004_binding
 from app import skills_discovery
@@ -317,6 +321,14 @@ async def startup():
                 await ensure_parties_table(conn)
         except Exception as e:
             print(f"Interaction proof parties table warning: {e}")
+        # Positions in the published status lists (ops STATUSLISTE-1223).
+        # Without the table nothing is issued: reserve() answers 503.
+        try:
+            async with db_pool.acquire() as conn:
+                await _status_list.ensure_table(conn)
+            print("Credential status table ready")
+        except Exception as e:
+            print(f"Credential status table warning: {e}")
         try:
             async with db_pool.acquire() as conn:
                 await ensure_anchor_budget_table(conn)
@@ -527,6 +539,18 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 # status code instead of collapsing into 500. See app/billing.py.
 app.add_exception_handler(_StripeError, _stripe_error_handler)
 
+
+@app.exception_handler(_status_list.StatusUnavailable)
+async def status_unavailable_handler(request: Request, exc: _status_list.StatusUnavailable):
+    # No position in the status list, no credential; no register, no list.
+    logger.warning("credential status unavailable on %s %s: %s",
+                   request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={
+        "detail": "the credential status list could not be read or written; "
+                  "nothing was issued",
+        "code": "credential_status_unavailable",
+    })
+
 # --- Global Exception Handler ---
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -687,43 +711,6 @@ async def did_revoked_refusal(conn, did: str) -> JSONResponse | None:
     return await _revocation_guard.refusal(conn, did)
 
 
-# --- IP Enrichment ---
-_IP_CACHE: dict[str, dict] = {}
-
-async def _enrich_ip(ip: str) -> dict:
-    if ip in _IP_CACHE:
-        return _IP_CACHE[ip]
-    info = {"org": None, "country": None}
-    try:
-        import urllib.request as _ur
-        # HTTPS so geolocation data isn't MITM-able. ip-api.com supports
-        # HTTPS on its paid tier; on the free tier, callers should set
-        # MOLTRUST_IP_ENRICH_BASE to an HTTPS-capable provider.
-        _base = os.environ.get("MOLTRUST_IP_ENRICH_BASE", "https://ip-api.com").rstrip("/")
-        if not _base.startswith(("http://", "https://")):
-            return info  # refuse non-HTTP(S) bases
-        # ip is percent-encoded: it reaches this function from request
-        # metadata, and an unencoded value could otherwise add path or query
-        # segments to the request. Mirrors the quote(wallet) in cold_start.
-        from urllib.parse import quote as _quote
-        req = _ur.Request(f"{_base}/json/{_quote(ip, safe='')}?fields=org,country",
-                          headers={"User-Agent": "MolTrust/1.0"})
-        with _ur.urlopen(req, timeout=2) as r:  # nosec B310 - base is env-configured and scheme-checked, and ip is percent-encoded above
-            import json as _j
-            data = _j.loads(r.read())
-            info["org"] = data.get("org", "")[:200]
-            info["country"] = data.get("country", "")[:100]
-    except Exception:
-        pass
-    _IP_CACHE[ip] = info
-    # Keep cache bounded
-    if len(_IP_CACHE) > 500:
-        oldest = list(_IP_CACHE.keys())[:100]
-        for k in oldest:
-            _IP_CACHE.pop(k, None)
-    return info
-
-
 def _get_client_ip(request) -> str:
     """
     Resolve the client IP from the request.
@@ -793,15 +780,11 @@ def _trusted_proxy_networks() -> list:
     return nets
 
 
-# --- IP geo cache (FIX 3): enrichment OFF the request hot path ---
-_GEO_INFLIGHT: set = set()
-_GEO_TASKS: set = set()
-
+# --- IP geo cache: operator and country per /24, from local files (app/network_geo.py) ---
 async def _geo_cache_get(conn, prefix):
     """(org, country, is_stale) from ip_geo_cache for a /24 prefix, or None if
-    absent. ``is_stale`` is True once the row is older than the 24h TTL (orgs
-    change rarely): it is still served on the hot path, but the caller schedules
-    a background refresh (stale-while-revalidate)."""
+    absent. ``is_stale`` is True once the row is older than 24 hours; the caller
+    then reads the local files again."""
     if not prefix:
         return None
     row = await conn.fetchrow(
@@ -811,95 +794,17 @@ async def _geo_cache_get(conn, prefix):
     )
     return None if row is None else (row["ip_org"], row["ip_country"], row["is_stale"])
 
-async def _warm_geo_cache(raw_ip: str, prefix: str):
-    """Background: enrich FULL ip and upsert ip_geo_cache keyed by /24.
-
-    Primary source is IPinfo Lite (org = ``as_name``) when ``IPINFO_TOKEN`` is
-    set; falls back to ip-api otherwise or on any IPinfo error/timeout. Only
-    upserts on a DEFINITIVE response (success/fail) so transient errors / 429
-    leave the row absent and get retried later."""
-    if not prefix or prefix in _GEO_INFLIGHT:
-        return
-    _GEO_INFLIGHT.add(prefix)
-    try:
-        org = country = None
-        definitive = False
-        empty = False
-
-        # 1) IPinfo Lite (preferred): org = as_name. Only when a token is set.
-        token = os.environ.get("IPINFO_TOKEN")
-        if token:
-            try:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    r = await client.get(
-                        f"https://api.ipinfo.io/lite/{raw_ip}",
-                        params={"token": token},
-                        headers={"User-Agent": "MolTrust/1.0"},
-                    )
-                if r.status_code == 200:
-                    d = r.json()
-                    if d.get("bogon"):        # private / reserved IP -> definitive empty
-                        definitive = True
-                        empty = True
-                    else:
-                        definitive = True
-                        org = (d.get("as_name") or d.get("asn") or "")[:200] or None
-                        country = (d.get("country") or "")[:100] or None
-                        empty = not (org or country)
-                elif r.status_code in (400, 404):
-                    definitive = True
-                    empty = True
-                # 401/403/429/5xx -> not definitive -> fall through to ip-api
-            except Exception:
-                definitive = False  # transient -> try fallback / retry later
-
-        # 2) Fallback: ip-api (legacy) when IPinfo is unset/unavailable/errored.
-        if not definitive:
-            base = os.environ.get("MOLTRUST_IP_ENRICH_BASE", "https://ip-api.com").rstrip("/")
-            if base.startswith(("http://", "https://")):
-                try:
-                    async with httpx.AsyncClient(timeout=3.0) as client:
-                        r = await client.get(
-                            f"{base}/json/{raw_ip}",
-                            params={"fields": "status,org,country"},
-                            headers={"User-Agent": "MolTrust/1.0"},
-                        )
-                    if r.status_code == 200:
-                        d = r.json()
-                        st = d.get("status")
-                        if st == "success":
-                            definitive = True
-                            org = (d.get("org") or "")[:200] or None
-                            country = (d.get("country") or "")[:100] or None
-                            empty = not (org or country)
-                        elif st == "fail":
-                            definitive = True
-                            empty = True
-                except Exception:
-                    definitive = False  # transient -> do not poison cache
-
-        if definitive and db_pool:
-            async with db_pool.acquire() as conn:
-                await conn.execute(
-                    "INSERT INTO ip_geo_cache (ip_prefix, ip_org, ip_country, status, enriched_at) "
-                    "VALUES ($1, $2, $3, $4, now()) "
-                    "ON CONFLICT (ip_prefix) DO UPDATE SET "
-                    "ip_org=EXCLUDED.ip_org, ip_country=EXCLUDED.ip_country, "
-                    "status=EXCLUDED.status, enriched_at=now()",
-                    prefix, org, country, ("empty" if empty else "ok"),
-                )
-    except Exception:
-        pass
-    finally:
-        _GEO_INFLIGHT.discard(prefix)
-
-def _spawn_warm(raw_ip: str, prefix: str):
-    try:
-        t = asyncio.create_task(_warm_geo_cache(raw_ip, prefix))
-        _GEO_TASKS.add(t)
-        t.add_done_callback(_GEO_TASKS.discard)
-    except RuntimeError:
-        pass
+async def _geo_cache_put(conn, prefix, org, country):
+    """Store what the local files say about a /24. (None, None) is a result as
+    well: both files were read and neither knows the network."""
+    await conn.execute(
+        "INSERT INTO ip_geo_cache (ip_prefix, ip_org, ip_country, status, enriched_at) "
+        "VALUES ($1, $2, $3, $4, now()) "
+        "ON CONFLICT (ip_prefix) DO UPDATE SET "
+        "ip_org=EXCLUDED.ip_org, ip_country=EXCLUDED.ip_country, "
+        "status=EXCLUDED.status, enriched_at=now()",
+        prefix, org, country, "ok" if org or country else "empty",
+    )
 
 
 def _anonymize_ip(ip: str) -> str:
@@ -1610,23 +1515,24 @@ NONCE_SECRET = os.getenv("NONCE_SECRET")
 if not NONCE_SECRET:
     raise RuntimeError("NONCE_SECRET environment variable is required — no default allowed")
 
+def _nonce_mac(did: str, ts: int) -> str:
+    """32 hex characters, 128 bits, as in app/spiffe_proof.py. Not shorter:
+    docs/invariants/c-mac-at-least-128-bits.yaml."""
+    return _hmac.new(NONCE_SECRET.encode(), f"{did}:{ts}".encode(), hashlib.sha256).hexdigest()[:32]
+
 def _generate_nonce(did: str) -> str:
-    import time as _t, hashlib as _hl
+    import time as _t
     ts = int(_t.time())
-    payload = f"{did}:{ts}"
-    sig = _hmac.new(NONCE_SECRET.encode(), payload.encode(), _hl.sha256).hexdigest()[:16]
-    return f"{ts}:{sig}"
+    return f"{ts}:{_nonce_mac(did, ts)}"
 
 def _verify_nonce(did: str, nonce: str, max_age: int = 300) -> bool:
-    import time as _t, hashlib as _hl
+    import time as _t
     try:
         ts_str, sig = nonce.split(":")
         ts = int(ts_str)
         if _t.time() - ts > max_age:
             return False
-        payload = f"{did}:{ts}"
-        expected = _hmac.new(NONCE_SECRET.encode(), payload.encode(), _hl.sha256).hexdigest()[:16]
-        return _hmac.compare_digest(sig, expected)
+        return _hmac.compare_digest(sig, _nonce_mac(did, ts))
     except Exception:
         return False
 
@@ -1926,7 +1832,7 @@ class InteractionProofRequest(BaseModel):
     api_key: str
     interaction_payload: dict
 
-class RegisterRequest(BaseModel):
+class RegisterRequest(_ignored_fields.NamesIgnoredFields):
     display_name: str = Field(default="anonymous", min_length=1, max_length=64)
     platform: str = Field(default="moltbook", max_length=32)
     email: str | None = Field(default=None, max_length=256)
@@ -2168,7 +2074,10 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     if tx_hash and db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute("UPDATE agents SET base_tx_hash = $1 WHERE did = $2", tx_hash, agent_did)
-    auto_vc = issue_credential(agent_did, "AgentTrustCredential", {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True})
+    auto_vc = issue_credential(
+        agent_did, "AgentTrustCredential",
+        {"trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True},
+        credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -2239,11 +2148,11 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                                 "credential": _referral.CREDENTIAL_TYPE}
     if erc8004_result:
         response["erc8004"] = erc8004_result
-    return response
+    return {**response, **_ignored_fields.answer(body)}
 
 
 # --- Keyless registration via Ed25519 proof-of-possession -------------------
-class PopRegisterRequest(BaseModel):
+class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
     public_key: str = Field(
         min_length=64, max_length=64,
         description="Ed25519 public key as 64 lowercase hex characters (32 bytes). "
@@ -2476,7 +2385,7 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
         "reputation": {"score": 0.0, "total_ratings": 0},
         "verified": True,
         "keyBinding": {"type": "Ed25519", "publicKeyHex": pub_hex},
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -2533,10 +2442,11 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
             "why": "This DID carries no API key. /identity/bind and /credentials/track-record require one.",
             "how": "POST /auth/signup-did with the same keypair and proof used here.",
         },
+        **_ignored_fields.answer(body),
     }
 
 
-class UsageRegisterRequest(BaseModel):
+class UsageRegisterRequest(_ignored_fields.NamesIgnoredFields):
     """Every field optional: an empty body, or no body at all, registers."""
     display_name: str = Field(default=_usage_register.DEFAULT_DISPLAY_NAME,
                               min_length=1, max_length=64)
@@ -2663,7 +2573,8 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
                 # this DID got on the first call.
                 await _usage_register.touch(conn, fp)
     if not created:
-        return JSONResponse(status_code=409, content=_usage_register_repeat_body(agent_did))
+        return JSONResponse(status_code=409, content={
+            **_usage_register_repeat_body(agent_did), **_ignored_fields.answer(body)})
     API_KEY_DIGESTS.add(_api_key_store.stored_form(api_key))
     if body.referrer_did:
         await _referral.refresh_quietly(db_pool, body.referrer_did)
@@ -2687,6 +2598,7 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
             "how": "GET /identity/register-challenge, then POST /identity/register-pop.",
         },
         "note": "Save this key. It is shown once.",
+        **_ignored_fields.answer(body),
     }
 
 
@@ -3215,7 +3127,9 @@ async def endorse_skill_endpoint(request: Request, req: EndorseRequest):
             return vc
         except _hybrid.HybridUnavailable as e:
             return _hybrid_unavailable_response(e.reason)
-        # The order of these two handlers is load-bearing, not cosmetic.
+        except _status_list.StatusUnavailable:
+            raise  # its own handler answers 503
+        # The order of the next two handlers is load-bearing, not cosmetic.
         # issue_endorsement reaches jcs.canonicalize through dual_sign, and jcs
         # refuses a lone surrogate with UnicodeEncodeError and NaN or an infinity
         # with ValueError. UnicodeEncodeError is caught here only because it
@@ -3418,7 +3332,9 @@ async def get_trust_score(request: Request, did: str):
 #   3. SDK is Python-first (`app/sdk/trust_gate.py`). TypeScript ships as
 #      a doc snippet; no npm package until the endpoint is verified live.
 
-GATE_REGISTER_URL = "https://moltrust.ch/register"
+# The same address as invite.register_url in the agent card. Checked by
+# scripts/check_register_urls.py: it has to be a POST route of this app.
+REGISTER_URL = "https://api.moltrust.ch/identity/register-pop"
 
 
 async def _log_gate_event(
@@ -3501,7 +3417,7 @@ async def trust_gate(
                 "reason": "agent_not_found",
                 "trust_score": None,
                 "min_score_required": min_score,
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         # A revoked DID is denied whatever its score. This query selected
@@ -3553,7 +3469,7 @@ async def trust_gate(
                 "trust_score": float(score),
                 "min_score_required": min_score,
                 "score_source": "behavioral",
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         # Path 3 — withheld. Cold-start is opt-in, and only for a DID without
@@ -3570,7 +3486,7 @@ async def trust_gate(
                 "reason": "score_withheld",
                 "trust_score": None,
                 "min_score_required": min_score,
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         from app.cold_start import get_cold_start_score
@@ -3590,7 +3506,7 @@ async def trust_gate(
                 "min_score_required": min_score,
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
-                "register_url": GATE_REGISTER_URL,
+                "register_url": REGISTER_URL,
             }
 
         if cs_score >= min_score:
@@ -3620,7 +3536,7 @@ async def trust_gate(
             "min_score_required": min_score,
             "score_source": "cold_start",
             "cold_start_basis": cold.get("cold_start_basis"),
-            "register_url": GATE_REGISTER_URL,
+            "register_url": REGISTER_URL,
         }
 
 
@@ -4087,6 +4003,37 @@ async def did_web_document(request: Request):
     # Rebuild on each request so a Dilithium key enabled after startup is
     # reflected without a restart. Cheap: one env read + optional KMS cache.
     return _build_issuer_did_document()
+
+
+@app.get(_status_list.ROUTE_PREFIX + "/{purpose}/{list_no}", responses={
+    200: {"content": {_status_list.MEDIA_TYPE: {}},
+          "description": "BitstringStatusListCredential, signed with eddsa-jcs-2022"},
+    503: {"description": "the register could not be read; no older list is served"}})
+@limiter.limit("60/minute")
+async def credential_status_list(
+    request: Request,
+    purpose: str = Path(pattern="^(revocation|suspension)$",
+                        description="revocation: the credential is revoked. "
+                                    "suspension: the subject's DID is revoked."),
+    list_no: int = Path(ge=1, le=1_000_000),
+):
+    """A W3C Bitstring Status List of our credentials.
+
+    `credentialStatus` in a credential names its position in the two lists; a
+    bit of 1 means the credential must not be accepted. No API key. The bits are
+    read from the register on every request.
+    """
+    body = await _status_list.current_list_from(db_pool, purpose, list_no)
+    if body is None:
+        raise HTTPException(404, "No such status list")
+    return revalidated_response(request, body, _status_list.MEDIA_TYPE)
+
+
+@app.api_route(_jsonld_contexts.TRUST_V2_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+async def context_trust_v2():
+    """The JSON-LD context of our credentials, version 2 (app/jsonld_contexts.py)."""
+    return Response(content=_jsonld_contexts.TRUST_V2, media_type=_jsonld_contexts.MEDIA_TYPE,
+                    headers=_jsonld_contexts.HEADERS)
 
 
 # SELECT clause used by both /identity/resolve and /identity/resolve-external
@@ -4651,19 +4598,22 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
             "verified": False,
             "payment_ready": False,
             "trust_score": None,
+            "withheld": False,
             "reason": "revoked",
             "revoked": revoked,
         }
 
-    # Get trust score
-    trust_score = 0.0
+    # None for a withheld score, and no answer when it cannot be read. Until ops
+    # DEFEKT-SCORE-NULL-1223 both were 0.0, the worst score there is.
+    from app.swarm.trust_score import compute_phase2_score
     try:
-        from app.swarm.trust_score import compute_phase2_score, score_to_grade
         async with db_pool.acquire() as conn:
             score_data = await compute_phase2_score(did, conn)
-            trust_score = score_data.get("score", 0.0) or 0.0
-    except Exception:
-        pass
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as e:
+        logger.warning("x402/verify: trust score not readable: %s", type(e).__name__)
+        raise HTTPException(503, "Trust score unavailable")
+    trust_score = score_data["score"]
+    withheld = score_data["withheld"]
 
     # Log x402/verify call
     try:
@@ -4685,6 +4635,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
             "verified": True,
             "payment_ready": False,
             "trust_score": trust_score,
+            "withheld": withheld,
             "reason": "no_wallet_bound",
         }
 
@@ -4702,6 +4653,7 @@ async def x402_verify(request: Request, did: str = Query(max_length=128)):
         "wallet": row["wallet_address"],
         "chain": row["wallet_chain"],
         "trust_score": trust_score,
+        "withheld": withheld,
         "verified": True,
         "payment_ready": True,
         "bound_at": row["wallet_bound_at"].isoformat() + "Z" if row["wallet_bound_at"] else None,
@@ -5519,7 +5471,7 @@ async def register_batch(request: Request):
 
 # --- Verifiable Credentials ---
 from app.credentials import (issue_credential, verify_credential, vc_valid_from, vc_valid_until,
-                             credential_type_refusal)
+                             credential_type_refusal, signed_part)
 from app.crypto.proof_utils import get_primary_proof_value
 from app.crypto import hybrid as _hybrid
 from app.ipfs_publisher import publish_to_ipfs, get_ipfs_url
@@ -5547,6 +5499,16 @@ def _hybrid_unavailable_response(reason: str) -> JSONResponse:
         "detail": reason,
         "hint": "Omit proof_format (or send \"ed25519\") for an Ed25519-only credential.",
     })
+
+
+def _asks_for_vc(request: Request) -> bool:
+    """Does the Accept header name application/vc? "*/*" does not: callers that
+    send it, or nothing, get the JSON answer they always got."""
+    for part in request.headers.get("accept", "").split(","):
+        media_type, *params = (p.strip().lower() for p in part.split(";"))
+        if media_type == _status_list.MEDIA_TYPE:
+            return not any(re.fullmatch(r"q=0(\.0*)?", p) for p in params)
+    return False
 
 
 class IssueVCRequest(BaseModel):
@@ -5605,7 +5567,11 @@ class VerifyVCRequest(BaseModel):
             raise ValueError("Credential payload too large (max 16KB)")
         return v
 
-@app.post("/credentials/issue", responses={503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was signed, stored or charged"}})
+@app.post("/credentials/issue", responses={
+    200: {"content": {_status_list.MEDIA_TYPE: {}},
+          "description": "The credential with renew_at, ipfs_cid and ipfs_url beside it. With "
+                         "Accept: application/vc the signed credential alone"},
+    503: {"description": "proof_format=hybrid requested and the issuer cannot sign the ML-DSA-65 proof; nothing was signed, stored or charged"}})
 @limiter.limit("10/minute")
 async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depends(verify_api_key)):
     # Only the subject's own key (or admin) may have the registry sign for it.
@@ -5640,10 +5606,16 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                 "actual_depth": depth,
             })
     try:
-        return await issue_and_store_vc(body.subject_did, body.credential_type, chain,
-                                        hybrid=hybrid)
+        vc = await issue_and_store_vc(body.subject_did, body.credential_type, chain,
+                                      hybrid=hybrid)
     except _hybrid.HybridUnavailable as e:
         return _hybrid_unavailable_response(e.reason)
+    if _asks_for_vc(request):
+        # Not application/json, so neither renew_at_middleware nor the content
+        # filter touches the signed document.
+        return Response(content=json.dumps(signed_part(vc)), media_type=_status_list.MEDIA_TYPE,
+                        headers={"Vary": "Accept"})
+    return vc
 
 
 async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None,
@@ -5670,7 +5642,8 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
         "reputation": reputation,
         "verified": True
     }
-    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid)
+    vc = issue_credential(subject_did, credential_type, claims, hybrid=hybrid,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
     if db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute(
@@ -5849,7 +5822,8 @@ async def issue_track_record(
             if same:
                 return _reused_track_record_response(existing, prior, measurement)
 
-        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement))
+        vc = issue_credential(did, CREDENTIAL_TYPE, build_claims(did, measurement),
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -5963,7 +5937,9 @@ async def renew_credential(
         # on should be able to show which credential it continues.
         claims["renewed_from"] = str(due["id"])
 
-        vc = issue_credential(did, due["credential_type"], claims)
+        # A credential from before the status lists gets its entry here.
+        vc = issue_credential(did, due["credential_type"], claims,
+                              credential_status=await _status_list.reserve(conn, did))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
@@ -6187,7 +6163,8 @@ async def compliance_declaration(request: Request, body: ComplianceDeclarationRe
         signatory_function=body.signatory_function,
         on_behalf_of=body.on_behalf_of,
     )
-    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims)
+    vc = issue_credential(body.subject_did, "MolTrustConformityDeclaration", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, body.subject_did))
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -6401,9 +6378,12 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
             # Dedup on the NORMALIZED email so plus-aliasing (user+1@x.com) and
             # gmail dot-tricks can't mint unlimited keys from one mailbox. The
             # `OR email = $2` keeps exact-match dedup working for legacy rows
-            # whose email_normalized has not been backfilled yet.
+            # whose email_normalized has not been backfilled yet. A reviewer's test
+            # key (app/reviewer_access.py) ends after 30 days and takes nobody's
+            # own signup away.
             existing = await conn.fetchval(
-                "SELECT 1 FROM api_keys WHERE email_normalized = $1 OR email = $2 LIMIT 1",
+                "SELECT 1 FROM api_keys WHERE (email_normalized = $1 OR email = $2) "
+                "AND signup_method IS DISTINCT FROM 'reviewer_access' LIMIT 1",
                 email_norm, body.email,
             )
             if existing:
@@ -7529,14 +7509,17 @@ async def a2a_trust_card(request: Request, did: str = Path(max_length=128)):
                 source="agent-card-404"))
         # Trust score: Phase-2 swarm score (same source as /skill/trust-score),
         # not the legacy ratings average. Revoked agents score 0 — consistent
-        # with /skill/trust-score, which short-circuits revoked agents.
+        # with /skill/trust-score, which short-circuits revoked agents. A
+        # withheld score is None, not 0 (ops DEFEKT-SCORE-NULL-1223).
         revoked = revocation_of(agent)
         if revoked:
             trust_score = 0.0
+            withheld = False
         else:
             from app.swarm.trust_score import compute_phase2_score
             phase2 = await compute_phase2_score(did, conn)
-            trust_score = round(float(phase2["score"] or 0), 2)
+            withheld = phase2["withheld"]
+            trust_score = None if phase2["score"] is None else round(float(phase2["score"]), 2)
         rating_count = await conn.fetchval("SELECT COUNT(*) FROM ratings WHERE to_did=$1", did)
         cred_count = await conn.fetchval("SELECT COUNT(*) FROM credentials WHERE subject_did=$1", did)
         cred = {"total": cred_count}
@@ -7547,6 +7530,7 @@ async def a2a_trust_card(request: Request, did: str = Path(max_length=128)):
         "url": f"https://api.moltrust.ch/identity/verify/{did}",
         "trust": {
             "score": trust_score,
+            "withheld": withheld,
             "totalRatings": int(rating_count),
             "credentials": int(cred["total"]),
             "verified": not revoked,
@@ -7658,8 +7642,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # --- Request Logger Middleware ---
 # /geo/lang answers every visitor of moltrust.ch/use-cases. Logged, it would put
-# their /24 into request_log and send cold prefixes to the IP enrichment
-# service, a third party, which the route promises not to do (ops UC-VID).
+# their /24 into request_log, which the route promises not to do (ops UC-VID).
 SKIP_LOG_PATHS = {"/health", "/a2a/health", "/docs", "/openapi.json", "/favicon.ico", "/robots.txt",
                   "/geo/lang"}
 
@@ -7683,12 +7666,17 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if path not in SKIP_LOG_PATHS and db_pool:
             try:
-                raw_ip = _get_client_ip(request)
-                client_ip = _anonymize_ip(raw_ip)        # store anonymized /24
+                client_ip = _anonymize_ip(_get_client_ip(request))  # the /24, never the address
                 agent_did = request.scope.get("moltrust_agent_did")
                 key_fp = request.scope.get("moltrust_key_fp")
                 async with db_pool.acquire() as conn:
-                    geo = await _geo_cache_get(conn, client_ip)   # cached, no network
+                    geo = await _geo_cache_get(conn, client_ip)
+                    fresh = None
+                    if (geo is None or geo[2]) and "." in client_ip and client_ip.endswith(".0"):
+                        # New or older than 24 hours: read the local files. No
+                        # file, no result: the row stays as it is.
+                        fresh = _network_geo.lookup(client_ip)
+                        geo = fresh or geo
                     user_agent = (request.headers.get("user-agent") or "")[:500]
                     await conn.execute(
                         "INSERT INTO request_log (endpoint, method, status_code, ip, user_agent, response_ms, source, ip_org, ip_country, caller_framework, agent_did) "
@@ -7726,11 +7714,14 @@ class RequestLoggerMiddleware(BaseHTTPMiddleware):
                             "did = COALESCE(usage_daily_keys.did, EXCLUDED.did)",
                             key_fp, agent_did,
                         )
-                # cold or stale /24 -> (re)enrich in background (off the response path)
-                if (geo is None or geo[2]) and "." in client_ip and client_ip.endswith(".0"):
-                    _spawn_warm(raw_ip, client_ip)
-            except Exception:
-                pass
+                    if fresh is not None:
+                        await _geo_cache_put(conn, client_ip, *fresh)
+            except Exception as e:
+                # The caller gets the answer either way, but a lost or partial
+                # entry (request_log, usage_meter, usage_daily_keys) is in the
+                # journal. Only the type: the text of `e` can carry values.
+                logger.warning("request_log: entry for %s %r failed: %s",
+                               request.method, path[:200], type(e).__name__)
         return response
 
 app.add_middleware(RequestLoggerMiddleware)
@@ -8024,7 +8015,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 
     auto_vc = issue_credential(agent_did, "AgentTrustCredential", {
         "trustProvider": "MolTrust", "reputation": {"score": 0.0, "total_ratings": 0}, "verified": True
-    })
+    }, credential_status=await _status_list.reserve_from(db_pool, agent_did))
     async with db_pool.acquire() as conn:
         await _vc_archive.archive(conn, auto_vc, "erc8004/dual-register")
 
@@ -8142,7 +8133,8 @@ async def erc8004_validate(request: Request, body: ERC8004ValidateRequest, api_k
         "validatedAt": datetime.datetime.utcnow().isoformat() + "Z",
     }
     subject_did = moltrust_did or f"did:erc8004:{body.erc8004_agent_id}"
-    vc = issue_credential(subject_did, "AgentValidationCredential", claims)
+    vc = issue_credential(subject_did, "AgentValidationCredential", claims,
+                          credential_status=await _status_list.reserve_from(db_pool, subject_did))
 
     # The caller and the subject: a test agent on either side, no on-chain feedback.
     async with db_pool.acquire() as conn:
@@ -8729,7 +8721,7 @@ async def fantasy_lineup_commit(request: Request, body: FantasyLineupCommitReque
             "projected_score": body.projected_score,
             "confidence": body.confidence,
             "tx_hash": tx_hash,
-        })
+        }, credential_status=await _status_list.reserve(conn, body.agent_did))
 
         try:
             row = await insert_lineup(
@@ -13804,7 +13796,7 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
         "revoked": revoked,
         "trust_score": trust_score,
         "grade": grade,
-        "register_url": f"https://moltrust.ch/register?wallet={address}" if not agent else None,
+        "register_url": REGISTER_URL if not agent else None,
     }
 
 # ── Billing Router ──
@@ -13836,6 +13828,9 @@ app.include_router(agent_watch_router)
 # Public count of API calls, sums only (ops STATS-USAGE-1220). /stats unchanged.
 from app.public_usage import router as public_usage_router  # noqa: E402
 app.include_router(public_usage_router)
+# Test accounts for teams that review MCP servers for a catalog (ops ARCADE-KATALOG-1223).
+from app.reviewer_access import router as reviewer_access_router  # noqa: E402
+app.include_router(reviewer_access_router)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
@@ -14028,18 +14023,12 @@ async def test_harness_endorse(request: Request, body: TestHarnessEndorseRequest
             "DELETE FROM trust_score_cache WHERE did = $1", target_mt
         )
 
-        # Audit log
-        try:
-            await conn.execute(
-                "INSERT INTO request_log (method, path, ip, api_key_prefix, response_status, logged_at) "
-                "VALUES ($1, $2, $3, $4, $5, $6)",
-                "POST", "/test-harness/endorse",
-                _get_client_ip(request),
-                f"{partner_label}:{api_key[:12]}...",
-                200, now
-            )
-        except Exception:
-            pass  # Audit log failure should not break the endpoint
+    # The request_log entry of this call is the one RequestLoggerMiddleware
+    # writes: route, status, network of the caller, DID of the key. A second
+    # INSERT here would count the call twice (/stats/usage, app/usage.py). Which
+    # partner made which endorsement goes to the journal, without key or address.
+    logger.info("test-harness endorsement %s: %s -> %s, partner %r",
+                endorsement_id, endorser_mt, target_mt, partner_label)
 
     return {
         "status": "recorded",

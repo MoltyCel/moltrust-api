@@ -24,7 +24,7 @@ class FakeMCP:
         self.tools = {}
         self.descriptions = {}
 
-    def tool(self, name=None, description=None):
+    def tool(self, name=None, description=None, title=None, annotations=None):
         def deco(fn):
             self.tools[name or fn.__name__] = fn
             self.descriptions[name or fn.__name__] = description or fn.__doc__

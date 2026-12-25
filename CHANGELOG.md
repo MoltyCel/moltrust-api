@@ -6,12 +6,100 @@ deprecated field goes away.
 
 ## Live with the deploy of ops ARCADE-KATALOG-1223 — test accounts for catalog reviewers
 
-- New: `POST /auth/reviewer-access` with an address at the mail domain of a listed
-  MCP catalog sends a one-time code to that mailbox (202). `POST
-  /auth/reviewer-access/claim` with the code returns a DID, an API key for 30 days
-  and 2,000 credits. Domains that are not listed get 403 `domain_not_listed`.
-  Limits: `docs/reviewer-access.md`.
+- Live since 24.12.2026. `POST /auth/reviewer-access` with an address at the mail
+  domain of a listed MCP catalog sends a one-time code to that mailbox (202).
+  `POST /auth/reviewer-access/claim` with the code returns a DID, an API key for
+  30 days and 2,000 credits. Domains that are not listed get 403
+  `domain_not_listed`. Limits: `docs/reviewer-access.md`.
 - `POST /credits/transfer` refuses a transfer out of such an account with 402.
+
+## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
+
+- Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
+  `revoked`) and `GET /wallet/{address}` (a wallet with payments on record and no
+  DID) answer with
+  `register_url: https://api.moltrust.ch/identity/register-pop`. Until now it was
+  `https://moltrust.ch/register`, a page that answers 404.
+- The address takes a `POST`. Fetch the challenge first with
+  `GET /identity/register-challenge`.
+- `/wallet/{address}` no longer appends `?wallet=` to it.
+
+## Live with the deploy of ops FIX-FELDER-STILL-1223 — register routes name the fields they ignored
+
+- Live since 24.12.2026. `POST /identity/register`, `/identity/register-pop` and
+  `/identity/register-usage` answer with `ignored_fields`, the names of the body
+  fields the route does not know. Until now they were dropped without a word.
+  The `409` of a repeat call on `register-usage` names them too.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
+## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
+
+- Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
+  not reversed violation now lowers the trust score: by 15 points for
+  `authorization-abuse` and by 25 for `behavioral-fraud`. Each new endorser
+  after the confirmation takes away a fifth of that. Until now the penalty was
+  not applied, and for such an agent the penalty for breached constraints was
+  dropped with it.
+- The principal of the violation and an imported score do not count as a new
+  endorser.
+- `breakdown.violation_penalty` and `breakdown.violation_breakdown` report the
+  amounts. A score cached before the deploy was served for at most one more
+  hour.
+
+## Live with the deploy of ops STATUSLISTE-1223 — credentials carry their revocation status
+
+- Live since 23.12.2026. Every newly signed credential has a `credentialStatus`
+  after [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/),
+  with two entries: `revocation` (this credential was revoked) and `suspension`
+  (the subject's DID is revoked; `POST /identity/unrevoke/{did}` clears it). A
+  credential with either bit set should be refused.
+- `GET /status-lists/{purpose}/{list_no}` is new and needs no API key. It returns
+  the signed list as `application/vc` with an `eddsa-jcs-2022` proof; the key is
+  in `/.well-known/did.json`. A revocation is in the next fetch. A kept copy is
+  valid for at most 24 hours (`validUntil`).
+- Credentials issued before this date do not change and name no status list. For
+  them, `POST /credentials/verify` remains the way to learn of a revocation.
+  `POST /credentials/renew` (from 30 days before expiry) and
+  `POST /credentials/issue` return credentials with the field.
+- Issuing routes answer 503 `credential_status_unavailable` if no list position
+  can be reserved. Nothing is signed, stored or charged then. On the
+  registration routes the DID already exists at that point.
+- The proof on the credential itself keeps its current format.
+- In an endorsement credential the issuer is the endorsing agent, while the
+  status list is issued by MolTrust. A verifier library that requires both
+  issuers to match has to allow this for these credentials.
+- Credentials issued under `/guard` do not carry the field yet.
+
+## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
+
+- Live since 23.12.2026. `GET /identity/spiffe/{spiffe_uri}` and
+  `GET /attestations/{attestation_id}` answer a withheld score with `null`
+  (`trust_score` and `value`), grade `N/A` and `"withheld": true`. Until now they
+  answered `-1.0` and grade `F`. The field `withheld` is new on both.
+- Both routes compute an expired score again before they hand it out. For a bound
+  DID that had not been scored yet, the SPIFFE route now computes the score;
+  until now `trust_score` and `grade` were `null`.
+- `GET /attestations/{attestation_id}`: `issued_at` and `expires_at` are the
+  validity period of the score, as in `/skill/trust-score/{did}`. Until now
+  `expires_at` was one hour after the call.
+- For a revoked DID only the new field is added, with `"withheld": false`.
+
+## Live with the deploy of ops FIX-IMPORT-ENDORSER-1223 — a score import counts as no endorser
+
+- Live since 23.12.2026. The trust score no longer reads an imported score
+  (`POST /identity/import-score`, `POST /identity/register-batch`) as an
+  endorser: it counts neither toward the minimum of three endorsers nor in the
+  score. Until now two endorsers and an import met the minimum.
+- `endorser_count` no longer includes the import. An agent with an import and no
+  endorsements has `endorser_count: 0` and is treated like any agent without
+  endorsements, including the opt-in cold-start answer.
+- A low imported value no longer lowers a score either.
+- The import routes answer as before, and `GET /skill/endorsements/{did}` still
+  lists the row.
 
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
