@@ -40,10 +40,9 @@ def _login_wired(monkeypatch):
     from app import admin_totp
     monkeypatch.setitem(m.ADMIN_USERS, "t-admin", {"hash": "$2b$12$x", "role": "admin"})
     monkeypatch.setattr(m, "verify_password", lambda u, p: True)
-    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
 
     async def fake_check(u, c):
-        return (False, "missing")
+        return (True, "ok")
     monkeypatch.setattr(admin_totp, "check", fake_check)
 
 

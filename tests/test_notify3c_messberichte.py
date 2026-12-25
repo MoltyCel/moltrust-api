@@ -204,7 +204,7 @@ BLEIBT = {
     ("scripts/evergreen_verify.py", "main"): (
         1, "Only when the cooldown is broken or more than one post went out."),
     ("scripts/linkedin_auth_check.py", "main"): (
-        3, "Re-authorisation by hand, a failed renewal, or an unhealthy token."),
+        2, "A failed renewal, or an unhealthy token."),
     ("scripts/linkedin_metrics.py", "main"): (
         1, "Asks Lars to enter the LinkedIn numbers from the panel."),
     ("scripts/post_video.py", "post_to_bluesky"): (
@@ -408,6 +408,8 @@ def test_the_ratchet_stays_quiet_on_a_filing():
 @pytest.fixture()
 def eingang(tmp_path, monkeypatch):
     monkeypatch.setenv("MOLTRUST_NOTIFY_STATE_DIR", str(tmp_path / "selftest"))
+    # The inbox also hands out data/notices.jsonl, and other tests write to it.
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
     from app import tagesbericht_eingang
     return tagesbericht_eingang
 

@@ -1,0 +1,24 @@
+id: c-stripe-key-per-call
+titel: Only app/billing.py sets the Stripe key of the process, and a reseller invoice passes its own key per call
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_stripe_key_per_call.py
+erwartung:
+  operator: contains
+  wert: "STRIPE KEY SET ONCE"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-STRIPE-SCHLUESSEL-1223, found while fixing
+  FIX-RESELLER-KUNDE-1223). app/reseller_invoice.py wrote its test key to
+  stripe.api_key, which is one value for the whole process and is set by
+  app/billing.py only at import. After one test invoice every checkout would
+  have run in the Stripe test mode until the next restart. The check reads the
+  deployed source with the AST: in app/ the key is set at the module level of
+  app/billing.py only, and every Stripe call in app/reseller_invoice.py passes
+  api_key=.

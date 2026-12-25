@@ -442,7 +442,7 @@ class FakeMCP:
     def __init__(self):
         self.tools = {}
 
-    def tool(self):
+    def tool(self, title=None, annotations=None):
         def deco(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -464,21 +464,27 @@ async def test_mcp_tools_issue_list_and_events(async_client, parties, app_with_l
     assert sorted(fake.tools) == ["canary_events", "canary_issue", "canary_list"]
     t = fake.tools
 
-    assert json.loads(await t["canary_issue"](parties.counterparty))["error"] == "api_key_required"
+    with pytest.raises(tools_mod.Refused) as no_key:
+        await t["canary_issue"](parties.counterparty)
+    assert json.loads(str(no_key.value))["error"] == "api_key_required"
 
-    issued = json.loads(await t["canary_issue"](parties.counterparty, ctx=_ctx(parties.issuer_key)))
+    issued = await t["canary_issue"](parties.counterparty, ctx=_ctx(parties.issuer_key))
+    tools_mod.IssuedCanary.model_validate(issued)
     assert issued["mode"] == "bound" and issued["credential"]["proof"]
     await _present(async_client, issued["credential"], parties.stranger_key)
 
-    listed = json.loads(await t["canary_list"](ctx=_ctx(parties.issuer_key)))
+    listed = await t["canary_list"](ctx=_ctx(parties.issuer_key))
+    tools_mod.CanaryPage.model_validate(listed)
     assert listed["total"] == 1 and listed["items"][0]["events"] == 1
-    events = json.loads(await t["canary_events"](canary_id=issued["canary_id"],
-                                                 ctx=_ctx(parties.issuer_key)))
+    events = await t["canary_events"](canary_id=issued["canary_id"],
+                                      ctx=_ctx(parties.issuer_key))
+    tools_mod.EventPage.model_validate(events)
     assert events["total"] == 1
     assert events["items"][0]["counterparty_did"] == parties.counterparty
 
-    refused = json.loads(await t["canary_issue"](parties.counterparty, mode="loud",
-                                                 ctx=_ctx(parties.issuer_key)))
+    with pytest.raises(tools_mod.Refused) as e:
+        await t["canary_issue"](parties.counterparty, mode="loud", ctx=_ctx(parties.issuer_key))
+    refused = json.loads(str(e.value))
     assert refused["error"] == "api_error" and refused["status"] == 422
 
 
@@ -495,25 +501,26 @@ def test_trust_list_shape():
 #
 # 2026-10-20: about one event in eight came back from /canary/events with
 # `[REDACTED]` inside a DSSE `payload` or `sig`. The 40-character pattern in
-# app.main.SENSITIVE_PATTERNS matches any such run between two `/` or `+`.
+# app.main.SENSITIVE_PATTERNS matched any such run between two `/` or `+`; since
+# ops OPENAPI-FILTER-1209 it matches a value of exactly 40 characters only.
 
-_RUN = "/" + "A1b2C3d4E5" * 4 + "/"   # 40 characters between two slashes
+_RUN = "A1b2C3d4E5" * 4   # 40 characters, the shape of an AWS secret
 
 
 def test_scrub_passes_an_aer_envelope_whole():
     from app.main import scrub_secrets
-    envelope = {"payload": "QUFB" + _RUN + "QUFB",
+    envelope = {"payload": _RUN,
                 "payloadType": "application/vnd.moltrust.aer-evidence+json",
-                "signatures": [{"keyid": "k", "sig": "QUFB" + _RUN + "QUFB"}]}
+                "signatures": [{"keyid": "k", "sig": _RUN}]}
     assert scrub_secrets({"items": [envelope]}) == {"items": [envelope]}
 
 
 def test_scrub_still_redacts_the_same_run_elsewhere():
     from app.main import scrub_secrets
-    assert "[REDACTED]" in scrub_secrets({"payload": "QUFB" + _RUN + "QUFB"})["payload"]
-    wrong_type = {"payload": "QUFB" + _RUN, "payloadType": "application/json", "signatures": []}
+    assert "[REDACTED]" in scrub_secrets({"payload": _RUN})["payload"]
+    wrong_type = {"payload": _RUN, "payloadType": "application/json", "signatures": []}
     assert "[REDACTED]" in scrub_secrets(wrong_type)["payload"]
-    extra_field = {"payload": "QUFB" + _RUN, "signatures": [], "note": "x",
+    extra_field = {"payload": _RUN, "signatures": [], "note": "x",
                    "payloadType": "application/vnd.moltrust.aer-evidence+json"}
     assert "[REDACTED]" in scrub_secrets(extra_field)["payload"]
 

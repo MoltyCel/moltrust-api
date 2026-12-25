@@ -1,0 +1,40 @@
+id: c-delegation-row-needs-parent-proof
+titel: Eine Zeile in agent_delegations entsteht nur mit dem Nachweis der Eltern-DID
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Zwei Teile: der Pruefer liest app/ mit dem AST (wer schreibt die Tabelle,
+  # und woher kommt die Eltern-DID), der Test faehrt die Route gegen die
+  # Sandbox-Datenbank. Der Test kennt keinen Skip.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    writers=$(venv/bin/python scripts/check_delegation_row_writers.py | tail -1); \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_issue_delegation_parent_proof.py >/tmp/inv-deleg-proof.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-deleg-proof.out; echo "writers=$writers rc=$rc"
+erwartung:
+  operator: contains
+  wert: "writers=0 rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Gemeldet von kta1kri per Mail an Lars am 23.12.2026 (geprueft gegen 3f6ca92),
+  Job DEFEKT-API-1223. Intern am 20.12.2026 als Nebenbefund von
+  CHAIN-VERIFY-1207 am Code gelesen, ohne Reproduktion.
+
+  POST /credentials/issue schrieb aus der delegation_chain der Anfrage eine
+  Zeile Eltern -> Kind in agent_delegations und pruefte dafuer nur den
+  Schluessel des Kindes. Seit CHAIN-VERIFY-1207 ist diese Zeile der Beleg, auf
+  den sich POST /credentials/verify-chain stuetzt: das Kind konnte ihn sich
+  selbst ausstellen, sobald die Eltern-DID Delegation erlaubt. Ein Fehler beim
+  Insert wurde verschluckt, die Antwort blieb 200.
+
+  Seit dem Fix braucht die Zeile ein UCAN, das die Eltern-DID mit ihrem eigenen
+  Schluessel ueber POST /delegation/create fuer dieses Kind geholt hat und das
+  die Faehigkeit delegation/record auf moltrust:delegation nennt. Ohne Nachweis
+  403 vor der Signatur, bei einem Fehler am Insert 503 und nichts gespeichert.
+
+  Wer einen zweiten Schreiber fuer die Tabelle baut, macht den Pruefer rot und
+  braucht zuerst einen Nachweis der Eltern-DID.

@@ -1,0 +1,28 @@
+id: c-register-reads-its-fields
+titel: Every register route reads every body field it declares
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_register_reads_its_fields.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Found on 24.12.2026 during ops FIX-FELDER-ERC8004-1224, reproduced on
+  25.12.2026 and fixed in ops FIX-ERC8004-BESCHREIBUNG-1224. POST
+  /identity/erc8004/register accepted a description of up to 1024 characters,
+  stored it nowhere and answered 200 without a word. ignored_fields stayed
+  silent, because the request model knows the field; c-register-names-ignored-fields
+  covers only names the model does not know. The check reads app/ with the AST
+  and turns red when a function that inserts an agent never reads a field of its
+  request model. The exceptions are a positive list with a reason each; a stale
+  entry is a finding. wallet_address of the same route is on it, because a wallet
+  is bound only by POST /identity/bind.
+  Trigger and silence are in tests/test_check_register_reads_its_fields.py; that
+  the description reaches the table is in tests/test_erc8004_register_description.py.

@@ -107,13 +107,15 @@ BUDGETS = {
         "period": ("2026-10", "2026-12"),
         "note": "Monatsrest verfaellt",
     },
-    # 20 USDC a month, January to March 2027, cap 60, 1 to 10 USDC per
-    # reproduced find (Freigabe Lars 2026-12-10). No carry-over. Reviewed on
-    # 2027-03-31; after March the pot has no monthly allowance until Lars
-    # extends it.
+    # 50 USDC a month, January to March 2027, 1 to 10 USDC per reproduced find
+    # (Freigabe Lars 2026-12-10 with 20 a month, raised to 50 on 2026-12-16,
+    # decision 7783534604). The cap is derived, 3 x 50; the old 60 was 3 x 20.
+    # No carry-over. Reviewed on 2027-03-31; after March the pot has no monthly
+    # allowance until Lars extends it. CLAUDE.md states the same figures,
+    # scripts/check_pot_rules.py compares them.
     DEFECT_BOUNTY_2027: {
-        "cap": 60.0,
-        "monthly": 20.0,
+        "cap": 150.0,
+        "monthly": 50.0,
         "period": (DEFECT_BOUNTY_2027_FROM, "2027-03"),
         "note": "Monatsrest verfaellt, Ueberpruefung 31.03.2027",
     },

@@ -259,6 +259,7 @@ limits:
   Competitors: 5
   Deals: 8
   DACH: 4
+  GitHub: 6
   Research: 3
 
 # The "Einordnung" line under each deal. One sentence, built only from what the

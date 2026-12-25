@@ -159,7 +159,9 @@ def test_zugang_ablauf_message_carries_code_and_number(reports, tmp_path):
     E.vormerken("discovery-thread", "Thread a: eins.")
     _bundle([])                               # takes number 1 of the day
     sent = []
-    za.main(["--register", str(reg)], jetzt=NOW.replace(hour=9),
+    (tmp_path / "secrets").write_text("", encoding="utf-8")
+    za.main(["--register", str(reg), "--secrets", str(tmp_path / "secrets"),
+             "--daten", str(tmp_path / "data")], jetzt=NOW.replace(hour=9),
             send=lambda t, **kw: sent.append(t) or True)
     letzte = sent[0].splitlines()[-1]
     assert letzte == ("Antwort hier im Chat: „ENTSCH-20261117 2A“ "

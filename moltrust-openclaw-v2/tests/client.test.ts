@@ -45,6 +45,15 @@ describe("MolTrustClient", () => {
     });
   }
 
+  it("gives up on an API that does not answer", async () => {
+    const silent = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as unknown as typeof fetch;
+    const client = new MolTrustClient({}, { fetchImpl: silent, timeoutMs: 20 });
+    await expect(client.getTrustScore("did:moltrust:a")).rejects.toThrow(/timeout/i);
+  });
+
   it("caches verifyDid result within TTL (single network call for repeated lookup)", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ did: "did:moltrust:a", verified: true }),

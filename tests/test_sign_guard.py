@@ -91,7 +91,7 @@ async def _slot_granted():
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     pool = Pool()
     calls = {"sign": [], "calldata": [], "music": [], "feedback": [], "onchain": []}
     real_issue = m.issue_credential
@@ -208,6 +208,33 @@ def test_issue_wrong_admin_key_does_not_bypass(env):
     r = _issue(client, FOREIGN_DID, headers={"X-Admin-Key": ADMIN + "x"})
     assert r.status_code == 403, r.text
     assert calls["sign"] == []
+
+
+# --- /delegation/create (ops FIX-ADMINKEY-VERGLEICH-1225) ------------------------
+
+def _delegate(client, headers=None):
+    return client.post("/delegation/create", json={
+        "delegator_did": FOREIGN_DID, "audience_did": OWN_DID,
+        "capabilities": {"moltrust://agent/task/": {"exec/run": [{}]}}}, headers=headers or {})
+
+
+def test_delegation_asks_the_shared_admin_check(env, monkeypatch):
+    _, _, client = env
+    seen = []
+    monkeypatch.setattr(sign_guard, "is_admin", lambda request: bool(seen.append(request)))
+    r = _delegate(client, headers={"X-Admin-Key": ADMIN})
+    assert r.status_code == 403, r.text
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("key, status", [
+    (ADMIN.encode(), 200), (ADMIN.encode() + b"x", 403), (ADMIN.encode()[:-1], 403),
+    (b"", 403),
+    # compare_digest raises on a str outside ASCII; that has to stay a refusal.
+    ("schüssel".encode("latin-1"), 403), ("schüssel".encode(), 403)])
+def test_delegation_for_a_foreign_did_needs_the_admin_key(env, key, status):
+    _, _, client = env
+    assert _delegate(client, headers={"X-Admin-Key": key}).status_code == status
 
 
 # --- /music/credential/issue ---------------------------------------------------
