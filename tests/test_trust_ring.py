@@ -40,12 +40,6 @@ VERTICALS = ["skill", "shopping", "travel", "prediction"]
 async def ring_env(app_with_lifespan, monkeypatch):
     """Factory for keyed agents plus cleanup of everything they leave behind."""
     from app.main import db_pool, API_KEYS
-    import app.swarm.interaction_proof as ip
-
-    async def _no_anchor(_h):
-        return None
-    # No chain in a test: the proof is about who recorded it, not where.
-    monkeypatch.setattr(ip, "anchor_on_chain", _no_anchor)
     # The endorsement VC is signed; CI has no registry key (KMS), so a fixed
     # test key, as in tests/test_compliance_ownership.py.
     import app.credentials as _cred

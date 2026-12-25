@@ -2201,7 +2201,7 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     # ERC-8004 dual registration
     erc8004_result = None
     if body.erc8004:
-        erc8004_result = erc8004_register_for_platform(body.platform, agent_did)
+        erc8004_result = await erc8004_register_for_platform(body.platform, agent_did)
         if erc8004_result.get("agent_id") and db_pool:
             async with db_pool.acquire() as conn:
                 await conn.execute(
@@ -5634,7 +5634,14 @@ class IssueVCRequest(BaseModel):
     # before the handler ran.
     delegation_chain: list[str] | None = Field(
         default=None, max_length=1000,
-        description="DIDs of the delegation chain; more than 8 hops is refused with 400")
+        description="DIDs of the delegation chain, ending at subject_did; more than 8 hops is "
+                    "refused with 400. The DID before subject_did is the parent and needs "
+                    "delegation_proof")
+    delegation_proof: str | None = Field(
+        default=None, max_length=100000,
+        description="Token the parent minted for subject_did with POST /delegation/create, "
+                    "capability delegation/record on moltrust:delegation. Without it a chain "
+                    "that names a parent is refused with 403")
 
     @field_validator("subject_did")
     @classmethod
@@ -5718,11 +5725,28 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                 "max_depth": 8,
                 "actual_depth": depth,
             })
+    # The caller is the child. That the parent delegated to it is the parent's
+    # to say (ops DEFEKT-API-1223); the admin key does not say it either.
     try:
-        vc = await issue_and_store_vc(body.subject_did, body.credential_type, chain,
-                                      hybrid=hybrid)
+        delegation = _ucan.prove_parent(chain, body.subject_did, body.delegation_proof)
+    except _ucan.DelegationRefused as e:
+        return JSONResponse(status_code=e.status, content={
+            "error": e.error, "detail": e.detail, "hint": _ucan.RECORD_HINT})
+    if delegation:
+        refused = await _revocation_guard.refuse_revoked(
+            db_pool, None, {"parent": delegation.parent_did})
+        if refused:
+            return refused
+    try:
+        vc = await issue_and_store_vc(body.subject_did, body.credential_type,
+                                      delegation=delegation, hybrid=hybrid)
     except _hybrid.HybridUnavailable as e:
         return _hybrid_unavailable_response(e.reason)
+    except _ucan.DelegationNotRecorded as e:
+        logger.error("credentials/issue: delegation row not written (%s)", e)
+        return JSONResponse(status_code=503, content={
+            "error": "delegation_not_recorded",
+            "detail": "the delegation could not be recorded; no credential was stored or charged"})
     if _asks_for_vc(request):
         # Not application/json, so neither renew_at_middleware nor the content
         # filter touches the signed document.
@@ -5731,15 +5755,18 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
     return vc
 
 
-async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None,
-                             *, hybrid: bool = False) -> dict:
+async def issue_and_store_vc(subject_did: str, credential_type: str, *,
+                             delegation: "_ucan.ProvenDelegation | None" = None,
+                             hybrid: bool = False) -> dict:
     """Issue, store and publish one credential: the one path every issued VC takes.
 
     POST /credentials/issue and the leak canary (app/leak_canary.py) both come
     through here, so a canary is issued, stored and published exactly like any
     other credential. A second path would be the first place the two differ.
+
+    With `delegation` the row parent -> subject is stored in the transaction of
+    the credential: both or neither, DelegationNotRecorded when the row fails.
     """
-    chain = chain or []
     reputation = {"score": 0.0, "total_ratings": 0}
     if db_pool and DID_PATTERN.match(subject_did):
         async with db_pool.acquire() as conn:
@@ -5759,15 +5786,29 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
                           credential_status=await _status_list.reserve_from(db_pool, subject_did))
     if db_pool:
         async with db_pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
-                subject_did, credential_type, vc["issuer"],
-                datetime.datetime.fromisoformat(vc_valid_from(vc).replace("Z","")),
-                datetime.datetime.fromisoformat(vc_valid_until(vc).replace("Z","")),
-                get_primary_proof_value(vc),
-                json.dumps(vc)
-            )
+            async with conn.transaction():
+                await conn.execute(
+                    """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+                    subject_did, credential_type, vc["issuer"],
+                    datetime.datetime.fromisoformat(vc_valid_from(vc).replace("Z","")),
+                    datetime.datetime.fromisoformat(vc_valid_until(vc).replace("Z","")),
+                    get_primary_proof_value(vc),
+                    json.dumps(vc)
+                )
+                if delegation:
+                    try:
+                        await conn.execute(
+                            """INSERT INTO agent_delegations
+                               (parent_did, child_did, aae_id, credential_type, hop_depth, created_at)
+                               VALUES ($1, $2, $3, $4, $5, NOW())
+                               ON CONFLICT (parent_did, child_did, aae_id) DO NOTHING""",
+                            delegation.parent_did, delegation.child_did,
+                            vc.get("id", get_primary_proof_value(vc)[:32]),
+                            credential_type, delegation.hop_depth,
+                        )
+                    except _revocation_guard.LOOKUP_ERRORS as exc:
+                        raise _ucan.DelegationNotRecorded(type(exc).__name__) from exc
 
             # IPFS: since ops IP-1 only the credential's hash is pinned; the
             # full credential is kept in vc_archive (non-blocking, as before).
@@ -5787,25 +5828,6 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
             if ipfs_cid:
                 vc["ipfs_cid"] = ipfs_cid
                 vc["ipfs_url"] = get_ipfs_url(ipfs_cid)
-
-
-            # Track delegation relationship (ZeroID Feature 2)
-            if chain and len(chain) >= 2:
-                parent_did = chain[-2] if len(chain) >= 2 else None
-                if parent_did and DID_PATTERN.match(parent_did):
-                    try:
-                        await conn.execute(
-                            """INSERT INTO agent_delegations
-                               (parent_did, child_did, aae_id, credential_type, hop_depth, created_at)
-                               VALUES ($1, $2, $3, $4, $5, NOW())
-                               ON CONFLICT (parent_did, child_did, aae_id) DO NOTHING""",
-                            parent_did, subject_did,
-                            vc.get("id", get_primary_proof_value(vc)[:32]),
-                            credential_type,
-                            len(chain) - 1,
-                        )
-                    except Exception:
-                        pass  # Non-critical: don't break VC issuance
 
     await update_last_seen(subject_did)
     return vc
@@ -6645,7 +6667,10 @@ from app import anchor_guard as _anchor_guard
 # anchor_to_base, and /anchors/batch reached the wallet without it (reported
 # by kta1kri, 01.12.2026). scripts/check_anchor_slot_before_signer.py turns red
 # on a signing function without the slot (docs/invariants/
-# c-anchor-slot-before-signer.yaml).
+# c-anchor-slot-before-signer.yaml). The ERC-8004 identity register
+# (erc8004_register_for_platform, signed by the KMS registry owner) takes a
+# slot from the same counter since 19.12.2026; scripts/check_server_signers.py
+# covers every server signer (docs/invariants/c-server-signers-budgeted.yaml).
 ANCHOR_DAILY_BUDGET = int(os.getenv("ANCHOR_DAILY_BUDGET", "200"))
 
 
@@ -6751,15 +6776,28 @@ async def anchor_registration(platform, payload: str, timestamp: str) -> tuple:
     return tx_hash, (_anchor_guard.ANCHOR_DONE if tx_hash else _anchor_guard.ANCHOR_NOT_DONE)
 
 
-def erc8004_register_for_platform(platform, agent_did: str) -> dict:
+async def erc8004_register_for_platform(platform, agent_did: str) -> dict:
     """The one door from a register route to the ERC-8004 `register` write.
 
-    Same rule as `anchor_registration`: the registry write is signed by the
-    same productive key, so a test registration does not reach it.
+    Same rule as `anchor_registration`: the registry write is signed by a
+    productive signer (the KMS registry owner, app/chain_keys.py
+    registry_write_signer), so a test registration does not reach it.
+
+    The write costs gas, so it takes a slot from today's anchor budget before
+    the signer is reached (class K1, ops KLASSEN-SWEEP-1219, 19.12.2026). With
+    no slot the result carries the refusal reason (app/anchor_guard.py
+    SLOT_REFUSAL_REASONS) and no agent_id; the DID itself is registered either
+    way. scripts/check_server_signers.py turns red on a caller of
+    register_onchain_agent without the slot.
     """
     if _anchor_guard.is_test_platform(platform):
         return {"agent_id": None, "tx_hash": None,
                 "status": _anchor_guard.ANCHOR_SKIPPED_TEST}
+    allowed, used = await _claim_anchor_slot()
+    if not allowed:
+        _log_refused_slot(used, "ERC-8004 registration for " + agent_did)
+        return {"agent_id": None, "tx_hash": None,
+                "status": _anchor_guard.slot_refusal_reason(used)}
     from app.erc8004 import register_onchain_agent
     return register_onchain_agent(agent_did)
 
@@ -8141,7 +8179,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
     async with db_pool.acquire() as conn:
         await _vc_archive.archive(conn, auto_vc, "erc8004/dual-register")
 
-    erc8004_result = erc8004_register_for_platform(body.platform, agent_did)
+    erc8004_result = await erc8004_register_for_platform(body.platform, agent_did)
     erc8004_agent_id = erc8004_result.get("agent_id")
     if erc8004_agent_id:
         async with db_pool.acquire() as conn:
