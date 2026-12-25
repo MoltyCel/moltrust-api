@@ -99,11 +99,13 @@ def test_the_inbox_and_the_queue_are_emptied_together():
 # ── what the block says ──
 
 def test_rows_from_before_the_fix_are_reported_once():
-    """They carry no source field; the two check names of the callers say it."""
+    """They carry no source field; their check names say it."""
     write(row("2026-10-05T12:00:00+00:00"),
           row("2026-10-06T09:52:00+00:00"),
-          row("2026-10-07T08:00:00+00:00", "source/threadwatch/auth", "HTTP 401"))
+          row("2026-10-07T08:00:00+00:00", "source/threadwatch/auth", "HTTP 401"),
+          row("2026-10-08T08:00:00+00:00", "web/charset-utf8", "von Hand"))
     text = shown()
+    assert "— web/charset-utf8, 08.10. 08:00Z:\nvon Hand" in text
     assert f"— {CHECK}, 06.10. 09:52Z:\n2x seit 05.10. 12:00Z: {DETAIL}" in text
     assert "— source/threadwatch/auth, 07.10. 08:00Z:\nHTTP 401" in text
 

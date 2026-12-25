@@ -30,9 +30,18 @@ from app import paths
 
 FILENAME = "notices.jsonl"
 SOURCE = "app.notices"
-# Rows written before 25.12.2026 have no source field. These are the two check
-# names the callers of note() used, and supervision has neither of them.
-CHECKS_BEFORE_SOURCE = ("docs/mirror/fetch", "source/threadwatch/auth")
+# Rows written before 25.12.2026 have no source field. The first two names are
+# the ones the callers of note() use. The other four stand in the file once each
+# and in no commit of this repository, so a session wrote them by hand. None of
+# the six is a check of supervision.
+CHECKS_BEFORE_SOURCE = (
+    "docs/mirror/fetch",
+    "source/threadwatch/auth",
+    "posting/syndicate-ohne-freigabe",
+    "syndicate/heartbeat-pending-falsch",
+    "web/blog-marker-unpaarig",
+    "web/charset-utf8",
+)
 POSITION = "notices-gelesen.json"
 TEXTS_PER_CHECK = 3
 DETAIL_MAX = 300
