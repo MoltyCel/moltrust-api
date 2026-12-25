@@ -32,7 +32,6 @@ from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from app import password_policy, session_policy
-from app.api_key_store import lookup_forms
 
 log = logging.getLogger("reseller")
 
@@ -877,6 +876,7 @@ async def require_agent_consent(conn, payer_ref, did, agent_key, actor=None):
         return
     owner = None
     if agent_key:
+        from app.api_key_store import lookup_forms
         owner = await conn.fetchval(
             "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
             lookup_forms(agent_key))
