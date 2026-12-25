@@ -39,11 +39,11 @@ import logging
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Request, Response, HTTPException, Depends
-from pydantic import BaseModel
 
 from app.admin_auth import admin_token_from, session_from, session_ref, session_ref_live
 from app import ignored_fields
 from app import password_policy
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
 

@@ -55,6 +55,7 @@ REVIEWED = {
     ("app/main.py", "aae_evaluate", "ValueError"): "app/safe_integers.py",
     ("app/main.py", "enforce_check_endpoint", "ValueError"): "app/enforcement/envelope_proof.py envelope_request",
     ("app/main.py", "ipr_submit", "ValueError"): "app/provenance/ipr.py validate_ipr_input",
+    ("app/main.py", "compliance_incident", "ValueError"): "app/compliance.py parse_awareness_date",
     ("app/main.py", "aae_submit", "NotImplementedError"): "app/enforcement: what is not supported yet",
     ("app/leak_canary.py", "canary_enforce_hook", "ValueError"): "apply_holds",
     ("app/usdc.py", "verify_usdc_transfer", "ValueError"): "canonical_tx_hash",
@@ -70,6 +71,7 @@ REVIEWED = {
     ("app/crypto/hybrid.py", "verify_proof", "ValueError"): "canonical form of the caller's credential",
     ("app/foreign_proof/x401.py", "check_sd_jwt", "ProofError | ValueError"): "x5c of the caller's token",
     ("app/main.py", "ads_demo_endpoint", "ValidationError"): "pydantic, without input and context",
+    ("app/main.py", "validation_error_handler", "RequestValidationError"): "FastAPI's own 422 body, NaN made readable",
     # No answer of the API.
     ("app/track_record.py", "_rpc", "Exception"): "kept for the retry, then logged",
     ("app/subscriptions.py", "report_overage", "stripe.InvalidRequestError"): "asked which error it is",

@@ -1,0 +1,49 @@
+id: c-request-numbers-finite
+titel: No request body accepts NaN, Infinity or -Infinity in a numeric field, and a sports commit is validated before it takes an anchor slot
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Runs the K4 guard and the two reproduction suites against the deployed
+  # checkout. No network, no database: the guard walks the routes of the app
+  # object and feeds every numeric body field NaN, the infinities, 1e309 and
+  # their string forms; the commit and incident suites run against stand-ins.
+  # Silence probe in the same run: a plain float model is flagged, a model on
+  # app.finite_model.FiniteModel is not, and a valid commit still reaches the
+  # anchor exactly once.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_k4_hostile_numbers.py \
+      tests/test_k4_commit_validates_before_anchor.py tests/test_k4_incident_awareness_date.py \
+      tests/test_k4_settle_and_delegation_values.py \
+      >/tmp/inv-request-numbers-finite.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-request-numbers-finite.out; echo "request-numbers-finite-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "request-numbers-finite-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, class sweep K4 (ops KLASSEN-SWEEP-1219): a request value reaches
+  a comparison or a signed or anchored object before its type and range are
+  checked. Earlier incidents of the class: DEFEKT-MOLTGUARD-1219 (19.12.2026,
+  narrowAAE compared caller thresholds without a type check,
+  c-aae-narrow-refuses-wrong-types), PRED-DATE-1216 (16.12.2026, the
+  prediction date was compared without normalising it,
+  c-prediction-before-kickoff) and ops N1 (14.10.2026, unsafe integers in
+  signed payloads, c-signing-refuses-unsafe-integers). In moltrust-api no
+  request model switched pydantic's allow_inf_nan off, so every unconstrained
+  float field took NaN and the infinities, and a one-sided bound such as
+  ge=0 let Infinity through. Since then every route model derives from
+  app.finite_model.FiniteModel (allow_inf_nan=False), the free-form payloads
+  of /sports/fantasy/lineups/commit and /sports/predictions/commit refuse a
+  non-finite value before the handler runs, so a bad value cannot take a slot
+  of the daily anchor budget, and a 422 that echoes a NaN stays a 422. In the
+  same sweep /compliance/incident started converting an awareness_date offset
+  to UTC and refusing a future date. Guard: tests/test_k4_hostile_numbers.py;
+  behaviour: tests/test_k4_commit_validates_before_anchor.py,
+  tests/test_k4_incident_awareness_date.py and
+  tests/test_k4_settle_and_delegation_values.py (a lineup result with a rank
+  outside its field, and delegation_permitted sent as the string "false").

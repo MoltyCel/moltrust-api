@@ -11,7 +11,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
+# Request models refuse NaN and the infinities (app/finite_model.py, ops K4).
+from app.finite_model import FiniteModel as BaseModel, require_finite_json, json_safe as _json_safe
 from typing import Annotated
 import uuid, datetime; import datetime as _dt; import httpx, os, re, asyncpg, json, asyncio, logging, time, hashlib, secrets, urllib.parse
 
@@ -598,7 +600,13 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         )
     else:
         logger.info("422 on %s %s: reason=%s", request.method, request.url.path, reason)
-    return await request_validation_exception_handler(request, exc)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        # The echoed input holds a NaN or an Infinity, which JSONResponse cannot
+        # render; the refusal stays a 422 instead of becoming a 500 (ops K4).
+        return JSONResponse(status_code=422,
+                            content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 # --- Stripe Error Handler ---
 # Registered ahead of the catch-all so payment-provider errors keep their real
@@ -8294,6 +8302,14 @@ class PredictionCommitRequest(BaseModel):
             raise ValueError("Invalid DID format")
         return v
 
+    # The prediction is hashed, anchored on Base and then stored as jsonb. A NaN
+    # or an Infinity in it fails only at the insert, after the anchor slot is
+    # spent, so it is refused here, before the handler runs (ops K4-09).
+    @field_validator("prediction")
+    @classmethod
+    def check_prediction_finite(cls, v):
+        return require_finite_json(v)
+
     @field_validator("event_start")
     @classmethod
     def check_event_start_future(cls, v):
@@ -8767,6 +8783,13 @@ class FantasyLineupCommitRequest(BaseModel):
             raise ValueError("Invalid DID format")
         return v
 
+    # Same reason as PredictionCommitRequest.prediction: the lineup is hashed,
+    # anchored, put into a credential and stored as jsonb, in that order (ops K4-08).
+    @field_validator("lineup")
+    @classmethod
+    def check_lineup_finite(cls, v):
+        return require_finite_json(v)
+
     @field_validator("contest_start_iso")
     @classmethod
     def check_future(cls, v):
@@ -8930,11 +8953,21 @@ async def fantasy_lineup_verify(request: Request, commitment_hash: str = Path(ma
 
 
 class FantasySettleRequest(BaseModel):
-    actual_score: float
-    rank: int | None = Field(default=None)
-    total_entries: int | None = Field(default=None)
-    prize_usd: float | None = Field(default=None, ge=0)
+    # Reported by the lineup's agent, stored once, then summed and averaged in
+    # /sports/fantasy/history. rank and total_entries are integer columns.
+    actual_score: float = Field(ge=-1_000_000, le=1_000_000)
+    rank: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    total_entries: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    prize_usd: float | None = Field(default=None, ge=0, le=1_000_000_000)
     percentile: float | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("total_entries")
+    @classmethod
+    def rank_within_entries(cls, v, info):
+        rank = info.data.get("rank")
+        if v is not None and rank is not None and rank > v:
+            raise ValueError("rank must not be greater than total_entries")
+        return v
 
 
 @app.patch("/sports/fantasy/lineups/settle/{commitment_hash}")
@@ -10277,7 +10310,10 @@ async def configure_delegation(request: Request, api_key: str = Depends(verify_a
     # pro Agent, eine Spalte) — dafuer braucht es getrennte Felder (eigener Durchlauf).
     if constraint_mode not in ("inherit", "restrict", "none", "enforce"):
         raise HTTPException(400, "Invalid constraint_mode")
-    if not isinstance(max_depth_val, int) or max_depth_val < 0 or max_depth_val > 8:
+    # Truthiness would read the string "false" as permission.
+    if not isinstance(permitted, bool):
+        raise HTTPException(400, "delegation_permitted must be true or false")
+    if type(max_depth_val) is not int or max_depth_val < 0 or max_depth_val > 8:
         raise HTTPException(400, "max_depth must be 0-8")
 
     if not db_pool:
@@ -10551,9 +10587,9 @@ async def compliance_incident(request: Request, body: ComplianceIncidentRequest,
     aware = now
     if body.awareness_date:
         try:
-            aware = datetime.datetime.fromisoformat(body.awareness_date.replace("Z", ""))
-        except ValueError:
-            raise HTTPException(400, "awareness_date must be ISO8601")
+            aware = _compliance.parse_awareness_date(body.awareness_date, now)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     dl = _compliance.incident_deadline(body.category, aware)
     status = _compliance.deadline_status(dl["reporting_deadline"], now)
     incident_id = None

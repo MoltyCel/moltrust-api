@@ -10,8 +10,9 @@ NOT a production skill. Reference implementation for ecosystem handshake tests.
 """
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import Field
 from typing import Optional
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from datetime import datetime, timezone
 import json
 import hashlib

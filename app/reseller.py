@@ -29,9 +29,10 @@ from datetime import datetime, timezone, timedelta
 
 import bcrypt
 from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Depends
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app import password_policy, session_policy
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 log = logging.getLogger("reseller")
 
