@@ -29,7 +29,9 @@ from datetime import datetime, timezone, timedelta
 
 import bcrypt
 from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app import password_policy, session_policy
 
 log = logging.getLogger("reseller")
 
@@ -97,6 +99,7 @@ async def ensure_reseller_tables(conn):
         )
         """
     )
+    await ensure_reseller_password_schema(conn)
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_payer ON reseller_sessions(payer_ref)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_expires ON reseller_sessions(expires_at)")
     await conn.execute(
@@ -153,6 +156,27 @@ async def ensure_reseller_tables(conn):
     )
 
 
+async def ensure_reseller_password_schema(conn):
+    """Idempotent. Mirrors app/migrations/2026-12-23_reseller_password_sessions.sql
+    and 2026-12-24_reseller_start_password_expiry.sql (up).
+
+    password_change_required defaults to true: until this column existed every
+    password was one we had assigned, and create_reseller still assigns one.
+    start_password_expires_at has no default: a start password without a
+    recorded expiry counts as expired.
+    """
+    await conn.execute(
+        "ALTER TABLE reseller_accounts "
+        "ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT true"
+    )
+    await conn.execute("ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ")
+    await conn.execute("ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS start_password_expires_at TIMESTAMPTZ")
+    await conn.execute(
+        "ALTER TABLE reseller_sessions "
+        "ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+    )
+
+
 async def ensure_reseller_suspend_schema(conn):
     """Idempotent. Mirrors app/migrations/2026-10-16_reseller_suspend.sql (up)."""
     await conn.execute(
@@ -200,9 +224,13 @@ async def create_reseller(conn, login, password, wholesale_price_cents,
                           display_name=None, email=None, payer_ref=None, vat_id=None):
     """Create (or attach) a reseller. Mints an accounts row if payer_ref is new.
 
-    Returns the payer_ref. Raises ValueError on bad input / duplicate login.
-    Password is bcrypt-hashed; the plaintext is never stored or logged. vat_id is
-    the recipient USt-IdNr (may be set later via set_reseller_vat_id).
+    Returns the payer_ref. Raises ValueError on bad input / duplicate login, and
+    its subclass password_policy.WeakPassword before anything is written.
+    Password is bcrypt-hashed; the plaintext is never stored or logged. It is a
+    start password, so callers take it from password_policy.new_start_password:
+    the reseller has to replace it before the first session
+    (password_change_required) and within START_PASSWORD_VALID. vat_id is the
+    recipient USt-IdNr (may be set later via set_reseller_vat_id).
     """
     from app.accounts import new_payer_ref
     login = _norm_login(login)
@@ -210,6 +238,7 @@ async def create_reseller(conn, login, password, wholesale_price_cents,
         raise ValueError("login and password are required")
     if not isinstance(wholesale_price_cents, int) or wholesale_price_cents < 0:
         raise ValueError("wholesale_price_cents must be a non-negative integer (EUR minor units)")
+    password_policy.check(password, login, display_name, email)
 
     if payer_ref is None:
         payer_ref = new_payer_ref()
@@ -232,13 +261,54 @@ async def create_reseller(conn, login, password, wholesale_price_cents,
     pw_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     await conn.execute(
         "INSERT INTO reseller_accounts "
-        "(payer_ref, login, password_hash, display_name, wholesale_price_cents, customer_vat_id) "
-        "VALUES ($1, $2, $3, $4, $5, $6)",
+        "(payer_ref, login, password_hash, display_name, wholesale_price_cents, customer_vat_id, "
+        "start_password_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         payer_ref, login, pw_hash, display_name, wholesale_price_cents,
-        (vat_id or "").strip() or None,
+        (vat_id or "").strip() or None, _start_password_expiry(),
     )
     log.info("reseller created payer_ref=%s login=%s", payer_ref, login)
     return payer_ref
+
+
+def _start_password_expiry() -> datetime:
+    return datetime.now(timezone.utc) + password_policy.START_PASSWORD_VALID
+
+
+async def reset_password(conn, payer_ref, actor):
+    """Give an existing reseller a new start password, for one who forgot theirs.
+
+    Ends every session of the reseller and writes one reseller_admin_audit row
+    (action 'start_password_set') in the same transaction. The account status
+    stays as it is: a suspended reseller remains suspended. The plaintext is in
+    the return value only. Raises ResellerNotFound.
+    """
+    import json
+    password = password_policy.new_start_password()
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            "SELECT r.login, r.display_name, a.email FROM reseller_accounts r "
+            "JOIN accounts a ON a.payer_ref = r.payer_ref WHERE r.payer_ref = $1 FOR UPDATE OF r",
+            payer_ref,
+        )
+        if not row:
+            raise ResellerNotFound("reseller not found")
+        password_policy.check(password, row["login"], row["display_name"], row["email"])
+        pw_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+        expires = _start_password_expiry()
+        await conn.execute(
+            "UPDATE reseller_accounts SET password_hash = $1, password_change_required = true, "
+            "start_password_expires_at = $2 WHERE payer_ref = $3",
+            pw_hash, expires, payer_ref,
+        )
+        ended = await _revoke_sessions(conn, payer_ref)
+        await conn.execute(
+            "INSERT INTO reseller_admin_audit (actor, action, target_payer_ref, detail) "
+            "VALUES ($1, 'start_password_set', $2, $3)",
+            actor, payer_ref, json.dumps({"expires_at": expires.isoformat(), "revoked_sessions": ended}),
+        )
+    log.info("reseller start password set payer_ref=%s actor=%s revoked_sessions=%s", payer_ref, actor, ended)
+    return {"payer_ref": payer_ref, "login": row["login"], "start_password": password,
+            "start_password_expires_at": expires.isoformat(), "ended_sessions": ended}
 
 
 async def set_reseller_vat_id(conn, payer_ref, vat_id):
@@ -308,11 +378,7 @@ async def set_reseller_status(conn, payer_ref, new_status, reason, actor):
                 "suspend_reason = $2 WHERE payer_ref = $1",
                 payer_ref, reason,
             )
-            revoked = await conn.fetchval(
-                "WITH r AS (UPDATE reseller_sessions SET revoked = true "
-                "WHERE payer_ref = $1 AND NOT revoked RETURNING 1) SELECT count(*) FROM r",
-                payer_ref,
-            )
+            revoked = await _revoke_sessions(conn, payer_ref)
         else:
             await conn.execute(
                 "UPDATE reseller_accounts SET status = 'active', suspended_at = NULL, "
@@ -341,30 +407,104 @@ class ResellerSuspended(Exception):
     so the suspended state is never revealed to someone who does not hold it."""
 
 
-async def _authenticate(conn, login, password):
-    """Return payer_ref on success, else None. Generic on failure (no user enum).
+class PasswordChangeRequired(Exception):
+    """Correct start password. It opens POST /reseller/password and no session."""
 
-    Raises ResellerSuspended only when the password is correct and the reseller
-    is suspended. Unknown login, wrong password and active=false all stay the
-    same generic None, with one bcrypt verification spent on every path.
+
+class StartPasswordExpired(Exception):
+    """Correct start password, but too late. It opens nothing; an admin sets a new
+    one (reset_password). Raised only after the password was verified."""
+
+
+def _password_matches(password, password_hash) -> bool:
+    try:
+        return bcrypt.checkpw((password or "").encode(), password_hash.encode())
+    except ValueError:
+        return False
+
+
+async def _account_for(conn, login, password):
+    """Return the account row on success, else None. Generic on failure (no user enum).
+
+    Raises ResellerSuspended or StartPasswordExpired only when the password is
+    correct. Unknown login, wrong password and active=false all stay the same
+    generic None, with one bcrypt verification spent on every path.
     """
     row = await conn.fetchrow(
-        "SELECT payer_ref, password_hash, active, status FROM reseller_accounts WHERE login = $1",
+        "SELECT r.payer_ref, r.login, r.display_name, r.password_hash, r.active, r.status, "
+        "r.password_change_required, r.start_password_expires_at, a.email "
+        "FROM reseller_accounts r JOIN accounts a ON a.payer_ref = r.payer_ref WHERE r.login = $1",
         _norm_login(login),
     )
     if not row or not row["active"]:
         # Spend a hash to keep timing roughly uniform whether or not the user exists.
         bcrypt.checkpw(b"timing-uniform-x", _DUMMY_HASH)
         return None
-    try:
-        ok = bcrypt.checkpw((password or "").encode(), row["password_hash"].encode())
-    except ValueError:
-        return None
-    if not ok:
+    if not _password_matches(password, row["password_hash"]):
         return None
     if row["status"] != "active":
         raise ResellerSuspended()
+    if row["password_change_required"]:
+        expires = row["start_password_expires_at"]
+        if expires is None or datetime.now(timezone.utc) >= expires:
+            raise StartPasswordExpired()
+    return row
+
+
+async def _authenticate(conn, login, password):
+    """payer_ref for a login that may get a session, else None (_account_for)."""
+    row = await _account_for(conn, login, password)
+    if row is None:
+        return None
+    if row["password_change_required"]:
+        raise PasswordChangeRequired()
     return row["payer_ref"]
+
+
+async def _revoke_sessions(conn, payer_ref, session=session_policy.ALL_SESSIONS) -> int:
+    """Revoke one open session of this reseller by its public id, or all of them."""
+    return int(await conn.fetchval(
+        "WITH r AS (UPDATE reseller_sessions SET revoked = true "
+        "WHERE payer_ref = $1 AND NOT revoked AND ($2::text = $3::text OR left(token_sha256, $4) = $2::text) "
+        "RETURNING 1) SELECT count(*) FROM r",
+        payer_ref, session, session_policy.ALL_SESSIONS, session_policy.ID_LENGTH,
+    ))
+
+
+async def change_password(conn, login, password, new_password):
+    """Replace the password. The old one is the proof, for the start password too.
+
+    Returns the number of sessions ended with it (all of them), or None when
+    login and password do not match. Raises password_policy.WeakPassword,
+    ResellerSuspended or StartPasswordExpired; nothing is written then.
+    """
+    import json
+    row = await _account_for(conn, login, password)
+    if row is None:
+        return None
+    if new_password == password:
+        raise password_policy.WeakPassword("the new password must differ from the old one")
+    password_policy.check(new_password, row["login"], row["display_name"], row["email"])
+    pw_hash = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt()).decode()
+    async with conn.transaction():
+        # The old hash in the WHERE clause: of two changes at the same time the
+        # second one was checked against a password that is no longer valid.
+        changed = await conn.fetchval(
+            "UPDATE reseller_accounts SET password_hash = $1, password_change_required = false, "
+            "password_changed_at = now() WHERE payer_ref = $2 AND password_hash = $3 RETURNING 1",
+            pw_hash, row["payer_ref"], row["password_hash"],
+        )
+        if not changed:
+            return None
+        ended = await _revoke_sessions(conn, row["payer_ref"])
+        await conn.execute(
+            "INSERT INTO reseller_admin_audit (actor, action, target_payer_ref, detail) "
+            "VALUES ($1, 'password_changed', $2, $3)",
+            f"reseller:{row['login']}", row["payer_ref"],
+            json.dumps({"start_password": row["password_change_required"], "revoked_sessions": ended}),
+        )
+    log.info("reseller password changed payer_ref=%s revoked_sessions=%s", row["payer_ref"], ended)
+    return ended
 
 
 async def _issue_session(conn, payer_ref):
@@ -389,19 +529,48 @@ async def _resolve_session(conn, token):
     # The account state is re-checked on EVERY request, not only at login: a
     # session issued before a suspension (or before active=false) must stop
     # working immediately, even if the revoke in set_reseller_status raced it.
+    # The same goes for a password that has to be changed first.
     row = await conn.fetchrow(
-        "SELECT s.payer_ref, s.expires_at, s.revoked, r.active, r.status "
+        "SELECT s.payer_ref, s.expires_at, s.last_seen_at, s.revoked, r.active, r.status, "
+        "r.password_change_required "
         "FROM reseller_sessions s JOIN reseller_accounts r ON r.payer_ref = s.payer_ref "
         "WHERE s.token_sha256 = $1",
         _hash_token(token),
     )
-    if not row or row["revoked"] or not row["active"]:
+    if not row or row["revoked"] or not row["active"] or row["password_change_required"]:
         return None
-    if datetime.now(timezone.utc) > row["expires_at"]:
+    now = datetime.now(timezone.utc)
+    if now > row["expires_at"] or session_policy.idle(row["last_seen_at"], now):
         return None
     if row["status"] != "active":
         raise ResellerSuspended()
+    if now - row["last_seen_at"] >= session_policy.TOUCH_EVERY:
+        await conn.execute(
+            "UPDATE reseller_sessions SET last_seen_at = $1 WHERE token_sha256 = $2",
+            now, _hash_token(token),
+        )
     return row["payer_ref"]
+
+
+async def list_sessions(conn, payer_ref, current_sha256=None):
+    """The sessions of THIS reseller that would still be accepted."""
+    now = datetime.now(timezone.utc)
+    rows = await conn.fetch(
+        "SELECT token_sha256, created_at, last_seen_at, expires_at FROM reseller_sessions "
+        "WHERE payer_ref = $1 AND NOT revoked AND expires_at > $2 AND last_seen_at > $3 "
+        "ORDER BY created_at DESC",
+        payer_ref, now, now - session_policy.IDLE,
+    )
+    return [
+        {
+            "id": session_policy.public_id(r["token_sha256"]),
+            "created_at": r["created_at"].isoformat(),
+            "last_seen_at": r["last_seen_at"].isoformat(),
+            "expires_at": r["expires_at"].isoformat(),
+            "current": r["token_sha256"] == current_sha256,
+        }
+        for r in rows
+    ]
 
 
 def _bearer(request: Request) -> str:
@@ -541,6 +710,17 @@ class LoginBody(BaseModel):
     password: str
 
 
+class PasswordChangeBody(BaseModel):
+    login: str = Field(max_length=200)
+    password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+
+
+class EndSessionsBody(BaseModel):
+    password: str = Field(max_length=1024)
+    session: str = Field(max_length=32)   # an id from GET /reseller/sessions, or "all"
+
+
 class OnboardBody(BaseModel):
     did: str
 
@@ -560,22 +740,80 @@ def _throttle_ok(key: str, now: float, limit: int = 8, window: float = 60.0) -> 
     return len(hits) <= limit
 
 
-@router.post("/login")
-async def reseller_login(body: LoginBody, request: Request):
+def _throttle_password(request: Request, login: str) -> None:
+    """One budget for every route that checks this login's password."""
     import time
     ip = request.client.host if request.client else "unknown"
-    if not _throttle_ok(f"{ip}|{_norm_login(body.login)}", time.time()):
+    if not _throttle_ok(f"{ip}|{_norm_login(login)}", time.time()):
         raise HTTPException(429, "too many attempts, slow down")
+
+
+@router.post("/login")
+async def reseller_login(body: LoginBody, request: Request):
+    _throttle_password(request, body.login)
     async with _pool().acquire() as conn:
         try:
             payer_ref = await _authenticate(conn, body.login, body.password)
         except ResellerSuspended:
             # Correct password, suspended account: tell the owner, issue nothing.
             raise HTTPException(403, "reseller account suspended")
+        except StartPasswordExpired:
+            raise HTTPException(403, "start password expired")
+        except PasswordChangeRequired:
+            # Correct start password: POST /reseller/password is the only way on.
+            raise HTTPException(403, "password change required")
         if not payer_ref:
             raise HTTPException(401, "invalid credentials")
         token, expires = await _issue_session(conn, payer_ref)
     return {"token": token, "expires_at": expires.isoformat()}
+
+
+@router.post("/password")
+async def reseller_change_password(body: PasswordChangeBody, request: Request):
+    """Change the password with the old one. Ends every session of the reseller;
+    the next login uses the new password."""
+    _throttle_password(request, body.login)
+    async with _pool().acquire() as conn:
+        try:
+            ended = await change_password(conn, body.login, body.password, body.new_password)
+        except ResellerSuspended:
+            raise HTTPException(403, "reseller account suspended")
+        except StartPasswordExpired:
+            raise HTTPException(403, "start password expired")
+        except password_policy.WeakPassword as e:
+            raise HTTPException(422, str(e))
+        except password_policy.ListUnavailable as e:
+            log.error("reseller password change refused: %s", e)
+            raise HTTPException(503, "password check unavailable")
+    if ended is None:
+        raise HTTPException(401, "invalid credentials")
+    return {"changed": True, "ended_sessions": ended}
+
+
+@router.get("/sessions")
+async def reseller_sessions(request: Request, payer_ref: str = Depends(require_reseller)):
+    async with _pool().acquire() as conn:
+        return {"sessions": await list_sessions(conn, payer_ref, _hash_token(_bearer(request))),
+                "idle_minutes": session_policy.IDLE_MINUTES}
+
+
+@router.post("/sessions/end")
+async def reseller_end_sessions(body: EndSessionsBody, request: Request,
+                                payer_ref: str = Depends(require_reseller)):
+    """End one of the reseller's own sessions, or all of them, with the password.
+
+    A wrong password is 403 here: 401 means that the session itself is gone.
+    """
+    async with _pool().acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT login, password_hash FROM reseller_accounts WHERE payer_ref = $1", payer_ref)
+        _throttle_password(request, row["login"])
+        if not _password_matches(body.password, row["password_hash"]):
+            raise HTTPException(403, "password does not match")
+        ended = await _revoke_sessions(conn, payer_ref, body.session)
+    if not ended:
+        raise HTTPException(404, "no such session")
+    return {"ended_sessions": ended}
 
 
 @router.get("/me")
@@ -633,14 +871,15 @@ async def reseller_billing(payer_ref: str = Depends(require_reseller)):
 # ---------------------------------------------------------------------------
 # Reseller applications (POST /reseller/apply) — intake only, no account
 # ---------------------------------------------------------------------------
-# An application is a row in reseller_applications plus a Telegram notice to
-# the operator. It NEVER creates an accounts or reseller_accounts row: becoming
-# a reseller stays a manual step (scripts/create_reseller.py / admin tab).
+# An application is a row in reseller_applications, a mail copy, and a Telegram
+# notice to the operator that names the row id and nothing the applicant typed.
+# It NEVER creates an accounts or reseller_accounts row: becoming a reseller
+# stays a manual step (scripts/create_reseller.py / admin tab).
 #
 # Rate limit: a local slowapi limiter (precedent: app/caep.py), keyed on the
 # CIDR-gated client IP resolver from app.main, imported lazily because main
 # imports this module. Default 3/hour per IP, overridable by env.
-from pydantic import Field, field_validator  # noqa: E402
+from pydantic import field_validator  # noqa: E402
 from slowapi import Limiter  # noqa: E402
 
 RESELLER_APPLY_RATE_LIMIT = os.getenv("RESELLER_APPLY_RATE_LIMIT", "3/hour")
@@ -711,20 +950,16 @@ def _ip_hash(request: Request) -> str:
     return "sha256:" + hashlib.sha256(f"reseller-apply|{anon}".encode()).hexdigest()
 
 
-def _application_notice(body: ApplyBody) -> str:
-    """Plain text (sent with parse_mode=None), so nothing the applicant typed can
-    be interpreted as Telegram markup. Long free text is truncated."""
-    desc = body.product_description
-    if len(desc) > 600:
-        desc = desc[:600] + " [...]"
-    return (
-        "New reseller application (stored in reseller_applications, status=new)\n"
-        f"Company: {body.company}\n"
-        f"Contact: {body.contact_name}\n"
-        f"Email: {body.email}\n"
-        f"Expected agents: {body.expected_agent_count}\n"
-        f"Product: {desc}"
-    )
+def _application_notice(app_id) -> str:
+    """The Telegram notice: the number of the application and where to read it.
+
+    Takes the row id and nothing else, so no field of the form can get in
+    (ops FIX-FORMULAR-KOPIEN-1223). The text is kept outside the database as
+    well: in the decision queue, its register and the daily filing.
+    """
+    return (f"Neuer Reseller-Antrag {app_id}. Lesen und beantworten im Postfach "
+            f"{RESELLER_APPLY_MAIL_TO}; fehlt die Mail, steht der Antrag in der "
+            "Tabelle reseller_applications.")
 
 
 def _send_application_notice(text: str) -> bool:
@@ -841,7 +1076,7 @@ async def reseller_apply(request: Request, body: ApplyBody,
         )
     sent = False
     try:
-        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(body)))
+        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(app_id)))
     except Exception as e:  # never fail the request on a notification problem
         log.error("reseller apply: telegram notice failed: %s", type(e).__name__)
     if sent:

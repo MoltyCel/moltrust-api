@@ -151,11 +151,10 @@ async def _plan() -> int:
     import asyncpg
     import datetime
     from app.anchor_guard import is_test_platform
+    from app.db_login import db_login
     from app.erc8004 import _get_w3, get_identity_contract
     w3 = _get_w3()
-    conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"), user="moltstack",
-                                 database=os.getenv("DB_NAME", "moltstack"),
-                                 password=os.getenv("MOLTSTACK_DB_PW"),
+    conn = await asyncpg.connect(**db_login(),
                                  server_settings={"default_transaction_read_only": "on"})
     try:
         ids = await self_minted_links(conn, lambda a: get_identity_contract().functions.ownerOf(a).call(),

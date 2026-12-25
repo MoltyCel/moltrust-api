@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as m
-from app import accounts, agent_profile, referral
+from app import accounts, agent_profile, referral, status_list
 
 KNOWN = "did:moltrust:aaaaaaaaaaaaaaaa"
 REVOKED = "did:moltrust:bbbbbbbbbbbbbbbb"
@@ -80,11 +80,17 @@ def env(monkeypatch):
     async def refresh(_pool, did):
         refreshed.append(did)
 
+    # Not the conftest fixture status_position: CI also runs this suite with
+    # --noconftest (job "onboarding routes").
+    async def position(conn, did):
+        return status_list.entries(1, 7)
+
+    monkeypatch.setattr(status_list, "reserve", position)
     monkeypatch.setattr(m, "db_pool", pool)
     monkeypatch.setattr(m, "check_registration_rate", lambda *a, **k: None)
     monkeypatch.setattr(m, "anchor_to_base", none)
     monkeypatch.setattr(m, "issue_credential",
-                        lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
+                        lambda did, typ, claims, **kw: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "vc_valid_from", lambda vc: "2026-10-20T00:00:00Z")
     monkeypatch.setattr(m, "vc_valid_until", lambda vc: "2027-10-20T00:00:00Z")
     monkeypatch.setattr(m, "get_primary_proof_value", lambda vc: "z")

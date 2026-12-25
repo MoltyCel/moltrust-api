@@ -16,6 +16,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 import asyncpg
 
+from app.api_key_store import lookup_forms
+
 PROOF_VALIDITY_HOURS = 72
 
 # Who recorded which interaction proof (ops TRUST-RING-1207, kta1kri
@@ -103,8 +105,8 @@ async def create_interaction_proof(
     """
     # Agent DID aus API Key auflösen (api_keys.key -> api_keys.owner_did)
     agent = await conn.fetchrow(
-        "SELECT owner_did AS did FROM api_keys WHERE key = $1 AND active = true",
-        api_key
+        "SELECT owner_did AS did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+        lookup_forms(api_key)
     )
     if not agent or not agent["did"]:
         raise ValueError("Invalid API key")

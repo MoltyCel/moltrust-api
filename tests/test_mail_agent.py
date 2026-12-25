@@ -8,6 +8,7 @@ IMAP, SMTP, the model, the scan and Telegram. Nothing here reaches a network.
 from __future__ import annotations
 
 import json
+import re
 from email.message import EmailMessage
 
 import pytest
@@ -63,8 +64,43 @@ def roh(*, von="Anna Muster <anna@example.org>", an="lars@moltrust.ch",
 KONTO = MA.KONTEN[0]
 
 
+_AR_KOPF = re.compile(rb"(?mi)^Authentication-Results:[^\n]*\n(?:[ \t][^\n]*\n)*")
+_AR_ART = re.compile(rb"(?i)\b(dmarc|dkim)=")
+MDA = (b"Received: from smtp-0-0000.mail.infomaniak.ch (smtp-0-0000.mail.infomaniak.ch [192.0.2.1])\r\n"
+       b"\tby mda-0-0000.mail.infomaniak.ch (Postfix) with ESMTPS id T1; Mon, 21 Dec 2026 12:00:01 +0000\r\n")
+MX = (b"Received: from bulk.example (bulk.example [192.0.2.7])\r\n"
+      b"\tby smtp-0-0000.mail.infomaniak.ch (Postfix) with ESMTPS id T2; Mon, 21 Dec 2026 12:00:00 +0000\r\n")
+
+
+def zugestellt(raw: bytes) -> bytes:
+    """`raw` as our MX puts it into the mailbox.
+
+    Its dmarc and dkim results go above the Received line of the acceptance:
+    the leading Authentication-Results headers named after it, one per method.
+    Every later one stays below, where the sender's stand. A mail that brings no
+    such header passed all three checks.
+    """
+    kopf, leer, text = raw.partition(b"\n\n") if b"\r\n\r\n" not in raw else raw.partition(b"\r\n\r\n")
+    kopf += b"\n"
+    werte = _AR_KOPF.findall(kopf)
+    if not werte:
+        dom = re.search(rb"(?mi)^From:.*@([\w.-]+)", kopf).group(1)
+        werte = [b"Authentication-Results: mx.infomaniak.com; " + e + b"\r\n" for e in
+                 (b"dmarc=pass (p=none dis=none) header.from=" + dom, b"dkim=pass (2048-bit key) header.d=" + dom,
+                  b"spf=pass smtp.mailfrom=" + dom)]
+    oben, gesehen = [], set()
+    for w in werte:
+        arten = {a.lower() for a in _AR_ART.findall(w)}
+        if b"mx.infomaniak.com;" not in w or not arten or arten & gesehen:
+            break
+        gesehen |= arten
+        oben.append(w)
+    rest = _AR_KOPF.sub(b"", kopf)
+    return MDA + b"".join(oben) + MX + b"".join(werte[len(oben):]) + rest.rstrip(b"\r\n") + leer + text
+
+
 def mail(**kw) -> MA.Mail:
-    return MA.zerlegen(roh(**kw), KONTO, "INBOX", 7)
+    return MA.zerlegen(zugestellt(roh(**kw)), KONTO, "INBOX", 7)
 
 
 class Modell:
@@ -583,8 +619,8 @@ def test_look_back_runs_once_even_when_started_twice(root):
     mails = {
         5: roh(mid="<alt@x.org>", datum="Tue, 09 Dec 2026 22:30:00 +0000"),  # 23:30 MEZ on 09.12.
         6: roh(mid="<r-1@x.org>", datum="Tue, 09 Dec 2026 23:30:00 +0000"),  # 00:30 MEZ on 10.12.
-        7: roh(mid="<r-2@x.org>", datum="Mon, 15 Dec 2026 10:00:00 +0000",
-               von="Reporter <reporter@example.net>"),
+        7: zugestellt(roh(mid="<r-2@x.org>", datum="Mon, 15 Dec 2026 10:00:00 +0000",
+                          von="Reporter <reporter@example.net>")),
         8: roh(mid="<r-3@x.org>", datum="Tue, 16 Dec 2026 10:00:00 +0000"),
     }
     meldungen = []
@@ -651,7 +687,7 @@ def test_look_back_is_chunked_and_resumes(root, monkeypatch):
 def test_security_report_handled_in_the_chat_gets_no_second_job_draft(root):
     _stand_ohne_rueckblick(root)
     gemeldet = []
-    mails = {6: roh(mid="<k-1@x.org>", von="Reporter <reporter@example.net>"),
+    mails = {6: zugestellt(roh(mid="<k-1@x.org>", von="Reporter <reporter@example.net>")),
              7: roh(mid="<k-2@x.org>")}
     MA.lauf(env=ENV, modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
             kb_laden=dict, scan=scan_pass, imap=lambda k, pw: Imap(uidnext=21, mails=mails),

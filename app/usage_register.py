@@ -43,6 +43,8 @@ from __future__ import annotations
 import hashlib
 import secrets
 
+from app.api_key_store import stored_form
+
 # The platform value this path writes. It joins the usage bucket next to the
 # values our client packages send (app/sql/registry_export.sql, ops WM-2).
 PLATFORM = "usage-api"
@@ -128,10 +130,12 @@ async def touch(conn, fp: str) -> None:
 
 
 async def issue_key(conn, did: str) -> str:
+    """A new key bound to `did`. The row holds its digest; the return value is the
+    only copy of the key."""
     key = new_key()
     await conn.execute(
         "INSERT INTO api_keys (key, owner_did, signup_method) VALUES ($1, $2, $3)",
-        key, did, SIGNUP_METHOD,
+        stored_form(key), did, SIGNUP_METHOD,
     )
     return key
 

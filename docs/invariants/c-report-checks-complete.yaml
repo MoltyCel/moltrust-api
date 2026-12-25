@@ -1,0 +1,28 @@
+id: c-report-checks-complete
+titel: Both checks behind the daily report came to a result in the last four hours
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_report_checks_complete.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops DEFEKT-BERICHT-EXIT2-1223. scripts/daily_report.py counted a
+  check as failed only when it had no exit code at all. artefact_check.py and
+  run_vectors.py end with 2 when they cannot reach their target, and a missing
+  script ends with 2 as well, so the report said "nichts Neues" about a run that
+  had looked at nothing. The report now names such a run. This check does not
+  rely on that reading: it takes the age of the result file each check writes at
+  its very end (~/Downloads/artefact-check-<date>.md and did-conformance-run.json).
+  The report runs hourly at :17, so a result is about an hour old; more than four
+  hours means three runs in a row left none, or the report itself stopped
+  running. No autofix: the cause is a target, a network or a script.
+  Trigger and silence: tests/test_daily_report_not_run.py.

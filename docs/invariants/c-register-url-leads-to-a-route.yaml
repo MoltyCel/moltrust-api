@@ -1,0 +1,25 @@
+id: c-register-url-leads-to-a-route
+titel: Every address the API names for registering is a route it serves
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_register_urls.py
+erwartung:
+  operator: contains
+  wert: "REGISTER URLS LEAD TO A ROUTE"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops VORSCHLAG-7990734355, found while walking every way in for ops
+  EINSTIEG-STRATEGIE-1223). /trust/gate/{did} sent every caller it denied for a
+  missing or low score to https://moltrust.ch/register, and /wallet/{address}
+  every wallet without a DID. That page answers 404. The test asked only that the
+  address begins with https://moltrust.ch. The check reads the deployed source
+  with the AST and the agent card: each register_url and register_endpoint has to
+  be a path declared with @app.post, and no string in app/ may name the page.
+  Trigger and silence: tests/test_check_register_urls.py; the answers themselves:
+  tests/test_trust_gate.py and tests/test_wallet_register_url.py.
