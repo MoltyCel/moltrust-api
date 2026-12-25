@@ -126,6 +126,25 @@ def test_run_check_gives_the_kernel_verdict(tools, value, expected):
     assert d["checks"][0]["core_digest"].startswith("sha256:")
 
 
+@pytest.mark.parametrize("status,body,named", [
+    (402, {"error": "ads_plan_verdicts_exhausted",
+           "message": "The free plan includes 1000 ads verdicts per calendar month (UTC); "
+                      "2026-12 is used up."}, "The free plan includes 1000 ads verdicts"),
+    (503, {"detail": "database unavailable"}, "database unavailable"),
+])
+def test_run_check_names_the_http_error(tools, status, body, named):
+    """ops FIX-ADS-GRUND-1223: the plan limit read "server verdict DENY does not recompute"."""
+    refusing = EnforceClient("https://local", api_key="k", transport=httpx.MockTransport(
+        lambda _request: httpx.Response(status, json=body)))
+    d = ads.run_check("k", template(tools)["profile"],
+                      "campaign_management-update_campaign_budget", budget_args(150.0), CTX,
+                      client=refusing)
+    assert d["disposition"] == "forbid" and d["next"] == "do not send the call"
+    for reason in (d["reason"], d["checks"][0]["reason"]):
+        assert f"HTTP {status}" in reason and named in reason
+        assert "does not recompute" not in reason
+
+
 def test_run_check_forbids_access_tools(tools):
     profile = template(tools)["profile"]
     d = ads.run_check("k", profile, "user_permissions-update_user_permissions",
