@@ -78,5 +78,6 @@ venv/bin/python scripts/taskmarket_pay.py --purpose "bounty-r6 Gruppe 1" -- \
 - `npx -y @lucid-agents/taskmarket@<version> …` geht ebenso.
 - Das Skript läuft auf dem Server, mit geladenen Secrets für `BASE_RPC`.
 - Eine Aufstockung steht unter ihrer Einzahlung im Buch, die Task-ID steht im
-  Zweck. `escrow_reconcile.py` ordnet bisher nur Anlagen zu und meldet eine
-  Aufstockung als Zeile ohne Aufgabe.
+  Zweck. Über sie ordnet `escrow_reconcile.py` die Zeile ihrer Aufgabe zu, ab
+  #1396 (ops FIX-ESCROW-AUFSTOCKUNG-1223). Ohne #1396 meldet es sie als Zeile
+  ohne Aufgabe.
