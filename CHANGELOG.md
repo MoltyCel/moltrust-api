@@ -4,6 +4,21 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
+  the same three cases as `POST /identity/register`, with the same messages:
+  - a third call with one API key within an hour, whether or not the first two
+    succeeded, and from then on with the escalating backoff;
+  - two new agents already registered from the same anonymized network (IPv4
+    /24, IPv6 /64) in the last 24 hours;
+  - two new agents already registered under the key's non-public email domain
+    in the last 24 hours.
+- Both routes count against one shared limit per network and per domain.
+- A request refused this way creates no agent, grants no credits and sends
+  nothing on-chain. Accepted requests answer as before.
+- Reported externally on 19.12.2026.
+
 ## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
 
 - Live since 25.12.2026, at the hosted MCP endpoint
