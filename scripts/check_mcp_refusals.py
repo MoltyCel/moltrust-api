@@ -60,8 +60,14 @@ UNUSABLE = {
     "ads_mandate_template": {"account_ids": ["E1"], "brands": ["A"], "hold_threshold_usd": 900},
     "molcheck_verdict": {"agent": "sk_live_deadbeefcafe1234"},
 }
-# A 200 with an empty object is an answer for these, not a refusal.
+# A 200 is an answer for these, not a refusal.
 ANSWERS = ("canary_list", "molcheck_registry", "moltguard_credential_verify")
+# The smallest 200 per path. A tool that names its fields refuses an answer that
+# lacks them (ops MCP-SPEC-1224); every other path gets an empty object.
+BODIES = {
+    "/canary/list": {"total": 0, "items": [], "next_offset": None},
+    "/proof/registry": {"count": 0, "agents": [], "computedAt": "2026-12-25T00:00:00Z"},
+}
 
 
 class _Service(BaseHTTPRequestHandler):
@@ -73,7 +79,8 @@ class _Service(BaseHTTPRequestHandler):
     def _answer(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.seen.append(self.path)
-        raw = json.dumps({} if self.status == 200 else {"detail": REASON}).encode()
+        answer = BODIES.get(self.path.split("?")[0], {})
+        raw = json.dumps(answer if self.status == 200 else {"detail": REASON}).encode()
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
