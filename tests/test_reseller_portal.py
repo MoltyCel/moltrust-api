@@ -462,7 +462,8 @@ async def test_reactivate_and_guards(reseller_env):
         actions = [x["action"] for x in await conn.fetch(
             "SELECT action FROM reseller_admin_audit WHERE target_payer_ref=$1 ORDER BY id", a["payer_ref"])]
     assert row["status"] == "active" and row["suspended_at"] is None and row["suspend_reason"] is None
-    assert actions == ["suspend", "reactivate"]
+    # The login above set up the second factor, which leaves a row of its own.
+    assert actions == ["suspend", "reactivate", "reseller_2fa_confirmed"]
     with pytest.raises(reseller.ResellerNotFound):
         await _suspend("pyr_does_not_exist_" + uuid.uuid4().hex[:6])
 
