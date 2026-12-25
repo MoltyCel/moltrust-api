@@ -54,7 +54,7 @@ def _future():
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, status_position):
     CALLS.clear()
 
     async def resolve(conn, key):
@@ -78,7 +78,7 @@ def client(monkeypatch):
         CALLS.append("_claim_anchor_slot")
         return False, None
 
-    def issue_credential(did, data):
+    def issue_credential(did, data, **kw):
         CALLS.append("issue_fantasy_lineup_credential")
         return {"stub": True}
 

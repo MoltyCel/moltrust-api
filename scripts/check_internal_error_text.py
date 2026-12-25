@@ -55,6 +55,7 @@ REVIEWED = {
     ("app/main.py", "aae_evaluate", "ValueError"): "app/safe_integers.py",
     ("app/main.py", "enforce_check_endpoint", "ValueError"): "app/enforcement/envelope_proof.py envelope_request",
     ("app/main.py", "ipr_submit", "ValueError"): "app/provenance/ipr.py validate_ipr_input",
+    ("app/main.py", "compliance_incident", "ValueError"): "app/compliance.py parse_awareness_date",
     ("app/main.py", "aae_submit", "NotImplementedError"): "app/enforcement: what is not supported yet",
     ("app/leak_canary.py", "canary_enforce_hook", "ValueError"): "apply_holds",
     ("app/usdc.py", "verify_usdc_transfer", "ValueError"): "canonical_tx_hash",

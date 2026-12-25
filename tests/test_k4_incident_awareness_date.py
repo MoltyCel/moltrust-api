@@ -25,7 +25,11 @@ def client(monkeypatch):
     async def owner(request, api_key, did):
         return None
 
+    async def not_revoked(pool, api_key):
+        return None
+
     monkeypatch.setattr(m, "db_pool", None)
+    monkeypatch.setattr(m._revocation_guard, "refuse_revoked_key", not_revoked)
     monkeypatch.setattr(m.limiter, "enabled", False)
     monkeypatch.setattr(m, "_require_did_owner_or_admin", owner)
     m.app.dependency_overrides[m.verify_api_key] = lambda: "mt_test_key"
