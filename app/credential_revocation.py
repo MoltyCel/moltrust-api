@@ -32,7 +32,6 @@ Invariant: docs/invariants/c-status-list-matches-register.yaml.
 from __future__ import annotations
 
 import datetime
-import ipaddress
 import json
 import logging
 import os
@@ -44,6 +43,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import status_list
+from app.base_history import _same_host_only
 from app.caep import emit_caep_event_logged
 from app.revocation_guard import LOOKUP_ERRORS
 
@@ -56,10 +56,6 @@ MOLTGUARD = "moltguard"
 _STATUS_ID = re.compile(
     re.escape(status_list.BASE_URL) + r"/(?:" + "|".join(status_list.PURPOSES)
     + r")/([1-9][0-9]{0,8})#(0|[1-9][0-9]{0,8})")
-
-# nginx sets these on everything it forwards. A service on this host that calls
-# port 8000 directly sends none.
-_PROXY_HEADERS = ("x-real-ip", "x-forwarded-for", "forwarded")
 
 
 async def ensure_tables(conn) -> None:
@@ -269,17 +265,8 @@ async def revoke_credential(body: RevokeCredentialRequest):
 
 # ── for MoltGuard on this host ──────────────────────────────────────────────
 
-def same_host_only(request: Request) -> None:
-    try:
-        loopback = ipaddress.ip_address(request.client.host if request.client else "").is_loopback
-    except ValueError:
-        loopback = False
-    if not loopback or any(h in request.headers for h in _PROXY_HEADERS):
-        raise HTTPException(status_code=404, detail="Not Found")
-
-
 internal = APIRouter(prefix="/internal/credential-status", include_in_schema=False,
-                     dependencies=[Depends(same_host_only)])
+                     dependencies=[Depends(_same_host_only)])
 
 
 class ReserveRequest(BaseModel):
