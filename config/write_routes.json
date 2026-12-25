@@ -14,6 +14,7 @@
 
     "POST /billing/checkout": {"class": "A", "auth": ["_require_key", "_account_for_key"], "reason": "checkout on the key's own account"},
     "POST /billing/portal": {"class": "A", "auth": ["_require_key", "_account_for_key"], "reason": "portal for the customer bound to the key's account"},
+    "POST /billing/confirm-email": {"class": "C-public", "reason": "the 256-bit token from the confirmation mail confirms the address of one account"},
     "POST /billing/webhook": {"class": "C-public", "reason": "Stripe webhook", "evidence": ["construct_event"]},
 
     "POST /evidence/charge": {"class": "A", "auth": ["verify_api_key", "account_for"], "reason": "books on the key's own account"},
