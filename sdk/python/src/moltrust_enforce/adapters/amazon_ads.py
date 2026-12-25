@@ -655,7 +655,11 @@ class AmazonAdsGuard:
             res = CheckResult(check=chk, transaction=tx, verdict=verdict,
                               disposition=_DISPOSITION.get(server, FORBID), reason=reason)
             self._attach_aer(res, inner_tool, t_min)
-            if res.aer_record["verdict"] != server:
+            if not getattr(verdict, "from_server", True):
+                # The client's own DENY: plan limit (402), outage, unreadable answer. There
+                # is no server verdict to compare, and `reason` already names the cause.
+                res.disposition = FORBID
+            elif res.aer_record["verdict"] != server:
                 res.disposition = FORBID
                 res.reason = (f"server verdict {server} does not recompute "
                               f"(local {res.aer_record['verdict']})")
