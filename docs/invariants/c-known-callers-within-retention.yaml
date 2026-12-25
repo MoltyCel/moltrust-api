@@ -1,0 +1,25 @@
+id: c-known-callers-within-retention
+titel: No caller address in known_callers is older than the 30 days of the request log
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # 31 and not 30: agents/retention_cleanup.py deletes once a day at 03:30 UTC,
+  # so right before a run a row can be 30 days and 24 hours old.
+  wert: |
+    SELECT count(*) FROM known_callers WHERE first_seen < now() - interval '31 days'
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops KNOWN-CALLERS-FRIST-1223). request_log is deleted after 30
+  days, and the privacy notice said so. agents/retention_cleanup.py copied every
+  address into known_callers right before that, with its first date, and
+  agents/traffic_monitor.py added network name and user agent. Nothing deleted
+  from the table, so the addresses stayed without an end date. Both writers are
+  gone, the daily job deletes what is past the limit, and
+  tests/test_known_callers_retention.py turns red on a new writer. This query
+  catches what no test sees: a job that stopped, or a writer outside the repo.
