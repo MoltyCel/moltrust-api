@@ -869,8 +869,8 @@ async def require_agent_consent(conn, payer_ref, did, agent_key, actor=None):
     if not _valid_did(did):
         return  # onboard_agent answers 400
     current = await conn.fetchval("SELECT payer_ref FROM agent_payer WHERE did = $1", did)
-    if current == payer_ref:
-        return
+    if current is not None:
+        return  # ours: nothing to bind; another payer's: onboard_agent answers 409
     registered = await conn.fetchval("SELECT 1 FROM agents WHERE did = $1", did)
     if not registered:
         return
