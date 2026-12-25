@@ -23,7 +23,7 @@ import pytest
 
 
 def _ext() -> str:
-    return f"did:pkh:eip155:8453:0x{secrets.token_hex(20)}"
+    return f"did:example:{secrets.token_hex(16)}"
 
 
 @pytest.fixture

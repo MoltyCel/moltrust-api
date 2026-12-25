@@ -51,7 +51,8 @@ def acct():
 
 
 def _ext():
-    return f"did:pkh:eip155:8453:0x{secrets.token_hex(20)}"
+    # A method that names no address: the address rule has its own tests at the end.
+    return f"did:example:{secrets.token_hex(16)}"
 
 
 # --- the signature check, no database -------------------------------------------
@@ -216,3 +217,48 @@ async def test_nonce_names_the_bridge_message(async_client, app_with_lifespan, _
     assert body["message_template"].startswith("MolTrust DID Binding\n")
     assert body["bridge_message_template"] == _bridge_msg(
         DID, "<external-did>", "<your-wallet>", body["nonce"], "base")
+
+
+# --- a DID that names an address is bridged by that address ---------------------------
+#
+# The signature shows who holds the bound wallet. did:pkh and did:ethr name the
+# account that controls them, so another wallet proves nothing about such a DID.
+
+@pytest.mark.parametrize("prefix", ["did:pkh:eip155:8453:", "did:pkh:eip155:1:", "did:ethr:", "did:ethr:0x2105:", "did:ethr:base:"])
+async def test_route_refuses_a_did_of_another_address(async_client, credit_test_agent, bridges, nonce_ok, acct, prefix):
+    did, key = await credit_test_agent()
+    await _bind_wallet(did, acct.address)
+    ext = prefix + "0x" + secrets.token_hex(20)
+    bridges.append(ext)
+    nonce = "n-" + uuid.uuid4().hex[:8]
+    proof = _evm_sign(acct, _bridge_msg(did, ext, acct.address, nonce, "base"))
+    r = await _bridge(async_client, key, did, acct.address, ext, proof, nonce)
+    assert r.status_code == 403, r.text
+    assert await _rows(ext) == []
+
+
+@pytest.mark.parametrize("spelling", [str, str.lower])
+async def test_route_bridges_the_did_of_its_own_address(async_client, credit_test_agent, bridges, nonce_ok, acct, spelling):
+    did, key = await credit_test_agent()
+    await _bind_wallet(did, acct.address)
+    ext = "did:pkh:eip155:8453:" + spelling(acct.address)
+    bridges.append(ext)
+    bridges.append(ext.lower())
+    nonce = "n-" + uuid.uuid4().hex[:8]
+    proof = _evm_sign(acct, _bridge_msg(did, ext, acct.address, nonce, "base"))
+    r = await _bridge(async_client, key, did, acct.address, ext, proof, nonce)
+    assert r.status_code == 200, r.text
+
+
+def test_the_address_a_did_names():
+    from app.bridge_proof import named_address
+    sol = "CKg5d12Jhpej1JqtmxLJgaFqqeYjxgPqToJ4LBdvG9Ev"
+    a = "0x" + "aB" * 20
+    assert named_address(f"did:pkh:eip155:8453:{a}") == a
+    assert named_address(f"did:ethr:{a}") == a
+    assert named_address(f"did:ethr:0x2105:{a}") == a
+    assert named_address(f"did:pkh:solana:4sGjMW1sUnHzSxGspuhpqLDx6wiyjNtZ:{sol}") == sol
+    # did:ethr with a public key names a key: no wallet address equals it, so it is not bridged by one.
+    assert named_address("did:ethr:0x02" + "ab" * 32) == "0x02" + "ab" * 32
+    for other in ("did:web:example.com", "did:key:z6Mk", "did:example:0x" + "ab" * 20, "did:moltbook:x"):
+        assert named_address(other) is None
