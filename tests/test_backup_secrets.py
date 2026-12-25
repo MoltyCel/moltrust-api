@@ -107,8 +107,13 @@ def sh(host, script, *args, **extra):
                           capture_output=True, text=True, timeout=120)
 
 
+def of(name, files) -> list:
+    """The encrypted files of one original; a_env. must not take a_env.lab. too."""
+    return sorted(f for f in files if re.match(re.escape(name) + r"\.\d{8}T", f))
+
+
 def vault(host, name="moltrust_secrets") -> list:
-    return sorted(p.name for p in host["vault"].iterdir() if p.name.startswith(name + "."))
+    return of(name, (p.name for p in host["vault"].iterdir()))
 
 
 def fresh(host):
@@ -188,7 +193,7 @@ def test_every_file_with_credentials_is_in_the_nightly_copy(host):
     assert VALUE not in p.stdout + p.stderr
     at_copy = (host["stub"] / "at_copy").read_text().split()
     for name, path in FILES.items():
-        mine = [n for n in at_copy if n.startswith(name + ".")]
+        mine = of(name, at_copy)
         assert len(mine) == 1, (name, at_copy)
         assert opened(host, mine[0]) == (host["home"] / path).read_text(), name
     assert len(at_copy) == len(FILES), at_copy
