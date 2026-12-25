@@ -134,6 +134,31 @@ async def test_one_mail_per_address_and_five_per_domain(async_client, domain, ma
     assert len(mails) == ra.MAILS_PER_DOMAIN
 
 
+def _from(ip: str) -> dict:
+    """Headers of a call that reached the API through its proxy from `ip`."""
+    return {"X-Real-IP": ip}
+
+
+async def test_five_requests_of_a_stranger_do_not_lock_out_the_team(async_client, domain, mails):
+    """ops FIX-REVIEWER-SPERRE-1225: five calls with made-up addresses used up the
+    mails of the whole domain for a day, and its reviewers got 429 and no code."""
+    for i in range(5):
+        await async_client.post(ASK, json={"email": f"nobody{i}@{domain}"}, headers=_from("203.0.113.7"))
+    team = f"reviewer@{domain}"
+    r = await async_client.post(ASK, json={"email": team}, headers=_from("198.51.100.7"))
+    assert r.status_code == 202, r.text
+    assert mails[-1][0] == team
+    account = await async_client.post(CLAIM, json={"code": _code(mails[-1][2])})
+    assert account.status_code == 200, account.text
+
+
+async def test_a_refusal_names_the_mailbox_that_helps(async_client, domain, mails):
+    await async_client.post(ASK, json={"email": f"a@{domain}"})
+    again = await async_client.post(ASK, json={"email": f"a@{domain}"})
+    assert again.status_code == 429
+    assert "info@moltrust.ch" in again.json()["detail"]
+
+
 async def test_three_accounts_per_domain_also_when_the_codes_are_older(async_client, domain, mails):
     for i in range(ra.ACCOUNTS_PER_DOMAIN + 1):
         assert (await async_client.post(ASK, json={"email": f"a{i}@{domain}"})).status_code == 202
