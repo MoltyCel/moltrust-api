@@ -8,6 +8,7 @@ import datetime as dt
 import importlib.util
 import os
 import pathlib
+import re
 import subprocess
 
 import pytest
@@ -107,7 +108,6 @@ def test_a_web_deploy_ships_the_contexts_and_nothing_else_there(tmp_path):
 
 def test_the_byte_check_of_versioned_artifacts_covers_them():
     text = (ROOT / "docs" / "invariants" / "c-versioned-artifacts-match-repo.yaml").read_text()
-    import re
     cls = re.compile(re.search(r'cls = re\.compile\(r"(.+)"\)', text).group(1))
     for p in CONTEXTS + ["ns/music/v1", "contexts/trust/v1", "X_v1.pdf"]:
         assert cls.match(p), p

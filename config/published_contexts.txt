@@ -2,7 +2,8 @@
 # Each must be published in moltrust-web (contexts/ or ns/), or for trust/v2 by
 # this API (app/jsonld_contexts.py), and answer 200 as
 # application/ld+json; docs/invariants/c-context-urls-resolve checks that every
-# hour. tests/test_context_urls_published.py fails a PR whose code names a
+# hour, together with the contexts moltguard names (its config/contexts).
+# tests/test_context_urls_published.py fails a PR whose code names a
 # moltrust.ch context URL that is not on this list. Adding a line here comes
 # after the context is published, not before.
 https://api.moltrust.ch/contexts/trust/v1
