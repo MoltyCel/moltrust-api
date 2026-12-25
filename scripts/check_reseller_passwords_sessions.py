@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Reseller passwords pass the policy, and idle portal sessions end
 (ops FIX-ASVS-4, ASVS 5.0 V6.2.1, V6.2.4, V6.2.11, V6.2.12, V6.4.1, V7.3.1, V7.5.2;
-start passwords: ops RESELLER-PW-RESET-1223).
+start passwords: ops RESELLER-PW-RESET-1223, FIX-RESELLER-CREATE-FELDER-1224).
 
 Until 23.12.2026 a reseller password could be one character long, nobody could
 change it, and a login of the admin page or the reseller portal lasted 24 hours
 whether it was used or not. Until 24.12.2026 an admin typed in the start password,
-and it stayed valid until somebody used it.
+and it stayed valid until somebody used it. Until 25.12.2026 a typed one was dropped
+without a word and another one set.
 
 Read from the source with the AST:
 
@@ -15,6 +16,8 @@ Read from the source with the AST:
              when a start password expires
   generated  every file that calls create_reseller takes the password from
              password_policy.new_start_password
+  refused    every route that calls create_reseller calls ignored_fields.refuse
+             before it, so a typed password is answered with 422
   sessions   _resolve_session (reseller) and verify_session (admin) ask
              session_policy.idle
   start      _authenticate refuses a session for a start password, and
@@ -51,6 +54,7 @@ SETS_HASH = re.compile(
     r"\binsert\s+into\s+(?:public\.)?reseller_accounts\b[^)]*\bpassword_hash\b"
     r"|\bupdate\s+(?:public\.)?reseller_accounts\s+set\b(?:(?!\bwhere\b).)*\bpassword_hash\s*=",
     re.I | re.S)
+ROUTE_METHODS = {"post", "put", "patch", "api_route"}
 CHOSEN = re.compile(r"\bpassword_change_required\s*=\s*false\b", re.I)
 TIMER = re.compile(r"setInterval\(.*", re.M)
 ADMIN_CALL = re.compile(r"""api\(\s*['"](/admin/[^'"?]*)""")
@@ -96,6 +100,21 @@ def typed_start_password(rel: str, source: str) -> list[str]:
     return []
 
 
+def drops_unknown_fields(rel: str, source: str) -> list[str]:
+    """A route that calls create_reseller and does not refuse unknown fields before it."""
+    problems = []
+    for fn in _functions(ast.parse(source)):
+        if not any(isinstance(d, ast.Call) and _name(d).rsplit(".", 1)[-1] in ROUTE_METHODS
+                   for d in fn.decorator_list):
+            continue
+        calls = [(c.lineno, _name(c)) for c in ast.walk(fn) if isinstance(c, ast.Call)]
+        creates = [line for line, name in calls if name.rsplit(".", 1)[-1] == "create_reseller"]
+        if creates and not any(name == "ignored_fields.refuse" and line < min(creates)
+                               for line, name in calls):
+            problems.append(f"{rel}:{fn.lineno}: {fn.name} creates a reseller without ignored_fields.refuse")
+    return problems
+
+
 def function_calls(rel: str, source: str, function: str, call: str) -> list[str]:
     fn = next((f for f in _functions(ast.parse(source)) if f.name == function), None)
     if fn is None:
@@ -116,6 +135,7 @@ def check_tree(root: pathlib.Path) -> list[str]:
                 writers += seen
             if "create_reseller" in source:
                 problems += typed_start_password(p.relative_to(root).as_posix(), source)
+                problems += drops_unknown_fields(p.relative_to(root).as_posix(), source)
     if not writers:
         problems.append("no statement that sets a reseller password found")
     reseller = (root / RESELLER).read_text(encoding="utf-8")
