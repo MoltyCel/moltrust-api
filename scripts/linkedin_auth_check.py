@@ -12,6 +12,8 @@ tokens only to approved Marketing Developer Platform partners, and this app is
 Share on LinkedIn plus Sign In with OpenID Connect. If `refreshable` is false
 the seven-day renewal has nothing to renew and re-authorisation is a manual
 step every sixty days — which is a fact about the app tier, not a defect.
+The message that asks Lars for that step comes from scripts/zugang_ablauf.py,
+seven days before the expiry and on the day, and from nowhere else.
 
     python3 scripts/linkedin_auth_check.py           # report
     python3 scripts/linkedin_auth_check.py --renew   # renew if it is due
@@ -19,7 +21,7 @@ step every sixty days — which is a fact about the app tier, not a defect.
 from __future__ import annotations
 
 import argparse
-import datetime
+import html
 import json
 import os
 import sys
@@ -72,11 +74,10 @@ def report(k: dict) -> str:
     L = ["🔗 <b>LinkedIn-Autorisierung</b>", ""]
     if st["state"] == "none":
         L += ["Nicht autorisiert. Ablauf:",
-              "1. im Admin-Browser anmelden (moltrust.ch/admin) und dort "
-              "<code>GET https://api.moltrust.ch/admin/oauth/linkedin/start</code> "
-              "mit Sitzungs-Cookie abrufen",
-              "2. die zurückgegebene URL im selben Browser öffnen, als @moltrust bestätigen",
-              "3. dieser Trockenlauf bestätigt dann die Mitglieds-Kennung", "",
+              html.escape(li.REAUTH_STEPS, quote=False),
+              f"<code>{html.escape(li.REAUTH_COMMAND, quote=False)}</code>",
+              "Die Startadresse direkt im Browser zu öffnen ergibt 403.",
+              "Dieser Trockenlauf bestätigt danach die Mitglieds-Kennung.", "",
               ANALYTICS_NOTE]
         return "\n".join(L)
     if st["state"] == "unreadable":
@@ -103,7 +104,8 @@ def report(k: dict) -> str:
               "Refresh-Token nur an zugelassene Marketing-Developer-Platform-"
               "Partner. Diese App ist Share on LinkedIn plus Sign In with "
               "OpenID Connect. Neuautorisierung also von Hand, alle 60 Tage; "
-              "der Sammelbericht meldet es sieben Tage vorher."]
+              "sieben Tage vorher und am Ablauftag kommt eine Nachricht mit "
+              "den Schritten (scripts/zugang_ablauf.py)."]
     L += ["", f"Live geprüft: {'ja, userinfo antwortet' if live.get('ok') else 'NEIN — ' + str(live.get('detail'))[:120]}",
           "", "Posten ist nicht aktiviert.", ANALYTICS_NOTE]
     return "\n".join(L)
@@ -119,15 +121,15 @@ def main(argv=None) -> int:
 
     if a.renew:
         st = li.status()
-        if st["state"] not in ("renew_due", "expired"):
+        if st["state"] not in ("renew_due", "reauth_due", "expired"):
             print(f"nicht fällig: {st['state']}")
             return 0
         if not st.get("refreshable"):
-            msg = ("LinkedIn-Token läuft ab und kann nicht erneuert werden — "
-                   "kein Refresh-Token (App ist kein MDP-Partner). "
-                   "Neuautorisierung von Hand nötig.")
-            print(msg)
-            notify.send_telegram(f"🔗 {msg}", channel=notify.STATS, art="zugang-abgelaufen")
+            # Log only. scripts/zugang_ablauf.py, five minutes later in the
+            # crontab, sends the two messages; a second sender here would add
+            # one more after the expiry.
+            print(f"{st['state']}: kein Refresh-Token, Neuautorisierung von Hand; "
+                  "gemeldet von scripts/zugang_ablauf.py")
             return 1
         try:
             out = li.refresh()

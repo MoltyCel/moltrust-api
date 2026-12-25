@@ -1,0 +1,31 @@
+id: c-supervise-red-named
+titel: Keine Prüfung steht im Workflow supervise über mehrere Läufe rot, ohne dass ein Befund sie nennt
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name the checks.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_supervise_red.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  17.12.2026 12:04Z bis 23.12.2026 12:52Z (ops SUPERVISE-ROT-1223): supervise
+  war in 22 geplanten Läufen in Folge rot. agents/supervision.py schickt drei
+  Arten von Rot sofort und schreibt den Rest nach data/notices.jsonl, für den
+  Sammelbericht. Diese Datei hat kein Bericht je gelesen, und im Log des
+  Workflows stand nur "selftest reported red". Ein neuer roter Befund fiel in
+  der Serie nicht auf. Diese Prüfung liest data/supervision_history.jsonl und
+  nennt jede Prüfung, die im jüngsten Lauf rot ist und es ohne Unterbrechung
+  über mindestens zwei Läufe und drei Stunden war. Nicht genannt werden
+  Prüfungen, die supervision.py selbst sofort meldet, und nicht abgelaufene
+  Einträge in bekannte-abweichungen.json. Der Workflow nennt die roten
+  Prüfungen seitdem auch in seiner Fehlerzeile. Kein Kreis: supervise fährt
+  agents.supervision und nicht den Katalog, ein Befund hier macht supervise
+  nicht rot. Auslöser und Schweigeprobe: tests/test_check_supervise_red.py.

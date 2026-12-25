@@ -21,7 +21,8 @@ Figures and their source (all read-only, all from tables that keep more than
   at the end.
 - free calls: x402_free_calls in the window, without our own /24.
 - foreign payers: distinct payer addresses in payment_events that are none of
-  our wallets (prefixes 0xd8f5, 0xd63f, 0x3802, as in ADOPT-DATA-90).
+  our wallets (app/own_addresses.py; until 25.12.2026 three prefixes kept here,
+  ops FIX-ADOPT-EIGENE-1224).
 - gate discount rate: discounted / priced requests at the MolTrust gate in
   moltguard, summed from gate_measurement deltas.
 - discovery 404: usage_daily, status 404 on /.well-known/* or a discovery path
@@ -71,8 +72,9 @@ ROOT = (os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         if "__file__" in globals() else os.getcwd())
 sys.path.insert(0, ROOT)
 
+from app.own_addresses import OWN_ADDRESSES  # noqa: E402
+
 OWN_NET_LIKE = "46.225.175.%"
-OWN_WALLET_PREFIXES = ("0xd8f5", "0xd63f", "0x3802")
 OWN_PLATFORMS = ("test", "own_test", "ownify")
 SELFTEST_CONTEXT = "selftest:c-no-endpoint-affirms-a-revoked-did"
 DB_URL = os.environ.get("DATABASE_URL", "dbname=moltstack user=moltstack")
@@ -176,17 +178,17 @@ QUERIES = {
         "Fremde Zahler",
         "SELECT count(DISTINCT lower(from_address)) FROM payment_events "
         "WHERE received_at::date BETWEEN %(a)s AND %(b)s AND from_address IS NOT NULL "
-        "AND lower(left(from_address, 6)) <> ALL(%(own_wallets)s)"),
+        "AND lower(from_address) <> ALL(%(own_wallets)s)"),
     "foreign_payments": (
         "Zahlungen fremder Zahler",
         "SELECT count(*) FROM payment_events "
         "WHERE received_at::date BETWEEN %(a)s AND %(b)s AND from_address IS NOT NULL "
-        "AND lower(left(from_address, 6)) <> ALL(%(own_wallets)s)"),
+        "AND lower(from_address) <> ALL(%(own_wallets)s)"),
     "foreign_usdc": (
         "Betrag fremder Zahler (USDC)",
         "SELECT sum(amount_usdc) FROM payment_events "
         "WHERE received_at::date BETWEEN %(a)s AND %(b)s AND from_address IS NOT NULL "
-        "AND lower(left(from_address, 6)) <> ALL(%(own_wallets)s)"),
+        "AND lower(from_address) <> ALL(%(own_wallets)s)"),
     "gate_priced": (
         "Gate: bepreiste Anfragen",
         "SELECT sum(priced_delta) FROM gate_measurement "
@@ -220,7 +222,7 @@ MONEY = ("foreign_usdc",)
 def measure(cur, a: datetime.date, b: datetime.date) -> dict:
     import psycopg2
     not_agent, paths = _discovery()
-    params = {"a": a, "b": b, "own_net": OWN_NET_LIKE, "own_wallets": list(OWN_WALLET_PREFIXES),
+    params = {"a": a, "b": b, "own_net": OWN_NET_LIKE, "own_wallets": sorted(OWN_ADDRESSES),
               "own_platforms": list(OWN_PLATFORMS), "not_agent": not_agent, "paths": paths,
               "selftest": SELFTEST_CONTEXT}
     out = {}
@@ -261,7 +263,7 @@ def page(end: datetime.date, res: dict, as_of: str, sha: str) -> str:
         L.append(f"| {LABELS[k]} | {b} | {a} | {delta} |")
     L += ["", "## Definitionen", "",
           "- Eigene Schlüssel (Agenten mit `agent_type='system'` oder Plattform "
-          f"{', '.join(OWN_PLATFORMS)}), eigene Wallets ({', '.join(OWN_WALLET_PREFIXES)}…) "
+          f"{', '.join(OWN_PLATFORMS)}), eigene Wallets (`app/own_addresses.py`) "
           "und das eigene /24 sind ausgenommen.",
           "- Discovery-404 aus `usage_daily` ohne self, scanner, bulk, monitor; Pfade wie "
           "`scripts/discovery_404.py`.",
@@ -349,7 +351,7 @@ def takt_page(end: datetime.date, prev: datetime.date, res: dict, act: dict,
           "eine Schleife zählt nicht). Stand dieses Laufs: "
           f"{act['now'].get('activation_as_of', '–')}. Vorlauf: {act_src['prev']}. Basis: {act_src['base']}.",
           "- Eigene Schlüssel (Agenten mit `agent_type='system'` oder Plattform "
-          f"{', '.join(OWN_PLATFORMS)}), eigene Wallets ({', '.join(OWN_WALLET_PREFIXES)}…) "
+          f"{', '.join(OWN_PLATFORMS)}), eigene Wallets (`app/own_addresses.py`) "
           "und das eigene /24 sind ausgenommen.",
           "- Discovery-404 aus `usage_daily` ohne self, scanner, bulk, monitor; Pfade wie "
           "`scripts/discovery_404.py`.",

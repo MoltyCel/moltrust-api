@@ -1,0 +1,37 @@
+id: c-agent-key-writers
+titel: Den Schluessel einer DID schreiben nur register-pop, first-key und rotate-key
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest .py, .sql und .sh im Checkout (= deployter Stand), fuehrt nichts aus
+  # und schreibt nichts. Zaehlt Anweisungen, die agents.public_key_hex
+  # ausserhalb der gelisteten Stellen schreiben, Listeneintraege ohne
+  # Fundstelle, eine Rotation ohne Historie oder Ereignis und einen
+  # Ersteintrag, der einen Schluessel ersetzen koennte oder eine seiner
+  # Pruefungen verloren hat.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_agent_key_writers.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-REGISTERKEY-1223, Hinweis eines externen Melders vom
+  23.12.2026). POST /vc/register-key in moltguard tauschte den Schluessel einer
+  DID neben POST /identity/rotate-key. Dabei entstand keine Zeile in
+  agent_key_history und kein Ereignis key_rotated, der alte Schluessel fehlte
+  danach im DID-Dokument. Der Weg antwortet jetzt 410.
+
+  Seit 24.12.2026 (ops ERSTSCHLUESSEL-1224) gibt es einen dritten Schreiber:
+  POST /identity/first-key traegt den ersten Schluessel einer DID ein, die
+  ohne registriert wurde, einmalig und mit Besitznachweis. Ein Tausch bleibt
+  bei POST /identity/rotate-key.
+
+  Die Pruefung ist statisch. Einen Schreiber in moltguard meldet dort
+  src/invariants/agent-key-one-writer.test.ts in der CI. Eine Aenderung von
+  Hand auf dem Server sieht keine der beiden. Beide Proben fuer diesen
+  Pruefer: tests/test_check_agent_key_writers.py.

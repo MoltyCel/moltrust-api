@@ -4,6 +4,208 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
+  the same three cases as `POST /identity/register`, with the same messages:
+  - a third call with one API key within an hour, whether or not the first two
+    succeeded, and from then on with the escalating backoff;
+  - two new agents already registered from the same anonymized network (IPv4
+    /24, IPv6 /64) in the last 24 hours;
+  - two new agents already registered under the key's non-public email domain
+    in the last 24 hours.
+- Both routes count against one shared limit per network and per domain.
+- A request refused this way creates no agent, grants no credits and sends
+  nothing on-chain. Accepted requests answer as before.
+- Reported externally on 19.12.2026.
+
+## Live with the deploy of ops FIX-AAE-ELTERNWIDERRUF-1224 — a delegated AAE is refused when an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/submit` asks the `revocation_check` of
+  every ancestor on the delegation path that carries one. It answers `422` with
+  `code` `ancestor_revoked` or `ancestor_revocation_unknown` and the id of that
+  AAE in `ancestor`, and stores nothing.
+- `POST /vc/aae/evaluate` asks again on every call. The answer is `DENY` with an
+  evaluation of type `ancestor_revocation` and one of the same codes.
+- A delegated AAE stored before this change has no record of its ancestors and
+  is denied with `ancestors_not_recorded`. Have it issued again under a new id
+  and submit it with `ancestor_jws`.
+- A refusal at submit spends the challenge nonce. Fetch a new one from
+  `POST /vc/aae/challenge` before the next attempt.
+
+## Live with the deploy of ops MCP-SPEC-1224 — MolCheck and canary tools answer with fields
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. Thirteen tools now list their fields in
+  `outputSchema` and return them in `structuredContent`: `molcheck_verdict`,
+  `molcheck_mandate`, `molcheck_evidence`, `molcheck_registry`,
+  `molcheck_verify`, the same five as `moltproof_*`, `canary_issue`,
+  `canary_list` and `canary_events`.
+- For these tools `structuredContent.result`, the answer as one string, is gone.
+  A client that read it reads the fields, or the text block, which carries the
+  same JSON as before.
+- A field the service leaves out and the schema marks as optional is `null` in
+  `structuredContent`. Fields the service adds later pass through.
+- An answer that lacks a required field comes back with `isError: true`.
+- The other tools of the endpoint are unchanged.
+
+## Live with the deploy of ops DEFEKT-API-1223 — a delegation is recorded only with the parent's proof
+
+- Live since 25.12.2026.
+- `POST /credentials/issue` with a `delegation_chain` that names a parent (two
+  or more DIDs) now needs `delegation_proof`: a token the parent mints with its
+  own key through `POST /delegation/create`, with `audience_did` = the subject
+  and the capability `{"moltrust:delegation": {"delegation/record": [{}]}}`.
+  Without a valid proof the answer is `403 delegation_not_proven` and nothing
+  is signed, stored or charged. Until now the subject's own key was enough, and
+  where the parent permits delegation, `POST /credentials/verify-chain` then
+  answered `"valid": true` for the link.
+- A chain that does not end at `subject_did`, or a proof without a chain, is
+  `400`. A revoked parent is `403 did_revoked`.
+- If the delegation cannot be written the answer is `503
+  delegation_not_recorded` and no credential is stored; until now the error was
+  not reported.
+- `hop_depth` in `GET /identity/delegations/{did}` counts the proofs, not the
+  length of the chain in the request.
+- Calls without `delegation_chain`, or with the subject alone, keep their
+  answers.
+- Reported externally on 23.12.2026.
+
+## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. A refused call of `canary_*`, `ads_*`,
+  `molcheck_*`, `moltproof_*` or `moltguard_credential_verify` now answers with
+  `isError: true`. Until now the refusal came back as an ordinary result.
+- Refused means: no API key or one the API does not accept, an argument the tool
+  cannot use, a secret or credential in the arguments, or an error status from
+  the service behind the tool. The text names the next step.
+- The text starts with `Error executing tool <name>:`, then the JSON of the
+  refusal. A client that read the text as JSON reads `isError` first.
+- `ads_check` without a verdict, for example with a key the API does not accept,
+  is such an error. The text still says `"disposition": "forbid"`.
+- An answer stays a result, an invalid credential included.
+- The other tools of the endpoint come from the `moltrust-mcp-server` package and
+  change with a later release of it.
+
+## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
+
+- Live since 25.12.2026. New: `POST /identity/first-key` enters the first
+  Ed25519 key of a DID that was registered without one. It needs the API key of
+  that DID and a signature by the new key: body `did`, `public_key` (64 hex),
+  `challenge` from `GET /identity/register-challenge` and `signature`
+  (base64url) over `moltrust-first-key/v1`, the DID, the public key in lowercase
+  hex and the challenge, joined by newlines.
+- It works once. A later call answers `409`; from then on the key is replaced
+  only with `POST /identity/rotate-key`. Another DID's API key gets `403`, a
+  wrong signature `401`, a challenge that does not verify `400`, and a revoked
+  DID or a key that is or was in use `409`.
+- `POST /identity/rotate-key` on a DID without a key still answers `409`; the
+  message now names the new route, and so does `upgrade` in the answer of
+  `POST /identity/register-usage`.
+- `GET /identity/key/{did}` does not report the anchor of the registration for a
+  key entered this way, because that anchor is older than the key.
+
+## Live with the deploy of ops FIX-FELDER-ERC8004-1224 — `erc8004/register` names the fields it ignored
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` answers with
+  `ignored_fields`, the names of the body fields the route does not know, as
+  the three other register routes do. Until now they were dropped without a
+  word.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
+## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
+
+- Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
+  `revoked`) and `GET /wallet/{address}` (a wallet with payments on record and no
+  DID) answer with
+  `register_url: https://api.moltrust.ch/identity/register-pop`. Until now it was
+  `https://moltrust.ch/register`, a page that answers 404.
+- The address takes a `POST`. Fetch the challenge first with
+  `GET /identity/register-challenge`.
+- `/wallet/{address}` no longer appends `?wallet=` to it.
+
+## Live with the deploy of ops FIX-FELDER-STILL-1223 — register routes name the fields they ignored
+
+- Live since 24.12.2026. `POST /identity/register`, `/identity/register-pop` and
+  `/identity/register-usage` answer with `ignored_fields`, the names of the body
+  fields the route does not know. Until now they were dropped without a word.
+  The `409` of a repeat call on `register-usage` names them too.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
+## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
+
+- Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
+  not reversed violation now lowers the trust score: by 15 points for
+  `authorization-abuse` and by 25 for `behavioral-fraud`. Each new endorser
+  after the confirmation takes away a fifth of that. Until now the penalty was
+  not applied, and for such an agent the penalty for breached constraints was
+  dropped with it.
+- The principal of the violation and an imported score do not count as a new
+  endorser.
+- `breakdown.violation_penalty` and `breakdown.violation_breakdown` report the
+  amounts. A score cached before the deploy was served for at most one more
+  hour.
+
+## Live with the deploy of ops STATUSLISTE-1223 — credentials carry their revocation status
+
+- Live since 23.12.2026. Every newly signed credential has a `credentialStatus`
+  after [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/),
+  with two entries: `revocation` (this credential was revoked) and `suspension`
+  (the subject's DID is revoked; `POST /identity/unrevoke/{did}` clears it). A
+  credential with either bit set should be refused.
+- `GET /status-lists/{purpose}/{list_no}` is new and needs no API key. It returns
+  the signed list as `application/vc` with an `eddsa-jcs-2022` proof; the key is
+  in `/.well-known/did.json`. A revocation is in the next fetch. A kept copy is
+  valid for at most 24 hours (`validUntil`).
+- Credentials issued before this date do not change and name no status list. For
+  them, `POST /credentials/verify` remains the way to learn of a revocation.
+  `POST /credentials/renew` (from 30 days before expiry) and
+  `POST /credentials/issue` return credentials with the field.
+- Issuing routes answer 503 `credential_status_unavailable` if no list position
+  can be reserved. Nothing is signed, stored or charged then. On the
+  registration routes the DID already exists at that point.
+- The proof on the credential itself keeps its current format.
+- In an endorsement credential the issuer is the endorsing agent, while the
+  status list is issued by MolTrust. A verifier library that requires both
+  issuers to match has to allow this for these credentials.
+- Credentials issued under `/guard` do not carry the field yet.
+
+## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
+
+- Live since 23.12.2026. `GET /identity/spiffe/{spiffe_uri}` and
+  `GET /attestations/{attestation_id}` answer a withheld score with `null`
+  (`trust_score` and `value`), grade `N/A` and `"withheld": true`. Until now they
+  answered `-1.0` and grade `F`. The field `withheld` is new on both.
+- Both routes compute an expired score again before they hand it out. For a bound
+  DID that had not been scored yet, the SPIFFE route now computes the score;
+  until now `trust_score` and `grade` were `null`.
+- `GET /attestations/{attestation_id}`: `issued_at` and `expires_at` are the
+  validity period of the score, as in `/skill/trust-score/{did}`. Until now
+  `expires_at` was one hour after the call.
+- For a revoked DID only the new field is added, with `"withheld": false`.
+
+## Live with the deploy of ops FIX-IMPORT-ENDORSER-1223 — a score import counts as no endorser
+
+- Live since 23.12.2026. The trust score no longer reads an imported score
+  (`POST /identity/import-score`, `POST /identity/register-batch`) as an
+  endorser: it counts neither toward the minimum of three endorsers nor in the
+  score. Until now two endorsers and an import met the minimum.
+- `endorser_count` no longer includes the import. An agent with an import and no
+  endorsements has `endorser_count: 0` and is treated like any agent without
+  endorsements, including the opt-in cold-start answer.
+- A low imported value no longer lowers a score either.
+- The import routes answer as before, and `GET /skill/endorsements/{did}` still
+  lists the row.
+
 ## Live with the server change of ops FIX-ASVS-10 — plain HTTP is refused
 
 - `http://api.moltrust.ch` answers an API path with 403 and

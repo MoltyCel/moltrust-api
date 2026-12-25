@@ -191,10 +191,8 @@ def summary_line(r: dict) -> str:
 
 async def _cli() -> int:
     """python -m app.erc8004_binding: one run against the live database and Base."""
-    import os
-    conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"), user="moltstack",
-                                 database=os.getenv("DB_NAME", "moltstack"),
-                                 password=os.getenv("MOLTSTACK_DB_PW"))
+    from app.db_login import db_login
+    conn = await asyncpg.connect(**db_login())
     try:
         r = await recheck(conn)
     finally:

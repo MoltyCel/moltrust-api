@@ -142,4 +142,4 @@ def test_herding_needs_more_than_five_wallets_on_one_side():
 def test_query_reads_one_platform_with_a_total_order():
     q = " ".join(pi._QUERY.split())
     assert "pw.platform = $2" in q
-    assert "ORDER BY pw.prediction_score DESC, pw.address ASC" in q
+    assert "ORDER BY prediction_score DESC, pw.address ASC" in q

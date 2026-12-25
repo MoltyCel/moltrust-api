@@ -4,10 +4,12 @@
     "writes": ["INSERT trust_score_cache", "INSERT caep_events"],
     "routes": [
       "/a2a/agent-card/{did}",
+      "/attestations/{attestation_id}",
       "/badge/{did:path}",
       "/explorer/agent/{identifier}",
       "/identity/badge/{did}",
       "/identity/badge/{did}.svg",
+      "/identity/spiffe/{spiffe_uri:path}",
       "/resolve/erc8004/{agent_id}",
       "/skill/trust-score/{did:path}",
       "/swarm/graph/{did:path}",
@@ -45,8 +47,8 @@
     ]
   },
   {
-    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time.",
-    "writes": ["UPDATE billing_email_confirmations"],
+    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time. The first call also gives back this month's quota notice, which the link stood in for.",
+    "writes": ["UPDATE billing_email_confirmations", "UPDATE evidence_meter"],
     "routes": ["/billing/confirm-email"]
   },
   {
