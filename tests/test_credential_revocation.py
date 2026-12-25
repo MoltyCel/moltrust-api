@@ -11,13 +11,16 @@ Runs against the sandbox database.
 import datetime
 import json
 import os
+from pathlib import Path
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from tests.test_check_status_list import check
 from tests.test_credential_status_routes import ADMIN, _bits, _issue
 
+ARCHIVE = Path(__file__).resolve().parents[1] / "migrations" / "2026-10-20_vc_archive.sql"
 REVOKE = "/credentials/revoke"
 RESERVE, REVOKED = "/internal/credential-status/reserve", "/internal/credential-status/revoked"
 LISTS = "https://api.moltrust.ch/status-lists/revocation"
@@ -240,7 +243,15 @@ async def test_without_a_register_moltguard_gets_no_status_and_no_verdict(async_
 
 # ── the hourly check on this database ───────────────────────────────────────
 
-async def test_the_check_reads_the_revocations(async_client, credit_test_agent):
+@pytest_asyncio.fixture
+async def archive(async_client):
+    """Live has the table, .github/scripts/ci_init_db.sh does not run its migration."""
+    from app.main import db_pool
+    async with db_pool.acquire() as conn:
+        await conn.execute(ARCHIVE.read_text())
+
+
+async def test_the_check_reads_the_revocations(async_client, credit_test_agent, archive):
     did, key = await credit_test_agent()
     own, foreign = await _issue(async_client, key, did), await _reserve(async_client, did)
     for vc in (own, foreign):
@@ -263,7 +274,7 @@ async def test_the_check_reads_the_revocations(async_client, credit_test_agent):
     assert len(about_these()) == 3  # taken back, and no event for either
 
 
-async def test_the_check_finds_a_skill_credential_without_a_status(async_client, credit_test_agent):
+async def test_the_check_finds_a_skill_credential_without_a_status(async_client, credit_test_agent, archive):
     did, _ = await credit_test_agent()
     named = await _reserve(async_client, did)
     insert = ("INSERT INTO skill_credentials (skill_hash, agent_did, skill_name, skill_version, github_url, "
