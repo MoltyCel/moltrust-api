@@ -14,8 +14,13 @@ def hits(line: str, path: str = "docs/new.md") -> int:
     return sum(n for _, _, n in check.find({path: line}))
 
 
-def test_no_tracked_file_names_a_caller():
-    assert [f"{p}:{no}" for p, no, _ in check.find(check.read_tracked())] == []
+@pytest.fixture(scope="module")
+def tree():
+    return check.read_tracked()
+
+
+def test_no_tracked_file_names_a_caller(tree):
+    assert [f"{p}:{no}" for p, no, _ in check.find(tree)] == []
 
 
 @pytest.mark.parametrize("line", [
@@ -50,15 +55,16 @@ def test_an_allowed_network_is_allowed_only_in_its_files():
     line = "57.129." + "23.0"
     assert hits(line, "app/funnel.py") == 0
     assert hits(line, "docs/BACKLOG.md") == 1
+    assert hits(line, check.SELF) == 0
+    assert hits(V4, check.SELF) == 1
 
 
-def test_every_allowed_network_is_still_used():
+def test_every_allowed_network_is_still_used(tree):
     """An entry nobody needs any more would let a new address through."""
-    sources = check.read_tracked()
-    del sources["scripts/check_no_caller_addresses.py"]
-    del sources["tests/test_check_no_caller_addresses.py"]
     used = set()
-    for path, text in sources.items():
+    for path, text in tree.items():
+        if path in (check.SELF, "tests/test_check_no_caller_addresses.py"):
+            continue
         for line in text.split("\n"):
             for ip in check.addresses(line):
                 used |= {(str(net), files) for net, files in check._ALLOWED

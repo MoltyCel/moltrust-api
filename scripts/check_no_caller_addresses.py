@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SELF = "scripts/check_no_caller_addresses.py"
 
 # Not after a word, a dot or a section sign, and not a version such as Chrome/1.2.3.4.
 V4 = re.compile(r"(?<![\w.§])(?<![A-Za-z]/)(\d{1,3}\.\d{1,3}\.\d{1,3}\.(?:\d{1,3}|[xX*]))(?![\w*]|\.\d)")
@@ -46,7 +47,6 @@ ALLOWED = (
     ("6.6.6.0/24", "tests/*", "made up"),
     ("3.2.2.0/24", "*", "section number of RFC 8785"),
     ("2.1.3.0/24", "tests/conformance/*", "section number of RFC 9162"),
-    ("2002::/16", "*", "6to4, blocked in app/egress.py"),
     ("2a01:4f8::/32", "*", "made up, in the range of our provider"),
     ("57.129.0.0/16", "app/funnel.py", "partner platform, left out of the counts"),
     ("57.129.0.0/16", "migrations/2026-09-20_funnel_is_internal.sql", "same filter"),
@@ -71,6 +71,8 @@ ALLOWED = (
     ("54.201.136.0/24", "app/main.py", "scanner of a company"),
     ("199.127.61.0/24", "app/main.py", "scanner of a company"),
 )
+# Python 3.12 calls 6to4 addresses private, older versions call them global.
+SIX_TO_FOUR = ipaddress.ip_network("2002::/16")
 _ALLOWED = [(ipaddress.ip_network(net), files) for net, files, _ in ALLOWED]
 
 
@@ -83,12 +85,12 @@ def addresses(line: str):
                 ip = ipaddress.ip_address(text + "0" if text.endswith(".") else text)
             except ValueError:
                 continue
-            if ip.is_global and not ip.is_multicast:
+            if ip.is_global and not ip.is_multicast and ip not in SIX_TO_FOUR:
                 yield ip
 
 
 def allowed(ip, path: str) -> bool:
-    return any(ip in net and fnmatch.fnmatch(path, files) for net, files in _ALLOWED)
+    return any(ip in net and (path == SELF or fnmatch.fnmatch(path, files)) for net, files in _ALLOWED)
 
 
 def find(sources: dict[str, str]) -> list[tuple[str, int, int]]:

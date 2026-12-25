@@ -13322,7 +13322,6 @@ KNOWN_CALLERS = {
     "172.212.": "Upptime", "74.220.": "Render.com (Oregon)",
     # AI Agents / Integrations
     "176.65.148.": "silver.inc AI Agent Framework",
-    "50.66.141.": "Unknown (axios/1.13.5) — active integration",
     # Competitor scrapers
     "54.219.101.": "AgentScore-Enrichment",
     "54.176.37.": "AgentScore-Enrichment",
@@ -13332,7 +13331,6 @@ KNOWN_CALLERS = {
     "54.201.136.": "8004scan Security Scanner",
     "199.127.61.": "Umai Security Scanner",
     # Team
-    "82.135.79.": "Team (MNET Germany)",
     "46.225.175.": "Team (Hetzner)",
 }
 
@@ -13714,7 +13712,6 @@ async def dashboard_caller_detail(request: Request, ip: str):
 
 CALLER_CATEGORIES = {
     "176.65.148.": "ai_agent",
-    "50.66.141.": "integration",
     "54.219.101.": "competitor",
     "54.176.37.": "competitor",
     "74.220.": "monitor",
@@ -13723,7 +13720,6 @@ CALLER_CATEGORIES = {
     "54.188.216.": "scanner",
     "54.201.136.": "scanner",
     "199.127.61.": "scanner",
-    "82.135.79.": "team",
     "46.225.175.": "team",
 }
 
