@@ -81,6 +81,7 @@ EVIDENCE_HELPERS = {
     "verify_pop": "proof of possession of the key",
     "verify_password": "admin password",
     "_authenticate": "reseller password",
+    "change_password": "reseller password, checked before the change",
 }
 
 # The routes on which a bare X-MolTrust-DID header may identify the caller
