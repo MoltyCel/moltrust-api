@@ -83,7 +83,8 @@ class Api:
         return r.json()["database"]
 
     def status(self, key):
-        """GET /agent/me: 403 for a key the API does not know, 200 for one with an agent."""
+        """GET /agent/me: 503 while the keys are not loaded, 403 for a key the API does
+        not know, 200 for one with an agent."""
         return httpx.get(f"{self.url}/agent/me", headers={"X-API-Key": key}, timeout=30).status_code
 
     def output(self):
@@ -158,6 +159,27 @@ def test_a_database_that_comes_up_later_is_used_without_a_restart(gate, start, c
     assert wait_until(lambda: api.status(customer_key), 200, 20) == 200, api.output()[-3000:]
 
 
+def test_until_the_keys_are_read_the_api_says_so(gate, start, customer_key):
+    """503 for every key and for a signup; the usual answers once the database is there
+    (ops FIX-SCHLUESSEL-503-1225)."""
+    api = start()
+    stranger = f"mt_{uuid.uuid4().hex}"
+    signup = {"json": {"email": f"tc-late-{uuid.uuid4().hex[:8]}@test.local"}, "timeout": 30}
+    for path in ("/agent/me", "/extendedAgentCard"):  # verify_api_key and _api_key_auth
+        r = httpx.get(api.url + path, headers={"X-API-Key": customer_key}, timeout=30)
+        assert (r.status_code, r.headers.get("retry-after")) == (503, "5"), r.text
+    r = httpx.post(f"{api.url}/auth/signup", **signup)
+    assert r.status_code == 503 and "mt_" not in r.text, r.text
+
+    gate.open()
+
+    assert wait_until(lambda: api.status(customer_key), 200, 50) == 200, api.output()[-3000:]
+    assert api.status(stranger) == 403
+    r = httpx.post(f"{api.url}/auth/signup", **signup)
+    assert r.status_code == 200, r.text
+    assert api.status(r.json()["api_key"]) != 403
+
+
 def test_a_start_with_the_database_there_does_not_try_again(gate, start, customer_key):
     gate.open()
     api = start()
@@ -204,9 +226,12 @@ async def test_keys_the_start_could_not_read_are_read_later(monkeypatch):
     monkeypatch.setattr(m, "DB_RETRY_SECONDS", 0)
     monkeypatch.setattr(m, "_db_start_task", None)
     monkeypatch.setattr(m, "API_KEY_DIGESTS", set())
+    monkeypatch.setattr(m, "_api_keys_loaded", False, raising=False)
     monkeypatch.setattr(m, "startup", no_second_pool)
     monkeypatch.setattr(reviewer_access, "_start", nothing)
 
     assert await m.load_api_keys() is False
+    assert m._api_keys_loaded is False
     await asyncio.wait_for(m._db_start_task, 10)
     assert m.API_KEY_DIGESTS == set([pool.row]) and pool.reads == 2
+    assert m._api_keys_loaded is True
