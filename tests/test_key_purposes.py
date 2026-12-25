@@ -80,6 +80,7 @@ MINI_CONFIG = {
             "adresse": None,
             "zugang": "app/chain_keys.py:ipr_anchor_signer",
             "rotationsweg": "x",
+            "ohne_frist": {"BASE_WRITE_KEY": "fixture"},
         }
     },
     "ausgelaufen": {"BASE_WALLET_KEY": "Zweitname, keine Leser mehr"},
@@ -159,17 +160,60 @@ def test_a_rotation_is_reported_from_thirty_days_before(today, expected):
     assert checker.rotation_findings(config, datetime.date.fromisoformat(today)) == expected
 
 
+def _with_interval(tmp_path, **fields) -> list[str]:
+    """What the repo check says about one purpose that has only `fields`."""
+    root = _tiny_repo(tmp_path, {"app/chain_keys.py": ACCESSOR_FILE})
+    config = json.loads(json.dumps(MINI_CONFIG))
+    del config["zwecke"]["ipr-anker"]["ohne_frist"]
+    config["zwecke"]["ipr-anker"].update(fields)
+    return checker.findings(root, config)
+
+
+def test_a_purpose_with_neither_date_nor_reason_is_a_finding(tmp_path):
+    """Ops API-SCHLUESSELFRIST-1224: nine of ten purposes were silent this way."""
+    out = _with_interval(tmp_path)
+    assert len(out) == 1 and "ipr-anker: BASE_WRITE_KEY has neither" in out[0], out
+
+
 @pytest.mark.parametrize("fields", [
     {"gesetzt_am": "2026-12-16"}, {"rotation_tage": 365},
     {"gesetzt_am": "soon", "rotation_tage": 365},
     {"gesetzt_am": "2026-12-16", "rotation_tage": None},
+    {"gesetzt_am": "2026-12-16", "rotation_tage": 0},
+    {"gesetzt_am": "2062-12-16", "rotation_tage": 365},      # a typo would silence it
+    {"ohne_frist": {"BASE_WRITE_KEY": " "}},                 # no reason
+    {"ohne_frist": "because"},                               # names no variable
+    {"gesetzt_am": "2026-12-16", "rotation_tage": 365,
+     "ohne_frist": {"GONE_KEY": "not a variable of this purpose"}},
 ])
-def test_an_incomplete_rotation_entry_is_a_finding(fields):
-    assert len(checker.rotation_findings(_rotating(**fields), datetime.date(2026, 12, 23))) == 1
+def test_an_unusable_interval_is_a_finding(tmp_path, fields):
+    out = _with_interval(tmp_path, **fields)
+    assert len(out) == 1 and out[0].startswith("ipr-anker: "), out
 
 
-def test_a_purpose_without_rotation_date_stays_silent():
-    assert checker.rotation_findings(MINI_CONFIG, datetime.date(2099, 1, 1)) == []
+@pytest.mark.parametrize("fields", [
+    {"gesetzt_am": "2026-12-16", "rotation_tage": 365},
+    {"ohne_frist": {"BASE_WRITE_KEY": "the reason"}},
+])
+def test_a_date_or_a_reason_is_enough(tmp_path, fields):
+    assert _with_interval(tmp_path, **fields) == []
+
+
+def test_a_reason_for_one_variable_does_not_cover_the_others(tmp_path):
+    out = _with_interval(tmp_path, variablen=["BASE_WRITE_KEY", "OTHER_KEY"],
+                         ohne_frist={"OTHER_KEY": "an identifier"})
+    assert len(out) == 1 and "BASE_WRITE_KEY has neither" in out[0], out
+
+
+def test_the_agent_card_key_is_reported_thirty_days_before_its_date():
+    """The date comes from the register, so this holds after a replacement."""
+    config = _config()
+    purpose = config["zwecke"]["agent-card-jws"]
+    due = (datetime.date.fromisoformat(purpose["gesetzt_am"])
+           + datetime.timedelta(days=purpose["rotation_tage"]))
+    line = f"agent-card-jws: rotation due on {due}"
+    assert line in checker.rotation_findings(config, due - datetime.timedelta(days=30))
+    assert line not in checker.rotation_findings(config, due - datetime.timedelta(days=31))
 
 
 def test_the_internal_quota_token_has_a_reader_and_a_rotation_date():
