@@ -94,7 +94,7 @@ def record_spend(tx_hash: str, usdc: float, purpose: str) -> None:
     Never fails the payment: the money has moved, and a bookkeeping error must
     not make the caller believe otherwise. It says so loudly instead.
     """
-    dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack")
+    dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@/moltstack")
     try:
         import psycopg2
 

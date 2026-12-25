@@ -14,7 +14,7 @@ set -euo pipefail
 BASE_DIR="$HOME/moltstack/agents/workspace"
 BASELINE="$BASE_DIR/funnel_baseline.json"
 EXCL="('moltrust','test','system')"
-Q() { psql -h localhost -U moltstack -d moltstack -tAc "$1"; }
+Q() { psql -U moltstack -d moltstack -tAc "$1"; }
 
 # An external agent counts as active if it is in the endorsement graph or has
 # spent on a metered call.

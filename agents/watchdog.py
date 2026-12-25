@@ -2449,9 +2449,8 @@ def check_erc8004_owners(recheck=None) -> dict:
     if recheck is None:
         async def recheck():
             import asyncpg
-            conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"), user="moltstack",
-                                         database=os.getenv("DB_NAME", "moltstack"),
-                                         password=os.getenv("MOLTSTACK_DB_PW"))
+            from app.db_login import db_login
+            conn = await asyncpg.connect(**db_login())
             try:
                 return await erc8004_binding.recheck(conn)
             finally:
