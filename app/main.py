@@ -112,6 +112,7 @@ from app.keyless_register import make_challenge, verify_challenge, verify_pop, p
 from app.did_derivation import derive_did
 from app import key_rotation as _key_rotation
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
+from app import paid_calls as _paid_calls
 from app.provenance.anchor import anchor_batch, anchor_single_calldata
 from app.test_harness.routes import router as test_harness_router
 from app.provenance.confidence import (
@@ -147,6 +148,8 @@ from app.moltguard_discovery import (
 )
 
 app = FastAPI(title="MolTrust API", version="2.5", docs_url=None)
+# Before the first route: a priced route records its answer (app/paid_calls.py).
+app.router.route_class = _paid_calls.PaidRoute
 
 def _ratelimit_key(request) -> str:
     # Delegate to the CIDR-gated resolver so the rate-limit key cannot be
@@ -429,6 +432,13 @@ async def startup():
 
         try:
             async with db_pool.acquire() as conn:
+                await _paid_calls.ensure_table(conn)
+            print("Credit calls table ready")
+        except Exception as e:
+            print(f"Credit calls table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
                 await ensure_first_key_table(conn)
             print("First key table ready")
         except Exception as e:
@@ -529,6 +539,16 @@ async def start_schedulers():
         await _agent_watch.run_once(db_pool)
     _settlement_scheduler.add_job(_scheduled_agent_watch, 'interval',
                                   minutes=_agent_watch.RUN_INTERVAL_MIN, id='agent_watch',
+                                  max_instances=1, coalesce=True)
+    # Charges whose call never came to an end, e.g. after a kill, and kept
+    # answers past their 24 hours (ops FIX-API-WIEDERHOLUNG-1225).
+    async def _scheduled_call_sweep():
+        try:
+            await _paid_calls.sweep(db_pool)
+        except Exception as e:
+            logger.error("credit call sweep failed: %s", type(e).__name__)
+    _settlement_scheduler.add_job(_scheduled_call_sweep, 'interval',
+                                  minutes=_paid_calls.SWEEP_MINUTES, id='credit_call_sweep',
                                   max_instances=1, coalesce=True)
     _settlement_scheduler.start()
     print("Settlement scheduler started (every 30min), agent_watch every "
@@ -1078,11 +1098,11 @@ async def credit_middleware(request: Request, call_next):
     if not api_key:
         return await call_next(request)
 
-    # First registration: no DID linked yet — let it through
-    if not caller_did and path == "/identity/register" and method == "POST":
-        return await call_next(request)
+    # First registration: no DID linked yet — let it through, uncharged
+    first_registration = (not caller_did and path == "/identity/register"
+                          and method == "POST")
 
-    if not caller_did:
+    if not caller_did and not first_registration:
         # 401, not 402. A key with no agent behind it is an authentication
         # problem; 402 says "you are out of credits" and sends the caller to
         # look at a balance that has nothing to do with it. The funnel test
@@ -1104,25 +1124,61 @@ async def credit_middleware(request: Request, call_next):
             }, source="401-no-agent"),
         )
 
+    # One outcome per charge and one run per Idempotency-Key (app/paid_calls.py).
+    call = _paid_calls.Call(caller_did)
+    with _paid_calls.current(call):
+        refusal = await _paid_calls.begin(db_pool, request, call, api_key,
+                                          MAX_REQUEST_BODY_BYTES)
+        if refusal is not None:
+            return refusal
+        if call.replay is not None:
+            response = await call_next(request)
+            return (_paid_calls.mark_replayed(call, response)
+                    if response.status_code < 400 else response)
+        # Failed calls stay free: a handler that raises or answers >= 400 gets
+        # the charge back as an api_refund ledger row. A cancelled request
+        # keeps the charge if its handler may have written.
+        try:
+            if first_registration:
+                response = await call_next(request)
+            else:
+                response = await _charge_and_run(request, call_next, call, cost)
+        except Exception:
+            await _paid_calls.fail(db_pool, call, "raised")
+            raise
+        if response.status_code >= 400:
+            await _paid_calls.fail(db_pool, call, f"answered {response.status_code}")
+        else:
+            await _paid_calls.close(db_pool, call)
+        return response
+
+
+async def _charge_and_run(request: Request, call_next, call, cost: int):
+    """Who pays for this call, then the call. Runs the handler at most once: until
+    25.12.2026 a handler that raised on a plan or on the free tier was caught by
+    the check in front of it and run again, the second time against credits."""
+    method, path, caller_did = request.method, request.url.path, call.did
+
     # --- Paid-tier credits bypass (Phase 2) --------------------------------
     # An agent whose account has an ACTIVE paid subscription does not touch the
     # credit rail: no balance check, no deduct. Metering stays for visibility
     # (bounded payer_usage_meter). Free / bestand / keyless fall through to the
     # normal credit path below.
+    _bypass_payer = None
     try:
         from app.accounts import active_payer_for_did, meter_paid_call
         async with db_pool.acquire() as conn:
             _bypass_payer = await active_payer_for_did(conn, caller_did)
-        if _bypass_payer:
-            resp = await call_next(request)
-            try:
-                async with db_pool.acquire() as conn:
-                    await meter_paid_call(conn, _bypass_payer, caller_did, cost)
-            except Exception:
-                pass
-            return resp
     except Exception as e:
         logger.error("payer bypass check failed for %s: %s", caller_did, type(e).__name__)
+    if _bypass_payer:
+        resp = await call_next(request)
+        try:
+            async with db_pool.acquire() as conn:
+                await meter_paid_call(conn, _bypass_payer, caller_did, cost)
+        except Exception:
+            pass
+        return resp
 
     # --- Free tier ---------------------------------------------------------
     # A registered DID gets an hourly call budget before its credits are
@@ -1130,6 +1186,7 @@ async def credit_middleware(request: Request, call_next):
     # reach here (no DID), and paid accounts returned at the bypass above.
     # Both are best-effort: a failure here must not turn a working call into a
     # 402, so the request falls through to the ordinary credit path.
+    free = claimed = covered = False
     try:
         from app.free_tier import (
             consume_free_call, apply_monthly_floor, covered_by_free_tier,
@@ -1142,34 +1199,39 @@ async def credit_middleware(request: Request, call_next):
         if method == "POST" and path == "/credentials/track-record":
             async with db_pool.acquire() as conn:
                 free = await track_record_is_free(conn, caller_did)
-            if free:
-                return await call_next(request)
         # One credential issuance per DID, free. An agent should be able to hold
         # the thing it came for before deciding whether to pay for more of them.
         if method == "POST" and path == "/credentials/issue":
             async with db_pool.acquire() as conn:
                 claimed = await claim_first_credential(conn, caller_did)
-            if claimed:
-                resp = await call_next(request)
-                if resp.status_code >= 400:
-                    async with db_pool.acquire() as conn:
-                        await release_first_credential(conn, caller_did)
-                return resp
         # The connection is released before the request goes downstream. Holding
         # it across call_next pins a pool slot for the whole request, and the
         # handler then blocks acquiring its own — a deadlock the size of the
         # pool, which is exactly how the credit-middleware CI job hung.
-        from app.credits import resolve_endpoint_key
-        eligible = covered_by_free_tier(resolve_endpoint_key(method, path))
-        async with db_pool.acquire() as conn:
-            covered = eligible and await consume_free_call(conn, caller_did)
-            added = None if covered else await apply_monthly_floor(conn, caller_did)
-        if covered:
-            return await call_next(request)
-        if added:
-            logger.info("free tier: monthly floor topped up %s by %s", caller_did, added)
+        if not (free or claimed):
+            from app.credits import resolve_endpoint_key
+            eligible = covered_by_free_tier(resolve_endpoint_key(method, path))
+            async with db_pool.acquire() as conn:
+                covered = eligible and await consume_free_call(conn, caller_did)
+                added = None if covered else await apply_monthly_floor(conn, caller_did)
+            if added:
+                logger.info("free tier: monthly floor topped up %s by %s", caller_did, added)
     except Exception as e:
         logger.error("free tier check failed for %s: %s", caller_did, type(e).__name__)
+    if claimed:
+        raised = None
+        try:
+            resp = await call_next(request)
+        except Exception as e:
+            resp, raised = None, e
+        if resp is None or resp.status_code >= 400:
+            async with db_pool.acquire() as conn:
+                await release_first_credential(conn, caller_did)
+        if raised:
+            raise raised
+        return resp
+    if free or covered:
+        return await call_next(request)
 
     # MEDIUM-2: Pre-check balance (non-atomic, for early 402 response)
     async with db_pool.acquire() as conn:
@@ -1204,7 +1266,7 @@ async def credit_middleware(request: Request, call_next):
     from app import credit_charge as _credit_charge
     try:
         ref = _credit_charge.endpoint_ref(method, path)
-        new_balance = await _credit_charge.charge(db_pool, caller_did, cost, ref)
+        new_balance = await _paid_calls.charge(db_pool, call, cost, ref)
     except Exception as e:
         # Log only the exception class — `e` itself can serialise
         # asyncpg connection strings (with the password) and similar
@@ -1235,18 +1297,8 @@ async def credit_middleware(request: Request, call_next):
             }, source="402-credits"),
         )
 
-    # Failed calls stay free: a handler that raises or answers >= 400 gets the
-    # charge back as an api_refund ledger row. A cancelled request keeps the
-    # charge; whether its handler wrote is unknown, and charged is the
-    # stricter side.
-    try:
-        response = await call_next(request)
-    except Exception:
-        await _credit_charge.refund(db_pool, caller_did, cost, ref, "raised")
-        raise
+    response = await call_next(request)
     if response.status_code >= 400:
-        await _credit_charge.refund(db_pool, caller_did, cost, ref,
-                                    f"answered {response.status_code}")
         return response
 
     # Operator-level budget meter — no-op for unmetered agents (no
