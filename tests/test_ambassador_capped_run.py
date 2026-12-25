@@ -2,8 +2,8 @@
 
 On 24.12.2026 the ambassador posted its sixth comment at 13:00 UTC, the daily
 cap. From 13:30 on every run ended right after "Comment gate: daily cap reached
-(6/6)" and wrote no "Run done" line. ThreadWatch counts only that line, so at
-17:45 it told Lars that the agent had not run since 13:00.
+(6/6)" and wrote no "Run done" line. ThreadWatch counts only that line, so its
+18:00 run told Lars that the agent had not run for four hours.
 
 The run is exercised with every network call replaced; nothing is posted. The
 lines it logs are then read by the real ThreadWatch probe and the real check.
@@ -34,7 +34,7 @@ finally:
     sys.argv = _saved_argv
 
 LAST_COMMENT = datetime(2026, 12, 24, 13, 0, 30, tzinfo=timezone.utc)
-WATCH = datetime(2026, 12, 24, 17, 45, 0, tzinfo=timezone.utc)
+WATCH = datetime(2026, 12, 24, 18, 0, 0, tzinfo=timezone.utc)
 CAPPED = "daily cap reached (6/6)"
 
 
@@ -100,7 +100,7 @@ def test_capped_afternoon_of_24_december_is_no_stall(gate_closed, tmp_path):
 
 
 def test_an_agent_that_stops_after_the_cap_still_fires(gate_closed, tmp_path):
-    # The cap must not hide a real stop: last capped run 13:30, watch at 17:45.
+    # The cap must not hide a real stop: last capped run 13:30, watch at 18:00.
     lines = _afternoon([])[:3] + _run_lines(
         LAST_COMMENT.replace(minute=30, second=3), gate_closed())
     out = _probe(tmp_path, lines)
