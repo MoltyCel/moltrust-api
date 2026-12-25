@@ -278,6 +278,9 @@ API_KEYS = set(os.getenv("MOLTRUST_API_KEYS").split(","))
 # Digests of the keys in api_keys (app/api_key_store.py): filled at startup and at
 # every issuance. The keys themselves are held nowhere after they were handed out.
 API_KEY_DIGESTS: set[str] = set()
+# True once load_api_keys has read them. Until then a key that is not in memory
+# is not known to be wrong (_known_api_key).
+_api_keys_loaded = False
 # Use a benign default for DATABASE_URL — the previous default contained a
 # `$(...)` shell-injection antipattern that did nothing because the value
 # was never shelled out, but was confusing on review.
@@ -1432,15 +1435,16 @@ async def key_required_handler(request: Request, exc: KeyRequired):
     return JSONResponse(status_code=401, content=content)
 
 
-def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
-    # Declaring the header without a default made FastAPI answer a missing
-    # X-API-Key with 422, a schema error. Agents read that as "my body is
-    # wrong" and start editing the body. Say what is actually missing.
-    if x_api_key is None:
-        raise KeyRequired("X-API-Key header required. Get a key in one call: "
-                          "POST /identity/register-usage (or POST /auth/signup-did)")
+def _known_api_key(x_api_key: str) -> bool:
+    """Whether this is one of our keys. 503 while the keys are not loaded.
+
+    Every comparison with the keys goes through here
+    (scripts/check_keys_need_database.py): if the database was not there at the
+    start, a key that is missing from memory may well be a customer's (ops
+    FIX-SCHLUESSEL-503-1225).
+    """
     if len(x_api_key) > 128:
-        raise HTTPException(403, "Invalid API key")
+        return False
     # Set membership compares byte by byte and stops at the first difference,
     # so the time taken depends on how much of a guess was right. Compare
     # against every key without short-circuiting instead. The key set comes
@@ -1453,26 +1457,29 @@ def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
             matched = True
     if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
         matched = True
-    if not matched:
+    if not matched and not _api_keys_loaded:
+        raise HTTPException(
+            503, "API keys not loaded: the database was unreachable when the API started. "
+                 "This says nothing about your key. Keep it and try again.",
+            headers={"Retry-After": str(DB_RETRY_SECONDS)})
+    return matched
+
+
+def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
+    # Declaring the header without a default made FastAPI answer a missing
+    # X-API-Key with 422, a schema error. Agents read that as "my body is
+    # wrong" and start editing the body. Say what is actually missing.
+    if x_api_key is None:
+        raise KeyRequired("X-API-Key header required. Get a key in one call: "
+                          "POST /identity/register-usage (or POST /auth/signup-did)")
+    if not _known_api_key(x_api_key):
         raise HTTPException(403, "Invalid API key")
     return x_api_key
 
 
 def _api_key_auth(x_api_key: str) -> dict:
-    """{"auth_method": "api_key", "key_id"} for a known key, else 401.
-
-    Compared against every key without short-circuiting, as in verify_api_key.
-    """
-    if len(x_api_key) > 128:
-        raise HTTPException(401, "Invalid API key")
-    provided = x_api_key.encode("utf-8", "surrogateescape")
-    matched = False
-    for known in API_KEYS:
-        if secrets.compare_digest(provided, known.encode("utf-8", "surrogateescape")):
-            matched = True
-    if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
-        matched = True
-    if not matched:
+    """{"auth_method": "api_key", "key_id"} for a known key, else 401."""
+    if not _known_api_key(x_api_key):
         raise HTTPException(401, "Invalid API key")
     return {"auth_method": "api_key", "key_id": x_api_key}
 
@@ -6511,27 +6518,28 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
 
     The mail address is stored and not checked, so it proves nothing: it neither
     refuses a signup nor opens an account that already exists."""
+    if not db_pool:
+        # A key nobody stored would never work (ops FIX-SCHLUESSEL-503-1225).
+        raise HTTPException(503, "Database unavailable")
     key = f"mt_{secrets.token_hex(16)}"
     email_norm = _normalize_email(body.email)
-    payer_ref = None
-    if db_pool:
-        async with db_pool.acquire() as conn:
-            # No lookup by address (ops FIX-SIGNUP-MAIL-1224). Until 25.12.2026 one
-            # key per normalized address was the rule, and whoever named an address
-            # first kept its holder from signing up. It never slowed anybody who
-            # invents addresses; the limits that do are the rate limit above and
-            # the caps in /identity/register. Guard:
-            # docs/invariants/c-unconfirmed-mail-has-no-effect.yaml.
-            await conn.execute(
-                "INSERT INTO api_keys (key, email, email_normalized) VALUES ($1, $2, $3)",
-                _api_key_store.stored_form(key), body.email, email_norm,
-            )
-            API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
-            # Mint the paying-account edge (payer_ref) at key issuance.
-            from app.accounts import create_account_for_key
-            payer_ref = await create_account_for_key(
-                conn, key, body.email, None
-            )
+    async with db_pool.acquire() as conn:
+        # No lookup by address (ops FIX-SIGNUP-MAIL-1224). Until 25.12.2026 one
+        # key per normalized address was the rule, and whoever named an address
+        # first kept its holder from signing up. It never slowed anybody who
+        # invents addresses; the limits that do are the rate limit above and
+        # the caps in /identity/register. Guard:
+        # docs/invariants/c-unconfirmed-mail-has-no-effect.yaml.
+        await conn.execute(
+            "INSERT INTO api_keys (key, email, email_normalized) VALUES ($1, $2, $3)",
+            _api_key_store.stored_form(key), body.email, email_norm,
+        )
+        API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
+        # Mint the paying-account edge (payer_ref) at key issuance.
+        from app.accounts import create_account_for_key
+        payer_ref = await create_account_for_key(
+            conn, key, body.email, None
+        )
     return {"status": "created", "api_key": key, "email": body.email, "payer_ref": payer_ref, "rate_limit": "100 requests/day", "note": "Save this key - it cannot be recovered."}
 
 class DidSignupRequest(BaseModel):
@@ -6621,6 +6629,7 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
 @app.on_event("startup")
 async def load_api_keys() -> bool:
     """Whether the keys were read. If not although there is a pool, it is tried again."""
+    global _api_keys_loaded
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -6628,6 +6637,7 @@ async def load_api_keys() -> bool:
                 for row in rows:
                     API_KEY_DIGESTS.add(_api_key_store.as_stored(row["key"]))
                 print(f"Loaded {len(rows)} API keys from DB")
+            _api_keys_loaded = True
             return True
         except Exception as e:
             print(f"Could not load API keys: {e}")

@@ -39,6 +39,7 @@ def db(monkeypatch):
     for k in (FREE_KEY, PRO_KEY, OTHER_KEY, LEGACY_KEY):
         main.API_KEYS.add(k)
     monkeypatch.setattr(main, "db_pool", fake.pool())
+    monkeypatch.setattr(main, "_api_keys_loaded", True)
     main.limiter.reset()
     yield fake
     main.limiter.reset()
