@@ -71,6 +71,7 @@ REVIEWED = {
     ("app/crypto/hybrid.py", "verify_proof", "ValueError"): "canonical form of the caller's credential",
     ("app/foreign_proof/x401.py", "check_sd_jwt", "ProofError | ValueError"): "x5c of the caller's token",
     ("app/main.py", "ads_demo_endpoint", "ValidationError"): "pydantic, without input and context",
+    ("app/main.py", "validation_error_handler", "RequestValidationError"): "FastAPI's own 422 body, NaN made readable",
     # No answer of the API.
     ("app/track_record.py", "_rpc", "Exception"): "kept for the retry, then logged",
     ("app/subscriptions.py", "report_overage", "stripe.InvalidRequestError"): "asked which error it is",
