@@ -8917,11 +8917,21 @@ async def fantasy_lineup_verify(request: Request, commitment_hash: str = Path(ma
 
 
 class FantasySettleRequest(BaseModel):
-    actual_score: float
-    rank: int | None = Field(default=None)
-    total_entries: int | None = Field(default=None)
-    prize_usd: float | None = Field(default=None, ge=0)
+    # Reported by the lineup's agent, stored once, then summed and averaged in
+    # /sports/fantasy/history. rank and total_entries are integer columns.
+    actual_score: float = Field(ge=-1_000_000, le=1_000_000)
+    rank: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    total_entries: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    prize_usd: float | None = Field(default=None, ge=0, le=1_000_000_000)
     percentile: float | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("total_entries")
+    @classmethod
+    def rank_within_entries(cls, v, info):
+        rank = info.data.get("rank")
+        if v is not None and rank is not None and rank > v:
+            raise ValueError("rank must not be greater than total_entries")
+        return v
 
 
 @app.patch("/sports/fantasy/lineups/settle/{commitment_hash}")
@@ -10264,7 +10274,10 @@ async def configure_delegation(request: Request, api_key: str = Depends(verify_a
     # pro Agent, eine Spalte) — dafuer braucht es getrennte Felder (eigener Durchlauf).
     if constraint_mode not in ("inherit", "restrict", "none", "enforce"):
         raise HTTPException(400, "Invalid constraint_mode")
-    if not isinstance(max_depth_val, int) or max_depth_val < 0 or max_depth_val > 8:
+    # Truthiness would read the string "false" as permission.
+    if not isinstance(permitted, bool):
+        raise HTTPException(400, "delegation_permitted must be true or false")
+    if type(max_depth_val) is not int or max_depth_val < 0 or max_depth_val > 8:
         raise HTTPException(400, "max_depth must be 0-8")
 
     if not db_pool:

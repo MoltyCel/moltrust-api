@@ -16,6 +16,7 @@ abfrage:
     cd /home/moltstack/moltstack && \
     venv/bin/python -m pytest -q -p no:cacheprovider tests/test_k4_hostile_numbers.py \
       tests/test_k4_commit_validates_before_anchor.py tests/test_k4_incident_awareness_date.py \
+      tests/test_k4_settle_and_delegation_values.py \
       >/tmp/inv-request-numbers-finite.out 2>&1; \
     rc=$?; tail -1 /tmp/inv-request-numbers-finite.out; echo "request-numbers-finite-rc=$rc"
 erwartung:
@@ -42,5 +43,7 @@ herkunft: >
   of the daily anchor budget, and a 422 that echoes a NaN stays a 422. In the
   same sweep /compliance/incident started converting an awareness_date offset
   to UTC and refusing a future date. Guard: tests/test_k4_hostile_numbers.py;
-  behaviour: tests/test_k4_commit_validates_before_anchor.py and
-  tests/test_k4_incident_awareness_date.py.
+  behaviour: tests/test_k4_commit_validates_before_anchor.py,
+  tests/test_k4_incident_awareness_date.py and
+  tests/test_k4_settle_and_delegation_values.py (a lineup result with a rank
+  outside its field, and delegation_permitted sent as the string "false").
