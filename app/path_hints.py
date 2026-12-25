@@ -19,7 +19,7 @@ Any other unmatched path keeps {"detail": "Not Found"} and gains the OpenAPI
 link. Scanner paths (backups, secrets, admin panels) are deliberately not
 listed: they have no counterpart and nothing to point at.
 
-Not here, owned by other jobs or repos: GET / (DISC-404-1202),
+Not here: GET / (app/entry_points.py), and what other jobs or repos own:
 /.well-known/x402-payto.json and /.well-known/sd-card/mcp (DISC-404-1202),
 /guard/* (MoltGuard, its own process behind nginx).
 
