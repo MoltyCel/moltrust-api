@@ -27,3 +27,20 @@ kerstenkroehl-0d later identified itself as the author (record_deploy and
 --dienst, now part of this file). From here on the repository is the source.
 `moltstack-webinstall` is source only: it is owned by root and installed by
 Lars, never by a deploy.
+
+## moltrust-web: only reviewed commits
+
+moltrust-web is private, on a plan without rulesets, so GitHub accepts a direct
+push to its main. Since 2026-12-24 (ops FIX-WEB-MAINSCHUTZ-1224) `deploy.sh`
+therefore runs `scripts/web_commit_reviewed.py` before it moves the web
+checkout: every commit since the deployed one has to come from a pull request
+merged into main whose checks ended green. Otherwise nothing is deployed, the
+run counts as `refused` and ALERTS gets one message.
+
+- **A check is red or was cancelled:** re-run it, then start the deploy again
+  (`gh workflow run deploy.yml -R MoltyCel/moltrust-web --ref main`).
+- **Somebody pushed to main directly:** read the commit, then add it with a
+  reason to `web-accepted-commits.txt` by pull request. Reverting it is not
+  enough, later deploys still contain it.
+- **`UNREADABLE`:** GitHub did not answer, or `MOLTYCEL_GH_TOKEN` is missing or
+  lacks Pull requests: read or Actions: read on moltrust-web.
