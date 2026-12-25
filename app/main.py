@@ -292,9 +292,52 @@ SMTP_PASS = os.getenv("SMTP_PASS", "")
 
 # --- Database Pool ---
 db_pool = None
+DB_RETRY_SECONDS = 5
+_db_start_task: asyncio.Task | None = None
+
+
+async def _finish_db_start() -> None:
+    """Repeat the startup handlers that use the pool, once PostgreSQL answers.
+
+    Until 25.12.2026 an API that started without its database ran without it until
+    somebody restarted it (ops DEFEKT-API-START-OHNE-DB-1224).
+    scripts/check_database_start.py turns red on a handler that uses the pool and
+    is not repeated here. The keys come last: the reviewer step first ends the
+    keys whose time is over, and until the keys are there no caller gets in on them.
+    """
+    from app import reviewer_access
+    from app.db_login import db_login
+    began, failed = time.monotonic(), 0
+    while True:
+        await asyncio.sleep(DB_RETRY_SECONDS)
+        try:
+            if db_pool is None:
+                await (await asyncpg.connect(**db_login())).close()
+                await startup()
+            await reviewer_access._start()
+            if await load_api_keys():
+                logger.info("database connected %.0f s after the start, start complete",
+                            time.monotonic() - began)
+                return
+            reason = "API keys not read"
+        except Exception as e:  # noqa: BLE001 - one failed attempt must not end the loop
+            reason = type(e).__name__
+        # The first and then every twelfth attempt: a long outage must not fill the journal.
+        if failed % 12 == 0:
+            logger.warning("database still not usable (%s), trying again every %s s",
+                           reason, DB_RETRY_SECONDS)
+        failed += 1
+
+
+def _retry_db_start() -> None:
+    global _db_start_task
+    if _db_start_task is None or _db_start_task.done():
+        _db_start_task = asyncio.get_running_loop().create_task(_finish_db_start())
+
 
 @app.on_event("startup")
 async def startup():
+    """The pool and the tables. Runs again from _finish_db_start."""
     global db_pool
     # The marker c-app-info-reaches-journal looks for after each start.
     logger.info("app logging ready: INFO from moltrust reaches stderr")
@@ -303,7 +346,8 @@ async def startup():
     try:
         db_pool = await asyncpg.create_pool(**db_login(), min_size=2, max_size=10)
     except Exception as e:
-        print(f"DB pool warning: {e} - running without DB")
+        print(f"DB pool warning: {e} - running without DB, trying again every {DB_RETRY_SECONDS} s")
+        _retry_db_start()
     # Create sports table
     if db_pool:
         try:
@@ -453,6 +497,10 @@ async def startup():
             print("Compliance tables ready")
         except Exception as e:
             print(f"Compliance tables warning: {e}")
+
+
+@app.on_event("startup")
+async def start_schedulers():
     # Start settlement scheduler
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
     global _settlement_scheduler
@@ -486,6 +534,8 @@ async def shutdown():
             print("Settlement scheduler stopped")
         except Exception:
             pass
+    if _db_start_task is not None:
+        _db_start_task.cancel()
     if db_pool:
         await db_pool.close()
 
@@ -6511,7 +6561,8 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
 
 # Load existing keys from DB on startup
 @app.on_event("startup")
-async def load_api_keys():
+async def load_api_keys() -> bool:
+    """Whether the keys were read. If not although there is a pool, it is tried again."""
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -6519,8 +6570,11 @@ async def load_api_keys():
                 for row in rows:
                     API_KEY_DIGESTS.add(_api_key_store.as_stored(row["key"]))
                 print(f"Loaded {len(rows)} API keys from DB")
+            return True
         except Exception as e:
             print(f"Could not load API keys: {e}")
+            _retry_db_start()
+    return False
 
 
 # MoltGuard discovery build-time lookup (Discovery-Phase-2 §9.4 Variante A).
