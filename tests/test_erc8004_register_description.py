@@ -45,3 +45,25 @@ def test_the_description_is_stored(env, stored, route):  # noqa: F811
     assert "ignored_fields" not in r.json()
     did = r.json().get("did") or r.json()["moltrust_did"]
     assert stored.get(did, {}).get("description") == "Checks invoices"
+
+
+def test_no_description_is_stored_as_none(env, stored):  # noqa: F811
+    r = env[-1].post("/identity/erc8004/register", json={
+        "name": f"d-{uuid.uuid4().hex[:6]}", "platform": "base"})
+    assert r.status_code == 200, r.text
+    assert stored[r.json()["moltrust_did"]] == {"description": None}
+
+
+def test_a_nul_character_is_refused_before_anything_is_written(env, stored):  # noqa: F811
+    r = env[-1].post("/identity/erc8004/register", json={
+        "name": f"d-{uuid.uuid4().hex[:6]}", "platform": "base",
+        "description": "Checks\x00invoices"})
+    assert r.status_code == 422, r.text
+    assert "NUL" in r.text
+    assert stored == {}
+
+
+def test_openapi_says_what_becomes_of_both_fields():
+    props = m.ERC8004RegisterRequest.model_json_schema()["properties"]
+    assert "Stored" in props["description"]["description"]
+    assert "not stored" in props["wallet_address"]["description"]
