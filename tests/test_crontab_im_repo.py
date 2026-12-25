@@ -31,9 +31,7 @@ SNAPSHOT = WURZEL / "ops" / "crontab.txt"
 # Einmalprobe vom 02.10., Takt `0 7 2 10 *`, haette 2027 wieder gefeuert. Der
 # Kommentarblock in der Crontab sagte selbst, dass die Zeile danach zu loeschen ist.
 AUSSERHALB = {
-    "~/backup_db.sh",
     "~/monitor.sh",
-    "~/scripts/backup_moltrust.sh",
     "~/scripts/daily_journal.sh",
     "~/moltrust-knowledge/weekly_summary.py",
     "~/moltguard/dist/scripts/x402_manifest.js",
@@ -42,6 +40,7 @@ AUSSERHALB = {
 }
 # ~/daily_report.py ist am 23.10.2026 als scripts/daily_report.py ins Repo gezogen (ops TB-1).
 # ~/moltycelbot/scripts/discovery.py ist am 31.10.2026 als scripts/discovery.py ins Repo gezogen (ops DISC-1).
+# ~/backup_db.sh und ~/scripts/backup_moltrust.sh sind am 23.12.2026 nach scripts/ ins Repo gezogen (ops FIX-DUMP-KLARTEXT).
 
 
 def _aktive_zeilen():

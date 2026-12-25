@@ -21,11 +21,31 @@ the REST service also rejects secret-shaped input independently).
 
 import json
 import re
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
+from urllib.parse import quote
 
 import httpx
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from mcp_refusal import next_step
 
 MOLCHECK_URL = "http://127.0.0.1:3006"
+
+# What a client may run without asking its user (ops ARCADE-KATALOG-1223).
+READ_ONLY = ToolAnnotations(readOnlyHint=True)
+
+TITLES = {
+    "verdict": "MolCheck: verdict on an agent's mandate",
+    "mandate": "MolCheck: show an agent's mandate",
+    "evidence": "MolCheck: transactions behind a verdict",
+    "registry": "MolCheck: list agents with a mandate",
+    "verify": "MolCheck: recompute a verdict",
+}
+
+Agent = Annotated[str, Field(
+    description="Public identifier of the agent: Base address (0x and 40 hex characters), "
+                "did:moltrust or did:web DID, or ERC-8004 reference. Never a key.")]
 
 # --- read-only hard gate (mirror of the TS noSecrets scanner) ----------------
 _SECRET_KEY_NAMES = {
@@ -88,100 +108,139 @@ def reject_if_secret(**inputs: Any) -> Optional[str]:
             "error": "secret_shaped_input_rejected",
             "detail": "MolCheck MCP tools accept only public inputs (agent address / DID / mandate ref). A secret-shaped field was rejected.",
             "field": str(e),
+            "next": "Take the value out of the field and call again.",
         })
 
 
-async def _get(path: str) -> dict:
+class MolCheckError(Exception):
+    """A call MolCheck refused or did not answer, in words for the caller. FastMCP
+    turns it into a tool result with isError=true. It never carries the internal
+    address: raise_for_status put that into the text until 23.12.2026, and left
+    the reason out."""
+
+
+def _segment(agent: str) -> str:
+    """`agent` as one path segment, so it cannot name another route of the service."""
+    agent = agent.strip()
+    if agent in ("", ".", ".."):
+        raise MolCheckError("agent is required: a Base address, a DID or an ERC-8004 reference.")
+    return quote(agent, safe=":")
+
+
+def _reason(r: httpx.Response) -> str:
+    try:
+        body = r.json()
+    except ValueError:
+        return "no reason given"
+    if not isinstance(body, dict):
+        return "no reason given"
+    return str(body.get("detail") or body.get("message") or body.get("error")
+               or "no reason given")[:300]
+
+
+async def _call(method: str, path: str, body: Optional[dict] = None) -> dict:
     async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{MOLCHECK_URL}{path}")
-        r.raise_for_status()
-        return r.json()
+        try:
+            r = await client.request(method, f"{MOLCHECK_URL}{path}", json=body)
+        except httpx.HTTPError:
+            raise MolCheckError("MolCheck did not answer.\n"
+                                f"Next step: {next_step(503)}") from None
+    if r.status_code >= 400:
+        step = next_step(r.status_code, retry_after=r.headers.get("retry-after", ""))
+        raise MolCheckError(f"MolCheck refused the call (HTTP {r.status_code}): {_reason(r)}\n"
+                            f"Next step: {step}")
+    return r.json()
+
+
+async def _get(path: str) -> dict:
+    return await _call("GET", path)
 
 
 async def _post(path: str, body: dict) -> dict:
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.post(f"{MOLCHECK_URL}{path}", json=body)
-        r.raise_for_status()
-        return r.json()
+    return await _call("POST", path, body)
 
 
 def register_molcheck_tools(mcp) -> None:
     """Register the five read-only MolCheck tools on the shared MCP server, each
     as molcheck_<name> and as the deprecated alias moltproof_<name>."""
 
-    async def verdict(agent: str) -> str:
-        """Verdict + per-check breakdown for an agent against its committed mandate.
+    async def verdict(agent: Agent) -> str:
+        """Check whether an on-chain agent kept to the mandate it committed to.
 
-        Read-only. Recomputable from public chain data + the public mandate.
-
-        Args:
-            agent: agent address, did:moltrust / did:web, or ERC-8004 reference (public)
+        Returns the verdict ADHERENT, BREACHED, NEEDS_REVIEW or NO_MANDATE with each
+        single check, as JSON. NO_MANDATE means that the agent has not published one;
+        it says nothing about the agent's conduct. Anyone can recompute the verdict
+        from public chain data and the public mandate (molcheck_verify). For the
+        transactions behind a breach use molcheck_evidence. Read-only, free, no API key.
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/verdict/{agent}"), indent=2)
+            raise MolCheckError(err)
+        return json.dumps(await _get(f"/proof/verdict/{_segment(agent)}"), indent=2)
 
-    async def mandate(agent: str) -> str:
-        """The committed AAE mandate for an agent (venues, position cap, validity).
+    async def mandate(agent: Agent) -> str:
+        """Show the mandate an agent committed to: allowed venues, position cap, validity.
 
-        Read-only.
-
-        Args:
-            agent: public agent identifier (address / DID / ERC-8004 ref)
+        A mandate is a signed statement of what the agent is allowed to do (AAE, Agent
+        Authorization Envelope). Returns JSON; `mandate` is null when the agent has not
+        published one. Read-only, free, no API key.
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/mandate/{agent}"), indent=2)
+            raise MolCheckError(err)
+        return json.dumps(await _get(f"/proof/mandate/{_segment(agent)}"), indent=2)
 
-    async def evidence(agent: str) -> str:
-        """Verdict plus the decoded transactions that breached the mandate.
+    async def evidence(agent: Agent) -> str:
+        """Show the verdict on an agent with the decoded transactions that breached its mandate.
 
-        Read-only.
-
-        Args:
-            agent: public agent identifier (address / DID / ERC-8004 ref)
+        Use it after molcheck_verdict answered BREACHED or NEEDS_REVIEW. Returns JSON with
+        `breaches` and `needs_review`; both are empty when there is nothing to show.
+        Read-only, free, no API key.
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/evidence/{agent}"), indent=2)
+            raise MolCheckError(err)
+        return json.dumps(await _get(f"/proof/evidence/{_segment(agent)}"), indent=2)
 
     async def registry() -> str:
-        """Agents with committed mandates and their current verdict.
+        """List the agents that committed to a mandate, each with its current verdict.
 
-        Read-only. Ranks NO_MANDATE / NEEDS_REVIEW lower.
+        Use it to find an agent to look at with molcheck_verdict or molcheck_evidence.
+        Returns JSON with `count` and `agents`. Read-only, free, no API key, no input.
         """
         return json.dumps(await _get("/proof/registry"), indent=2)
 
     async def verify(
-        agent: str,
-        mandate: dict,
-        actions: list,
-        signature: Optional[dict] = None,
+        agent: Agent,
+        mandate: Annotated[dict, Field(
+            description="The public mandate as returned by molcheck_mandate: an AAE Verifiable "
+                        "Credential as a JSON object.")],
+        actions: Annotated[list, Field(
+            description="The agent's decoded on-chain actions, public data, at least one. "
+                        "Same shape as the actions in molcheck_evidence.")],
+        signature: Annotated[Optional[dict], Field(
+            description="Optional: the signature object of an earlier MolCheck verdict, "
+                        "to check it against the recomputed one.")] = None,
     ) -> str:
-        """Recompute a verdict from public inputs and check its signature.
+        """Recompute a verdict from inputs you supply and check an earlier signature.
 
-        Offline and read-only: no DID/mandate/context is fetched here.
-
-        Args:
-            agent: public agent identifier
-            mandate: the public AAE Verifiable Credential
-            actions: public, already-decoded on-chain actions
-            signature: optional prior MolCheck signature to check
+        Nothing is looked up: the answer depends only on the mandate and the actions in
+        this call, so you can test a verdict without trusting ours. Returns JSON with
+        the recomputed verdict. An empty `actions` list is refused. Read-only, free, no
+        API key.
         """
         err = reject_if_secret(agent=agent, mandate=mandate, actions=actions, signature=signature)
         if err:
-            return err
+            raise MolCheckError(err)
         body: dict = {"agent": agent, "mandate": mandate, "actions": actions}
         if signature is not None:
             body["signature"] = signature
         return json.dumps(await _post("/proof/verify", body), indent=2)
 
     for fn in (verdict, mandate, evidence, registry, verify):
-        doc = fn.__doc__
-        mcp.tool(name=f"molcheck_{fn.__name__}", description=doc)(fn)
-        mcp.tool(name=f"moltproof_{fn.__name__}",
+        doc, title = fn.__doc__, TITLES[fn.__name__]
+        mcp.tool(name=f"molcheck_{fn.__name__}", title=title, description=doc,
+                 annotations=READ_ONLY)(fn)
+        mcp.tool(name=f"moltproof_{fn.__name__}", title=f"{title} (old name)",
                  description=f"Deprecated alias of molcheck_{fn.__name__}; use that name. "
-                             + doc)(fn)
+                             + doc, annotations=READ_ONLY)(fn)

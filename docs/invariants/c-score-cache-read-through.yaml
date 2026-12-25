@@ -1,0 +1,33 @@
+id: c-score-cache-read-through
+titel: No route hands out the raw value of trust_score_cache or a number for a withheld score, and an expired score is computed again
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_score_cache_readers.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "NO RAW SCORE"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-SPIFFE-SCORE-1223, found by ops ALTBINDUNGEN-1211).
+  The cache stores a withheld score as -1.0 and keeps a row after its validity.
+  GET /identity/spiffe/{uri} read the column itself and answered -1.0 with
+  grade F for agents that only had too few endorsers, while /skill/trust-score
+  said null, N/A and withheld for the same DID. GET /attestations/{id} did the
+  same and set expires_at to the time of the call plus an hour, so a score that
+  had run out was stated as valid. Both go through compute_phase2_score since
+  then. This check reads every statement under app/ and services/ with the AST:
+  one that selects the score has to exclude the withheld marker and expired
+  rows, or be listed with a reason in the script. It also compares
+  /attestations with /skill/trust-score on the running API, for a scored and a
+  withheld DID of our own.
+  Same day (ops DEFEKT-SCORE-NULL-1223): GET /x402/verify and GET
+  /a2a/agent-card/{did} did go through compute_phase2_score and then made 0.0
+  of its null, so a new agent looked like one with the worst score. The check
+  now also finds a number put in the place of a missing score, and compares
+  both routes with /skill/trust-score on the running API.

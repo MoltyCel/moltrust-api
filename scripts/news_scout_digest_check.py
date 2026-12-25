@@ -16,8 +16,13 @@ Research filter, which reads the abstract, is not repeated here.
 
     python3 scripts/news_scout_digest_check.py [--max-age-days 3] [LOG]
 
-Prints "news-scout-off-filter=<n> items=<m> digest=<date>" and one line per
-item the filter should have dropped. Without a readable digest younger than
+It also counts the links that already stood in the digest of the day before
+(ops NEWS-SCOUT-BREITE-1220): on 21.12. and 22.12.2026 two items came twice,
+because the cache of sent URLs had dropped them.
+
+Prints "news-scout-off-filter=<n> items=<m> digest=<date>
+news-scout-repeats=<r>" and one line per item the filter should have dropped
+and per repeated item. Without a readable digest younger than
 --max-age-days it prints UNREADABLE and exits 2, so a scout that stopped never
 reads as a pass.
 """
@@ -35,6 +40,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_LOG = os.path.expanduser("~/moltstack/logs/news_scout.log")
 HEADER = re.compile(r"MolTrust News Scout — (\d{4}-\d{2}-\d{2})")
 SECTION = re.compile(r"^\S+ <b>(\w[\w ]*)</b>\s*$")
+# Digests before this day were written with the old cache and are not compared.
+REPEATS_FROM = "2026-12-24"
 ITEM = re.compile(r'^• <a href="([^"]*)">([^<]*)</a>')
 
 
@@ -65,11 +72,34 @@ def last_digest(lines: list[str]) -> tuple[str, list[tuple[str, dict]]] | None:
     return day, items
 
 
+def digest_before(lines: list[str], day: str) -> tuple[str, list[tuple[str, dict]]] | None:
+    """The newest digest of an earlier day than `day`, or None."""
+    starts = [i for i, line in enumerate(lines) if HEADER.search(line)]
+    earlier = [i for i in starts if HEADER.search(lines[i]).group(1) < day]
+    if not earlier:
+        return None
+    later = [i for i in starts if i > earlier[-1]]
+    return last_digest(lines[:later[0]] if later else lines)
+
+
+def repeats(items: list[tuple[str, dict]],
+            before: tuple[str, list[tuple[str, dict]]] | None) -> list[tuple[str, dict]]:
+    """Items whose link the earlier digest already showed."""
+    if before is None or before[0] < REPEATS_FROM:
+        return []
+    old = {item["link"] for _, item in before[1]}
+    return [(section, item) for section, item in items if item["link"] in old]
+
+
 def off_filter(items: list[tuple[str, dict]]) -> list[tuple[str, str, dict]]:
     from agents import news_scout as ns
 
     bad = []
     for section, item in items:
+        if section == ns.GITHUB_TOPIC:
+            if not ns.github_relevant(item):
+                bad.append(("github", section, item))
+            continue
         # Deals and DACH carry their own filter and skip the bare-agent rule
         # (ops NEWS-SCOUT-BREITE-1220); the check reads them the same way.
         if ns.non_ai_agent(item, bare_agent=section not in ns.OWN_FILTER_TOPICS):
@@ -109,10 +139,14 @@ def main(argv=None) -> int:
         print(f"UNREADABLE: letzter Digest vom {day}, {age} Tage alt")
         return 2
     bad = off_filter(items)
-    print(f"news-scout-off-filter={len(bad)} items={len(items)} digest={day}")
+    again = repeats(items, digest_before(lines, day))
+    print(f"news-scout-off-filter={len(bad)} items={len(items)} digest={day} "
+          f"news-scout-repeats={len(again)}")
     for kind, section, item in bad:
         print(f"  {kind} [{section}] {item['title'][:120]}")
-    return 1 if bad else 0
+    for section, item in again:
+        print(f"  repeat [{section}] {item['title'][:120]}")
+    return 1 if bad or again else 0
 
 
 if __name__ == "__main__":

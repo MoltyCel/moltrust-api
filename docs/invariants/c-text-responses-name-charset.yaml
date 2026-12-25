@@ -1,0 +1,24 @@
+id: c-text-responses-name-charset
+titel: Every response with text in it names UTF-8 as its character set
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_text_charset.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "TEXT RESPONSES NAME UTF-8"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-10, from the ASVS 5.0 self-assessment of
+  21.12.2026, V4.1.1). The badge of a signal provider was sent as
+  image/svg+xml without a charset, and so were /badge/{did} and
+  /identity/badge/{did}.svg, which the assessment had not named. Starlette adds
+  the charset to text/* only. This check reads every content type set under
+  app/ with the AST, a constant or a helper's parameter included, and asks the
+  running API for its text pages and the two trust badges.

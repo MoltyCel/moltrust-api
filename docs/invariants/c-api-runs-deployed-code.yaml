@@ -1,0 +1,22 @@
+id: c-api-runs-deployed-code
+titel: The API process was started on the deployed code, documentation aside
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_api_restarts.py --running
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops DEFEKT-NEUSTART-502-1223). Since this job a merge that changes
+  only documentation no longer restarts the API. The other side of that is a
+  change to code that is deployed and not running, with every other check green:
+  the checkout is on main and /health answers. This compares the commit the
+  process was started on with the deployed one.

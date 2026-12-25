@@ -8,15 +8,10 @@ Uses asyncpg pool (same as main app).
 from fastapi import APIRouter, Query, HTTPException, Request
 from typing import Optional, Literal
 import asyncpg
-import os
+
+from app.db_login import db_login
 
 router = APIRouter(prefix="/explorer", tags=["explorer"])
-
-DB_CONFIG = {
-    "host": "localhost",
-    "database": os.getenv("DB_NAME", "moltstack"),
-    "user": "moltstack",
-}
 
 _pool: Optional[asyncpg.Pool] = None
 
@@ -24,7 +19,7 @@ _pool: Optional[asyncpg.Pool] = None
 async def get_pool() -> asyncpg.Pool:
     global _pool
     if _pool is None:
-        _pool = await asyncpg.create_pool(**DB_CONFIG, min_size=1, max_size=5)
+        _pool = await asyncpg.create_pool(**db_login(), min_size=1, max_size=5)
     return _pool
 
 

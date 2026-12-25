@@ -95,6 +95,9 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Token-Ablauf und Resend-Pfad. Bis dahin wird API-Key-Farming nur durch
   5/min/IP und die Sybil-Detection gedämpft, nicht verhindert.
   Ort: `app/main.py`, `SignupRequest` / `signup_for_api_key`.
+  Stand 25.12.2026 (ops FIX-SIGNUP-MAIL-1224): bleibt zurückgestellt, der Schlüssel
+  kommt weiter ohne Bestätigung. Eine fremde Adresse sperrt ihren Inhaber nicht
+  mehr aus, und Kontomails gehen erst raus, wenn die Adresse bestätigt ist.
 
 - **M12 — `PQC_ENFORCE` auf ON** · zurückgestellt bis die Credential-Rotation
   abgeschlossen ist. Der Flip macht die Dual-Signature-Policy verbindlich statt
@@ -811,12 +814,11 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Source:** Credit-Middleware-Sprint Test-Architektur-Entscheidung (Spec V2.1 Section 9.3)
 - **Details:** Die heutige Test-Architektur testet `credit_middleware` gegen die Live-DB mit klar markierten Test-DIDs (`did:moltrust:<16hex>`, `display_name='tc-...'`, `platform='test'`). `credit_balances`/`agents`/`api_keys` werden aufgeräumt; `credit_transactions`-Einträge bleiben wegen append-only Trigger als markierte Audit-Spur in der Live-DB. Über Zeit sammelt sich Test-Müll an (filterbar, aber unschön). Saubere Lösung: separate Test-DB `moltstack_test` mit eigenem Schema-Sync, in Test-Env-Vars verdrahtet, Tests laufen dagegen. Eigene Infrastruktur-Arbeit (DB-Setup, env-Handling, Schema-Sync), deshalb low-priority.
 
-### known_callers Tabelle DROP oder Migration
-- **Status:** Open
-- **Aufwand:** S
+### known_callers Tabelle: bleibt, ist in Benutzung
+- **Status:** Closed 2026-12-25, nichts zu tun
 - **Added:** 2026-05-15
 - **Source:** Working-Tree-Cleanup 2026-05-14 — bei der traffic_monitor.py-Restore aufgedeckt
-- **Details:** Postgres-Tabelle `known_callers` (45 rows, oldest Jan 2026, last write 2026-04-18 — 4 Wochen stale). Wurde von der nie-committeten DB-based v2 von `traffic_monitor.py` befüllt; die heutige Entscheidung war file-based v2 zu restoren, damit wird `known_callers` dauerhaft nicht mehr beschrieben. Nur von `traffic_monitor.py` referenziert (verifiziert via grep). Entscheidung: `DROP TABLE` oder Migration des State-Files zur Tabelle (falls man später doch DB-based will). Pragmatisch: DROP, da file-based jetzt der bewusste Stand ist.
+- **Details:** Die Tabelle wird gebraucht und bleibt. `agents/traffic_monitor.py` und `agents/retention_cleanup.py` schreiben hinein, `agents/traffic_monitor.py` liest sie auch. Der Eintrag vom Mai ging davon aus, dass niemand sie mehr beschreibt; das ist überholt.
 
 ### logrotate permissions fix (moltguard.log)
 - **Status:** Open

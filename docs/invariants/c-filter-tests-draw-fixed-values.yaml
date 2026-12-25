@@ -1,0 +1,29 @@
+id: c-filter-tests-draw-fixed-values
+titel: No test draws a fresh base64url value and demands that the response filter leaves it alone
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Reads tests/ with the AST; nothing is run, fetched or written.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_filter_test_draws.py
+erwartung:
+  operator: contains
+  wert: "FILTER TESTS DRAW FIXED VALUES"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-TEST-ZUFALL-1223). CI run 51413493939 was red in
+  test_the_old_tag_encoding_would_arrive_too and green on the next head, with
+  no change to the test or the filter. The test drew 5000 random tags in
+  base64url and wanted all of them back. The filter takes "sk-" and 20 letters
+  or digits for an API key, and a random tag starts like that in 38 of
+  20,000,000 cases, so about 1 % of the runs were red without an error. It came
+  with #1326 the same day, which turned the assertion around. The filter is
+  right and stays; the test has a fixed seed now. Two more tests with the same
+  defect were listed as open until 24.12.2026 (ops
+  FIX-TEST-ZUFALL-FILTER-1223, red run 51434231673); the list is gone, so a new
+  one is a problem at once. Trigger and silence:
+  tests/test_check_filter_test_draws.py.

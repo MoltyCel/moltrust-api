@@ -39,6 +39,7 @@ from typing import Mapping, Optional
 import asyncpg
 from fastapi.responses import JSONResponse
 
+from app.api_key_store import lookup_forms
 from app.revocation import revoked_among
 
 logger = logging.getLogger("moltrust.revocation_guard")
@@ -135,7 +136,8 @@ async def refuse_revoked_key(pool, api_key: str,
     try:
         async with pool.acquire() as conn:
             owner = await conn.fetchval(
-                "SELECT owner_did FROM api_keys WHERE key = $1 AND active = true", api_key)
+                "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+                lookup_forms(api_key))
             return await refusal(conn, owner, parties)
     except LOOKUP_ERRORS as exc:
         logger.warning("revocation lookup failed: %s", type(exc).__name__)

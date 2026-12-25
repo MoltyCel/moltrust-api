@@ -25,6 +25,7 @@ Setup details:
   short-circuits any actual Basescan / GitHub HTTP call.
 """
 import uuid
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -99,7 +100,25 @@ async def test_deny_unknown_agent_returns_200(async_client):
     assert body["decision"] == "DENY"
     assert body["reason"] == "agent_not_found"
     assert body["trust_score"] is None
-    assert body["register_url"].startswith("https://moltrust.ch")
+
+
+@pytest.mark.parametrize("kind, params", [
+    (None, {}),                                              # agent_not_found
+    ("bare", {}),                                            # score_withheld
+    ("bare", {"allow_cold_start": "true"}),                  # score_withheld, no public data
+    ("seed:20", {}),                                         # insufficient, behavioral
+    ("cold:10", {"allow_cold_start": "true"}),               # insufficient, cold start
+])
+async def test_a_denial_names_a_registration_that_exists(async_client, gate_test_agent, kind, params):
+    """Until 23.12.2026 the address was https://moltrust.ch/register, a 404, and
+    the test asked only how it begins. Now the address is called."""
+    did = await gate_test_agent(kind) if kind else f"did:moltrust:{uuid.uuid4().hex[:16]}"
+    body = (await async_client.get(f"/trust/gate/{did}", params=params)).json()
+    assert body["decision"] == "DENY"
+    url = urlsplit(body["register_url"])
+    assert f"{url.scheme}://{url.netloc}" == "https://api.moltrust.ch"
+    r = await async_client.post(url.path, json={})
+    assert r.status_code == 422, "the route exists and asks for its fields"
 
 
 async def test_default_min_score_is_50(async_client, gate_test_agent):
