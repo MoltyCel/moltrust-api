@@ -25,12 +25,11 @@ async def client(app_with_lifespan, monkeypatch):
     import app.main as m
     from app import admin_totp
 
-    async def no_second_factor(user, code):
-        return False, "missing"
+    async def second_factor_ok(user, code):
+        return True, "ok"
 
     monkeypatch.setattr(m.limiter, "enabled", False, raising=False)
-    monkeypatch.setattr(admin_totp, "check", no_second_factor)
-    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
+    monkeypatch.setattr(admin_totp, "check", second_factor_ok)
     monkeypatch.setitem(m.ADMIN_USERS, USER, {
         "hash": bcrypt.hashpw(RIGHT.encode(), bcrypt.gensalt(rounds=4)).decode(), "role": "admin"})
     transport = ASGITransport(app=app_with_lifespan, raise_app_exceptions=False)

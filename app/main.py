@@ -12019,14 +12019,13 @@ async def admin_login(request: Request, body: AdminLoginRequest):
                        body.username[:32], ip)
         raise HTTPException(401, "Invalid credentials")
     totp_ok, why = await admin_totp.check(body.username, body.code)
-    if not totp_ok and (admin_totp.required() or body.code):
+    if not totp_ok:
         logger.warning("admin login failed: user=%r ip=%s reason=totp-%s",
                        body.username, ip, why)
         raise HTTPException(401, "Invalid credentials" if why in ("invalid", "replayed")
                             else "second factor required")
     token, expires = create_session(body.username)
-    logger.info("admin login ok: user=%s ip=%s totp=%s required=%s",
-                body.username, ip, "yes" if totp_ok else "no", admin_totp.required())
+    logger.info("admin login ok: user=%s ip=%s", body.username, ip)
     out = {
         "token": token,
         "username": body.username,

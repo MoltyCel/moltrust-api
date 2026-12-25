@@ -12,6 +12,8 @@ import bcrypt
 import pytest
 import pytest_asyncio
 
+from tests.reseller_login import TOTP_KEY, with_code
+
 START = "harbour crane lifts nine crates"
 NEW = "violet tram stops at seven bridges"
 COMPANY = "Nordwind Handel GmbH"
@@ -21,6 +23,7 @@ COMPANY = "Nordwind Handel GmbH"
 def _no_rate_limit(monkeypatch):
     import app.main as m
     monkeypatch.setattr(m.limiter, "enabled", False, raising=False)
+    monkeypatch.setenv("RESELLER_ADMIN_TOTP_KEY", TOTP_KEY)
 
 
 async def _db(method, sql, *args):
@@ -51,7 +54,7 @@ async def account(async_client):
 
 
 async def _login(client, acct, password):
-    return await client.post("/reseller/login", json={"login": acct["login"], "password": password})
+    return await with_code(lambda path, body: client.post(path, json=body), acct["login"], password)
 
 
 async def _change(client, acct, old, new):
