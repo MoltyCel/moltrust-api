@@ -53,9 +53,8 @@ OTHER_APP = {
 LISTS_METHODS = {"api_route", "add_api_route"}
 METHODS = {"get", "post", "put", "patch", "delete"} | LISTS_METHODS
 ADMIN_HEADER = "x-admin-key"
-# Calls that raise for everybody without an admin session or key.
-ADMIN_GUARDS = {"_get_admin_session", "verify_admin", "require_listed_admin",
-                "require_reseller_admin"}
+# Calls that raise for everybody without an admin session.
+ADMIN_GUARDS = {"_get_admin_session", "require_listed_admin", "require_reseller_admin"}
 
 
 def is_public(path: str) -> bool:
