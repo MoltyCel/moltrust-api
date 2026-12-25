@@ -460,7 +460,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** `POST /identity/register` liefert aktuell ein vollständiges signiertes `AgentTrustCredential` **ohne** AAE-Envelope. AAE läuft separat über `POST /delegation/configure` und ist in `agent-card.json` als eigene Extension deklariert. Die Developer-Seite behauptet aber "Every MolTrust credential embeds an Agent Authorization Envelope" — im Ist-Zustand eine Falschaussage. Lars-Entscheidung: API erweitern, damit das Credential die AAE tatsächlich trägt. Voller WORKFLOW-Pfad (Spec mit 9 Sections, Cross-Review, Tests, PR). **Sequenzierung mit Credit-Middleware-Idempotency koordinieren** — beide ändern Schema, beide berühren `/identity/register`-Pfad, sollten nicht parallel laufen. moltrust-web kann die "embedded"-Darstellung erst nach Merge auf "embedded" heben; bis dahin entschärft PR1 die Falschaussage zu "separater delegation/configure-Schritt".
 
 ### Credit-Middleware Idempotency-Mechanismus
-- **Status:** Open
+- **Status:** Umgesetzt mit ops FIX-API-WIEDERHOLUNG-1225 (`app/paid_calls.py`, Kopfzeile `Idempotency-Key`, 24 Stunden je DID und Route)
 - **Aufwand:** L
 - **Added:** 2026-05-15
 - **Source:** GPT-5 Cross-Review der Credit-Middleware-Spec V2 (CRITICAL F), bewusst Out-of-Scope des heutigen Schema-Alignment-Sprints
@@ -560,7 +560,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** Das D1-Schema führt `tool_allowlist` als `Obligation`-Flag, aber **ohne Inhaltsmodell** (welche Tools konkret erlaubt sind). In v1 daher **deklarativ/inert** — DARF nicht für Enforcement herangezogen werden, bis ein Tool-Constraint-Inhaltsmodell entschieden ist. Reviewer-Optionen (nicht entschieden, **nicht erfunden**): `ToolConstraint[]` direkt im Schema vs. externer Referenz-Hash. **Ausdrücklich KEIN D1-Blocker** (Lars-Entscheidung) — eigenes Follow-up. Relevant erst, sobald `obligations` tatsächlich enforced werden.
 
 ### §9.2 global: Debit-vor-call_next für alle 12 paid Routes (sauberer Endzustand)
-- **Status:** Debit-vor-`call_next` seit 2026-12-17 für alle bepreisten Routen umgesetzt (ops EXT-HASSAN-1214, siehe „Credit-Middleware process-wide-Scope + Inversion" unten). Offen bleibt die Doppel-Belastung bei Retry ohne `Idempotency-Key`.
+- **Status:** Debit-vor-`call_next` seit 2026-12-17 für alle bepreisten Routen umgesetzt (ops EXT-HASSAN-1214, siehe „Credit-Middleware process-wide-Scope + Inversion" unten). Mit `Idempotency-Key` bucht eine Wiederholung seit ops FIX-API-WIEDERHOLUNG-1225 nicht noch einmal; ohne die Kopfzeile ist sie ein neuer Aufruf.
 - **Aufwand:** L
 - **Added:** 2026-05-18
 - **Source:** Idempotency-Spec D1 (PR #34) — Lars: Option A (keyed-only vor call_next) bestätigt

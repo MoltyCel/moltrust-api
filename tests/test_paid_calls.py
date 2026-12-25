@@ -242,8 +242,8 @@ async def test_a_sent_again_gets_the_first_answer(async_client, caller, route):
     again = await c.send(async_client)
     await _once(c)
     assert (again.status_code, again.json()) == (first.status_code, first.json())
-    assert again.headers.get("idempotent-replayed") == "true"
-    assert "idempotent-replayed" not in first.headers
+    assert again.headers.get("idempotency-replayed") == "true"
+    assert "idempotency-replayed" not in first.headers
 
 
 @pytest.mark.parametrize("route", PRICED)
@@ -287,7 +287,7 @@ async def test_without_a_key_nothing_changes(async_client, caller):
     c = await caller("POST /compliance/assess")
     for _ in range(2):
         response = await c.send(async_client, idem=False)
-        assert response.status_code == 200 and "idempotent-replayed" not in response.headers
+        assert response.status_code == 200 and "idempotency-replayed" not in response.headers
     assert (await _booked(c.did))[0] == 2 * c.cost and await _written(c) == 2
 
 
@@ -302,7 +302,23 @@ async def test_the_key_belongs_to_the_caller_and_the_route(async_client, caller)
     await _once(two)
     elsewhere = await async_client.get(
         f"/identity/verify/{one.did}", headers={"X-API-Key": one.key, "Idempotency-Key": one.idem})
-    assert elsewhere.status_code == 200 and "idempotent-replayed" not in elsewhere.headers
+    assert elsewhere.status_code == 200 and "idempotency-replayed" not in elsewhere.headers
+
+
+async def test_the_same_json_in_another_spelling_is_the_same_request(async_client, caller):
+    c = await caller("POST /compliance/assess")
+    first = await c.send(async_client)
+    spelled = json.dumps(dict(reversed(c.body.items())), indent=2)
+    again = await async_client.post(c.path, content=spelled, headers={
+        "X-API-Key": c.key, "Idempotency-Key": c.idem, "Content-Type": "application/json"})
+    assert again.status_code == 200 and again.json() == first.json()
+    await _once(c)
+
+
+def test_a_body_that_is_no_json_still_has_a_fingerprint():
+    from app.paid_calls import _fingerprint
+    odd = [b"", b"\xff\xfe", b"[" * 200_000, b"1" * 5000, b"{}", b"[]"]
+    assert len({_fingerprint("POST", "/x", "", body) for body in odd}) == len(odd)
 
 
 async def test_a_refused_call_does_not_use_up_the_key(async_client, caller):
@@ -373,13 +389,13 @@ async def test_a_raising_handler_runs_once(async_client, caller, monkeypatch):
             "SELECT first_credential_at FROM free_tier_state WHERE did = $1", c.did) is None
 
 
-@pytest.mark.parametrize("key", ["", "with space", "x" * 256, "schl\xfcssel"])
+@pytest.mark.parametrize("key", ["", "with space", "x" * 256, "schl\xfcssel", "a/b"])
 async def test_a_malformed_key_is_refused(async_client, caller, key):
     c = await caller("POST /compliance/assess")
     response = await async_client.post(
         c.path, json=c.body, headers=[("X-API-Key", c.key), ("Idempotency-Key", key.encode("latin-1"))])
     assert response.status_code == 400
-    assert response.json()["error"] == "idempotency_key_invalid"
+    assert response.json()["error"] == "invalid_idempotency_key"
     assert await _booked(c.did) == (0, 1000)
 
 
@@ -418,6 +434,25 @@ async def test_still_running_after_the_wait_is_409(async_client, caller, monkeyp
     await _once(c)
 
 
+async def test_an_answer_too_large_to_keep_is_not_run_again(async_client, caller, monkeypatch):
+    from app import paid_calls
+    monkeypatch.setattr(paid_calls, "MAX_ANSWER_BYTES", 100)
+    c = await caller("POST /compliance/assess")
+    assert (await c.send(async_client)).status_code == 200
+    again = await c.send(async_client)
+    assert again.status_code == 409 and again.json()["error"] == "idempotency_no_replay"
+    await _once(c)
+
+
+async def test_the_largest_batch_is_kept(async_client, caller):
+    c = await caller("POST /anchors/batch")
+    c.body = {"hashes": [_sha(str(i)) for i in range(1000)]}
+    first = await c.send(async_client)
+    assert first.status_code == 200
+    again = await c.send(async_client)
+    assert again.content == first.content and again.headers["idempotency-replayed"] == "true"
+
+
 # --------------------------------------------------------- what is kept, how long
 
 async def test_the_kept_answer_is_not_readable_and_is_erased_after_a_day(async_client, caller):
@@ -435,7 +470,7 @@ async def test_the_kept_answer_is_not_readable_and_is_erased_after_a_day(async_c
             "UPDATE credit_calls SET created_at = now() - interval '25 hours' WHERE did = $1", c.did)
     # Past its time the key is free, whether the sweep came by or not.
     again = await c.send(async_client)
-    assert again.status_code == 200 and "idempotent-replayed" not in again.headers
+    assert again.status_code == 200 and "idempotency-replayed" not in again.headers
     async with db_pool.acquire() as conn:
         await conn.execute(
             "UPDATE credit_calls SET created_at = now() - interval '25 hours' WHERE did = $1", c.did)
@@ -613,7 +648,7 @@ async def test_a_hang_up_then_the_same_request(server, caller, route):
     again = await server.send(c)
     assert again.status_code < 300, again.text[:300]
     await _once(c)
-    assert again.headers.get("idempotent-replayed") == "true"
+    assert again.headers.get("idempotency-replayed") == "true"
 
 
 @pytest.mark.parametrize("route", _KILLED)
@@ -634,7 +669,7 @@ async def test_e2_killed_after_the_handler(server, caller, route):
     again = await server.send(c)
     assert again.status_code < 300, again.text[:300]
     await _once(c)
-    assert again.headers.get("idempotent-replayed") == "true"
+    assert again.headers.get("idempotency-replayed") == "true"
 
 
 async def test_e1_without_a_key_the_sweep_pays_back(server, caller):

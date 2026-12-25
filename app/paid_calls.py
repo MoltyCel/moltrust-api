@@ -21,6 +21,13 @@ for KEEP_HOURS, per caller and route:
 - the process ended inside a handler that writes: whether it wrote is unknown,
   so it is not run again. 409, and the charge is given back.
 
+Header, key form, 24 hours and error codes follow
+docs/specs/2026-05-18_credit-middleware-idempotency-SPEC.md. Two points differ,
+because a repeated request must not run a second time: a request that comes while
+the first one runs waits for the answer before it reads 409, and an interrupted
+handler that writes is not run again (the spec repeats it without a charge). Free
+calls are covered too.
+
 The answer is recorded around the endpoint function (`PaidRoute`), not in the
 middleware: the only moment without a record is then the function itself. A
 replay takes the same way as the first call, so the key check, the response
@@ -63,12 +70,16 @@ from app.free_tier import FREE_TIER_ENDPOINTS
 logger = logging.getLogger("moltrust.paid_calls")
 
 HEADER = "Idempotency-Key"
-REPLAYED_HEADER = "Idempotent-Replayed"
+REPLAYED_HEADER = "Idempotency-Replayed"
 KEEP_HOURS = 24
 # How long a second request waits for the first one with the same key. Below the
 # 60 seconds after which nginx gives up on us.
 WAIT_SECONDS = 20
 SWEEP_MINUTES = 5
+# A larger answer is not kept, the retry reads 409 idempotency_no_replay. The
+# largest of a priced route is /anchors/batch with 1000 hashes and their proofs,
+# about 1 MB.
+MAX_ANSWER_BYTES = 2 * 1024 * 1024
 # Rows of another process are left alone for this long by the sweep, in case a
 # second one is running against the same database.
 OTHER_RUNNER_GRACE_SECONDS = 120
@@ -78,7 +89,7 @@ REGISTER = "POST /identity/register"
 REPEATABLE = FREE_TIER_ENDPOINTS
 
 RUNNER = uuid.uuid4().hex
-_KEY_RE = re.compile(r"[\x21-\x7e]{1,255}")
+_KEY_RE = re.compile(r"[A-Za-z0-9._:-]{1,255}")
 _SCHEMA = Path(__file__).resolve().parent.parent / "migrations" / "2026-12-25_credit_calls.sql"
 _ROW = ("SELECT call_id, did, ref, cost, charge_tx, refund_tx, state, runner, started_at, "
         "fingerprint, answer, extract(epoch FROM now() - created_at)::float8 AS age "
@@ -142,6 +153,17 @@ def _refusal(status: int, code: str, detail: str, **headers: str) -> JSONRespons
                         headers=headers or None)
 
 
+def _fingerprint(method: str, path: str, query: str, body: bytes) -> str:
+    """What makes two requests the same one. JSON counts by content: a client that
+    writes the same body with other spaces or another order repeats its request."""
+    try:
+        body = json.dumps(json.loads(body), sort_keys=True).encode()
+    except (ValueError, RecursionError):
+        pass  # no JSON, compared byte by byte
+    return hashlib.sha256(json.dumps(
+        [method, path, query, hashlib.sha256(body).hexdigest()]).encode()).hexdigest()
+
+
 async def begin(pool, request, call: Call, api_key: str, max_body: int) -> Response | None:
     """Read the Idempotency-Key and claim it. The answer to give instead, or None
     when the request goes on: as a new call, or as a replay (`call.replay`)."""
@@ -149,8 +171,8 @@ async def begin(pool, request, call: Call, api_key: str, max_body: int) -> Respo
     if key is None:
         return None
     if not _KEY_RE.fullmatch(key):
-        return _refusal(400, "idempotency_key_invalid",
-                        f"{HEADER} takes 1 to 255 printable ASCII characters without spaces. "
+        return _refusal(400, "invalid_idempotency_key",
+                        f"{HEADER} takes 1 to 255 letters, digits and . _ : - characters. "
                         "Nothing was run or charged.")
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > max_body:
@@ -161,9 +183,7 @@ async def begin(pool, request, call: Call, api_key: str, max_body: int) -> Respo
     # retry has to find the first call, so it is filed under the key.
     owner = "key:" + stored_form(api_key) if ref == REGISTER else str(call.did)
     call._material = "\0".join((owner, ref, key)).encode()
-    fingerprint = hashlib.sha256(json.dumps(
-        [method, path, request.url.query, hashlib.sha256(await request.body()).hexdigest()]
-    ).encode()).hexdigest()
+    fingerprint = _fingerprint(method, path, request.url.query, await request.body())
     try:
         return await _claim(pool, call, ref, fingerprint)
     except Exception as e:  # noqa: BLE001 - class only, the text can carry a connection string
@@ -208,7 +228,7 @@ async def _claim(pool, call: Call, ref: str, fingerprint: str) -> Response | Non
                                 "result exists, and use a new key to run it again.")
             if state == "done":
                 if row["answer"] is None:
-                    return _refusal(409, "idempotency_answer_not_kept",
+                    return _refusal(409, "idempotency_no_replay",
                                     f"The first call with this {HEADER} succeeded, its answer "
                                     "could not be kept. Nothing was run or charged again.")
                 call.replay = json.loads(call.unseal(row["answer"]))
@@ -390,7 +410,11 @@ async def _record(call: Call, result) -> None:
     answer = None
     try:
         if call._material:
-            answer = call.seal(_pack(result))
+            packed = _pack(result)
+            if len(packed) > MAX_ANSWER_BYTES:
+                logger.warning("answer of call %s has %d bytes, not kept", call.id, len(packed))
+            else:
+                answer = call.seal(packed)
     except Exception as e:  # noqa: BLE001 - class only, the text can carry the answer
         logger.error("answer of call %s cannot be kept: %s", call.id, type(e).__name__)
     try:
@@ -430,7 +454,7 @@ def recorded(endpoint, ref: str):
 OPENAPI_EXTRA = {
     "parameters": [{
         "name": HEADER, "in": "header", "required": False,
-        "schema": {"type": "string", "minLength": 1, "maxLength": 255},
+        "schema": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,255}$"},
         "description": "Makes a retry safe. Use a new random value (a UUID) per call and send it "
                        "again with the same request if the answer was lost: you get the first "
                        f"answer, with the header {REPLAYED_HEADER}: true and its Age in seconds, "
@@ -440,8 +464,9 @@ OPENAPI_EXTRA = {
     "responses": {"409": {
         "description": f"Conflict. With an {HEADER}: the key was used for a different request "
                        "(idempotency_key_reused), the first call still runs "
-                       "(idempotency_in_progress), or it was interrupted "
-                       "(idempotency_outcome_unknown). Nothing was run or charged.",
+                       "(idempotency_in_progress), it was interrupted "
+                       "(idempotency_outcome_unknown), or its answer was too large to keep "
+                       "(idempotency_no_replay). Nothing was run or charged by this request.",
     }},
 }
 
