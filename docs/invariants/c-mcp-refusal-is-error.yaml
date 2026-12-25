@@ -24,4 +24,6 @@ herkunft: >
   about one that returns its error. The check calls every tool from services/ of
   the assembled server, and a new one it does not know is a finding too. The
   tools of the moltrust-mcp-server package have tests/test_refusals_are_errors.py
-  in their own repository. Trigger and silence: tests/test_mcp_hosted_refusals.py.
+  in their own repository. A 403 also has to say where a valid key comes from: the
+  API answers it to a key it does not know, and the first version of this text
+  only spoke of the DID. Trigger and silence: tests/test_mcp_hosted_refusals.py.

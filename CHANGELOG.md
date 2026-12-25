@@ -4,6 +4,23 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. A refused call of `canary_*`, `ads_*`,
+  `molcheck_*`, `moltproof_*` or `moltguard_credential_verify` now answers with
+  `isError: true`. Until now the refusal came back as an ordinary result.
+- Refused means: no API key or one the API does not accept, an argument the tool
+  cannot use, a secret or credential in the arguments, or an error status from
+  the service behind the tool. The text names the next step.
+- The text starts with `Error executing tool <name>:`, then the JSON of the
+  refusal. A client that read the text as JSON reads `isError` first.
+- `ads_check` without a verdict, for example with a key the API does not accept,
+  is such an error. The text still says `"disposition": "forbid"`.
+- An answer stays a result, an invalid credential included.
+- The other tools of the endpoint come from the `moltrust-mcp-server` package and
+  change with a later release of it.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first
