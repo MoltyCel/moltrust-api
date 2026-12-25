@@ -90,9 +90,11 @@ from app.provenance.ipr import (
     get_iprs_by_agent, get_ipr_stats, submit_outcome,
 )
 from app.enforcement.envelope_store import (
-    persist_envelope, validate_envelope, EnvelopeValidationError,
+    ensure_ancestors_table, persist_envelope, validate_envelope, EnvelopeValidationError,
 )
-from app.enforcement.evaluator import evaluate_envelope
+from app.enforcement.evaluator import (
+    ancestor_denial, eval_ancestor_revocation, evaluate_envelope,
+)
 from app.enforcement.acceptance_gate import verify_aae_jws, AcceptanceError
 from app.enforcement.delegation_chain import MAX_ANCESTORS
 from app.enforcement import request_signature as _request_signature
@@ -387,6 +389,13 @@ async def startup():
             print("First key table ready")
         except Exception as e:
             print(f"First key table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
+                await ensure_ancestors_table(conn)
+            print("AAE ancestors table ready")
+        except Exception as e:
+            print(f"AAE ancestors table warning: {e}")
 
         try:
             async with db_pool.acquire() as conn:
@@ -10848,7 +10857,9 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
     "ancestor_jws": ["<compact JWS>", ...]}. The challenge nonce comes from
     POST /vc/aae/challenge and is single-use. `ancestor_jws` carries the parent
     AAEs of a delegated envelope inline; retrieval over delegator_aae_uri is deferred.
-    422 invalid/unverifiable, 409 single_use collision.
+    422 invalid/unverifiable, 409 single_use collision. The revocation_check of every
+    ancestor is looked up: 422 with `code` ancestor_revoked or
+    ancestor_revocation_unknown, and the id of that AAE in `ancestor`.
     """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -10887,6 +10898,14 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
                 raise HTTPException(422, f"AAE rejected: {e}")
             except NotImplementedError as e:
                 raise HTTPException(422, str(e))  # did:web = Phase B (egress-proxy)
+        # Step 8 for the ancestors, with the connection back in the pool: how long the
+        # answer takes is up to a host the envelope names.
+        denial = ancestor_denial(await eval_ancestor_revocation(v["ancestors"]))
+        if denial:
+            return JSONResponse(status_code=422, content={
+                "detail": f"AAE rejected: {denial['reason']}",
+                "code": denial["code"], "ancestor": denial["ancestor"]})
+        async with db_pool.acquire() as conn:
             aae_ref = await persist_envelope(
                 conn,
                 aae_id=v["aae_id"],
@@ -10899,6 +10918,7 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
                 taxonomy_version=v["taxonomy_version"],
                 raw_canonical=v["raw_canonical"],
                 issuer_trust_tier=v["issuer_trust_tier"],
+                ancestors=v["ancestors"],
             )
     except HTTPException:
         raise
