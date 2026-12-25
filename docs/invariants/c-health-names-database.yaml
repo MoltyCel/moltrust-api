@@ -1,0 +1,43 @@
+id: c-health-names-database
+titel: API und MoltGuard erreichen ihre Datenbank, und die Deploy-Probe weist eine Antwort ohne Datenbank ab
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    grep -q '^health_verdict()' /home/moltstack/bin/deploy.sh 2>/dev/null || { echo "UNREADABLE health_verdict nicht in deploy.sh"; exit 0; }
+    out=$(DEPLOY_SH_FUNCTIONS_ONLY=1 HEALTH_TRIES=5 HEALTH_SECONDS=8 bash -c '
+      source /home/moltstack/bin/deploy.sh
+      for body in "{\"status\":\"ok\",\"database\":\"unavailable\"}" "{\"status\":\"ok\"}"; do
+        printf "%s\n200" "$body" | health_verdict >/dev/null && echo "BLIND die Deploy-Probe nimmt $body an"
+      done
+      printf "%s\n200" "{\"database\":\"connected\"}" | health_verdict >/dev/null || echo "BLIND die Deploy-Probe weist jede Antwort ab"
+      v=$(probe_api) || echo "OHNE DATENBANK moltrust-api $v"
+      port=$(moltguard_port "$MOLTGUARD_DIR/.env") || port=3000
+      v=$(probe_moltguard "$port") || echo "OHNE DATENBANK moltguard $v"
+      echo gelesen
+    ' 2>/dev/null)
+    case $out in
+      gelesen) echo "beide Dienste mit Datenbank" ;;
+      *gelesen) echo "${out%gelesen}" ;;
+      *) echo "UNREADABLE die Pruefung lief nicht bis zum Ende" ;;
+    esac
+erwartung:
+  operator: contains
+  wert: "beide Dienste mit Datenbank"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops DEFEKT-HEALTH-OHNE-DB-1223): /health antwortet in beiden
+  Diensten auch ohne Datenbank mit 200, und deploy.sh las nur den Statuscode.
+  Gefunden am 23.12.2026 beim Umbau der Datenbank-Anmeldung (ops
+  FIX-ASVS-DB-ZUGANG-1223): ein Deploy, der die Verbindung zur Datenbank
+  verliert, haette als gelungen gegolten und waere live geblieben. Seitdem
+  verlangt die Probe 200 und "database": "connected". Diese Pruefung legt der
+  installierten deploy.sh zwei Antworten ohne Datenbank vor, die sie abweisen
+  muss, und fragt danach beide laufenden Dienste mit derselben Probe. Meldet
+  sie OHNE DATENBANK mit Code 200, laeuft der Dienst und erreicht PostgreSQL
+  nicht. War die Datenbank beim Start der API weg, versucht die API es seit ops
+  DEFEKT-API-START-OHNE-DB-1224 alle fuenf Sekunden selbst wieder; bleibt der
+  Befund, ist PostgreSQL weiter weg.

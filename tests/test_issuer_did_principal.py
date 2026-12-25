@@ -62,9 +62,9 @@ def test_builder_does_not_share_the_constant():
 def test_did_document_leaves_the_content_filter_verbatim():
     import app.main as main
     d = _doc()
-    # The scrubber would corrupt the published key ...
-    assert main.scrub_secrets(d) != d
-    # ... so the route is exempt from it.
+    # Until ops OPENAPI-FILTER-1209 the scrubber corrupted the published key ...
+    assert main.scrub_secrets(d) == d
+    # ... so the route was exempted from it, and stays so.
     assert "/.well-known/did.json" in main._VERBATIM_PATHS
 
 

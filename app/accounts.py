@@ -15,6 +15,8 @@ bestand have no payer_ref and stay ungated. Only NEW signups mint an account.
 import secrets
 import logging
 
+from app.api_key_store import lookup_forms
+
 log = logging.getLogger("accounts")
 
 # Slots granted by one ACTIVE subscription of each tier. A payer's quota is the
@@ -91,7 +93,7 @@ async def create_account_for_key(conn, api_key, email, aws_customer_identifier=N
     Idempotent: if the key already carries a payer_ref, return it unchanged
     (no backfill of other columns onto the bestand).
     """
-    existing = await conn.fetchval("SELECT payer_ref FROM api_keys WHERE key = $1", api_key)
+    existing = await conn.fetchval("SELECT payer_ref FROM api_keys WHERE key = ANY($1::text[])", lookup_forms(api_key))
     if existing:
         return existing
     payer_ref = new_payer_ref()
@@ -100,7 +102,8 @@ async def create_account_for_key(conn, api_key, email, aws_customer_identifier=N
         "VALUES ($1, $2, $3) ON CONFLICT (payer_ref) DO NOTHING",
         payer_ref, email, aws_customer_identifier,
     )
-    await conn.execute("UPDATE api_keys SET payer_ref = $1 WHERE key = $2", payer_ref, api_key)
+    await conn.execute("UPDATE api_keys SET payer_ref = $1 WHERE key = ANY($2::text[])",
+                       payer_ref, lookup_forms(api_key))
     log.info("payer_ref minted for signup key: %s", payer_ref)
     return payer_ref
 
@@ -108,7 +111,7 @@ async def create_account_for_key(conn, api_key, email, aws_customer_identifier=N
 async def payer_ref_for_key(conn, api_key):
     if not api_key:
         return None
-    return await conn.fetchval("SELECT payer_ref FROM api_keys WHERE key = $1", api_key)
+    return await conn.fetchval("SELECT payer_ref FROM api_keys WHERE key = ANY($1::text[])", lookup_forms(api_key))
 
 
 async def payer_ref_for_did(conn, did):

@@ -1,0 +1,27 @@
+id: c-no-caller-ip-egress
+titel: No outgoing call carries the address of a caller, and no code names an IP lookup service
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_no_caller_ip_egress.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops FIX-IP-DRITTANBIETER-1223, found by reading the code during
+  REICHWEITE-JP-1223. For every new IPv4 /24 RequestLoggerMiddleware sent the
+  full address of the caller to api.ipinfo.io, and to ip-api.com when that
+  failed. The privacy notice and the list of subprocessors named neither. Only
+  the /24 was needed: the result is stored per /24. Operator and country come
+  from two local DB-IP files since the fix (app/network_geo.py). The check reads
+  the Python sources with the AST and shell and JavaScript files line by line. It
+  follows an address through assignments within one function; an address handed to
+  another function under an unusual name is not seen. Negative cases:
+  tests/test_check_no_caller_ip_egress.py; behaviour of a request:
+  tests/test_request_log_no_third_party.py.

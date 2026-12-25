@@ -27,6 +27,7 @@ from typing import Optional
 
 from app.credits import grant_credits, ensure_balance_row
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
+from app.error_log import reference
 
 REF_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -48,7 +49,8 @@ if not WEBHOOK_SECRET:
 
 logger = logging.getLogger("billing")
 router = APIRouter(prefix="/billing", tags=["billing"])
-admin_router = APIRouter(prefix="/admin/billing", tags=["billing-admin"])
+admin_router = APIRouter(prefix="/admin/billing", tags=["billing-admin"],
+                         include_in_schema=False)
 
 # -- Stripe error mapping ---------------------------------------------------
 # Stripe raises one exception family for two very different things: input the
@@ -107,7 +109,6 @@ FREE_TIER = {
     "floor_stacks": False,
     "first_credential_issuance_free": True,
     "anonymous_calls": "unchanged — no DID, no hourly allowance",
-    "retention_months": 0,
 }
 
 TIERS = {
@@ -116,7 +117,6 @@ TIERS = {
         "price": 19,
         "included_slots": 2,
         "addon_slot_price": 6,
-        "retention_months": 12,
         "lookup_key": "mt_v2_base_monthly",
         "annual_lookup_key": "mt_v2_base_annual",
         "sla": "99.5%",
@@ -126,7 +126,6 @@ TIERS = {
         "price": 299,
         "included_slots": 75,
         "overage_per_slot": 3.5,
-        "retention_months": 12,
         "lookup_key": "mt_v2_scale_monthly",
         "annual_lookup_key": "mt_v2_scale_annual",
         "sla": "99.9%",
@@ -135,7 +134,6 @@ TIERS = {
         "name": "MolTrust Additional Agent Slot",
         "price": 6,
         "included_slots": 1,
-        "retention_months": 12,
         "lookup_key": SLOT_LOOKUP_KEY,
         "sla": "99.5%",
     },
@@ -160,7 +158,9 @@ TIERS = {
 # for these plans do not exist yet (CHECKOUT-API-1216). Counting and the 402 at
 # the quota are BELEG-ZAEHLUNG-1216. The numbers must match moltrust.ch/pricing.html;
 # tests/test_billing_plans_verifier.py and moltrust-web
-# tests/test_pricing_consistency.py pin them on both sides.
+# tests/test_pricing_consistency.py pin them on both sides. No plan names a
+# retention period: the customer stores the receipts, MolTrust keeps no copy
+# (invariant c-plans-no-receipt-retention).
 VERIFIER_PLANS = {
     "unit": "receipt",
     "receipt": "A receipt is a signed check decision on another party's agent, "
@@ -196,7 +196,6 @@ VERIFIER_PLANS = {
             "receipts_per_month": 1_000_000,
             "overage_per_10k_receipts": 1,
             "sla": "99.9%",
-            "receipt_retention_months": 12,
             "multiple_users": True,
         },
     },
@@ -340,11 +339,12 @@ def _pool():
 async def _account_for_key(conn, api_key: str):
     """(payer_ref, stripe_customer_id, email) for the key; payer_ref None for a key
     that has no account (env keys, keys from before 2026-07)."""
+    from app.api_key_store import lookup_forms
     row = await conn.fetchrow(
         "SELECT k.payer_ref, a.stripe_customer_id, COALESCE(a.email, k.email) AS email "
         "FROM api_keys k LEFT JOIN accounts a ON a.payer_ref = k.payer_ref "
-        "WHERE k.key = $1",
-        api_key,
+        "WHERE k.key = ANY($1::text[])",
+        lookup_forms(api_key),
     )
     if not row:
         return None, None, None
@@ -383,6 +383,7 @@ async def list_plans():
 @router.post("/checkout")
 async def create_checkout(
     req: CheckoutRequest,
+    request: Request,
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ):
     """
@@ -410,7 +411,9 @@ async def create_checkout(
     if req.tier in _subs.SUBSCRIPTION_TIERS:
         # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
         # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
-        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key)
+        from app.main import _contact_ratelimit_key
+        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key,
+                                    caller=_contact_ratelimit_key(request))
     if req.tier not in TIERS:
         raise HTTPException(
             400, f"Unknown tier: {req.tier}. Use: {sorted(set(TIERS) | set(_subs.SUBSCRIPTION_TIERS))}")
@@ -617,7 +620,7 @@ async def _ads_checkout(req: CheckoutRequest, x_api_key: Optional[str]):
 
 @router.get("/confirm-email")
 async def confirm_email(token: str = ""):
-    """Confirm the mail address for a trial checkout (link from the confirmation mail)."""
+    """Confirm the mail address of an account (link from the confirmation mail)."""
     from app import subscriptions as _subs
     if not token or len(token) > 128:
         raise HTTPException(400, "token missing")
@@ -626,8 +629,9 @@ async def confirm_email(token: str = ""):
     if not ok:
         raise HTTPException(404, "Link unknown or older than 48 hours. Call POST /billing/checkout again for a new one.")
     return {"confirmed": True,
-            "next": "Call POST https://api.moltrust.ch/billing/checkout again with the same "
-                    "API key and body; the answer carries the checkout link."}
+            "next": "Account notices now reach this address. For a trial, call POST "
+                    "https://api.moltrust.ch/billing/checkout again with the same API key "
+                    "and body; the answer carries the checkout link."}
 
 
 @router.post("/portal")
@@ -735,8 +739,7 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
         logger.warning("Webhook signature verification failed")
         raise HTTPException(400, "Invalid signature")
     except Exception as e:
-        logger.error("Webhook error: %s", e)
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, f"Payload could not be read. {reference('billing/webhook', e)}")
 
     # The signature is verified; read the payload as plain JSON. Stripe objects
     # are not dicts since stripe-python 12, and every `.get()` below would raise.

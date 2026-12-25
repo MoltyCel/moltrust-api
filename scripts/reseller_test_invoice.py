@@ -2,7 +2,9 @@
 """Produce a Stripe TEST-mode reseller invoice + fetch its PDF (Nachweis).
 
 Safe by construction: uses STRIPE_SECRET_KEY_TEST only and refuses a live key
-(see app/reseller_invoice._resolve_key). Never sends the invoice.
+(see app/reseller_invoice._resolve_key). Never sends the invoice. Every run
+creates a new test customer; the account's bound customer is a live one and is
+neither read nor changed.
 
 Usage:
   set -a; source ~/.moltrust_secrets; set +a   # needs STRIPE_SECRET_KEY_TEST + DB creds
@@ -31,7 +33,7 @@ async def _lookup(login):
     try:
         row = await conn.fetchrow(
             "SELECT r.payer_ref, r.display_name, r.wholesale_price_cents, r.customer_vat_id, "
-            "a.email, a.stripe_customer_id "
+            "a.email "
             "FROM reseller_accounts r JOIN accounts a ON a.payer_ref = r.payer_ref "
             "WHERE r.login = $1",
             login.strip().lower(),
@@ -60,22 +62,22 @@ def main():
         row, count = asyncio.run(_lookup(args.login))
         price_cents = int(row["wholesale_price_cents"])
         email, name = row["email"], row["display_name"]
-        customer_id = row["stripe_customer_id"]
+        payer_ref = row["payer_ref"]
         vat_id = args.vat_id or row["customer_vat_id"]
     else:
         if args.count is None or args.price_eur is None:
             raise SystemExit("provide --login, or both --count and --price-eur")
         count, price_cents = args.count, int(round(args.price_eur * 100))
-        email, name, customer_id = args.email, args.name, None
+        email, name, payer_ref = args.email, args.name, None
         # Placeholder USt-IdNr (valid DE format, obviously fake) so the Nachweis
         # run can carry the field; a real id replaces it before scharf-schalten.
         vat_id = args.vat_id or "DE999999999"
 
-    result = create_reseller_invoice(
-        count=count, wholesale_price_cents=price_cents, currency="eur",
-        email=email, display_name=name, existing_customer_id=customer_id,
+    result = asyncio.run(create_reseller_invoice(
+        None, payer_ref, count=count, wholesale_price_cents=price_cents, currency="eur",
+        email=email, display_name=name,
         recipient_vat_id=vat_id, finalize=not args.no_finalize,
-    )
+    ))
     print("=== reseller test invoice (Stripe TEST mode, NET / reverse charge) ===")
     for k in ("id", "status", "customer", "currency", "recipient_vat_id",
               "total", "finalized", "finalize_reason", "hosted_invoice_url", "invoice_pdf"):

@@ -206,6 +206,9 @@ def post_share(text: str, author_urn: str | None = None,
     tokens = oauth.load_tokens()
     if not tokens:
         raise RuntimeError("nicht autorisiert — /oauth/linkedin/start zuerst")
+    if oauth.member_check(tokens) == "mismatch":
+        raise RuntimeError("der gespeicherte Token gehört nicht dem erwarteten "
+                           "Mitglied — nichts gepostet")
     token = tokens.get("access_token")
     author = author_urn or tokens.get("author_urn")
     if not token or not author:

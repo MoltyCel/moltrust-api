@@ -32,6 +32,7 @@ import subprocess
 from datetime import datetime, timezone
 
 from app import referral
+from app.db_login import db_host
 
 SQL_PATH = os.path.join(os.path.dirname(__file__), "sql", "registry_export.sql")
 SCHEMA = "moltrust/registry-proof/v1"
@@ -114,7 +115,7 @@ def rows(as_of: str, sql_path: str | None = None) -> list[dict]:
 
 def _psql(as_of: str, sql_path: str | None = None, timeout: int = 300) -> list[dict]:
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-h", db_host(), "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-P", "pager=off",
          "-v", f"AS_OF={as_of}", "-f", os.path.abspath(sql_path or SQL_PATH)],
         capture_output=True, text=True, timeout=timeout)
