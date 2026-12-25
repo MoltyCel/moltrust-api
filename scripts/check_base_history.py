@@ -3,7 +3,8 @@
 
 Asks the internal routes of app/base_history.py on this host, GET only:
 
-  1. an address with far more than 200 transactions on Base yields 200 of them,
+  1. an address with far more than 1000 transactions on Base yields the newest
+     1000, the read MoltGuard starts every wallet with,
   2. the wallet that holds our own ERC-8004 agent yields that agent id,
   3. a request that carries a proxy header, as everything from outside does, is
      refused.
@@ -20,11 +21,11 @@ import urllib.request
 
 BASE = "http://127.0.0.1:8000/internal/base"
 ACTIVE = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-WANTED = 200
+WANTED = 1000
 REGISTRY = "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
 HOLDER, AGENT_ID = "0x8e4cd1e31b4d4114c811e41bd4a01002baec5ee6", "21023"
 
-TRANSACTIONS = f"/transactions/{ACTIVE}?order=asc&limit={WANTED}"
+TRANSACTIONS = f"/transactions/{ACTIVE}?order=desc&limit={WANTED}"
 TOKENS = f"/tokens/{HOLDER}?contract={REGISTRY}"
 
 
