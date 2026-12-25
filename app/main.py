@@ -14168,6 +14168,10 @@ app.include_router(public_usage_router)
 from app.reviewer_access import router as reviewer_access_router  # noqa: E402
 app.include_router(reviewer_access_router)
 
+# Commercial register data against an AAE envelope (ops MANDAT-CHECK-1209).
+from app.mandate_check_routes import router as mandate_check_router
+app.include_router(mandate_check_router)
+
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
 app.include_router(molcheck_router)
