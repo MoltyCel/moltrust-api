@@ -4856,7 +4856,12 @@ async def payment_webhook(request: Request):
     except Exception:
         raise HTTPException(400, "Invalid JSON")
 
-    tx_hash = str(data.get("txHash", ""))[:66]
+    # payment_events is UNIQUE on tx_hash: one spelling, as the poller writes it.
+    from app.usdc import canonical_tx_hash
+    try:
+        tx_hash = canonical_tx_hash(data.get("txHash"))
+    except ValueError:
+        raise HTTPException(400, "txHash must be 32 bytes as hex")
     from_address = str(data.get("from", ""))[:64]
     to_address = str(data.get("to", ""))[:64]
     value = data.get("value", "0")

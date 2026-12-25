@@ -60,15 +60,11 @@ def test_the_deposit_fix_is_the_first_registered_example():
     assert ("usdc_deposits", "tx_hash") in c.read_schema(ROOT).checks
 
 
-def test_the_pending_items_are_the_only_ones():
+def test_nothing_is_pending():
     with open(os.path.join(ROOT, c.REGISTRY), encoding="utf-8") as fh:
         reg = yaml.safe_load(fh)
     pending = sorted(col for e in reg["columns"] if "pending" in e for col in e["columns"])
-    assert pending == [
-        "leak_canary_holds.counterparty_did",
-        "leak_canary_holds.issuer_did",
-        "payment_events.tx_hash",
-    ]
+    assert pending == []
 
 
 def test_the_listed_python_exceptions_are_the_only_ones():
