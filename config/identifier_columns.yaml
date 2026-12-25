@@ -74,6 +74,8 @@ columns:
       - agent_delegations.parent_did
       - agent_delegations.child_did
       - api_keys.owner_did
+      - agent_first_key.did
+      - reviewer_access.did
     reason: >-
       did:moltrust has one spelling by construction (sixteen lower-case hex
       digits, anchored with \Z since 19.12.2026).
@@ -88,6 +90,7 @@ columns:
         - app/agent_profile.py
         - app/referral.py
         - app/agent_watch.py
+        - app/reviewer_access.py
         - app/swarm/trust_score.py
         - app/swarm/endorsement.py
         - app/enforcement/envelope_store.py
