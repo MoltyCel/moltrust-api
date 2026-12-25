@@ -32,7 +32,8 @@ def next_step(status: int, *, retry_after: str = "", writes: bool = False) -> st
         return ("Add credits and call again. GET https://api.moltrust.ch/credits/deposit-info "
                 "says how.")
     if status == 403:
-        return f"Use the API key that belongs to the DID in this call. {_SAME_AGAIN}"
+        return ("Send a valid MolTrust API key, and where the call names a DID the key of "
+                f"that DID. Free key: POST https://api.moltrust.ch/auth/signup. {_SAME_AGAIN}")
     if status == 404:
         return f"Check the identifier. {_SAME_AGAIN}"
     if status == 409:
