@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 
 import ads_mcp_tools as ads  # noqa: E402
+from mcp_refusal import next_step  # noqa: E402
 from moltrust_enforce.client import Verdict  # noqa: E402
 from scripts import check_mcp_refusals as check  # noqa: E402
 
@@ -49,6 +50,11 @@ def test_a_marked_refusal_with_status_and_next_step_is_silent():
 def test_the_check_reports_what_is_missing(text, is_error, finding):
     found = check.judge("t", result(text, is_error), ("402",))
     assert len(found) == 1 and finding in found[0]
+
+
+def test_a_403_says_where_a_valid_key_comes_from():
+    step = next_step(403)
+    assert "valid" in step and check.WAY_TO_A_KEY in step and "DID" in step
 
 
 def test_a_tool_the_check_does_not_know_is_a_finding():
