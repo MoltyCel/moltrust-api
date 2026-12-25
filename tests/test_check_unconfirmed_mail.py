@@ -59,6 +59,29 @@ def test_a_sender_that_does_not_ask_is_found(call):
     assert seen == {("app/x.py", "notify")}
 
 
+def test_the_welcome_mail_to_an_address_from_the_request_is_found():
+    """POST /identity/register until 25.12.2026."""
+    source = ("async def register(conn, body):\n    if body.email:\n"
+              "        asyncio.create_task(send_welcome_email(body.email))\n")
+    assert check.check_source("app/x.py", source)[0] == [
+        "app/x.py:1: register sends mail and does not ask is_confirmed"]
+    asks = source.replace("if body.email:", "if await _mail_confirmed(conn, key, body.email):")
+    assert check.check_source("app/x.py", asks)[0] == []
+
+
+def test_a_mail_domain_that_counts_unconfirmed_is_found():
+    source = "async def gate(conn, key, mail):\n    return _email_domain(mail)\n"
+    assert check.check_source("app/x.py", source)[0] == [
+        "app/x.py:1: gate takes a mail domain and does not ask is_confirmed"]
+    asks = source.replace("return", "return await _mail_confirmed(conn, key, mail) and")
+    assert check.check_source("app/x.py", asks)[0] == []
+
+
+def test_a_helper_that_no_longer_asks_is_found():
+    assert check.check_source("app/x.py", "async def _mail_confirmed(conn, key, mail):\n    return True\n")[0] == [
+        "app/x.py:1: _mail_confirmed does not ask is_confirmed"]
+
+
 def test_silence_a_sender_that_asks_or_is_listed():
     asks = SENDS.replace("    await deliver", "    if await subs.is_confirmed(conn, ref, mail):\n        await deliver")
     assert check.check_source("app/x.py", asks)[0] == []
