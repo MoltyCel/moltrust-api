@@ -152,8 +152,9 @@ def test_a_call_with_known_fields_only_gets_the_same_keys(route):
 
 
 def test_a_caller_that_always_sent_an_unknown_field_keeps_every_key(route):
-    """seed_ecosystem.py sends `name` to /identity/register, which has no such
-    field. It is still 200, and the new key is the only difference."""
+    """A caller may have sent `name` to /identity/register for months, a field
+    the route does not have. It is still 200, and the new key is the only
+    difference."""
     unknown = "display_name" if route.name == ERC8004 else "name"
     r = route.send({unknown: "Scout"})
     assert r.status_code == 200, r.text
