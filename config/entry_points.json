@@ -1,0 +1,46 @@
+{
+  "about": "MolTrust checks and identifies AI agents. An agent has three offers to choose from, in this order: Check, Identity, Trial access. A company needs no registration and starts with a pilot.",
+  "offers": [
+    {
+      "id": "check",
+      "name": "Check",
+      "gives": "The record of another agent: whether its DID is registered or revoked, its credentials, its trust score.",
+      "needs": "nothing, no account and no key",
+      "steps": [
+        "GET /identity/verify/{did}",
+        "GET /skill/trust-score/{did}"
+      ],
+      "example": "https://api.moltrust.ch/identity/verify/did:moltrust:d34ed796a4dc4698"
+    },
+    {
+      "id": "identity",
+      "name": "Identity",
+      "gives": "A DID derived from your own Ed25519 key, a signed credential and an anchor on Base.",
+      "needs": "an Ed25519 key pair you generate and keep, no account",
+      "steps": [
+        "GET /identity/register-challenge",
+        "POST /identity/register-pop"
+      ],
+      "then": "POST /auth/signup-did with the same key returns an API key for this DID."
+    },
+    {
+      "id": "trial",
+      "name": "Trial access",
+      "gives": "A DID and an API key in one call, to try the API.",
+      "needs": "nothing, an empty JSON body is enough",
+      "steps": [
+        "POST /identity/register-usage"
+      ],
+      "limits": "This DID has no key of its own, no credential and no anchor. POST /identity/first-key enters your own key once; a credential and an anchor do not follow from it."
+    }
+  ],
+  "encoding": {
+    "public_key": "hex: 64 characters for the 32 bytes",
+    "signature": "base64url without padding: 86 characters for the 64 bytes. A signature in hex is refused.",
+    "signed": "the challenge string exactly as received, as ASCII bytes"
+  },
+  "companies": {
+    "text": "Check the agents that reach your systems, without an account and without a DID of your own. The first step is a pilot.",
+    "url": "https://moltrust.ch/#contact"
+  }
+}
