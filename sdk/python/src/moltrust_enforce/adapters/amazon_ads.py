@@ -72,6 +72,7 @@ no statement: V1-V4 still recompute the verdict, but nothing attests when it was
 from __future__ import annotations
 
 import datetime as _dt
+import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -304,13 +305,21 @@ def bid_change_bp(current: int, new: int) -> Optional[int]:
 
 
 def minor_units(value: Any) -> Optional[int]:
-    """Currency amount -> integer minor units, rounded half up. Negative or unreadable -> None."""
+    """Currency amount -> integer minor units, rounded half up. Negative, non-finite or unreadable -> None.
+
+    Infinity used to pass `value >= 0 and value == value` and raise OverflowError
+    in `int()`; "1e309" parses to infinity the same way (K4-15, ops KLASSEN-SWEEP-1219).
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value * 100 if value >= 0 else None
     if isinstance(value, float):
-        return int(value * 100 + 0.5) if value >= 0 and value == value else None
+        if not (math.isfinite(value) and value >= 0):
+            return None
+        cents = value * 100 + 0.5
+        # 1e307 is finite, 1e307 * 100 is not.
+        return int(cents) if math.isfinite(cents) else None
     if isinstance(value, str):
         try:
             return minor_units(float(value))

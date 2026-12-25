@@ -1,0 +1,33 @@
+id: c-prediction-sync-delivers
+titel: The wallet sync of MoltGuard still gets a record from Polymarket
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 240
+  # Runs the reader that POST /guard/prediction/wallet-link uses, from the
+  # deployed build, for one wallet whose trades date from 2024. Reads the public
+  # Polymarket data API only: no database, no secrets, nothing is stored. Up to
+  # three tries, a minute apart. The last line is the number of findings, the
+  # lines before name them. No number means UNREADABLE.
+  wert: |
+    cd /home/moltstack/moltguard 2>/dev/null || { echo "UNREADABLE: /home/moltstack/moltguard is missing"; exit 0; }
+    [ -f dist/scripts/check_prediction_sync.js ] || { echo "UNREADABLE: dist/scripts/check_prediction_sync.js is missing"; exit 0; }
+    node dist/scripts/check_prediction_sync.js
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-PREDICTION-SYNC-1223). Polymarket retired its data API
+  v1 on 2026-11-02. From then on every wallet sync failed and answered
+  synced: false, and nobody noticed for seven weeks: the service was up, the
+  route answered 200, and the leaderboard and the credential route went on with
+  figures from October. moltguard#134 moved the sync to v2 and refuses a
+  credential over a sync older than seven days. That refusal is the second
+  consequence of a dead source, so it has to be known within a day. CI of
+  MoltGuard tests against recorded answers and cannot see the live API change.
+  Rule: moltguard docs/invariants/prediction-sync.md.

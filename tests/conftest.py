@@ -259,6 +259,21 @@ def ephemeral_signing_key(monkeypatch):
     monkeypatch.delenv("DID_PRIVATE_KEY_ENCRYPTED", raising=False)
 
 
+@pytest.fixture
+def status_position(monkeypatch):
+    """A granted position in the status lists, for suites with a stand-in pool.
+
+    Every issued credential reserves one (app/status_list.py), and a stand-in
+    pool has no credential_status_entries. Reserving itself is tested in
+    tests/test_check_status_list.py and tests/test_credential_status_routes.py.
+    """
+    from app import status_list
+
+    async def granted(conn, subject_did):
+        return status_list.entries(1, 7)
+    monkeypatch.setattr(status_list, "reserve", granted)
+
+
 @pytest_asyncio.fixture
 async def async_client(app_with_lifespan):
     """httpx.AsyncClient over ASGITransport against the live app."""
@@ -281,6 +296,7 @@ async def credit_test_agent(app_with_lifespan):
     'tc-%' and agents.platform = 'test' — join on from_did to find test ledger rows.
     """
     import uuid as _uuid
+    from app.api_key_store import stored_form
     from app.main import db_pool, API_KEYS
 
     created: list[tuple[str, str]] = []
@@ -305,7 +321,7 @@ async def credit_test_agent(app_with_lifespan):
                 )
                 await conn.execute(
                     "INSERT INTO api_keys (key, email, owner_did) VALUES ($1, $2, $3)",
-                    api_key, f"test+{did[-8:]}@test.local", did,
+                    stored_form(api_key), f"test+{did[-8:]}@test.local", did,
                 )
                 # Start with the hourly free-tier allowance already spent. These
                 # tests are about the credit rail — deduct, 402, ledger,

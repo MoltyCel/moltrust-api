@@ -290,7 +290,7 @@ class TestSeedFloorGuard:
             )
             assert data["grade"] != "F", f"{did}: grade is F — catastrophic"
             assert data["grade"] in ("S", "A", "B"), (
-                f"{did}: grade {data[grade]} too low for seed agent"
+                f"{did}: grade {data['grade']} too low for seed agent"
             )
 
 

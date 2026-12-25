@@ -1,0 +1,196 @@
+{
+ "_note": "GitHub GraphQL, user(login: aeoess).gists, read 2026-12-24; gists updated after 2026-12-16T17:00Z removed, so the answer is the one of the digest run of that day.",
+ "data": {
+  "user": {
+   "login": "aeoess",
+   "gists": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": null
+    },
+    "nodes": [
+     {
+      "name": "0cdb83b0ba1d9a46f6c196214cc59e8b",
+      "description": "Candidate transition cases for personal-agent-protocol#128, v2.2 (not PAP conformance cases)",
+      "isPublic": true,
+      "createdAt": "2026-12-14T04:54:02Z",
+      "updatedAt": "2026-12-15T16:26:09Z",
+      "files": [
+       {
+        "name": "LICENSE"
+       },
+       {
+        "name": "NOTICE.md"
+       },
+       {
+        "name": "build.py"
+       },
+       {
+        "name": "check.py"
+       },
+       {
+        "name": "vectors-v2.1.json"
+       },
+       {
+        "name": "vectors.json"
+       }
+      ]
+     },
+     {
+      "name": "8ee60d80b47949da6e7fe81dd4c1bc02",
+      "description": "APS consumer results for the AliceLabs attribution fixtures (NOSAI-Federation/community#14). Committed SHA-256 e5351931a3fe35db4ba342f4df248c9c9305051d26f1e11dbaa8e2c06065f88a",
+      "isPublic": true,
+      "createdAt": "2026-12-15T06:11:24Z",
+      "updatedAt": "2026-12-15T06:11:25Z",
+      "files": [
+       {
+        "name": "JOB8-RESULTS-APS.json"
+       },
+       {
+        "name": "SIGNING-INPUT-CLARIFICATION.md"
+       }
+      ]
+     },
+     {
+      "name": "39b67031be27b1d2b1ac97da9e541dd1",
+      "description": "Shared operation hash vectors for PAP #71 and #74",
+      "isPublic": true,
+      "createdAt": "2026-11-06T03:35:25Z",
+      "updatedAt": "2026-12-04T19:37:36Z",
+      "files": [
+       {
+        "name": "README.md"
+       },
+       {
+        "name": "check-num.mjs"
+       },
+       {
+        "name": "check-v2.mjs"
+       },
+       {
+        "name": "check.mjs"
+       },
+       {
+        "name": "gen-num.py"
+       },
+       {
+        "name": "gen-v2.py"
+       },
+       {
+        "name": "gen.py"
+       },
+       {
+        "name": "vectors-v2-numbers.json"
+       },
+       {
+        "name": "vectors-v2.json"
+       },
+       {
+        "name": "vectors.json"
+       }
+      ]
+     },
+     {
+      "name": "83b3b43b154e841dbcd9670caf58b019",
+      "description": "Synthetic example for A-Comm Evidence Protocol issue 128: revocation evidence that references the grant and no later transaction (75 controls, offline verifier)",
+      "isPublic": true,
+      "createdAt": "2026-11-28T23:24:26Z",
+      "updatedAt": "2026-11-29T17:23:31Z",
+      "files": [
+       {
+        "name": "LICENSE"
+       },
+       {
+        "name": "LICENSE-revocation-record"
+       },
+       {
+        "name": "MUTATIONS.txt"
+       },
+       {
+        "name": "README.md"
+       },
+       {
+        "name": "RESULTS.txt"
+       },
+       {
+        "name": "VENDORED.md"
+       },
+       {
+        "name": "alt-signed-grant.json"
+       },
+       {
+        "name": "artifacts3.json"
+       },
+       {
+        "name": "block-data-2026-11-28.json"
+       },
+       {
+        "name": "common.mts"
+       },
+       {
+        "name": "encoding.js"
+       },
+       {
+        "name": "jcs.js"
+       },
+       {
+        "name": "mutate.py"
+       },
+       {
+        "name": "ots.js"
+       },
+       {
+        "name": "package-lock.json"
+       },
+       {
+        "name": "package.json"
+       },
+       {
+        "name": "revocation-record.pending.ots.b64"
+       },
+       {
+        "name": "revocation-record.upgraded-2026-11-28.ots.b64"
+       },
+       {
+        "name": "shared3.mts"
+       },
+       {
+        "name": "verify.mts"
+       }
+      ]
+     },
+     {
+      "name": "19b4a7fce3311c8d81a237e04f103264",
+      "description": "APS SDK 9.0.1 replay of the agentic-datacenter mandate vectors at benchmark-v1.7 (grant_bound 14 agree, 0 differ, 1 unresolved)",
+      "isPublic": true,
+      "createdAt": "2026-11-28T20:35:44Z",
+      "updatedAt": "2026-11-28T21:12:15Z",
+      "files": [
+       {
+        "name": "README.md"
+       },
+       {
+        "name": "RESULTS-VARIANT-no-revoke-on-replace.txt"
+       },
+       {
+        "name": "RESULTS.txt"
+       },
+       {
+        "name": "mandate-vectors-grant-bound.json"
+       },
+       {
+        "name": "package-lock.json"
+       },
+       {
+        "name": "package.json"
+       },
+       {
+        "name": "replay.mts"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

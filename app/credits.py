@@ -3,6 +3,8 @@
 import logging
 import re
 
+from app.api_key_store import lookup_forms, stored_form
+
 logger = logging.getLogger("moltrust.credits")
 
 # ---------------------------------------------------------------------------
@@ -34,6 +36,9 @@ ENDPOINT_COSTS = {
     "GET /join": 0,
     "POST /auth/signup": 0,
     "POST /auth/signup-did": 0,
+    # Test accounts for catalog reviewers (ops ARCADE-KATALOG-1223).
+    "POST /auth/reviewer-access": 0,
+    "POST /auth/reviewer-access/claim": 0,
     "GET /auth/github": 0,
     "GET /auth/github/callback": 0,
     "GET /skills": 0,
@@ -206,6 +211,10 @@ async def deduct_credits(conn, did: str, amount: int, reference: str):
 
 async def transfer_credits(conn, from_did: str, to_did: str, amount: int, reference: str):
     """Atomic agent-to-agent transfer. Locks rows in sorted order to prevent deadlocks."""
+    # The credits of a reviewer account are for the review (app/reviewer_access.py).
+    from app.reviewer_access import is_reviewer_did
+    if await is_reviewer_did(conn, from_did):
+        raise ValueError("Credits of a reviewer test account cannot be transferred")
     dids = sorted([from_did, to_did])
     # Lock both rows in deterministic order
     for d in dids:
@@ -279,7 +288,7 @@ async def get_transactions(conn, did: str, limit: int = 50, offset: int = 0) -> 
 async def resolve_did_from_api_key(conn, key: str) -> str | None:
     """Return the owner_did for an API key, or None."""
     return await conn.fetchval(
-        "SELECT owner_did FROM api_keys WHERE key = $1", key
+        "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[])", lookup_forms(key)
     )
 
 
@@ -328,12 +337,16 @@ async def link_api_key_to_did(conn, key: str, did: str):
     if the key doesn't exist in api_keys yet, insert it first.
     """
     result = await conn.execute(
-        "UPDATE api_keys SET owner_did = $1 WHERE key = $2 AND owner_did IS NULL",
-        did, key,
+        "UPDATE api_keys SET owner_did = $1 WHERE key = ANY($2::text[]) AND owner_did IS NULL",
+        did, lookup_forms(key),
     )
     if result == "UPDATE 0":
-        # Key might not be in DB (env-var key) — insert it, then link
+        # Key might not be in DB (env-var key) — insert it, then link. A key that is
+        # there under either form and already linked keeps its owner: ON CONFLICT
+        # alone would not see a row that still holds the key itself.
         await conn.execute(
-            "INSERT INTO api_keys (key, email, owner_did) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET owner_did = $3 WHERE api_keys.owner_did IS NULL",
-            key, "env-hardcoded", did,
+            "INSERT INTO api_keys (key, email, owner_did) SELECT $1::text, $2::text, $3::text "
+            "WHERE NOT EXISTS (SELECT 1 FROM api_keys WHERE key = ANY($4::text[])) "
+            "ON CONFLICT (key) DO UPDATE SET owner_did = $3 WHERE api_keys.owner_did IS NULL",
+            stored_form(key), "env-hardcoded", did, lookup_forms(key),
         )

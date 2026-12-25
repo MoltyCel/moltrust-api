@@ -29,15 +29,24 @@ X-API-Key: mt_...
 {"tier": "verifier_pro"}
 ```
 
-1. First call for a trial plan: HTTP 202 `email_confirmation_required`, and a link goes to the account's mail address (or to `email` in the body if the account has none). A second call within 10 minutes sends no second mail.
-2. `GET /billing/confirm-email?token=…` confirms the address; the link is valid for 48 hours.
+1. First call for a trial plan: HTTP 202 `email_confirmation_required`, and a link goes to the account's mail address (or to `email` in the body if the account has none). A second call within 10 minutes sends no second mail. One network (IPv4 /24, IPv6 /64) gets five links a day to one mail address, over all accounts; the sixth call answers 429.
+2. `GET /billing/confirm-email?token=…` confirms the address for this account; the link is valid for 48 hours.
 3. The same call again: HTTP 200 with `checkout_url`, `trial_days` (28 or 0) and `card_required`.
 
 HTTP 409 if the account already holds this plan (active, in trial or paused); 503 `checkout_not_configured` if a variable below is missing, before anything is written or sent.
 
+## What an address on an account is worth
+
+`POST /auth/signup` stores the address and does not check it. It refuses nobody because of an address, and every call issues a new key with an account of its own. An address counts as confirmed only for the account whose link was opened (`subscriptions.is_confirmed`).
+
+- The notice at 80 % of the receipt quota goes to a confirmed address. An unconfirmed one gets the confirmation link in its place, once per account and month, and the notice with the next counted receipt after the link was opened.
+- Accounts from before 25.12.2026 follow the same rule. Their keys, credits and plans stay as they are; an address already confirmed for a trial stays confirmed.
+
+Guard: invariant `c-unconfirmed-mail-has-no-effect`, tests `tests/test_signup_foreign_mail.py` (ops FIX-SIGNUP-MAIL-1224).
+
 ## One trial per address and per domain
 
-The trial is reserved under the normalized address (as at signup: lowercase, no `+tag`, gmail dots removed) and under the mail domain. Domains in `config/public_mail_domains.txt` only count the address. A reservation moves to a newer link of the same account (the older session is expired at Stripe), is released on `checkout.session.expired`, and is kept for good on `checkout.session.completed`. An account that had its trial gets none again, under any address.
+The trial is reserved under the normalized address (lowercase, no `+tag`, gmail dots removed) and under the mail domain. Domains in `config/public_mail_domains.txt` only count the address. A reservation moves to a newer link of the same account (the older session is expired at Stripe), is released on `checkout.session.expired`, and is kept for good on `checkout.session.completed`. An account that had its trial gets none again, under any address.
 
 Two requests at the same moment get one trial: `reserve_trial` reports success only for rows it wrote itself (or its own pending reservation) and rolls back partial ones, and `bind_trial_session` locks the account's rows before it reads the previous session (ops BILLING-SLOT-1216).
 

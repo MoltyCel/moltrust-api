@@ -57,7 +57,7 @@ class Archive:
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     pool = Pool()
 
     async def none(*a, **k):
@@ -67,10 +67,13 @@ def env(monkeypatch):
         return None, "not_anchored"
 
     monkeypatch.setattr(m, "db_pool", pool)
+    # The route runs the per-key backoff since ops DEFEKT-API-1219-2; it is
+    # tested in tests/test_erc8004_register_sybil_gate.py, not here.
+    monkeypatch.setattr(m, "check_registration_rate", lambda *a, **k: None)
     monkeypatch.setattr(m, "anchor_registration", anchor)
     monkeypatch.setattr(m, "erc8004_register_for_platform", lambda platform, did: {})
     monkeypatch.setattr(m, "issue_credential",
-                        lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
+                        lambda did, typ, claims, **kw: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "_vc_archive", Archive())
     monkeypatch.setattr(m, "link_api_key_to_did", none)
     monkeypatch.setattr(m, "ensure_balance_row", none)

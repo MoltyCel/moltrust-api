@@ -1,7 +1,14 @@
 """MoltGuard MCP Tools — extends the MolTrust MCP server with integrity tools."""
 
+import json
+
 import httpx
-from typing import Any
+from typing import Annotated, Any
+
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from mcp_refusal import next_step
 
 MOLTGUARD_URL = "http://127.0.0.1:3003"
 
@@ -18,6 +25,39 @@ async def _guard_post(path: str, body: dict) -> dict:
         r = await client.post(f"{MOLTGUARD_URL}{path}", json=body)
         r.raise_for_status()
         return r.json()
+
+
+# What the reasons of POST /api/credential/verify mean, in words.
+_REFUSED = {
+    "expired": "the credential has expired",
+    "subject_revoked": "the DID it was issued to has been revoked",
+}
+
+
+class MoltGuardError(Exception):
+    """MoltGuard gave no answer to the question. Raised, so the client sees isError."""
+
+
+def _credential_verdict(status: int, data: dict) -> str:
+    """The text for one answer of POST /api/credential/verify.
+
+    `reason` and `subject_revoked` go out as MoltGuard gave them. It sends no
+    `reason` when the signature does not verify.
+    """
+    if status == 503 and data.get("error") == "revocation_status_unavailable":
+        raise MoltGuardError("NO VERDICT — the revocation status could not be read.\n\n"
+                             f"error: revocation_status_unavailable\nNext step: {next_step(503)}")
+    if status != 200:
+        raise MoltGuardError(f"Error {status}: {json.dumps(data)}\nNext step: {next_step(status)}")
+    if data.get("valid") is True:
+        return f"VALID credential\n\n{json.dumps(data['payload'], indent=2)}"
+    reason = data.get("reason")
+    if not reason:
+        return "INVALID — signature verification failed."
+    text = f"INVALID — {_REFUSED.get(reason, 'refused by MoltGuard')}.\n\nreason: {reason}"
+    if data.get("subject_revoked"):
+        text += f"\nsubject_revoked: {json.dumps(data['subject_revoked'])}"
+    return text
 
 
 def register_moltguard_tools(mcp):
@@ -146,20 +186,33 @@ def register_moltguard_tools(mcp):
         data = await _guard_post("/api/credential/issue", {"address": address})
         return json.dumps(data, indent=2)
 
-    @mcp.tool()
-    async def moltguard_credential_verify(jws: str) -> str:
-        """Verify a MoltGuard Verifiable Credential JWS signature.
+    # Served instead of the package's tool of the same name, see mcp_http.py.
+    @mcp.tool(title="Wallet credential: verify", annotations=ToolAnnotations(readOnlyHint=True))
+    async def moltguard_credential_verify(
+        jws: Annotated[str, Field(
+            description="JWS compact serialization string from a MoltGuard credential")],
+    ) -> str:
+        """Verify a MoltGuard Verifiable Credential (JWS).
 
-        Checks the Ed25519 signature and returns the credential payload if valid.
+        Checks the Ed25519 signature, the expiry and whether the DID it was
+        issued to has been revoked. Returns the credential payload if valid,
+        otherwise the reason: a failed signature, `expired`, or
+        `subject_revoked` with the DID, the time and the reason of the
+        revocation.
 
         Args:
             jws: JWS compact serialization string from a MoltGuard credential
         """
-        import json
-        data = await _guard_post("/api/credential/verify", {"jws": jws})
-        if data.get("valid"):
-            return f"VALID credential\n\n{json.dumps(data['payload'], indent=2)}"
-        return "INVALID — signature verification failed."
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(f"{MOLTGUARD_URL}/api/credential/verify", json={"jws": jws})
+        try:
+            data = r.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise MoltGuardError(f"Error {r.status_code}: MoltGuard did not answer with a JSON "
+                                 f"object.\nNext step: {next_step(503)}")
+        return _credential_verdict(r.status_code, data)
 
     # --- MT Shopping Tools ---
 

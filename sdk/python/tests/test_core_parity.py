@@ -90,6 +90,23 @@ def test_vendored_ratify_does_not_import_the_server_package():
     assert "from app." not in VENDORED_RATIFY.read_text()
 
 
+# --- Delegationskette fuer V5: dieselbe Regel -----------------------------------------
+
+def test_vendored_chain_walk_differs_in_exactly_one_line():
+    here = pathlib.Path(__file__).resolve()
+    vendored = here.parents[1] / "src" / "moltrust_enforce" / "_chain.py"
+    server = next((p / "app" / "enforcement" / "delegation_chain.py" for p in here.parents
+                   if (p / "app" / "enforcement" / "delegation_chain.py").is_file()), None)
+    if server is None:
+        pytest.skip("server chain walk not reachable from here (SDK checked out standalone)")
+    a, b = server.read_text().splitlines(), vendored.read_text().splitlines()
+    assert len(a) == len(b), "vendored chain walk has a different line count"
+    differing = [(x, y) for x, y in zip(a, b) if x != y]
+    assert differing == [
+        ("from app.enforcement.enforce_check import grant_attenuation_problem",
+         "from ._core import grant_attenuation_problem")]
+
+
 # --- Verhaltenskorpus: dieselben Eingaben, dieselben Digests -------------------------
 
 ADDR = "0xABCDEF0123456789ABCDEF0123456789ABCDEF01"

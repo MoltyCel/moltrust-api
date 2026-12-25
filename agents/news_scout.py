@@ -26,7 +26,8 @@ import httpx
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify
+from agents import news_scout_github as github
+from app import gh, notify
 
 notify.silence_http_request_logs()
 
@@ -140,6 +141,15 @@ TOPICS = [
         "keywords": [],
         "feeds": [],
     },
+    # GitHub: gists of watched authors, issues and discussions of watched
+    # repositories, from config/news_scout_github.yaml through the GitHub API
+    # (ops NEWS-SCOUT-GITHUB-QUELLE-1223). No feeds, no Google News.
+    {
+        "emoji": "🐙",
+        "name": "GitHub",
+        "keywords": [],
+        "feeds": [],
+    },
     {
         "emoji": "📄",
         "name": "Research",
@@ -167,7 +177,9 @@ TOPICS = [
 # the same story. Both lists are matched against the normalised source name or
 # host, so a new entry is one lowercase string.
 
-NO_EDITORIAL_SOURCES = {"howl.link"}
+# LinkedIn: company posts and advertising (digest of 22.12.2026, one Gartner
+# download offer twice).
+NO_EDITORIAL_SOURCES = {"howl.link", "linkedin", "linkedin.com"}
 # Outlets that rewrite or repost what others published: TokenPost and KuCoin
 # news rewrite company updates, Phys.org reposts university press releases
 # (the HKU "Know Your Agent" report of 30.11.2026 came in both ways; the
@@ -424,6 +436,7 @@ def watchlist() -> dict:
                 "re": _phrase_re(spec["names"]),
             })
         topics = [(field, _phrase_re(phrases)) for field, phrases in data["deal_topics"].items()]
+        _WL_CACHE["github"] = github.load_config()
         _WL_CACHE["data"] = data
         _WL_CACHE["groups"] = groups
         _WL_CACHE["topics"] = topics
@@ -471,6 +484,7 @@ def _has_ai_agent_context(low: str) -> bool:
 # funding"), per CLAUDE.md "Eine Verneinung ist keine Bejahung".
 DEALS_TOPIC = "Deals"
 DACH_TOPIC = "DACH"
+GITHUB_TOPIC = "GitHub"
 OWN_FILTER_TOPICS = (DEALS_TOPIC, DACH_TOPIC)
 
 _ACQ_WORDS = (
@@ -500,13 +514,18 @@ _VALUATION_AFTER = re.compile(r"^\s*(?:\w+\s+)?(?:valuation|bewertung)\b", re.IG
 _LED_BY = re.compile(r"\bled by ([A-Z][\w&.'’-]*(?:\s+[A-Z][\w&.'’-]*){0,4})")
 _ACQ_PATTERNS = [
     re.compile(r"^(?P<buyer>.+?)\s+(?:to acquire|acquires|acquired|has acquired|will acquire|"
-               r"agrees to acquire|completes acquisition of|closes acquisition of|"
+               r"(?:has\s+)?agree[sd] to (?:acquire|buy)|(?:is\s+)?set to (?:acquire|buy)|"
+               r"completes acquisition of|closes acquisition of|"
                r"buys|to buy|bought|snaps up|übernimmt|kauft)\s+(?P<target>.+)$", re.IGNORECASE),
     re.compile(r"^(?P<buyer>.+?)\s+(?:plans|confirms|completes|closes|announces|eyes|in talks for)"
                r"\s+(?P<target>.+?)\s+(?:acquisition|deal|purchase|buy|übernahme)\b", re.IGNORECASE),
     re.compile(r"^(?P<buyer>.+?)['’]s?\s+(?:acquisition of|purchase of)\s+(?P<target>.+)$",
                re.IGNORECASE),
     re.compile(r"^behind (?P<buyer>.+?)['’]s?\s+(?P<target>.+?)\s+acquisition\b", re.IGNORECASE),
+    # "Die geplante Übernahme von RAD Security durch Arctic Wolf soll ...": case
+    # matters, the buyer ends at the first word in lower case
+    re.compile(r"\b[Üü]bernahme von (?P<target>.+?) durch "
+               r"(?P<buyer>[A-ZÄÖÜ][\w&.-]*(?:\s+[A-ZÄÖÜ][\w&.-]*){0,3})"),
 ]
 _FUND_PATTERN = re.compile(
     r"^(?P<target>.+?)\s+(?:raises|raised|secures|secured|lands|closes|nabs|bags|gets|hits|"
@@ -518,6 +537,14 @@ _TARGET_TAIL = re.compile(
 _TARGET_DESCRIPTOR = re.compile(
     r"^(?:(?:[\w'’.-]+\s+){0,4}?)(?:startup|start-up|firm|company|provider|specialist|maker|"
     r"vendor|unternehmen|anbieter)\s+", re.IGNORECASE)
+# "AI Agent Security Firm": a description without a name. Only words from this
+# list count, so "The Browser Company" stays a name.
+_UNNAMED_TARGET = re.compile(
+    r"^(?:(?:an?|the|its|ai|agents?|agentic|security|identity|cyber|cybersecurity|data|cloud|"
+    r"software|access|management|governance|compliance|payments?|non-human|machine|"
+    r"israeli|german|swiss|british|french|indian|european|us|uk)\s+)*"
+    r"(?:startup|start-up|firm|company|provider|specialist|maker|vendor|unternehmen|anbieter)$",
+    re.IGNORECASE)
 _PLACE_POSSESSIVE = re.compile(r"^[A-Z][\w-]+['’]s\s+(?=[A-Za-z])")
 _BUYER_PREFIX = re.compile(r"^(?:report|exclusive|breaking|update)\s*:\s*", re.IGNORECASE)
 _TICKER = re.compile(r"\s*\((?:nasdaq|nyse)?:?\s*[A-Z]{1,5}\)")
@@ -577,6 +604,8 @@ def _clean_party(text: str) -> str:
 def _clean_target(text: str) -> str:
     text = _TARGET_TAIL.sub("", text.strip())
     text = _PLACE_POSSESSIVE.sub("", text)
+    if _UNNAMED_TARGET.match(text.strip()):
+        return ""
     text = _TARGET_DESCRIPTOR.sub("", text)
     return _clean_party(text)
 
@@ -625,9 +654,11 @@ def einordnung(details: dict) -> str:
     field = groups[details["field"]]["field"] if details.get("field") in groups else "dieses Feld"
     template = wl["data"]["einordnung"][details["kind"] or "funding"]
     amount = details.get("amount")
+    unnamed = ("ein nicht genanntes Unternehmen" if details["kind"] == "acquisition"
+               else "Das Unternehmen")
     return template.format(
         buyer=details.get("buyer") or "Der Käufer",
-        target=details.get("target") or "Das Unternehmen",
+        target=details.get("target") or unnamed,
         field=field,
         amount=f" ({amount})" if amount else "",
     )
@@ -762,6 +793,13 @@ def dach_score(item: dict) -> int:
     return score
 
 
+def github_relevant(item: dict) -> bool:
+    # the whole title, not headline(): the digest check takes what follows the
+    # last " - " for a publisher, and a thread title may carry its topic there
+    return github.relevant(strip_html(item.get("title", "")), item.get("link", ""),
+                           watchlist()["github"])
+
+
 def _story_words(item: dict) -> set[str]:
     words = re.findall(r"[a-z0-9]+", headline(item).lower())
     return {w for w in words if len(w) > 3 and w not in _STOPWORDS}
@@ -773,6 +811,11 @@ def same_story(a: dict, b: dict) -> bool:
         return False
     shared = wa & wb
     return len(shared) >= 3 and len(shared) >= 0.5 * min(len(wa), len(wb))
+
+
+def same_headline(a: dict, b: dict) -> bool:
+    ha, hb = headline(a).strip().lower(), headline(b).strip().lower()
+    return bool(ha) and ha == hb
 
 
 def mark_unbelegt(results: dict[str, list[dict]], pool: list[dict]) -> None:
@@ -787,6 +830,10 @@ def mark_unbelegt(results: dict[str, list[dict]], pool: list[dict]) -> None:
 
 
 def keep_item(item: dict, topic_name: str) -> bool:
+    if topic_name == GITHUB_TOPIC:
+        # The sources are picked by hand. The rules below are for news: "Travel
+        # agent sample" is an AI agent in the AP2 repository.
+        return github_relevant(item)
     if is_no_editorial(item):
         return False
     if is_imda_story(item):
@@ -809,20 +856,33 @@ def keep_item(item: dict, topic_name: str) -> bool:
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
-def load_cache() -> set:
+CACHE_LIMIT = 500
+
+
+def _cache_entries() -> list[str]:
+    """Hashes of the sent URLs in the order they were sent."""
     if CACHE_FILE.exists():
         try:
-            return set(json.loads(CACHE_FILE.read_text()))
+            return list(json.loads(CACHE_FILE.read_text()))
         except (json.JSONDecodeError, TypeError):
-            return set()
-    return set()
+            return []
+    return []
+
+
+def load_cache() -> set:
+    return set(_cache_entries())
 
 
 def save_cache(urls: set):
+    """Append what is new and keep the CACHE_LIMIT entries sent last. Until
+    23.12.2026 this kept sorted(urls)[-500:]. The entries are hashes, so a full
+    cache dropped a new URL with a small hash at once, and the item came back
+    the next day (digests of 21.12. and 22.12.2026)."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    # Keep last 500 URLs to avoid unbounded growth
-    trimmed = sorted(urls)[-500:]
-    CACHE_FILE.write_text(json.dumps(trimmed, indent=2))
+    stored = _cache_entries()
+    known = set(stored)
+    entries = [e for e in stored if e in urls] + sorted(u for u in urls if u not in known)
+    CACHE_FILE.write_text(json.dumps(entries[-CACHE_LIMIT:], indent=2))
 
 
 def save_heartbeat(status: str, detail: str = ""):
@@ -870,16 +930,20 @@ def parse_date(date_str: str) -> datetime | None:
 # (look-back of 20.12.2026), and a digest built from half the searches must
 # say so instead of reading as a quiet day.
 FETCH_ERRORS: list[str] = []
-RETRY_429_SECONDS = 8.0
+# The live runs of 21.12. and 22.12.2026 still lost 5 and 2 searches with one
+# retry after 8 seconds.
+RETRY_429_SECONDS = (8.0, 30.0)
 
 
 def fetch_rss(url: str, timeout: float = 15.0) -> list[dict]:
     """Fetch and parse an RSS/Atom feed. Returns list of {title, link, published, summary}.
-    A 429 is retried once after RETRY_429_SECONDS."""
+    A 429 is retried after each of the RETRY_429_SECONDS."""
     try:
         resp = httpx.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout, follow_redirects=True)
-        if resp.status_code == 429:
-            time.sleep(RETRY_429_SECONDS)
+        for wait in RETRY_429_SECONDS:
+            if resp.status_code != 429:
+                break
+            time.sleep(wait)
             resp = httpx.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout,
                              follow_redirects=True)
         if resp.status_code != 200:
@@ -969,21 +1033,23 @@ def item_score(item: dict, topic: dict) -> int:
         return deal_score(item) if deals_relevant(item) else 0
     if topic["name"] == DACH_TOPIC:
         return dach_score(item) if dach_relevant(item) else 0
+    if topic["name"] == GITHUB_TOPIC:
+        return github.score(item, watchlist()["github"]) if github_relevant(item) else 0
     return score_item(item, topic_keywords(topic))
 
 
 def collapse_stories(items: list[dict], topic_name: str) -> list[dict]:
     """One line per story in Deals, DACH and Competitors: a deal reported by
-    six outlets shows once, with the count of the others. Items arrive sorted
-    by score."""
-    if topic_name not in OWN_FILTER_TOPICS + (COMPETITORS_TOPIC,):
-        return items
+    six outlets shows once, with the count of the others. In the other sections
+    only the same headline twice is one line. Items arrive sorted by score."""
+    by_story = topic_name in OWN_FILTER_TOPICS + (COMPETITORS_TOPIC,)
     kept: list[dict] = []
     for item in items:
         key = deal_key(item) if topic_name == DEALS_TOPIC else ""
         twin = None
         for k in kept:
-            if (key and key == k.get("_story_key")) or same_story(item, k):
+            if (key and key == k.get("_story_key")) or (
+                    same_story(item, k) if by_story else same_headline(item, k)):
                 twin = k
                 break
         if twin is not None:
@@ -1035,8 +1101,13 @@ def truncate(text: str, length: int = 100) -> str:
 
 def fetch_topic(topic: dict) -> list[dict]:
     """Every item the topic's feeds and Google News searches return."""
+    if topic["name"] == GITHUB_TOPIC:
+        since = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
+        items, errors = github.fetch(watchlist()["github"], gh.token(), since, USER_AGENT)
+        FETCH_ERRORS.extend(errors)
+        return items
     feeds, queries = topic_sources(topic)
-    items: list[dict] = []
+    items = []
     for feed_url in feeds:
         print(f"  Fetching {feed_url[:60]}...")
         items.extend(fetch_rss(feed_url))
@@ -1087,6 +1158,8 @@ def select_items(topic: dict, feed_items: list[dict], *, cutoff: datetime,
         item["_topic"] = topic["name"]
         topic_items.append(item)
     topic_items.sort(key=lambda x: x["_score"], reverse=True)
+    if topic["name"] == GITHUB_TOPIC:
+        topic_items = github.order(topic_items, watchlist()["github"])
     kept = collapse_stories(topic_items, topic["name"])
     if topic["name"] == DEALS_TOPIC:
         deal_keys.update(k for k in (i.get("_story_key") for i in kept) if k)
@@ -1170,6 +1243,12 @@ def format_telegram(results: dict[str, list[dict]]) -> str:
 
     if total == 0:
         lines.append("No relevant items in the last 48h.")
+    # A GitHub list that is not read would look like a quiet day on GitHub.
+    unread = [e.split(":", 2) for e in FETCH_ERRORS if e.startswith("github:")]
+    if unread:
+        reasons = ", ".join(sorted({reason for _, _, reason in unread}))
+        lines.append(html_escape(f"GitHub: {len(unread)} Quellen nicht vollständig gelesen "
+                                 f"({reasons})"))
 
     return "\n".join(lines)
 

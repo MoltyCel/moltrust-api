@@ -124,7 +124,8 @@ test('hostile headers and a sink that cannot write: 200, the lost row is counted
     const res = await request(port, 'GET', '/auth-request', asked('/x', extra));
     assert.equal(res.status, 200, JSON.stringify(extra).slice(0, 80));
   }
-  await until('the sink to fail', async () => (await g.stats()).ledger.sinkErrors === cases.length);
+  // `ledger` is null when the worker does not answer in time, as on a busy runner.
+  await until('the sink to fail', async () => (await g.stats()).ledger?.sinkErrors === cases.length);
 });
 
 test('silence probe: a healthy service writes one row per call and counts nothing', async (t) => {

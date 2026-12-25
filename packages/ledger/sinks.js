@@ -205,4 +205,4 @@ function makeSink(spec) {
   throw new TypeError('sink must be a path, { type: "ndjson"|"sqlite", path }, or an object with write(row)');
 }
 
-module.exports = { ndjsonSink, sqliteSink, makeSink };
+module.exports = { ndjsonSink, sqliteSink, makeSink, queueSink };

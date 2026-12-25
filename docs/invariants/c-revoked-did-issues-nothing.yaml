@@ -42,3 +42,18 @@ herkunft: >
   Routen ausserhalb von GUARDED; neue ausstellende Routen gehoeren dort
   eingetragen. Verhalten je Route: tests/test_revoked_did_issues_nothing.py,
   beide Proben fuer diesen Pruefer: tests/test_check_revoked_did_issues_nothing.py.
+
+  Extended 2026-12-23 (ops FIX-WIDERRUF-REST-1217). The first fix named three
+  routes it did not cover, and a walk over the remaining ones found two more.
+  With the key of a revoked DID POST /vc/aae/submit stored an envelope,
+  POST /compliance/assess returned and stored an assessment and
+  POST /compliance/incident wrote a record. POST /vc/aae/evaluate answered ALLOW
+  over an envelope whose issuer had been revoked after the submit, while
+  /enforce/check denies it. GET /music/verify said valid: true for a credential
+  of a revoked agent. All five ask the guard now; /vc/aae/evaluate also has to
+  ask about the issuer (REQUIRED_ROLES). An incident of a revoked DID can still
+  be recorded with the admin key: it may be the reason for the revocation, and
+  the Art 73 deadline runs either way. SQL that inserts, updates or deletes
+  counts as a write whatever method runs it, because /compliance/incident
+  inserts through fetchval. Behaviour per route:
+  tests/test_revoked_did_remaining_routes.py.
