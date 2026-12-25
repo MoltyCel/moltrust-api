@@ -16,6 +16,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-signatur  # invariant: signature form fits the target addresses
     python3 agents/mail_agent.py --pruefe-echo     # invariant: no draft passes that echoes the mail (rule u)
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
+    python3 agents/mail_agent.py --pruefe-speicherfrist  # invariant: no proposal is kept past twelve months
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
 
@@ -45,6 +46,7 @@ Rules this module is built around:
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import datetime as dt
 import email
@@ -362,6 +364,46 @@ def _vorschlaege_gesperrt():
         d = _lesen_json(VORSCHLAEGE)
         yield d
         _schreiben_json(VORSCHLAEGE, d)
+
+
+# ── How long a proposal is kept (ops FIX-MAIL-EMPFAENGER-1224) ──
+#
+# A proposal holds sender, subject, summary and draft of a mail to us. Until
+# 25.12.2026 nothing removed one. The privacy notice names this period, so a
+# change here is a change there. The mailbox itself is not touched.
+SPEICHER_MONATE = 12
+# --sammel removes twice a day; the invariant allows for two missed days.
+SPEICHER_KARENZ = dt.timedelta(days=2)
+
+
+def speicher_grenze(jetzt: dt.datetime) -> str:
+    """The moment SPEICHER_MONATE months ago, as the store writes it; 29 February becomes the 28th."""
+    j, m = divmod(jetzt.year * 12 + jetzt.month - 1 - SPEICHER_MONATE, 12)
+    tag = min(jetzt.day, calendar.monthrange(j, m + 1)[1])
+    return _iso(jetzt.astimezone(dt.timezone.utc).replace(year=j, month=m + 1, day=tag))
+
+
+def _speicher_ab(v: dict) -> str:
+    """The start of the period: made, or answered when that came later. "" when unknown."""
+    if not v.get("erstellt_at"):
+        return ""
+    return max(v["erstellt_at"], v.get("gesendet_at") or "")
+
+
+def speicher_leeren(jetzt: dt.datetime | None = None) -> int:
+    """Remove every proposal past the period. Returns how many.
+
+    Two kinds stay and are reported by pruefe_speicherfrist: one without a time,
+    whose age nobody knows, and one stuck in "sendet", where it is open whether
+    the reply went out.
+    """
+    grenze = speicher_grenze(jetzt or _jetzt())
+    with _vorschlaege_gesperrt() as d:
+        weg_damit = [vid for vid, v in d.items()
+                     if "" < _speicher_ab(v) < grenze and v.get("status") != "sendet"]
+        for vid in weg_damit:
+            del d[vid]
+    return len(weg_damit)
 
 
 def heartbeat(status: str, detail: str) -> None:
@@ -4341,7 +4383,10 @@ def pruefe_chatweg() -> list[str]:
     """
     d = _lesen_json(VORSCHLAEGE)
     befunde = []
+    grenze = speicher_grenze(_jetzt())
     for z in _zeilen(VERSAND):
+        if z.get("vorschlag") not in d and "" < (z.get("ts") or "") < grenze:
+            continue        # its proposal was removed by speicher_leeren
         v = d.get(z.get("vorschlag")) or {}
         if weg(v.get("kategorie", "")) != WEG_SENDEN:
             befunde.append(f"Versand {z.get('message_id')}: Kategorie {v.get('kategorie')} "
@@ -4354,6 +4399,32 @@ def pruefe_chatweg() -> list[str]:
             befunde.append(f"Vorschlag {vid[:12]}: {kat} auf Weg {v['weg']}")
         if v.get("chat_claim") and v["chat_claim"] < _iso(_jetzt() - dt.timedelta(hours=1)):
             befunde.append(f"Vorschlag {vid[:12]}: Übergabe an den Chat hängt seit {v['chat_claim'][:16]}")
+    return befunde
+
+
+def pruefe_speicherfrist(jetzt: dt.datetime | None = None) -> list[str]:
+    """Invariant c-mail-store-within-retention. Empty list = holds.
+
+    Reads the store as it is, independently of the removal: no proposal older
+    than SPEICHER_MONATE plus SPEICHER_KARENZ, and none without a time. A store
+    that is there and cannot be read is a finding, not an empty store.
+    """
+    grenze = speicher_grenze((jetzt or _jetzt()) - SPEICHER_KARENZ)
+    try:
+        with open(_pfad(VORSCHLAEGE), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as ex:
+        return [f"{VORSCHLAEGE} nicht lesbar: {type(ex).__name__}"]
+    befunde = []
+    for vid, v in d.items():
+        ab = _speicher_ab(v)
+        if not ab:
+            befunde.append(f"Vorschlag {vid[:12]}: ohne Zeit, Frist nicht bestimmbar")
+        elif ab < grenze:
+            befunde.append(f"Vorschlag {vid[:12]}: von {ab[:10]}, älter als {SPEICHER_MONATE} Monate "
+                           f"(Status {v.get('status')})")
     return befunde
 
 
@@ -4467,6 +4538,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-melder-job", action="store_true")
     g.add_argument("--pruefe-phishing", action="store_true")
     g.add_argument("--pruefe-auth-kopf", action="store_true")
+    g.add_argument("--pruefe-speicherfrist", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -4480,8 +4552,9 @@ def main(argv=None) -> int:
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
             or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
-            or a.pruefe_auth_kopf or a.pruefe_echo):
-        befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+            or a.pruefe_auth_kopf or a.pruefe_echo or a.pruefe_speicherfrist):
+        befunde = (pruefe_speicherfrist() if a.pruefe_speicherfrist else
+                   pruefe_auth_kopf() if a.pruefe_auth_kopf else
                    pruefe_echo() if a.pruefe_echo else
                    pruefe_signatur() if a.pruefe_signatur else
                    pruefe_archivlink() if a.pruefe_archivlink else
@@ -4499,6 +4572,9 @@ def main(argv=None) -> int:
         print(bericht(a.bericht))
         return 0
     if a.sammel:
+        entfernt = speicher_leeren()
+        if entfernt:
+            log.info(f"mail agent: {entfernt} proposals past {SPEICHER_MONATE} months removed")
         r = sammeln()
         heartbeat("ok", f"sammel: {r['angeboten']} angeboten, {r['ohne']} ohne Antwort")
         return 0

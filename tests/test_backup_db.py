@@ -279,18 +279,23 @@ def test_changed_secrets_come_back_from_the_offsite_copy(box, tmp_path_factory):
     vault.chmod(0o700)
     (vault / "moltrust_secrets.20261012T172552Z.age").write_text("x")
     (box["tmp"] / ".moltrust_secrets").write_text("A=1\nB=2\n")
+    (box["tmp"] / "moltguard" / ".env").write_text("C=3\n")
     env.update(SECRETS_BACKUP_DIR=str(vault), SECRETS_BACKUP_IDENTITY=env["DB_BACKUP_IDENTITY"])
     p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     listed = subprocess.run([real, "ls", "--tag", "daily", "latest"], env=env, check=True,
                             capture_output=True, text=True).stdout.splitlines()
-    newest = max(ln for ln in listed if "/moltrust_secrets." in ln)
-    raw = subprocess.run([real, "dump", "--tag", "daily", "latest", newest], env=env, check=True,
-                         capture_output=True).stdout
-    assert raw.startswith(b"age-encryption.org/v1")
-    got = subprocess.run(["age", "-d", "-i", env["DB_BACKUP_IDENTITY"]], env=env, check=True,
-                         capture_output=True, input=raw).stdout
-    assert got == b"A=1\nB=2\n"
+    # MoltGuard's .env is in the snapshot too, encrypted and not as the file itself
+    # (ops DEFEKT-MOLTGUARD-ENV-SICHERUNG-1224)
+    assert not [ln for ln in listed if ln.endswith("/.env")], listed
+    for name, want in (("moltrust_secrets", b"A=1\nB=2\n"), ("moltguard_env", b"C=3\n")):
+        newest = max(ln for ln in listed if f"/{name}." in ln)
+        raw = subprocess.run([real, "dump", "--tag", "daily", "latest", newest], env=env, check=True,
+                             capture_output=True).stdout
+        assert raw.startswith(b"age-encryption.org/v1")
+        got = subprocess.run(["age", "-d", "-i", env["DB_BACKUP_IDENTITY"]], env=env, check=True,
+                             capture_output=True, input=raw).stdout
+        assert got == want, name
 
 
 @real_restic

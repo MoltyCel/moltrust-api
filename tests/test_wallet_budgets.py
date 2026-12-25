@@ -138,7 +138,8 @@ def test_the_caps_are_what_lars_set():
 
 
 # ---------------------------------------------------------------------------
-# The 2027 pot (Freigabe Lars 2026-12-10: 20 a month, Jan-Mar, cap 60)
+# The 2027 pot (Jan-Mar; Freigabe Lars 2026-12-10: 20 a month, raised to 50 on
+# 2026-12-16; cap 150 = 3 x 50, derived)
 # ---------------------------------------------------------------------------
 
 def test_a_january_booking_lands_in_the_2027_pot():
@@ -177,9 +178,9 @@ def test_january_and_december_split_into_two_pots():
     )
     new, old = out[wr.DEFECT_BOUNTY_2027], out[wr.DEFECT_BOUNTY_PREFIX]
     assert new["spent"] == 4.0
-    assert new["remaining"] == 56.0
+    assert new["remaining"] == 146.0
     assert new["month_spent"] == 4.0
-    assert new["month_remaining"] == 16.0
+    assert new["month_remaining"] == 46.0
     assert old["spent"] == 8.0
     assert out["test/bounty-r1"]["spent"] == 0.0
 
@@ -193,14 +194,24 @@ def test_each_pot_has_an_allowance_only_in_its_own_period():
     assert not december[wr.DEFECT_BOUNTY_2027]["expired"]
     assert january[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 0.0
     assert january[wr.DEFECT_BOUNTY_PREFIX]["expired"]
-    assert january[wr.DEFECT_BOUNTY_2027]["monthly"] == 20.0
+    assert january[wr.DEFECT_BOUNTY_2027]["monthly"] == 50.0
     assert april[wr.DEFECT_BOUNTY_2027]["monthly"] == 0.0
     assert april[wr.DEFECT_BOUNTY_2027]["expired"]
 
 
 def test_the_2027_pot_is_what_lars_set():
     b = wr.BUDGETS[wr.DEFECT_BOUNTY_2027]
-    assert (b["cap"], b["monthly"], b["period"]) == (60.0, 20.0, ("2027-01", "2027-03"))
+    assert (b["cap"], b["monthly"], b["period"]) == (150.0, 50.0, ("2027-01", "2027-03"))
+
+
+def test_january_carries_what_is_approved_for_it():
+    """The January payout scripts refuse when the month in the code is below
+    their total: "Monatsbudget im Code 20.0 < 35.0" (ops FIX-TOPF-50-1225)."""
+    out = wr.split_by_budget([flow("0xjan", 35.0, "2027-01-01T09:00:00")],
+                             [booking("0xjan", "defect-bounty 2027-01")], "2027-01")
+    pot = out[wr.DEFECT_BOUNTY_2027]
+    assert pot["month_remaining"] == 15.0
+    assert pot["remaining"] == 115.0
 
 
 def test_the_defect_pot_is_released_on_the_day_lars_named():

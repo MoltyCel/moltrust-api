@@ -34,6 +34,9 @@ from scripts import check_mcp_caller_address as hosted  # noqa: E402
 STATUSES = (400, 401, 402, 403, 404, 409, 422, 429, 500, 503)
 REASON = "the reason only the service knows"
 AGENT = "0x" + "11" * 20
+# A 403 is most often a key the API does not know, so its next step says where a
+# valid one comes from.
+WAY_TO_A_KEY = "https://api.moltrust.ch/auth/signup"
 PACKAGE = "moltrust_mcp_server."
 
 # tool -> arguments. ads_check gets its profile from the server first.
@@ -57,8 +60,14 @@ UNUSABLE = {
     "ads_mandate_template": {"account_ids": ["E1"], "brands": ["A"], "hold_threshold_usd": 900},
     "molcheck_verdict": {"agent": "sk_live_deadbeefcafe1234"},
 }
-# A 200 with an empty object is an answer for these, not a refusal.
+# A 200 is an answer for these, not a refusal.
 ANSWERS = ("canary_list", "molcheck_registry", "moltguard_credential_verify")
+# The smallest 200 per path. A tool that names its fields refuses an answer that
+# lacks them (ops MCP-SPEC-1224); every other path gets an empty object.
+BODIES = {
+    "/canary/list": {"total": 0, "items": [], "next_offset": None},
+    "/proof/registry": {"count": 0, "agents": [], "computedAt": "2026-12-25T00:00:00Z"},
+}
 
 
 class _Service(BaseHTTPRequestHandler):
@@ -70,7 +79,8 @@ class _Service(BaseHTTPRequestHandler):
     def _answer(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.seen.append(self.path)
-        raw = json.dumps({} if self.status == 200 else {"detail": REASON}).encode()
+        answer = BODIES.get(self.path.split("?")[0], {})
+        raw = json.dumps(answer if self.status == 200 else {"detail": REASON}).encode()
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -125,7 +135,8 @@ def findings() -> list[str]:
             _Service.seen.clear()
             result = hosted.ask(port, name, arguments, {})
             what = f"{name} on {status}"
-            out += judge(what, result, (str(status), REASON))
+            needles = (str(status), REASON) + ((WAY_TO_A_KEY,) if status == 403 else ())
+            out += judge(what, result, needles)
             if not _Service.seen:
                 out.append(f"{what}: no request arrived, the refusal was not checked")
 

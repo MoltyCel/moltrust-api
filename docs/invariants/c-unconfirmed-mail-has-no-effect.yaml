@@ -1,5 +1,5 @@
 id: c-unconfirmed-mail-has-no-effect
-titel: An unconfirmed mail address blocks nobody's signup and gets no mail except the confirmation link
+titel: An unconfirmed mail address blocks nobody's signup or registration and gets no mail except the confirmation link
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -23,4 +23,10 @@ herkunft: >
   deployed source with the AST: no statement in app/ selects a key or an account by a
   mail address, and every function that sends mail asks is_confirmed or is listed in
   the script with a reason. The behaviour against Postgres is in
-  tests/test_signup_foreign_mail.py.
+  tests/test_signup_foreign_mail.py. Extended the same day (ops
+  FIX-REGISTER-RENNEN-1225): POST /identity/register and /identity/erc8004/register
+  took the mail domain of the key unchecked, so two registrations under made-up
+  addresses of a company used up its daily limit, and the welcome mail went to any
+  address named in the request. Both ask is_confirmed now, and the check covers
+  the mail domain and the callers of send_welcome_email. The behaviour is in
+  tests/test_register_race.py.

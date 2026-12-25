@@ -18,8 +18,12 @@ of the checkout and reports
     public_key_hex, whose target cannot be read from the source,
   - an entry in WRITERS that matches nothing any more,
   - a rotate_key without the history row or without the event,
+  - a rotate_key that leaves the anchor of the retired key on the row,
   - a first_key that could replace a key, keeps no record, or no longer asks
-    for the API key of the DID or for the signature by the new key.
+    for the API key of the DID or for the signature by the new key,
+  - a GET /identity/key that no longer asks whether the key was entered after
+    the registration; it would name the anchor of the registration for a key
+    that did not exist yet (ops FIX-ANKER-ROTATION-1225).
 
 It does not see a statement assembled from variables that name neither the
 table nor the column, nor a write by hand on the server.
@@ -42,6 +46,7 @@ SKIP = {"tests", "venv", ".venv", "node_modules", "site-packages", ".git"}
 MAIN = "app/main.py"
 ROTATE = "rotate_key"
 FIRST = "first_key"
+READ = "get_agent_public_key"
 # (file, function) for Python, (file, "") for SQL. A new writer needs a line
 # here, and with it the answer to where the retired key goes.
 WRITERS = {
@@ -132,13 +137,17 @@ def _files(root: Path) -> list[Path]:
     )
 
 
-# What a listed writer has to do beside the write: ("sql", pattern, gap) looks
-# at its strings, ("text", value, gap) for one string, ("call", name, gap) for a
-# call. That the calls also decide the answer is held by tests/test_first_key.py.
+# What a listed writer has to do beside the write, and what the route that shows
+# the key has to ask: ("sql", pattern, gap) looks at the strings, ("text", value,
+# gap) for one string, ("call", name, gap) for a call. That they also decide the
+# answer is held by tests/test_first_key.py and
+# tests/test_key_anchor_after_rotation.py.
 DUTIES = {
     ROTATE: [
         ("sql", r"\bINSERT\s+INTO\s+agent_key_history\b", "stores no row in agent_key_history"),
         ("text", "key_rotated", "raises no key_rotated"),
+        ("sql", r"\bUPDATE\s+agents\s+SET\b.*\bkey_anchor_tx\s*=\s*NULL\b",
+         "leaves the anchor of the retired key"),
     ],
     FIRST: [
         ("sql", r"\bUPDATE\s+agents\s+SET\b.*\bWHERE\b.*\bpublic_key_hex\s+IS\s+NULL\b",
@@ -148,11 +157,15 @@ DUTIES = {
         ("call", "verify_challenge", "does not check the challenge"),
         ("call", "verify_first_key", "does not check the signature by the new key"),
     ],
+    READ: [
+        ("sql", r"\bFROM\s+agent_key_history\b", "does not ask whether the key was rotated"),
+        ("sql", r"\bFROM\s+agent_first_key\b", "does not ask whether the key was entered later"),
+    ],
 }
 
 
 def duty_gaps(source: str) -> list[str]:
-    """What rotate_key and first_key no longer do beside the UPDATE."""
+    """What rotate_key, first_key and get_agent_public_key no longer do."""
     functions = {n.name: n for n in ast.walk(ast.parse(source))
                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in DUTIES}
     out = []
