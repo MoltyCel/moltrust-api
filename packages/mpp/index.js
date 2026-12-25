@@ -2,6 +2,8 @@ const https = require('https');
 
 const MOLTRUST_API = 'https://api.moltrust.ch';
 const CACHE_TTL = 300000; // 5 min
+// Where a denied caller registers: the address /trust/gate gives as register_url.
+const REGISTER_URL = 'https://api.moltrust.ch/identity/register-pop';
 const scoreCache = new Map();
 
 async function getScore(wallet) {
@@ -91,7 +93,7 @@ function requireScore(options = {}) {
         error: 'trust_check_failed',
         reason: 'no_wallet_in_mpp_credential',
         message: 'No wallet address found in MPP Authorization credential.',
-        register: 'https://moltrust.ch/register'
+        register: REGISTER_URL
       });
     }
 
@@ -119,7 +121,7 @@ function requireScore(options = {}) {
         required: minScore,
         message: `Trust score ${score} is below required ${minScore}.`,
         profile: `https://moltrust.ch/wallet/${wallet}`,
-        register: 'https://moltrust.ch/register?wallet=' + wallet
+        register: REGISTER_URL
       });
     }
 
