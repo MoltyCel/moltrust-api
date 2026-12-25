@@ -33,6 +33,22 @@ deprecated field goes away.
 - A refusal at submit spends the challenge nonce. Fetch a new one from
   `POST /vc/aae/challenge` before the next attempt.
 
+## Live with the deploy of ops MCP-SPEC-1224 — MolCheck and canary tools answer with fields
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. Thirteen tools now list their fields in
+  `outputSchema` and return them in `structuredContent`: `molcheck_verdict`,
+  `molcheck_mandate`, `molcheck_evidence`, `molcheck_registry`,
+  `molcheck_verify`, the same five as `moltproof_*`, `canary_issue`,
+  `canary_list` and `canary_events`.
+- For these tools `structuredContent.result`, the answer as one string, is gone.
+  A client that read it reads the fields, or the text block, which carries the
+  same JSON as before.
+- A field the service leaves out and the schema marks as optional is `null` in
+  `structuredContent`. Fields the service adds later pass through.
+- An answer that lacks a required field comes back with `isError: true`.
+- The other tools of the endpoint are unchanged.
+
 ## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
 
 - Live since 25.12.2026, at the hosted MCP endpoint
