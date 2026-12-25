@@ -230,15 +230,19 @@ verglichen.
 - **Buchen ist keine Erinnerungssache.** `scripts/x402_self_payment.py` schreibt
   seine Zeile selbst. Wer ein neues Skript baut, das Geld bewegt, baut die
   Buchung mit ein.
-- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`: Rekonstruktion aus der
-  Kette gegen `pool_spend`. **Differenz = Alarm.**
-- **Nur eine Richtung ist ein Vorfall.** Kette vorn = Ausgabe ohne Buchung, exit
-  1. Buch vorn = Zahlung, die der Explorer noch nicht indexiert hat, löst sich
-  von selbst.
+- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`, täglich ruft ihn die
+  Invariante `f-abfluss-gebucht` auf. Er ordnet jede Buchung ihrem Transfer zu:
+  über den Hash, über die EIP-3009-Nonce oder über den Relay-Hash. **Ein
+  Transfer ohne eigene Buchung = Alarm, exit 1**, auch wenn die Summen
+  zueinander passen.
+- **Nur eine Richtung ist ein Vorfall.** Eine Buchung ohne Transfer ist meist
+  eine Zahlung, die der Index noch nicht kennt. Sie steht als Zeile in der
+  Ausgabe und löst keinen Alarm aus.
 - **Umbuchungen zwischen eigenen Wallets sind keine Ausgabe**, zählen aber gegen
   den Deckel der abgebenden Wallet.
 - **`tx_hash` darf ein Relay-Hash sein**, wenn die Auszahlung über einen Vertrag
-  lief. Der Abgleich vergleicht deshalb Beträge je Wallet, nicht nur Hashes.
+  lief, oder `nonce:0x…` bei einer x402-Zahlung ohne Hash in der Antwort. Eine
+  Zeile je Transfer: eine Sammelbuchung ohne Hash lässt sich nicht zuordnen.
 - **Niemals einen Hash erfinden.** Eine erfundene Zeile in einer Abgleichstabelle
   ist schlimmer als eine fehlende.
 
