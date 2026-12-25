@@ -13,8 +13,8 @@ gewesen, aus zwei Gründen.
 Erstens gibt es keine vollständige IP, die zu schützen wäre. Beide Quellen
 kürzen bereits vor dem Schreiben: `_anonymize_ip()` nullt das letzte Oktett
 (IPv4) beziehungsweise die letzten 64 Bit (IPv6), und `request_log.ip` wird
-genauso geschrieben. Live nachgesehen sind die häufigsten Werte dort
-`130.49.215.0`, `46.225.175.0`, `187.188.11.0` — ein /24, kein Endgerät.
+genauso geschrieben. Live nachgesehen enden die häufigsten Werte dort auf
+`.0` — ein /24, kein Endgerät.
 Für IPv6 gilt die Kürzung erst seit dem 17.12.2026 für jede Schreibweise
 (ops TRUST-RING-LONG-1216, `app/ip_anon.py`): vorher trennte die Funktion den
 Text an den Doppelpunkten, und eine verkürzt geschriebene Adresse wie

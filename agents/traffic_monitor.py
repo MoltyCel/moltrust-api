@@ -246,7 +246,7 @@ def format_telegram_message(new_callers, recurring_callers, dids=None):
     ]
 
     # Identities, not addresses. The caller counts above are IPs, and an IP is
-    # neither an agent nor a person: 104.30.180.0 is Cloudflare WARP and carries
+    # neither an agent nor a person: one /24 of Cloudflare WARP carries
     # dozens of unrelated agents behind one address.
     if dids:
         gate_note = f", {dids['gate']} via gate header" if dids["gate"] else ""

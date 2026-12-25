@@ -4,6 +4,237 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-API-WIEDERHOLUNG-1225 — a paid call sent again with the same Idempotency-Key is charged and run once
+
+- Live since 25.12.2026. The 21 routes that cost credits take the header
+  `Idempotency-Key`, 1 to 255 letters, digits and `. _ : -`. The OpenAPI
+  document lists it on each of them. A key that does not fit is refused with
+  `400 invalid_idempotency_key`.
+- The same key with the same request gets the first answer, with
+  `Idempotency-Replayed: true` and `Age`: no second charge, no second run. The
+  answer is kept for 24 hours per caller and route.
+- `409 idempotency_key_reused`: the method, path, query or body differs.
+  Nothing is run or charged.
+- A second request that comes while the first one still runs waits up to 20
+  seconds for its answer, then reads `409 idempotency_in_progress`.
+- A call answered with an error is not kept, the same key runs it again.
+- `409 idempotency_outcome_unknown`: the first call was interrupted while it was
+  writing, and it is not run again. If our process stopped, the credits are
+  given back. If the caller closed the connection, the charge stays.
+- `409 idempotency_no_replay`: the first call succeeded and its answer could not
+  be kept, for example because it was larger than 2 MiB.
+- A charge whose call never ran is given back, with or without the header.
+- A call whose handler failed on a plan or on the free tier was run a second
+  time, against credits. It now runs once.
+- Without the header, a request sent again is a new call and is charged again,
+  as before.
+
+## Live with the deploy of ops FIX-REGISTER-RENNEN-1225 — registrations sent at once keep the limits, and the welcome mail needs a confirmed address
+
+- Live since 25.12.2026. Calls sent at the same moment can no longer register one
+  name twice on `POST /identity/register`, `/identity/erc8004/register` and
+  `/identity/register-pop`, or pass the limit per network or per mail domain on
+  the first two. The number of agents each limit allows is unchanged.
+- The limit per mail domain counts a key only when its address is confirmed for
+  the account. An address that was only typed at signup no longer counts, so it
+  cannot use up the limit of a domain.
+- `POST /identity/register` sends the welcome mail only to an address confirmed
+  for the account of the API key. A call with `email` gets `welcome_email` in the
+  answer: `{"status": "queued"}`, or `{"status": "not_sent", "reason":
+  "address_not_confirmed"}` with a `message`. A call without `email` gets the
+  same answer as before.
+
+## Live with the deploy of ops FIX-STRAFE-RUECKFALL-1223 — a confirmed violation cannot drop out of the score
+
+- Live since 25.12.2026. If the violations of an agent, or of one of its
+  endorsers, cannot be read, `GET /skill/trust-score/{did}` answers
+  `trust_score: null`, `withheld: true`, `endorser_count: null` and
+  `breakdown.violation_penalty: null`. `GET /trust/gate/{did}` answers `DENY`
+  with `score_withheld`, also with `allow_cold_start=true`. Until now the penalty
+  counted as 0, so the score went up.
+- A confirmed and not reversed violation now lowers the score of a seed agent
+  too, both its own score and what it passes on as an endorser. Until now a seed
+  without endorsers kept its base score.
+- `identity-spoofing`, `sybil` and `clone-impersonation` now cost 100 points, so
+  the score is 0. New endorsers do not reduce this. It holds until the record is
+  reversed. The DID is not revoked. Until now these records did not change the
+  score.
+- A score cached before the deploy was served for at most one more hour.
+
+## Live with the deploy of ops FIX-MAILLINK-KLICK-1225 — opening a confirmation link no longer confirms the address
+
+- Live since 25.12.2026. `GET /billing/confirm-email?token=…` changes nothing.
+  A browser gets a page with one button; other callers get JSON with `confirmed`
+  and `next`.
+- `POST` to the same address confirms. The button of the page sends it. An agent
+  without a browser sends it itself, `curl -X POST "<link>"`, with no body and no
+  API key.
+- A caller that confirmed by opening the link now reads `confirmed: false` and
+  has to send the `POST`.
+- Links mailed before the deploy stay valid for their 48 hours.
+- Both confirmation mails and the `202` answer of `POST /billing/checkout` name
+  the step.
+
+## Live with the deploy of ops FIX-ERC8004-BESCHREIBUNG-1224 — erc8004/register stores the description
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` stores `description`
+  as the agent's own unverified statement, as `POST /identity/register` does.
+  Until then the route accepted the field, dropped it and did not say so.
+  Descriptions sent before this deploy were not kept.
+- The limit stays at 1024 characters. A description with a NUL character is
+  refused with `422`.
+- The OpenAPI document now says what becomes of `description`, and that
+  `wallet_address` is not stored on this route. A wallet is bound with
+  `POST /identity/bind`, as before.
+
+## Live with the deploy of ops DEFEKT-API-1224 — a delegated AAE is refused when the issuer of an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/evaluate` asks the registry about the
+  issuer of every ancestor of a delegated AAE. If one of these DIDs is revoked,
+  the answer is `DENY` with an evaluation of type `ancestor_revocation`, `code`
+  `ancestor_issuer_revoked` and the id of that AAE in `ancestor`.
+- Until now only the issuer of the presented AAE was asked about. That case still
+  answers `403 did_revoked`.
+- `POST /vc/aae/submit` is unchanged: it already refused a chain with a revoked
+  issuer.
+- Reported externally on 24.12.2026.
+
+## Live with the deploy of ops FIX-PREDICTION-ALTBINDUNG-1225 — the integrity document names a DID only with a proven binding
+
+- Live since 25.12.2026. `GET /prediction/integrity/{market_id}` shows `did`
+  only when wallet and DID both signed the binding. Until 16.12.2026 a binding
+  was stored without a proof. One made before 17.12.2026 now shows as `null`,
+  and `verifiedWallets` does not count it.
+- The wallet, its score and its position stay in the document. The document of a
+  market with such a wallet changes, and its SHA-256 with it.
+- To get the DID back, bind the wallet again with
+  `POST /guard/prediction/wallet-link` and both proofs.
+
+## Live with the deploy of ops FIX-ANKER-ROTATION-1225 — a rotated key is not anchored by an older transaction
+
+- Live since 25.12.2026. After a key rotation, `GET /identity/key/{did}` no
+  longer names the transaction that anchored the registration. A key without an
+  anchor of its own answers `anchor_verified: false`, with `key_anchor_tx`,
+  `key_anchor_block`, `anchor_source` and `explorer` set to `null`.
+- `POST /identity/rotate-key` clears the anchor of the retired key. Neither
+  `/identity/key/{did}` nor `keyAnchor` in the DID document shows it for the new
+  key.
+- Keys that were never rotated answer as before.
+
+## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
+  the same three cases as `POST /identity/register`, with the same messages:
+  - a third call with one API key within an hour, whether or not the first two
+    succeeded, and from then on with the escalating backoff;
+  - two new agents already registered from the same anonymized network (IPv4
+    /24, IPv6 /64) in the last 24 hours;
+  - two new agents already registered under the key's non-public email domain
+    in the last 24 hours.
+- Both routes count against one shared limit per network and per domain.
+- A request refused this way creates no agent, grants no credits and sends
+  nothing on-chain. Accepted requests answer as before.
+- Reported externally on 19.12.2026.
+
+## Live with the deploy of ops FIX-AAE-ELTERNWIDERRUF-1224 — a delegated AAE is refused when an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/submit` asks the `revocation_check` of
+  every ancestor on the delegation path that carries one. It answers `422` with
+  `code` `ancestor_revoked` or `ancestor_revocation_unknown` and the id of that
+  AAE in `ancestor`, and stores nothing.
+- `POST /vc/aae/evaluate` asks again on every call. The answer is `DENY` with an
+  evaluation of type `ancestor_revocation` and one of the same codes.
+- A delegated AAE stored before this change has no record of its ancestors and
+  is denied with `ancestors_not_recorded`. Have it issued again under a new id
+  and submit it with `ancestor_jws`.
+- A refusal at submit spends the challenge nonce. Fetch a new one from
+  `POST /vc/aae/challenge` before the next attempt.
+
+## Live with the deploy of ops MCP-SPEC-1224 — MolCheck and canary tools answer with fields
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. Thirteen tools now list their fields in
+  `outputSchema` and return them in `structuredContent`: `molcheck_verdict`,
+  `molcheck_mandate`, `molcheck_evidence`, `molcheck_registry`,
+  `molcheck_verify`, the same five as `moltproof_*`, `canary_issue`,
+  `canary_list` and `canary_events`.
+- For these tools `structuredContent.result`, the answer as one string, is gone.
+  A client that read it reads the fields, or the text block, which carries the
+  same JSON as before.
+- A field the service leaves out and the schema marks as optional is `null` in
+  `structuredContent`. Fields the service adds later pass through.
+- An answer that lacks a required field comes back with `isError: true`.
+- The other tools of the endpoint are unchanged.
+
+## Live with the deploy of ops DEFEKT-API-1223 — a delegation is recorded only with the parent's proof
+
+- Live since 25.12.2026.
+- `POST /credentials/issue` with a `delegation_chain` that names a parent (two
+  or more DIDs) now needs `delegation_proof`: a token the parent mints with its
+  own key through `POST /delegation/create`, with `audience_did` = the subject
+  and the capability `{"moltrust:delegation": {"delegation/record": [{}]}}`.
+  Without a valid proof the answer is `403 delegation_not_proven` and nothing
+  is signed, stored or charged. Until now the subject's own key was enough, and
+  where the parent permits delegation, `POST /credentials/verify-chain` then
+  answered `"valid": true` for the link.
+- A chain that does not end at `subject_did`, or a proof without a chain, is
+  `400`. A revoked parent is `403 did_revoked`.
+- If the delegation cannot be written the answer is `503
+  delegation_not_recorded` and no credential is stored; until now the error was
+  not reported.
+- `hop_depth` in `GET /identity/delegations/{did}` counts the proofs, not the
+  length of the chain in the request.
+- Calls without `delegation_chain`, or with the subject alone, keep their
+  answers.
+- Reported externally on 23.12.2026.
+
+## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. A refused call of `canary_*`, `ads_*`,
+  `molcheck_*`, `moltproof_*` or `moltguard_credential_verify` now answers with
+  `isError: true`. Until now the refusal came back as an ordinary result.
+- Refused means: no API key or one the API does not accept, an argument the tool
+  cannot use, a secret or credential in the arguments, or an error status from
+  the service behind the tool. The text names the next step.
+- The text starts with `Error executing tool <name>:`, then the JSON of the
+  refusal. A client that read the text as JSON reads `isError` first.
+- `ads_check` without a verdict, for example with a key the API does not accept,
+  is such an error. The text still says `"disposition": "forbid"`.
+- An answer stays a result, an invalid credential included.
+- The other tools of the endpoint come from the `moltrust-mcp-server` package and
+  change with a later release of it.
+
+## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
+
+- Live since 25.12.2026. New: `POST /identity/first-key` enters the first
+  Ed25519 key of a DID that was registered without one. It needs the API key of
+  that DID and a signature by the new key: body `did`, `public_key` (64 hex),
+  `challenge` from `GET /identity/register-challenge` and `signature`
+  (base64url) over `moltrust-first-key/v1`, the DID, the public key in lowercase
+  hex and the challenge, joined by newlines.
+- It works once. A later call answers `409`; from then on the key is replaced
+  only with `POST /identity/rotate-key`. Another DID's API key gets `403`, a
+  wrong signature `401`, a challenge that does not verify `400`, and a revoked
+  DID or a key that is or was in use `409`.
+- `POST /identity/rotate-key` on a DID without a key still answers `409`; the
+  message now names the new route, and so does `upgrade` in the answer of
+  `POST /identity/register-usage`.
+- `GET /identity/key/{did}` does not report the anchor of the registration for a
+  key entered this way, because that anchor is older than the key.
+
+## Live with the deploy of ops FIX-FELDER-ERC8004-1224 — `erc8004/register` names the fields it ignored
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` answers with
+  `ignored_fields`, the names of the body fields the route does not know, as
+  the three other register routes do. Until now they were dropped without a
+  word.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except

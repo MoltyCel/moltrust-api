@@ -11,8 +11,10 @@ What it checks, in order:
   1. the file's own sha256 over its data section, against the header
   2. the declared row and root counts against what the rows actually hold
   3. that no aggregated bucket leaked a DID it is supposed to be hiding
-  4. every distinct Merkle root: one eth_getTransactionByHash, calldata read as
-     UTF-8, `MolTrust/VC/v1/<root>` expected
+  4. every anchor transaction the rows name (not only the first per root):
+     one eth_getTransactionByHash, calldata read as UTF-8,
+     `MolTrust/VC/v1/<root>` expected, and the block of the transaction
+     against `anchor_block`; the same leaf under two rows is a problem too
   5. every anchor: hash `leaf` up its sibling path and land on `root`
   6. the anchor counts in `by_bucket` against the rows: all buckets together
      against every anchor in the file, each aggregated bucket against its row
@@ -100,12 +102,16 @@ def main() -> int:
                           "leaf": p.get("leaf"), "path": p.get("path") or p.get("siblings") or [],
                           "root": p.get("root"), "tx": a.get("anchor_tx"),
                           "block": a.get("anchor_block")})
+    # One entry per (root, transaction, block) the rows name, not per root: a
+    # second row naming a known root with another transaction is read too.
     anchors = []
     seen = set()
     for c in creds:
-        if c["root"] and c["root"] not in seen:
-            seen.add(c["root"])
+        key = (c["root"], c["tx"], c["block"])
+        if c["root"] and key not in seen:
+            seen.add(key)
             anchors.append({"root": c["root"], "tx": c["tx"], "block": c["block"]})
+    distinct_roots = {a["root"] for a in anchors}
 
     # 1 — the file against its own digest
     header = ("schema", "generated_at", "chain", "calldata_prefix", "leaf_preimage",
@@ -120,9 +126,18 @@ def main() -> int:
     # 2 — the totals it declares against what the rows hold
     if totals.get("rows") != len(rows):
         problems.append(f"header says {totals.get('rows')} rows, file carries {len(rows)}")
-    if totals.get("roots") != len(anchors):
+    if totals.get("roots") != len(distinct_roots):
         problems.append(f"header says {totals.get('roots')} roots, "
-                        f"rows hold {len(anchors)}")
+                        f"rows hold {len(distinct_roots)}")
+
+    # 2b — one anchored leaf, one row: the same leaf under two DIDs would let
+    # one credential count twice.
+    leaf_count = Counter(c["leaf"] for c in creds if c["leaf"])
+    repeated = [leaf for leaf, n in leaf_count.items() if n > 1]
+    for leaf in repeated[:5]:
+        problems.append(f"leaf {leaf[:16]}… is listed {leaf_count[leaf]} times")
+    if len(repeated) > 5:
+        problems.append(f"and {len(repeated) - 5} further repeated leaves")
 
     # 3 — no aggregated bucket leaked a DID
     for row in rows:
@@ -139,7 +154,7 @@ def main() -> int:
         print("chain check skipped")
     else:
         prefix = doc.get("calldata_prefix", "MolTrust/VC/v1")
-        print(f"checking {len(anchors)} roots against {args.rpc}")
+        print(f"checking {len(anchors)} anchor transactions against {args.rpc}")
         for a in anchors:
             try:
                 tx = rpc(args.rpc, "eth_getTransactionByHash", [a["tx"]])
@@ -156,9 +171,20 @@ def main() -> int:
             if calldata.strip("\x00") != f"{prefix}/{a['root']}":
                 problems.append(f"{a['tx'][:12]}…: calldata is {calldata[:60]!r}, "
                                 f"expected {prefix}/{a['root'][:16]}…")
+            # The closing sentence says "at the stated blocks"; this is where
+            # that is checked rather than printed.
+            try:
+                chain_block = int(tx.get("blockNumber") or "", 16)
+            except ValueError:
+                chain_block = None
+            if not isinstance(a["block"], int) or isinstance(a["block"], bool):
+                problems.append(f"{a['tx'][:12]}…: no anchor_block in the file")
+            elif chain_block != a["block"]:
+                problems.append(f"{a['tx'][:12]}…: file says block {a['block']}, "
+                                f"chain says {chain_block}")
 
     # 5 — each anchor up to its root
-    roots = {a["root"] for a in anchors}
+    roots = distinct_roots
     checked = creds[: args.limit] if args.limit else creds
     bad = 0
     for c in checked:

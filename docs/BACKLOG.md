@@ -7,6 +7,34 @@
 
 ---
 
+## Signup per Wallet-Signatur (EIP-191 / SIWE) (2026-09-20)
+
+- **Status:** Open
+- **Severity:** Low
+- **Aufwand:** M
+- **Added:** 2026-09-20
+- **Source:** Funnel-Klasse K4, Lauf 2026-09-20 (PR #366); Stand am Code geprüft 2026-12-25
+
+Mit einer Wallet allein kommt ein Agent heute in drei Aufrufen herein, ohne eigenes Ed25519-Paar: `POST /identity/register-usage` gibt DID und API-Key, `GET /identity/nonce` und `POST /identity/bind` binden die Wallet über eine EIP-191-Signatur.
+
+Offen ist ein Signup, bei dem die Wallet-Signatur selbst der Nachweis ist. `register-usage` legt keine Schlüsselbindung an, und `/auth/signup-did` verlangt weiter eine Ed25519-Signatur.
+
+**Zu tun:** ein Signup-Pfad, der eine EIP-191-Signatur über einen Server-Challenge annimmt, die Adresse daraus wiederherstellt und den API-Key für die daran gebundene DID ausstellt. Ohne Bindung legt er DID und Bindung an.
+
+## CAEP-Naming: eigener Name für das Event-Protokoll (2026-05-30)
+
+- **Status:** Open
+- **Severity:** Medium
+- **Aufwand:** L
+- **Added:** 2026-05-30
+- **Source:** PR #98; Stand am Code geprüft 2026-12-25
+
+Code und Endpunkte heißen CAEP (`app/caep.py`, `/caep/pending`, `/caep/acknowledge`, seit dem 06.12. auch `/caep/subscriptions` und `/caep/changes`, Tabelle `caep_events`). Dahinter liegt ein eigenes Protokoll mit Polling und signierten Webhooks, ohne SET nach RFC 8417 und ohne SSF-Stream. Die Agent-Card-Extension `https://moltrust.ch/extensions/caep/v1` und der Docstring in `app/caep.py` sagen das.
+
+**Zu tun:** auf einen eigenen Namen umstellen (Vorschlag vom 30.05.: „MolTrust Event Notifications"), also Code, Endpunkte, Tabellen und Docstrings. Eigener Sprint mit mehreren PRs, vor einem breiteren Marketplace-Auftritt. Die `/caep/…`-Pfade stehen im öffentlichen OpenAPI und brauchen eine Übergangszeit unter beiden Namen. Fordert ein Marketplace-Prüfer echtes OpenID-CAEP, wird statt der Umbenennung SET/SSF-Konformität gebaut.
+
+---
+
 ## Kaltsuche: 21 Nonce-Sonden als JSON-RPC-Batch bündeln (2026-09-26)
 
 - **Status:** Deferred — erst umsetzen, wenn die Kaltsuch-Latenz ein Nutzerproblem wird
@@ -95,6 +123,9 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Token-Ablauf und Resend-Pfad. Bis dahin wird API-Key-Farming nur durch
   5/min/IP und die Sybil-Detection gedämpft, nicht verhindert.
   Ort: `app/main.py`, `SignupRequest` / `signup_for_api_key`.
+  Stand 25.12.2026 (ops FIX-SIGNUP-MAIL-1224): bleibt zurückgestellt, der Schlüssel
+  kommt weiter ohne Bestätigung. Eine fremde Adresse sperrt ihren Inhaber nicht
+  mehr aus, und Kontomails gehen erst raus, wenn die Adresse bestätigt ist.
 
 - **M12 — `PQC_ENFORCE` auf ON** · zurückgestellt bis die Credential-Rotation
   abgeschlossen ist. Der Flip macht die Dual-Signature-Policy verbindlich statt
@@ -191,7 +222,7 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Kontext: der Funnel vergibt **null** Credits (`credits_granted = 0`), die 100
   `FREE_REGISTRATION_CREDITS` hängen am keyed Pfad. Reales Volumen im
   `request_log`-Fenster ab 04.08.: kein einziger erfolgreicher `register-pop`.
-  Der Burst am 29.08. (971 Anfragen von `130.49.215.0`) lief vollständig gegen
+  Der Burst am 29.08. (971 Anfragen aus einem /24) lief vollständig gegen
   Input-Validierung und Rate-Limit auf, nicht gegen den PoW.
 
 - **mcp-2.x-Migration** (`moltrust-mcp-server`) · **zurückgestellt, Stand 2026-09-04.**
@@ -335,7 +366,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **spec-fakten/aae.md Body-Drift** · open (NEU 06-25) · #185 setzte den PIN in CLAUDE.md auf `b619d163` (Zitierquelle) / `f99da5f2` (Derivat) und erklärte `2847f4da` für entfernt — aber `docs/spec-fakten/aae.md` Z.5 zitiert weiter `2847f4da` + tote `.txt`-URL. → aae.md-Body angleichen (kleiner docs-Fix, repo-first).
 - **DEPLOY-FAKTEN in moltrust-web/CLAUDE.md** · open (NEU) · Memory hat die Deploy-Fakten (web-root, `deploy_page.sh`, NOPASSWD), die Console-KB (web `CLAUDE.md`) noch nicht. → kurzen Deploy-Abschnitt in `moltrust-web/CLAUDE.md` ergänzen.
 - **aeoess-Ping v1.1.0 (#22, external)** · teil-erledigt · issue #2 wurde beim Close mit Kommentar an @aeoess geschlossen (Naming + Dank). Offen: expliziter Hinweis auf Vokabel-Wechsel `enforced|asserted → runtime|structural` (A2A #1716-Referenzen) + aeoess taggt seinen cross-encoded moltycel-format-Satz gegen das gelandete Feld. → Folge-Ping (External-Post-Hygiene prüfen).
-- **Ownify-Kohorte** · open (Befund 06-25) · 3 vermutete Eigen-Agents (`1641b865…/f1e4a5ef…/622ab607…`) + weiterer `ownify-<hex>`-Cluster, alle aus OVH /24 `57.129.23.0`, lockstep-scripted, als `external/autonomous` klassifiziert. → (a) Registrierungs-Skript tracen, (b) Attribution klären, (c) Metrik-Flag scripted-vs-external (Count-Integrität), (d) Funnel-Hygiene 2026-07-03 mitnehmen.
+- **Ownify-Kohorte** · open (Befund 06-25) · 3 vermutete Eigen-Agents (`1641b865…/f1e4a5ef…/622ab607…`) + weiterer `ownify-<hex>`-Cluster, alle aus einem /24 von OVH, lockstep-scripted, als `external/autonomous` klassifiziert. → (a) Registrierungs-Skript tracen, (b) Attribution klären, (c) Metrik-Flag scripted-vs-external (Count-Integrität), (d) Funnel-Hygiene 2026-07-03 mitnehmen.
 - **agent/ vs agents/ naming-collision rename** · open (Disarm-Sprint) · singular `agent/ambassador.py` → z.B. `agent/onboarding_daemon.py` + systemd ExecStart anpassen (server-infra → §11 Audit). Separater Commit. (Detail: „Ambassador legacy"-Abschnitt.)
 - **moltrust-agent Loop-error (leeres except)** · open · read-only Diagnose der wiederkehrenden leeren `[ERROR] Loop error:`; eigener Commit, nicht mit Security-Diffs mischen.
 - **IPR action_ref Machbarkeits-Check** · **Report DONE 2026-06-25** → 🔴 Derivation / 🟡 Parallel-Emit, **deferred** (Detail-Abschnitt unten). Kein Trigger jetzt.
@@ -368,7 +399,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - OpenClaw **nur** als generisches Agent-Risk-Beispiel (real: Feb 2026, RCE CVE-2026-25253, ClawHavoc, ~30k Instanzen).
 
 **FIX VOR NUTZUNG:**
-- Agent-Count: live DB **82 total / 72 non-test** (NICHT PDF-„68"/„55"). ABER Teil der 72 = ownify-`<hex>` scripted-internal (OVH `57.129.23.0`, als `external/autonomous` klassifiziert) → **NIE als „external adoption" framen** (inflated-counts-Regel). Defensible Phrasing oder Count weglassen.
+- Agent-Count: live DB **82 total / 72 non-test** (NICHT PDF-„68"/„55"). ABER Teil der 72 = ownify-`<hex>` scripted-internal (ein /24 von OVH, als `external/autonomous` klassifiziert) → **NIE als „external adoption" framen** (inflated-counts-Regel). Defensible Phrasing oder Count weglassen.
 - DIF #540 / W3C #696: „submitted PRs, under review" — **NIE „registered/merged"** (beide OPEN).
 
 **DROP / REWRITE (falsch im PDF):**
@@ -457,7 +488,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** `POST /identity/register` liefert aktuell ein vollständiges signiertes `AgentTrustCredential` **ohne** AAE-Envelope. AAE läuft separat über `POST /delegation/configure` und ist in `agent-card.json` als eigene Extension deklariert. Die Developer-Seite behauptet aber "Every MolTrust credential embeds an Agent Authorization Envelope" — im Ist-Zustand eine Falschaussage. Lars-Entscheidung: API erweitern, damit das Credential die AAE tatsächlich trägt. Voller WORKFLOW-Pfad (Spec mit 9 Sections, Cross-Review, Tests, PR). **Sequenzierung mit Credit-Middleware-Idempotency koordinieren** — beide ändern Schema, beide berühren `/identity/register`-Pfad, sollten nicht parallel laufen. moltrust-web kann die "embedded"-Darstellung erst nach Merge auf "embedded" heben; bis dahin entschärft PR1 die Falschaussage zu "separater delegation/configure-Schritt".
 
 ### Credit-Middleware Idempotency-Mechanismus
-- **Status:** Open
+- **Status:** Umgesetzt mit ops FIX-API-WIEDERHOLUNG-1225 (`app/paid_calls.py`, Kopfzeile `Idempotency-Key`, 24 Stunden je DID und Route)
 - **Aufwand:** L
 - **Added:** 2026-05-15
 - **Source:** GPT-5 Cross-Review der Credit-Middleware-Spec V2 (CRITICAL F), bewusst Out-of-Scope des heutigen Schema-Alignment-Sprints
@@ -557,7 +588,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Details:** Das D1-Schema führt `tool_allowlist` als `Obligation`-Flag, aber **ohne Inhaltsmodell** (welche Tools konkret erlaubt sind). In v1 daher **deklarativ/inert** — DARF nicht für Enforcement herangezogen werden, bis ein Tool-Constraint-Inhaltsmodell entschieden ist. Reviewer-Optionen (nicht entschieden, **nicht erfunden**): `ToolConstraint[]` direkt im Schema vs. externer Referenz-Hash. **Ausdrücklich KEIN D1-Blocker** (Lars-Entscheidung) — eigenes Follow-up. Relevant erst, sobald `obligations` tatsächlich enforced werden.
 
 ### §9.2 global: Debit-vor-call_next für alle 12 paid Routes (sauberer Endzustand)
-- **Status:** Debit-vor-`call_next` seit 2026-12-17 für alle bepreisten Routen umgesetzt (ops EXT-HASSAN-1214, siehe „Credit-Middleware process-wide-Scope + Inversion" unten). Offen bleibt die Doppel-Belastung bei Retry ohne `Idempotency-Key`.
+- **Status:** Debit-vor-`call_next` seit 2026-12-17 für alle bepreisten Routen umgesetzt (ops EXT-HASSAN-1214, siehe „Credit-Middleware process-wide-Scope + Inversion" unten). Mit `Idempotency-Key` bucht eine Wiederholung seit ops FIX-API-WIEDERHOLUNG-1225 nicht noch einmal; ohne die Kopfzeile ist sie ein neuer Aufruf.
 - **Aufwand:** L
 - **Added:** 2026-05-18
 - **Source:** Idempotency-Spec D1 (PR #34) — Lars: Option A (keyed-only vor call_next) bestätigt
@@ -811,12 +842,11 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Source:** Credit-Middleware-Sprint Test-Architektur-Entscheidung (Spec V2.1 Section 9.3)
 - **Details:** Die heutige Test-Architektur testet `credit_middleware` gegen die Live-DB mit klar markierten Test-DIDs (`did:moltrust:<16hex>`, `display_name='tc-...'`, `platform='test'`). `credit_balances`/`agents`/`api_keys` werden aufgeräumt; `credit_transactions`-Einträge bleiben wegen append-only Trigger als markierte Audit-Spur in der Live-DB. Über Zeit sammelt sich Test-Müll an (filterbar, aber unschön). Saubere Lösung: separate Test-DB `moltstack_test` mit eigenem Schema-Sync, in Test-Env-Vars verdrahtet, Tests laufen dagegen. Eigene Infrastruktur-Arbeit (DB-Setup, env-Handling, Schema-Sync), deshalb low-priority.
 
-### known_callers Tabelle DROP oder Migration
-- **Status:** Open
-- **Aufwand:** S
+### known_callers Tabelle: bleibt, ist in Benutzung
+- **Status:** Closed 2026-12-25, nichts zu tun
 - **Added:** 2026-05-15
 - **Source:** Working-Tree-Cleanup 2026-05-14 — bei der traffic_monitor.py-Restore aufgedeckt
-- **Details:** Postgres-Tabelle `known_callers` (45 rows, oldest Jan 2026, last write 2026-04-18 — 4 Wochen stale). Wurde von der nie-committeten DB-based v2 von `traffic_monitor.py` befüllt; die heutige Entscheidung war file-based v2 zu restoren, damit wird `known_callers` dauerhaft nicht mehr beschrieben. Nur von `traffic_monitor.py` referenziert (verifiziert via grep). Entscheidung: `DROP TABLE` oder Migration des State-Files zur Tabelle (falls man später doch DB-based will). Pragmatisch: DROP, da file-based jetzt der bewusste Stand ist.
+- **Details:** Die Tabelle wird gebraucht und bleibt. `agents/traffic_monitor.py` und `agents/retention_cleanup.py` schreiben hinein, `agents/traffic_monitor.py` liest sie auch. Der Eintrag vom Mai ging davon aus, dass niemand sie mehr beschreibt; das ist überholt.
 
 ### logrotate permissions fix (moltguard.log)
 - **Status:** Open
@@ -1001,15 +1031,16 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
   - **NEXT (eigene Session):** (1) vollständige spätere Thread-Seiten lesen (Fetch griff nur S.1, JS-Pagination — v2-Validation-Stand seit Mainnet-Launch); (2) Beitrag ausformulieren: Praxis-Evidenz (Swarm-Modell-Trade-offs) + These (Adaptierbarkeit schlägt Eleganz im dynamischen Vektorraum); (3) durch Review-Engine §12 (gpt-5+gemini-3.1-pro-preview+sonar-pro) gegen „fachlich wasserdicht + NICHT als Werbung lesbar"; (4) posten mit validem Rückkanal. Forum-Form, MT-Substanz.
 
 ## D3 — MANDATE-Runtime-Enforcement Scope (DESIGN ONLY, HARD GATE aktiv)
+- **Abgleich mit PR #97 (2026-12-25):** Zielbild aus #97 ist ein fortlaufender Nachweis je Agent, ob sein Verhalten im deklarierten MANDATE blieb, auch für unternehmensinterne A2A-Kommunikation; er setzt Komponente 3 voraus. Die in #97 als Voraussetzung genannte JWS-Signatur der Agent-Card ist live. Die Architektur-Guards stehen unten. Die drei Lücken unten sind der Stand vor dem Bau; was seither läuft, steht oben unter „D3 MANDATE-Enforcement — Implementierungsstand".
 - **HARD GATE (aus D1/PR #41):** Kein Production-Code vor formalem Delegation-Enforcement-Modell mit 3-Reviewer-Konsens. "STOP before code." Aktueller Stand = Design-Territorium.
-- **Soll-Struktur (patent_evaluation.md:66-78):** 3-Layer — (1) AAE bindet deklarierte Constraints kryptographisch → (2) Behavioral Anomaly Scoring prüft Runtime-Verhalten dagegen → (3) On-Chain-Anchor als non-repudiable Compliance-Proof. Envelope: {mandate:{scope:[...]}, constraints:{...}, validity:{...}}.
+- **Soll-Struktur:** interne Bewertung, nicht im Repo.
 - **Datenmodell ~70% vorverdrahtet:** agent_delegations.aae_id + IPR.aae_ref (sha256-CHECK) = Hash-Link da; interaction_proof_records (aae_ref, outcome_hash, outcome_correct, confidence, anchor) = Behavioral-Evidence reich + AAE-verknüpft; violation_records (violation_type, interaction_proof_id, principal_did, adjudicator_type, reversible) = Outcome-Sink da; Anchoring (anchor_to_base) wiederverwendbar.
 - **3 konkrete Gaps:**
   1. KEIN materialisierter Constraint-Set — AAE nur per sha256-Hash referenziert, mandate/constraints/validity-JSON in keiner abfragbaren Tabelle. Evaluator kann nicht gegen unauflösbare Constraints prüfen. → braucht aae_envelopes-Store keyed by Hash.
   2. KEIN Evaluator — nichts joint interaction_proof_records × constraints → verdict. anomaly.py ist nächstes Scaffold aber explizit advisory (trust-score-Signale, NICHT mandate-scope).
   3. KEIN Write-Path verdict → violation_records; constraint_mode hat keinen enforce-State (nur none/inherit).
 - **Architektur-Guards (aus GCP-Call-Strang, V1.15):** keine zirkuläre Agent-Selbstprüfung; kein DSGVO-Volllog → Hash/Attestation-Anchoring statt Inhalt (Inhalt bleibt beim Unternehmen).
-- **NEXT (eigene Session, Reihenfolge zwingend):** (a) Constraint-Taxonomie aus patent_evaluation.md + moltycel_refit_phase_a_v2 (~187-245) extrahieren — exakte Constraint-Typen, damit Evaluator gegen Spec statt Vermutung baut. DANN (b) D3-ADR: aae_envelopes-Tabelle + Evaluator-Contract + enforce-mode State-Machine, für 3-Reviewer-Runde. Design only, kein Code.
+- **NEXT (eigene Session, Reihenfolge zwingend):** (a) Constraint-Taxonomie aus interner Bewertung (nicht im Repo) + moltycel_refit_phase_a_v2 (~187-245) extrahieren — exakte Constraint-Typen, damit Evaluator gegen Spec statt Vermutung baut. DANN (b) D3-ADR: aae_envelopes-Tabelle + Evaluator-Contract + enforce-mode State-Machine, für 3-Reviewer-Runde. Design only, kein Code.
 
 ## Changelog
 

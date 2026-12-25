@@ -205,6 +205,9 @@ async def observe(conn, did: str, now: dt.datetime,
             r = await score_fn(did, conn)
             if r is None or "score" not in r:
                 raise SourceUnavailable("trust score returned no result")
+            if r.get("withheld_reason") == "violations_unreadable":
+                # Withheld by a failed query, not by anything the agent did.
+                raise SourceUnavailable("violations not readable")
             s = r["score"]
             score = {"score": None if s is None else round(float(s), 2),
                      "grade": grade_fn(s),

@@ -114,6 +114,8 @@ q -v ON_ERROR_STOP=1 -f app/migrations/011_aae_evaluations.sql
 q -v ON_ERROR_STOP=1 -f app/migrations/012_drop_aae_eval_fk.sql
 # 013: D-1 issuer_trust_tier column on aae_envelopes (additive). Idempotent.
 q -v ON_ERROR_STOP=1 -f app/migrations/013_issuer_trust_tier.sql
+# The ancestors a delegated envelope was stored with. Idempotent.
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-25_aae_envelope_ancestors.sql
 # 2026-06-15: insufficient_credit_events — caller_did-on-402 metric (dashboard_overview reads it; additive, IF NOT EXISTS).
 q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-15_insufficient_credit_events.sql
 # The key columns of agents as production has them. init_db.sql has neither,
@@ -121,6 +123,10 @@ q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-15_insufficient_credit_events.sql
 # binding, AAE endpoints) ended in "column public_key_hex does not exist".
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS public_key_hex VARCHAR, ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP, ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR, ADD COLUMN IF NOT EXISTS key_anchor_tx VARCHAR, ADD COLUMN IF NOT EXISTS key_anchor_block BIGINT;"
 q -v ON_ERROR_STOP=1 -f migrations/2026-10-08_agent_key_history.sql
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-24_agent_first_key.sql
+# One key, one DID: the partial unique index production has on
+# agents.public_key_hex. POST /identity/first-key answers 409 on it.
+q -v ON_ERROR_STOP=1 -f app/migrations/2026-07-02_agents_public_key_hex_unique.sql
 q -v ON_ERROR_STOP=1 -f migrations/2026-09-04_aae_subject_nonces.sql
 # Ops V6: request-signature nonce store and aae_evaluations.request_proof.
 q -v ON_ERROR_STOP=1 -f migrations/2026-10-18_v6_request_signature.sql
@@ -234,3 +240,5 @@ q -v ON_ERROR_STOP=1 -f migrations/2026-10-16_agent_referrals.sql
 q -v ON_ERROR_STOP=1 -f migrations/add_outcome_tracker.sql
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-24_outcome_settlement_text.sql
 q -v ON_ERROR_STOP=1 -f migrations/2026-05-21_create_discovery_snapshots.sql
+# The outcome of each charge (app/paid_calls.py runs the same file at startup).
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-25_credit_calls.sql

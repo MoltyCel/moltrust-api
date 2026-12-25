@@ -383,6 +383,7 @@ async def list_plans():
 @router.post("/checkout")
 async def create_checkout(
     req: CheckoutRequest,
+    request: Request,
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ):
     """
@@ -410,7 +411,9 @@ async def create_checkout(
     if req.tier in _subs.SUBSCRIPTION_TIERS:
         # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
         # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
-        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key)
+        from app.main import _contact_ratelimit_key
+        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key,
+                                    caller=_contact_ratelimit_key(request))
     if req.tier not in TIERS:
         raise HTTPException(
             400, f"Unknown tier: {req.tier}. Use: {sorted(set(TIERS) | set(_subs.SUBSCRIPTION_TIERS))}")
@@ -615,19 +618,43 @@ async def _ads_checkout(req: CheckoutRequest, x_api_key: Optional[str]):
             "tier": ADS_PRO, "quantity": req.quantity, "automatic_tax": tax}
 
 
-@router.get("/confirm-email")
-async def confirm_email(token: str = ""):
-    """Confirm the mail address for a trial checkout (link from the confirmation mail)."""
+async def _confirm_link(request: Request, token: str, step):
+    """Answer for the link of a confirmation mail: a page for a browser, JSON for
+    anything else. `step` says whether the address is confirmed, or None for a
+    link that does not count."""
     from app import subscriptions as _subs
     if not token or len(token) > 128:
         raise HTTPException(400, "token missing")
     async with _pool().acquire() as conn:
-        ok = await _subs.confirm_token(conn, token)
-    if not ok:
+        confirmed = await step(conn, token)
+    if confirmed is None:
         raise HTTPException(404, "Link unknown or older than 48 hours. Call POST /billing/checkout again for a new one.")
-    return {"confirmed": True,
-            "next": "Call POST https://api.moltrust.ch/billing/checkout again with the same "
-                    "API key and body; the answer carries the checkout link."}
+    if "text/html" in request.headers.get("accept", ""):
+        answer = _subs.confirm_page(confirmed)
+    else:
+        answer = JSONResponse({"confirmed": confirmed, "next": _subs.CONFIRMED_NEXT if confirmed else
+                               "Opening the link confirms nothing. Send a POST to the same address."})
+    answer.headers["Cache-Control"] = "no-store"
+    answer.headers["Vary"] = "Accept"
+    return answer
+
+
+@router.get("/confirm-email")
+async def confirm_email_page(request: Request, token: str = ""):
+    """Show what the link from the confirmation mail is for. Confirms nothing: some
+    mail servers open every link of a mail to check it. A browser gets a page with a
+    button; anything else gets JSON and sends the POST itself."""
+    from app import subscriptions as _subs
+    return await _confirm_link(request, token, _subs.link_confirmed)
+
+
+@router.post("/confirm-email")
+async def confirm_email(request: Request, token: str = ""):
+    """Confirm the mail address of an account with the token from the confirmation
+    mail. The button of the page sends this; an agent without a browser sends a POST
+    to the link from the mail. No body and no API key."""
+    from app import subscriptions as _subs
+    return await _confirm_link(request, token, _subs.confirm_token)
 
 
 @router.post("/portal")

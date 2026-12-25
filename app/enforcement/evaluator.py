@@ -13,6 +13,7 @@ Kritische Regel (Taxonomie / draft-kroehl-agentic-trust-aae-03 §2.3):
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -25,7 +26,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app import egress
+from app.enforcement.delegation_chain import _parse_rfc3339
+from app.enforcement.envelope_store import stored_ancestors
 from app.enforcement.verdict_sign import sign_verdict
+from app.revocation import revoked_among
 
 ALLOW = "ALLOW"
 DENY = "DENY"
@@ -206,6 +210,70 @@ def _eval_validity_window(validity: dict, now: datetime) -> Optional[dict]:
     return _verdict(t, ALLOW, "within validity window", {"not_before": nb, "not_after": na}, now.isoformat())
 
 
+# validFrom of the credential (-03 §2.4): the AAE does not count before the later of
+# validFrom and validity.not_before, and neither does a chain before the validFrom of an
+# ancestor (§5 step 9). Same skew as for not_before.
+VALID_FROM_IN_FUTURE = "valid_from_in_future"
+VALID_FROM_UNREADABLE = "valid_from_unreadable"
+ANCESTOR_VALID_FROM_IN_FUTURE = "ancestor_valid_from_in_future"
+ANCESTOR_VALID_FROM_NOT_RECORDED = "ancestor_valid_from_not_recorded"
+
+
+def _before_valid_from(valid_from: Any, now: datetime) -> bool:
+    return valid_from is not None and now + CLOCK_SKEW < _parse_rfc3339(valid_from, "validFrom")
+
+
+def _eval_valid_from(valid_from: Any, now: datetime) -> dict | None:
+    """A DENY while the validFrom of the presented AAE is ahead, else None."""
+    if not _before_valid_from(valid_from, now):
+        return None
+    return _verdict("validity", DENY, f"not yet valid (validFrom {valid_from})", valid_from,
+                    now.isoformat(), code=VALID_FROM_IN_FUTURE)
+
+
+def _eval_stored_valid_from(raw_canonical, now: datetime) -> dict | None:
+    """The same for a stored envelope. validFrom has no column of its own; it is read from
+    the signed bytes, so envelopes stored before ops FIX-AAE-VALIDFROM-1225 are covered."""
+    try:
+        return _eval_valid_from(json.loads(raw_canonical).get("validFrom"), now)
+    except (ValueError, TypeError, AttributeError, OverflowError) as e:
+        return _verdict("validity", DENY, "validFrom of the stored envelope could not be read "
+                        f"({type(e).__name__}) -> fail-closed", code=VALID_FROM_UNREADABLE)
+
+
+def _eval_ancestor_valid_from(ancestors: list[dict], now: datetime) -> list[dict]:
+    """One DENY per ancestor whose validFrom is ahead or not on record.
+
+    Chains stored before ops FIX-AAE-VALIDFROM-1225 have no `valid_from` in the record of
+    their ancestors, and the stored bytes name only the id of the parent. Whether it has
+    been reached cannot be determined, so such a chain is denied; the holder needs a newly
+    issued AAE, as for a chain without any record (_eval_stored_ancestors).
+    """
+    out = []
+    for a in ancestors:
+        valid_from, code = a.get("valid_from"), None
+        if "valid_from" not in a:
+            code = ANCESTOR_VALID_FROM_NOT_RECORDED
+            reason = ("its validFrom is not on record -> fail-closed; have the AAE issued again "
+                      "under a new id and submit it with ancestor_jws")
+        elif _before_valid_from(valid_from, now):
+            code = ANCESTOR_VALID_FROM_IN_FUTURE
+            reason = f"not yet valid (validFrom {valid_from})"
+        if code:
+            out.append({**_verdict("ancestor_validity", DENY, f"ancestor {a['aae_id']}: {reason}",
+                                   valid_from, now.isoformat(), code=code),
+                        "ancestor": a["aae_id"]})
+    return out
+
+
+def valid_from_denial(valid_from: str | None, ancestors: list[dict]) -> dict | None:
+    """The denial POST /vc/aae/submit answers with, or None. Takes the fields
+    acceptance_gate.verify_aae_jws returns; the presented AAE is named first."""
+    now = datetime.now(timezone.utc)
+    denials = [_eval_valid_from(valid_from, now), *_eval_ancestor_valid_from(ancestors, now)]
+    return next((d for d in denials if d), None)
+
+
 # The revocation lookup of AAE -02 §2.4 / §5 step 8, over app/egress.py.
 # Switched on with ops ENFORCE-ECHTHEIT-1222 (Lars 2026-12-23, criterion 4); it was
 # off since ops EGRESS. Off means: an envelope that carries revocation_check is
@@ -276,6 +344,102 @@ async def _eval_revocation_check(validity: dict, vc_id: str = "",
     return _verdict(t, ALLOW, "not revoked", url, current=False)
 
 
+# Step 8 for the ancestors of a delegated AAE (-03 §2.4, §5 step 9, §5.2). A parent that
+# is revoked, or whose status cannot be determined, cannot carry the chain. Asked at
+# submit and again at every evaluation, because the revocation may come in between.
+ANCESTOR_REVOKED = "ancestor_revoked"
+ANCESTOR_REVOCATION_UNKNOWN = "ancestor_revocation_unknown"
+ANCESTORS_NOT_RECORDED = "ancestors_not_recorded"
+ANCESTOR_ISSUER_REVOKED = "ancestor_issuer_revoked"
+# All lookups of one chain together. Each one also has REVOCATION_TIMEOUT_SECONDS,
+# which does not cover name resolution.
+ANCESTOR_LOOKUP_TOTAL_SECONDS = 5.0
+
+
+def _ancestor_verdict(ancestor: dict, verdict: str, reason: str, code: str | None = None,
+                      current: Any = None) -> dict:
+    v = _verdict("ancestor_revocation", verdict, f"ancestor {ancestor['aae_id']}: {reason}",
+                 ancestor["revocation_check"], current, code=code)
+    return {**v, "ancestor": ancestor["aae_id"]}
+
+
+async def _eval_one_ancestor(ancestor: dict) -> dict | None:
+    try:
+        v = await _eval_revocation_check({"revocation_check": ancestor["revocation_check"]},
+                                         ancestor["aae_id"], ancestor["subject_did"])
+    except (ValueError, OSError) as e:  # a host name the resolver cannot encode, for one
+        return _ancestor_verdict(
+            ancestor, DENY, "revocation status could not be determined: "
+            f"{type(e).__name__} -> fail-closed", ANCESTOR_REVOCATION_UNKNOWN)
+    if v is None:
+        return None
+    code = None
+    if v["verdict"] != ALLOW:
+        code = ANCESTOR_REVOKED if v["code"] == "revoked" else ANCESTOR_REVOCATION_UNKNOWN
+    return _ancestor_verdict(ancestor, v["verdict"], v["reason"], code, v["current_value"])
+
+
+async def eval_ancestor_revocation(ancestors: list[dict]) -> list[dict]:
+    """One verdict per ancestor that names a revocation_check, in chain order.
+
+    `ancestors` are the records of acceptance_gate.verify_aae_jws, parent first.
+    An ancestor without revocation_check names nowhere to ask and gets no verdict.
+    """
+    try:
+        verdicts = await asyncio.wait_for(
+            asyncio.gather(*(_eval_one_ancestor(a) for a in ancestors)),
+            ANCESTOR_LOOKUP_TOTAL_SECONDS)
+    except asyncio.TimeoutError:
+        verdicts = [_ancestor_verdict(
+            a, DENY, "revocation status could not be determined: no answer within "
+            f"{ANCESTOR_LOOKUP_TOTAL_SECONDS:g} s -> fail-closed", ANCESTOR_REVOCATION_UNKNOWN)
+            for a in ancestors if a["revocation_check"] is not None]
+    return [v for v in verdicts if v is not None]
+
+
+def ancestor_denial(verdicts: list[dict]) -> dict | None:
+    """The denial to report: a revoked ancestor before one whose status is unknown."""
+    denials = [v for v in verdicts if v["verdict"] == DENY]
+    return min(denials, key=lambda v: v["code"] != ANCESTOR_REVOKED, default=None)
+
+
+async def _eval_ancestor_issuers(ancestors: list[dict], conn) -> list[dict]:
+    """One DENY per ancestor whose issuer is revoked in the registry.
+
+    Submit resolves the key in force of every issuer in the chain and so refuses a
+    revoked one; the revocation may come later. The issuer of the presented AAE is asked
+    about in POST /vc/aae/evaluate.
+    """
+    revoked = await revoked_among(conn, [a["issuer_did"] for a in ancestors])
+    return [{**_verdict("ancestor_revocation", DENY,
+                        f"ancestor {a['aae_id']}: its issuer {a['issuer_did']} is revoked",
+                        a["issuer_did"], revoked[a["issuer_did"]]["at"],
+                        code=ANCESTOR_ISSUER_REVOKED), "ancestor": a["aae_id"]}
+            for a in ancestors if a["issuer_did"] in revoked]
+
+
+async def _eval_stored_ancestors(mandate: Any, aae_ref: str, conn, now: datetime) -> list[dict]:
+    """The ancestors of a stored envelope; [] for one that is not delegated.
+
+    Envelopes stored before ops FIX-AAE-ELTERNWIDERRUF-1224 carry no record of their
+    ancestors, and the stored bytes name only the id of the parent. Its status cannot be
+    determined, so such an envelope is denied. The holder needs a newly issued AAE,
+    because the store takes the same (aae_id, scope) only once.
+    """
+    if not isinstance(mandate, dict) or mandate.get("delegation") is None:
+        return []
+    ancestors = await stored_ancestors(conn, aae_ref)
+    if not ancestors:
+        return [_verdict("ancestor_revocation", DENY,
+                         "the ancestors of this delegated AAE are not on record, so their "
+                         "revocation status cannot be determined -> fail-closed; have the AAE "
+                         "issued again under a new id and submit it with ancestor_jws",
+                         code=ANCESTORS_NOT_RECORDED)]
+    return _eval_ancestor_valid_from(ancestors, now) + (
+        await _eval_ancestor_issuers(ancestors, conn)
+        or await eval_ancestor_revocation(ancestors))
+
+
 def _subject_did(raw_canonical) -> str | None:
     """credentialSubject.id from the stored envelope, or None."""
     try:
@@ -341,6 +505,8 @@ _INPUTS_READ = {
     "nonce": ("action_context.nonce",),
     "envelope": ("aae_ref",),
     "revocation_check": ("aae_ref",),
+    "ancestor_revocation": ("aae_ref",),
+    "ancestor_validity": ("aae_ref", "action_context.timestamp"),
 }
 
 
@@ -452,12 +618,19 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                         for c in constraints:
                             evaluations.append(await _dispatch_constraint(c, action_context, conn, mandate_ref))
                         vw = _eval_validity_window(validity, now)
+                        if vw is None or vw["verdict"] == ALLOW:  # one verdict of type validity
+                            vw = _eval_stored_valid_from(env["raw_canonical"], now) or vw
                         if vw:
                             evaluations.append(vw)
                         rc = await _eval_revocation_check(
                             validity, env["aae_id"], _subject_did(env["raw_canonical"]))
                         if rc:
                             evaluations.append(rc)
+                        mandate = env["mandate_scope"]
+                        if isinstance(mandate, str):
+                            mandate = json.loads(mandate)
+                        evaluations.extend(await _eval_stored_ancestors(
+                            mandate, mandate_ref, conn, now))
                         su = await _eval_single_use(validity, mandate_ref, conn)
                         if su:
                             evaluations.append(su)

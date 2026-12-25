@@ -17,11 +17,16 @@ known fields gets the answer it always got. Values are never repeated: a caller
 may have sent its private key under a name this route does not know.
 docs/invariants/c-register-names-ignored-fields.yaml holds the register routes
 to it.
+
+A route without outside callers can refuse the call instead, with `refuse(body,
+hint)`: POST /admin/reseller/create does, where a dropped `password` left the
+admin with one that does not work (ops FIX-RESELLER-CREATE-FELDER-1224).
 """
 from __future__ import annotations
 
 from typing import Any
 
+from fastapi import HTTPException
 from pydantic import BaseModel, PrivateAttr, model_validator
 
 # The names are the caller's text, up to the size of the request body, and every
@@ -58,3 +63,15 @@ def answer(body: NamesIgnoredFields) -> dict:
     if len(names) > MAX_NAMES:
         out["ignored_fields_total"] = len(names)
     return out
+
+
+def refuse(body: NamesIgnoredFields, hint: str) -> None:
+    """422 that names the unknown fields, for a route without outside callers.
+
+    Call it before the first write; `hint` tells the caller what to do instead.
+    """
+    named = answer(body)
+    if named:
+        more = named.get("ignored_fields_total", 0) - MAX_NAMES
+        rest = f" and {more} more" if more > 0 else ""
+        raise HTTPException(422, f"unknown fields: {', '.join(named['ignored_fields'])}{rest}. {hint}")
