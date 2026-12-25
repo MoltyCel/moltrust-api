@@ -69,6 +69,7 @@ ADMIN_HELPERS = {
     "compare_digest": "constant-time comparison, together with the credential name",
     "str:ADMIN_KEY": "the ADMIN_KEY variable",
     "str:partner": "partner-tier API key",
+    "same_host_only": "loopback peer without proxy headers (app/credential_revocation.py)",
 }
 
 # Checks that make an open route safe to call by anyone.
