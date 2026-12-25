@@ -4,6 +4,31 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-API-WIEDERHOLUNG-1225 — a paid call sent again with the same Idempotency-Key is charged and run once
+
+- Live since 25.12.2026. The 21 routes that cost credits take the header
+  `Idempotency-Key`, 1 to 255 letters, digits and `. _ : -`. The OpenAPI
+  document lists it on each of them. A key that does not fit is refused with
+  `400 invalid_idempotency_key`.
+- The same key with the same request gets the first answer, with
+  `Idempotency-Replayed: true` and `Age`: no second charge, no second run. The
+  answer is kept for 24 hours per caller and route.
+- `409 idempotency_key_reused`: the method, path, query or body differs.
+  Nothing is run or charged.
+- A second request that comes while the first one still runs waits up to 20
+  seconds for its answer, then reads `409 idempotency_in_progress`.
+- A call answered with an error is not kept, the same key runs it again.
+- `409 idempotency_outcome_unknown`: the first call was interrupted while it was
+  writing, and it is not run again. If our process stopped, the credits are
+  given back. If the caller closed the connection, the charge stays.
+- `409 idempotency_no_replay`: the first call succeeded and its answer could not
+  be kept, for example because it was larger than 2 MiB.
+- A charge whose call never ran is given back, with or without the header.
+- A call whose handler failed on a plan or on the free tier was run a second
+  time, against credits. It now runs once.
+- Without the header, a request sent again is a new call and is charged again,
+  as before.
+
 ## Live with the deploy of ops FIX-REGISTER-RENNEN-1225 — registrations sent at once keep the limits, and the welcome mail needs a confirmed address
 
 - Live since 25.12.2026. Calls sent at the same moment can no longer register one
