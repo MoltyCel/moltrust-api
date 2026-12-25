@@ -1362,7 +1362,7 @@ def validate_did(did: str) -> str:
 # endpoints after the bare identifier.
 _DID_IDCHAR = r"(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})"
 DID_ANY_METHOD_PATTERN = re.compile(
-    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+$"
+    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+\Z"
 )
 MAX_DID_LENGTH = 256
 
@@ -4499,7 +4499,7 @@ class WalletBindRequest(BaseModel):
     @field_validator("did")
     @classmethod
     def validate_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -4507,7 +4507,7 @@ class WalletBindRequest(BaseModel):
     @classmethod
     def validate_wallet(cls, v):
         # EVM: 0x + 40 hex chars; Solana: base58 32-44 chars
-        if not (re.match(r"^0x[0-9a-fA-F]{40}$", v) or re.match(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
+        if not (re.fullmatch(r"^0x[0-9a-fA-F]{40}$", v) or re.fullmatch(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
             raise ValueError("Invalid wallet address (EVM or Solana)")
         return v
 
@@ -4578,11 +4578,23 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
             if bound_at >= issued_at:
                 raise HTTPException(409, "Nonce already used: request a new one from /identity/nonce")
 
-        # Check wallet not already bound to another DID
-        existing = await conn.fetchval(
-            "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
-            body.wallet_address, body.did
-        )
+        # Check wallet not already bound to another DID. The signature above
+        # covers the caller's spelling; what is compared and stored is the
+        # canonical one (app/wallet_address.py), so another spelling of the
+        # same EVM address is the same wallet. Rows written before the
+        # canonical form are matched case-insensitively.
+        from app.wallet_address import canonical_wallet_address, is_evm_address
+        wallet = canonical_wallet_address(body.wallet_address)
+        if is_evm_address(wallet):
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE lower(wallet_address) = $1 AND did != $2",
+                wallet, body.did
+            )
+        else:
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
+                wallet, body.did
+            )
         if existing:
             raise HTTPException(409, "Wallet already bound to another DID")
 
@@ -4593,7 +4605,7 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
                SET wallet_address = $1, wallet_chain = $2,
                    wallet_bound_at = $3, wallet_signature = $4
                WHERE did = $5""",
-            body.wallet_address, body.wallet_chain, now, body.wallet_signature, body.did
+            wallet, body.wallet_chain, now, body.wallet_signature, body.did
         )
 
         # D: a wallet that is already registered on ERC-8004 brings that
@@ -4872,7 +4884,12 @@ async def payment_webhook(request: Request):
     except Exception:
         raise HTTPException(400, "Invalid JSON")
 
-    tx_hash = str(data.get("txHash", ""))[:66]
+    # payment_events is UNIQUE on tx_hash: one spelling, as the poller writes it.
+    from app.usdc import canonical_tx_hash
+    try:
+        tx_hash = canonical_tx_hash(data.get("txHash"))
+    except ValueError:
+        raise HTTPException(400, "txHash must be 32 bytes as hex")
     from_address = str(data.get("from", ""))[:64]
     to_address = str(data.get("to", ""))[:64]
     value = data.get("value", "0")
@@ -4958,7 +4975,7 @@ class DIDBridgeRequest(BaseModel):
     @field_validator("moltrust_did")
     @classmethod
     def validate_moltrust_did(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid MolTrust DID format")
         return v
 
@@ -5015,7 +5032,11 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         )
         if not agent:
             raise HTTPException(404, "MolTrust DID not found")
-        if not agent["wallet_address"] or agent["wallet_address"] != body.wallet_address:
+        # /identity/bind stores the canonical spelling (app/wallet_address.py);
+        # the caller may present the wallet in another one.
+        from app.wallet_address import canonical_wallet_address
+        if not agent["wallet_address"] or (canonical_wallet_address(agent["wallet_address"])
+                                           != canonical_wallet_address(body.wallet_address)):
             raise HTTPException(400, "Wallet not bound to this DID")
 
         # Verify nonce
@@ -5030,10 +5051,8 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         # Check for existing bridge. A row without a control proof (bridge-simple,
         # wallet_address '') never blocks this proven bridge: it is replaced.
         # A proven row of another DID stays (docs/invariants/c-bridge-proof-precedence.yaml).
-        existing = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1",
-            body.external_did
-        )
+        # One row per external DID in every spelling (app/external_did.py).
+        existing = await _bridge_row(conn, body.external_did)
         if existing and existing["moltrust_did"] == body.moltrust_did \
                 and _bridge_proof.has_control_proof(existing):
             return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": body.moltrust_did}
@@ -5047,7 +5066,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
                 "UPDATE did_bridges SET moltrust_did = $2, chain = $3, wallet_address = $4 "
                 "WHERE external_did = $1 AND coalesce(btrim(wallet_address), '') = '' "
                 "RETURNING moltrust_did",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                existing["external_did"], body.moltrust_did, body.chain, body.wallet_address
             )
             if replaced is None:
                 raise HTTPException(409, "External DID already bridged to another MolTrust DID")
@@ -5055,7 +5074,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
             # Create bridge
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                canonical_external_did(body.external_did), body.moltrust_did, body.chain, body.wallet_address
             )
 
     return {
@@ -5067,6 +5086,20 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
 
 
 from app import bridge_proof as _bridge_proof  # noqa: E402 - next to the bridge routes that use it
+from app.external_did import canonical_external_did, stored_spellings  # noqa: E402
+
+
+async def _bridge_row(conn, external_did: str):
+    """The bridge of an external DID, a proven one first. Rows are written in the
+    canonical form; one from before 25.12.2026 is found under the DID as sent."""
+    return await conn.fetchrow(
+        "SELECT external_did, moltrust_did, chain, wallet_address, created_at FROM did_bridges "
+        "WHERE external_did = ANY($1::text[]) "
+        "ORDER BY coalesce(btrim(wallet_address), '') = '', external_did LIMIT 1",
+        stored_spellings(external_did)
+    )
+
+
 from app import text_fields as _text_fields  # noqa: E402 - used by the request models below
 
 
@@ -5112,18 +5145,16 @@ async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key
             raise HTTPException(403, "No agent linked to this API key")
 
         # Check for existing bridge
-        existing = await conn.fetchval(
-            "SELECT moltrust_did FROM did_bridges WHERE external_did = $1", body.external_did
-        )
+        existing = await _bridge_row(conn, body.external_did)
         if existing:
-            if existing == caller_did:
+            if existing["moltrust_did"] == caller_did:
                 return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": caller_did}
             raise HTTPException(409, "External DID already bridged to another MolTrust DID")
 
         # Create bridge
         await conn.execute(
             "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-            body.external_did, caller_did, body.platform, "",
+            canonical_external_did(body.external_did), caller_did, body.platform, "",
         )
 
         # Update agent label if provided
@@ -5152,10 +5183,7 @@ async def resolve_external_did(request: Request, external_did: str):
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, chain, wallet_address, created_at FROM did_bridges WHERE external_did = $1",
-            external_did
-        )
+        bridge = await _bridge_row(conn, external_did)
     if not bridge:
         raise HTTPException(404, "No bridge found for this external DID")
 
@@ -5203,17 +5231,16 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
 
         # Verify bridge exists and carries a control proof (app/bridge_proof.py).
         # A bridge from /identity/bridge-simple is a label, not a proof.
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1 AND moltrust_did = $2",
-            body.external_did, body.moltrust_did
-        )
-        if not bridge:
+        bridge = await _bridge_row(conn, body.external_did)
+        if not bridge or bridge["moltrust_did"] != body.moltrust_did:
             raise HTTPException(400, "No valid bridge between these DIDs")
         if not _bridge_proof.has_control_proof(bridge):
             raise HTTPException(
                 403,
                 "Bridge carries no control proof; a score import needs a bridge made via POST /identity/bridge",
             )
+        # evidence_hash below names the external DID: one import per DID, not per spelling.
+        body = body.model_copy(update={"external_did": canonical_external_did(body.external_did)})
 
         # Map score
         if body.external_system == "meeet":
@@ -5481,10 +5508,8 @@ async def register_batch(request: Request):
     async with db_pool.acquire() as conn:
         for entry in body.agents:
             # Check if external DID already bridged
-            existing = await conn.fetchval(
-                "SELECT moltrust_did FROM did_bridges WHERE external_did = $1",
-                entry.external_did
-            )
+            row = await _bridge_row(conn, entry.external_did)
+            existing = row["moltrust_did"] if row else None
             if existing:
                 results.append({
                     "label": entry.label,
@@ -5514,13 +5539,13 @@ async def register_batch(request: Request):
             # 3. Bridge external DID
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                entry.external_did, agent_did, body.external_system, ""
+                canonical_external_did(entry.external_did), agent_did, body.external_system, ""
             )
 
             # 4. Score import (default mapping: generic 50+score*50, capped 100)
             mapped_score = round(50 + (min(1.0, 1.0) * 50), 1)  # default grade 1 = 100.0
             try:
-                evidence_hash = hashlib.sha256(f"{entry.external_did}:{body.external_system}".encode()).hexdigest()
+                evidence_hash = hashlib.sha256(f"{canonical_external_did(entry.external_did)}:{body.external_system}".encode()).hexdigest()
                 await conn.execute(
                     """INSERT INTO endorsements
                        (endorser_did, endorsed_did, skill, evidence_hash,
@@ -7866,7 +7891,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, RedirectResponse
 
 #: The did:moltrust shape a referral link may carry. The register decides
 #: whether the DID is real; the shape only keeps a lookup from running on junk.
-_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}$")
+_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}\Z")
 #: The channel a referral link may name (ops AMB-1), e.g. `moltbook`. Lower
 #: case, digits and hyphens, at most 32 characters: a label that ends up in
 #: agent_source, not free text. Anything else is dropped, never refused — a
@@ -8072,7 +8097,7 @@ class ERC8004RegisterRequest(_ignored_fields.NamesIgnoredFields):
     @field_validator("wallet_address")
     @classmethod
     def check_wallet(cls, v):
-        if v is not None and not re.match(r"^0x[a-fA-F0-9]{40}$", v):
+        if v is not None and not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", v):
             raise ValueError("Invalid Ethereum address")
         return v
 
@@ -8179,16 +8204,19 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 @limiter.limit("30/minute")
 async def erc8004_resolve_by_address(request: Request, address: str = Path(max_length=42)):
     """Resolve ERC-8004 identity by Base wallet address."""
-    if not re.match(r"^0x[a-fA-F0-9]{40}$", address):
+    if not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", address):
         raise HTTPException(400, "Invalid Ethereum address")
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # Any spelling of the address names the same wallet (app/wallet_address.py).
+    # Should one wallet still sit on several rows, a revoked one answers first.
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT did, display_name, erc8004_agent_id, base_tx_hash, created_at, "
-            "revoked_at, revocation_reason FROM agents WHERE wallet_address = $1",
-            address
+            "revoked_at, revocation_reason FROM agents WHERE lower(wallet_address) = $1 "
+            "ORDER BY (revoked_at IS NULL), created_at LIMIT 1",
+            address.lower()
         )
     if not row:
         raise HTTPException(404, "No agent registered with this wallet address")
@@ -8290,7 +8318,7 @@ class PredictionCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -8575,7 +8603,7 @@ class SignalProviderRegisterRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format (expected did:moltrust:... or did:web:...)")
         return v
 
@@ -8763,7 +8791,7 @@ class FantasyLineupCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -9981,7 +10009,8 @@ async def get_delegations(request: Request, did: str):
 # SPIFFE BRIDGE (ZeroID Feature 3) — Lightweight SPIFFE ↔ MolTrust DID mapping
 # ═══════════════════════════════════════════════════════════════════════════════
 
-SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*$")
+# \Z, not $: `$` also matches in front of a final "\n" (scripts/check_identifier_canonical.py).
+SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*\Z")
 
 
 class SpiffeChallengeRequest(BaseModel):
@@ -13949,25 +13978,50 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # An EVM address is the same wallet in any case (app/wallet_address.py):
+    # payment_events holds it in lower case, agents.wallet_address in the
+    # canonical form or, on older rows, as the caller sent it. A Solana
+    # address is case-sensitive and is matched exactly.
+    from app.wallet_address import is_evm_address
+    evm = is_evm_address(address)
+    key = address.lower() if evm else address
     async with db_pool.acquire() as conn:
         # Payment activity
-        payments = await conn.fetchrow("""
-            SELECT COUNT(*) as tx_count,
-                   COALESCE(SUM(amount_usdc), 0) as total_usdc,
-                   MAX(received_at) as last_seen
-            FROM payment_events
-            WHERE to_address = $1 OR from_address = $1
-        """, address)
+        if evm:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE lower(to_address) = $1 OR lower(from_address) = $1
+            """, key)
+        else:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE to_address = $1 OR from_address = $1
+            """, key)
 
         tx_count = payments["tx_count"] if payments else 0
         total_usdc = float(payments["total_usdc"]) if payments else 0.0
         last_seen = payments["last_seen"]
 
-        # Check if wallet is registered to a DID
-        agent = await conn.fetchrow(
-            "SELECT did, display_name, revoked_at, revocation_reason "
-            "FROM agents WHERE wallet_address = $1", address
-        )
+        # Check if wallet is registered to a DID. Should one wallet still sit
+        # on several rows, a revoked one answers first.
+        if evm:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE lower(wallet_address) = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
+        else:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE wallet_address = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
 
         # Trust score if registered -- and not revoked: the wallet of a revoked
         # DID gets no grade and is not verified.
@@ -14163,9 +14217,7 @@ async def _resolve_to_moltrust_did(did: str, conn) -> str | None:
         return row["did"] if row else None
     # External DID — look up bridge. Only a proven bridge or the harness shadow
     # DID resolves here (app/bridge_proof.py); a bridge-simple label does not.
-    bridge = await conn.fetchrow(
-        "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1", did
-    )
+    bridge = await _bridge_row(conn, did)
     return _bridge_proof.resolves_for_endorsement(did, bridge)
 
 

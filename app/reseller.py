@@ -39,7 +39,7 @@ SESSION_TTL_HOURS = int(os.getenv("RESELLER_SESSION_TTL_HOURS", "24"))
 # DID accepted for onboarding. Resellers may bring external agents, so this is
 # the generic DID shape, not the moltrust-only pattern. Bounded length keeps it
 # index-friendly and rejects junk.
-_DID_RE = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._%:-]{1,180}$")
+_DID_RE = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._%:-]{1,180}\Z")
 
 # Precomputed hash used to keep failed-login timing roughly uniform (a real
 # bcrypt verify is spent whether or not the login exists). checkpw needs a full

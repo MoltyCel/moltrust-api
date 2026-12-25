@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import re
 
-_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}\Z")
 
 
 class PaymentAddressNotConfigured(RuntimeError):

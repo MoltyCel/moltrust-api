@@ -1,0 +1,174 @@
+# Identifier columns that are keys, and how each one keeps one spelling.
+#
+# Read by scripts/check_identifier_canonical.py (invariant
+# docs/invariants/c-identifier-one-spelling.yaml). A UNIQUE / PRIMARY KEY /
+# unique index on a text column named like a hash, address, wallet, DID, nonce
+# or signature needs a canonical CHECK, a lower() unique index, or an entry
+# here. Each entry has a reason and exactly one of:
+#   canonical: canonicalisers (file + function, checked to exist) and writers
+#              (files, checked to exist and to name one of the tables)
+#   outside:   the writer lives in another repository (checked: nothing here
+#              inserts into the table)
+#   pending:   "pending decision (ops KLASSEN-SWEEP-1219)", an open item
+#
+# Since 19.12.2026 (ops KLASSEN-SWEEP-1219, class K5).
+
+columns:
+  # The first compliant example: the deposit fix of 19.12.2026
+  # (ops DEFEKT-DEPOSIT-1219). The code writes 0x + 64 lower-case hex; the
+  # CHECK in migrations/2026-12-19_usdc_deposits_tx_hash_canonical.sql makes the
+  # database refuse any other form once applied.
+  - columns: [usdc_deposits.tx_hash]
+    reason: >-
+      UNIQUE(tx_hash) is the one guard against a second claim of a transfer;
+      both writers store the canonical form.
+    canonical:
+      canonicalisers:
+        - {file: app/usdc.py, function: canonical_tx_hash}
+        - {file: monitor/hexutil.py, function: hex0x}
+      writers: [app/usdc.py, monitor/poll_payments.py]
+
+  # Not a key: "one wallet, one DID" is enforced by POST /identity/bind, which
+  # compares and stores the canonical spelling. Listed so the rule has its
+  # canonicaliser on record.
+  - columns: [agents.wallet_address]
+    reason: >-
+      /identity/bind compares and stores lower case for EVM addresses; lookups
+      by address compare lower(wallet_address).
+    canonical:
+      canonicalisers:
+        - {file: app/wallet_address.py, function: canonical_wallet_address}
+      writers: [app/main.py]
+
+  - columns: [did_bridges.external_did]
+    reason: >-
+      One bridge per external DID. The routes store and look up the canonical
+      form (did:ethr, did:pkh, did:web); other methods compare exactly. The
+      partner test harness stores the DID as sent, bound to a shadow DID
+      nobody holds a key for, and is not mounted in production.
+    canonical:
+      canonicalisers:
+        - {file: app/external_did.py, function: canonical_external_did}
+      writers: [app/main.py]
+
+  - columns: [wallet_first_tx.wallet]
+    reason: >-
+      Cache of the first chain transaction of a bound wallet, keyed by
+      agents.wallet_address. A second spelling only splits the cache; the
+      cached value is the same chain fact.
+    canonical:
+      canonicalisers:
+        - {file: app/wallet_address.py, function: canonical_wallet_address}
+      writers: [app/track_record.py]
+
+  # did:moltrust identifiers are minted by this registry (lower-case hex,
+  # DID_ISSUE_PATTERN) and validated with DID_RESOLVE_PATTERN where a caller
+  # names one; the tables below are written with the DID of an authenticated
+  # agent or one that passed that pattern.
+  - columns:
+      - agents.did
+      - credit_balances.did
+      - trust_score_cache.did
+      - agent_environment.did
+      - usage_meter.did
+      - slot_shadow_log.operator_did
+      - free_tier_state.did
+      - agent_profile.did
+      - agent_source.did
+      - agent_key_history.did
+      - agent_referrals.did
+      - agent_watch_state.did
+      - usage_daily_dids.did
+      - swarm_seeds.did
+      - endorsements.endorser_did
+      - endorsements.endorsed_did
+      - agent_delegations.parent_did
+      - agent_delegations.child_did
+      - api_keys.owner_did
+      - agent_first_key.did
+      - reviewer_access.did
+    reason: >-
+      did:moltrust has one spelling by construction (sixteen lower-case hex
+      digits, anchored with \Z since 19.12.2026).
+    canonical:
+      canonicalisers:
+        - {file: app/did_patterns.py, function: DID_ISSUE_PATTERN}
+        - {file: app/did_patterns.py, function: DID_RESOLVE_PATTERN}
+      writers:
+        - app/main.py
+        - app/credits.py
+        - app/free_tier.py
+        - app/agent_profile.py
+        - app/referral.py
+        - app/agent_watch.py
+        - app/reviewer_access.py
+        - app/swarm/trust_score.py
+        - app/swarm/endorsement.py
+        - app/enforcement/envelope_store.py
+        - scripts/usage_did_rollup.py
+
+  - columns: [endorsements.evidence_hash]
+    reason: >-
+      An endorsement needs both parties' interaction proof under the exact
+      digest (has_mutual_proof); the digest is a hexdigest computed here.
+    canonical:
+      canonicalisers:
+        - {file: app/swarm/interaction_proof.py, function: compute_evidence_hash}
+      writers: [app/swarm/endorsement.py, app/main.py]
+
+  - columns: [request_signature_nonces.nonce_hash]
+    reason: >-
+      sha256 hexdigest of keyid and nonce, computed in verify_request; the
+      keyid passes DID_RESOLVE_PATTERN first.
+    canonical:
+      canonicalisers:
+        - {file: app/enforcement/request_signature.py, function: verify_request}
+      writers: [app/enforcement/request_signature.py]
+
+  # Two writers since #1229: a deposit claims the transfer here in the same
+  # spelling as moltguard (claimTxHash lower-cases in src/services/x402-verify.ts).
+  - columns: [x402_receipts.tx_hash]
+    reason: >-
+      PRIMARY KEY(tx_hash) makes the deposit and the x402 rail exclusive; both
+      writers store 0x and 64 lower-case hex digits.
+    canonical:
+      canonicalisers:
+        - {file: app/usdc.py, function: canonical_tx_hash}
+      writers: [app/usdc.py]
+
+  - columns: [x402_authorizations.nonce]
+    reason: Written and read by moltguard, which lower-cases it on every path.
+    outside: {repo: moltguard, file: src/services/x402-verify.ts}
+
+  - columns: [vc_challenges.nonce]
+    reason: The nonce is issued by moltguard and looked up exactly as issued.
+    outside: {repo: moltguard, file: src/services/challenge.ts}
+
+  - columns: [wallet_attestations.did]
+    reason: Written by moltguard for the DID of the authenticated caller.
+    outside: {repo: moltguard, file: src/routes/wallet.ts}
+
+  - columns:
+      - skill_audits.skill_hash
+      - skill_credentials.skill_hash
+    reason: Written by moltguard from the digest it computes over the skill.
+    outside: {repo: moltguard, file: src/services/skill.ts}
+
+  # The issuer is the DID behind the API key, the counterparty has to be a
+  # registered agent when the canary is issued (_counterparty_problem).
+  - columns:
+      - leak_canary_holds.issuer_did
+      - leak_canary_holds.counterparty_did
+    reason: One hold per pair of registered agents, written from the canary the service signed.
+    canonical:
+      canonicalisers:
+        - {file: app/did_patterns.py, function: DID_RESOLVE_PATTERN}
+      writers: [app/leak_canary.py]
+
+  - columns: [payment_events.tx_hash]
+    reason: Revenue report, written by the poller and the signed webhook. Credits follow usdc_deposits.
+    canonical:
+      canonicalisers:
+        - {file: app/usdc.py, function: canonical_tx_hash}
+        - {file: monitor/hexutil.py, function: hex0x}
+      writers: [app/main.py, monitor/poll_payments.py]
