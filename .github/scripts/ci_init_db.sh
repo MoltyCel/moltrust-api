@@ -114,6 +114,8 @@ q -v ON_ERROR_STOP=1 -f app/migrations/011_aae_evaluations.sql
 q -v ON_ERROR_STOP=1 -f app/migrations/012_drop_aae_eval_fk.sql
 # 013: D-1 issuer_trust_tier column on aae_envelopes (additive). Idempotent.
 q -v ON_ERROR_STOP=1 -f app/migrations/013_issuer_trust_tier.sql
+# The ancestors a delegated envelope was stored with. Idempotent.
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-25_aae_envelope_ancestors.sql
 # 2026-06-15: insufficient_credit_events — caller_did-on-402 metric (dashboard_overview reads it; additive, IF NOT EXISTS).
 q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-15_insufficient_credit_events.sql
 # The key columns of agents as production has them. init_db.sql has neither,
