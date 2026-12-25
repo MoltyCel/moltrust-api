@@ -276,7 +276,19 @@ def test_der_waechter_meldet_eine_zeile_ohne_aufgabe(welt, capsys):
     assert "#141 ohne Aufgabe" in aus and "#140" not in aus
 
 
-@pytest.mark.parametrize("fehler", ["fetch failed", "GET /api/tasks/… failed (503)"])
+def test_eine_aufgabe_die_der_markt_nicht_kennt_ist_ein_befund(welt, monkeypatch, capsys):
+    # „Task not found" ist eine Antwort und kein Ausfall.
+    del welt["markt"][AUFGABE]
+    aus = waechter(capsys)
+    assert aus.startswith("ABWEICHUNG")
+    assert "#140 ohne Aufgabe" in aus and "#141 ohne Aufgabe" in aus
+    code, marken, _ = abgleich(monkeypatch, capsys, "--apply")
+    assert marken == {140: "UNGEKLAERT", 141: "UNGEKLAERT"}
+    assert welt["geschrieben"] == []
+    assert code == 1
+
+
+@pytest.mark.parametrize("fehler", ["fetch failed","GET /api/tasks/… failed (503)"])
 def test_ein_ausfall_des_marktes_ist_kein_ergebnis(welt, monkeypatch, capsys, fehler):
     welt["marktfehler"] = fehler
     assert waechter(capsys).startswith("UNREADABLE #140")
