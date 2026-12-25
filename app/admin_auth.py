@@ -44,7 +44,10 @@ def verify_password(username: str, password: str) -> bool:
     user = ADMIN_USERS.get(username)
     if not user:
         return False
-    return bcrypt.checkpw(password.encode(), user["hash"].encode())
+    try:
+        return bcrypt.checkpw(password.encode(), user["hash"].encode())
+    except ValueError:  # bcrypt 5 raises above 72 bytes: refused like any wrong password
+        return False
 
 
 def create_session(username: str) -> tuple[str, datetime]:
