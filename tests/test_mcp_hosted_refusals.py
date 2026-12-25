@@ -5,15 +5,22 @@ moltguard_credential_verify returned their refusal as ordinary text, so `isError
 was false and a client that reads the mark took the refusal for the answer. For
 ads_check that is the expensive case: a used-up plan looked like a verdict.
 """
+import json
 import pathlib
 import subprocess
 import sys
+import types
 
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(ROOT / "services"))
+sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
+
+import ads_mcp_tools as ads  # noqa: E402
+from moltrust_enforce.client import Verdict  # noqa: E402
 from scripts import check_mcp_refusals as check  # noqa: E402
 
 
@@ -50,3 +57,27 @@ def test_a_tool_the_check_does_not_know_is_a_finding():
     assert check.unlisted({**known, **package}) == []
     assert check.unlisted({**known, "ads_new": "ads_mcp_tools"}) == [
         "ads_new: not listed in this check"]
+
+
+def outcome(*verdicts):
+    checks = [types.SimpleNamespace(verdict=v, disposition="allow" if v.permitted else "forbid")
+              for v in verdicts]
+    return types.SimpleNamespace(tool="t", checks=checks)
+
+
+def test_a_used_up_plan_is_no_verdict():
+    refused = ads._no_verdict(outcome(Verdict.local_deny(
+        'server returned HTTP 402: {"error": "ads_plan_verdicts_exhausted"}')))
+    d = json.loads(str(refused))
+    assert d["error"] == "no_verdict" and d["disposition"] == "forbid"
+    assert "ads_plan_verdicts_exhausted" in d["detail"] and "/ads/plan" in d["next"]
+
+
+@pytest.mark.parametrize("verdicts", [
+    [Verdict("PERMIT", "")],
+    [Verdict("DENY", "over the cap")],
+    [Verdict("DENY", "over the cap"), Verdict.local_deny("server returned HTTP 503: x")],
+    [Verdict.local_deny('server returned HTTP 403: {"error":"tool_never_grantable"}')],
+], ids=["permit", "deny", "deny and an outage", "never grantable"])
+def test_a_verdict_of_the_server_stays_a_result(verdicts):
+    assert ads._no_verdict(outcome(*verdicts)) is None

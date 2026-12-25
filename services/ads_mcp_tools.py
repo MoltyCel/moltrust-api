@@ -218,10 +218,12 @@ def _no_verdict(outcome: GuardOutcome) -> Optional[Refused]:
 
     The SDK turns that into a DENY of its own, so the call to Amazon stays blocked.
     It is still no finding about the call, and the client has to see that. A forbid
-    the server did give for another part of the call stands as the answer.
+    the server did give for another part of the call stands as the answer, and so
+    does its 403 for a tool no mandate can grant (`_ads_boundary` in app/main.py).
     """
     forbidding = [c for c in outcome.checks if c.disposition == "forbid"]
-    if not forbidding or any(c.verdict.from_server for c in forbidding):
+    if not forbidding or any(c.verdict.from_server or "tool_never_grantable" in c.verdict.reason
+                             for c in forbidding):
         return None
     reason = forbidding[0].verdict.reason
     http = re.match(r"server returned HTTP (\d{3})", reason)
