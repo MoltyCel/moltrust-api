@@ -54,3 +54,11 @@ def test_a_lookup_that_lets_everything_pass_is_reported(monkeypatch):
     assert [line.split(":")[0] for line in out] == [
         "parent revoked", "status endpoint answers 503", "answer about another AAE",
         "parent not revoked"]
+
+
+def test_an_evaluation_that_does_not_ask_about_the_issuers_is_reported(monkeypatch):
+    async def nobody(_conn, _dids):
+        return {}
+    monkeypatch.setattr(evaluator, "revoked_among", nobody)
+    out = check.behaviour()
+    assert [line.split(":")[0] for line in out] == [check.ISSUER_REVOKED]
