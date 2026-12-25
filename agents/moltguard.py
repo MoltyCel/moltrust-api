@@ -40,7 +40,9 @@ MOLTRUST_API = "https://api.moltrust.ch"
 
 DATA_DIR = Path.home() / "moltstack" / "data"
 SCAN_FILE = DATA_DIR / "moltguard_scan.json"
-EVENTS_FILE = DATA_DIR / "moltguard_events.json"
+# MoltGuard serves this file at /events/feed. The service runs under an account of
+# its own and sees nothing outside its directory (ops FIX-MOLTGUARD-KONTO-1223).
+EVENTS_FILE = Path.home() / "moltguard" / "data" / "moltguard_events.json"
 STATE_FILE = DATA_DIR / "trustscout_state.json"
 LOG_FILE = Path.home() / "moltstack" / "logs" / "moltguard.log"
 
@@ -1006,7 +1008,6 @@ def cmd_scan_events():
         log.error(f"Unexpected error during events scan: {e}")
 
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(EVENTS_FILE, "w") as f:
             json.dump({
                 "last_scan": datetime.now(timezone.utc).isoformat(),

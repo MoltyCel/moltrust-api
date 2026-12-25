@@ -24,6 +24,7 @@ herkunft: >
   function that inserts an agent and either takes a request model without
   NamesIgnoredFields or has a return without ignored_fields.answer. The
   exceptions are a positive list with a reason each; a stale entry is a finding.
-  POST /identity/erc8004/register is on it and still drops unknown fields.
+  POST /identity/erc8004/register was on it until 24.12.2026 and dropped unknown
+  fields; since ops FIX-FELDER-ERC8004-1224 it names them like the other three.
   Trigger and silence: tests/test_check_register_names_ignored_fields.py;
-  behaviour of the three routes: tests/test_register_ignored_fields.py.
+  behaviour of the four routes: tests/test_register_ignored_fields.py.

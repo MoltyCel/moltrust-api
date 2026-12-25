@@ -157,3 +157,9 @@ def test_the_invariant_runs_this_check():
     inv = yaml.safe_load((_ROOT / "docs/invariants/c-redirect-targets-resolve.yaml").read_text())
     assert "scripts/check_redirect_targets.py" in inv["abfrage"]["wert"]
     assert inv["erwartung"] == {"operator": "contains", "wert": "REDIRECT TARGETS AS EXPECTED"}
+
+
+def test_the_invariant_excuses_no_redirect():
+    """/smithery leads to Glama since 24.12.2026; a missing page behind it is red again."""
+    inv = yaml.safe_load((_ROOT / "docs/invariants/c-redirect-targets-resolve.yaml").read_text())
+    assert "--pending" not in inv["abfrage"]["wert"]

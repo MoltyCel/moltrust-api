@@ -714,6 +714,29 @@ Nothing the process runs changed, so nothing was restarted or rolled back."
   return 0
 }
 
+# ------------------------------------------------------- moltrust-web commits
+# A ruleset on main refuses a direct push in moltrust-api and moltguard.
+# moltrust-web is private and its plan has no rulesets, so any push reaches its
+# main and starts a deploy. The rule sits here instead (ops
+# FIX-WEB-MAINSCHUTZ-1224): a commit deploys when a merged pull request with
+# green checks brought it. Not knowing is a no.
+WEB_REVIEW_WAIT=300  # seconds, for a check that is still running after a quick merge
+WEB_REVIEW_WHY=
+
+# web_reviewed <prev> <sha> <wait>: 0 reviewed, 3 not, anything else not known.
+web_reviewed() {
+  local rc
+  WEB_REVIEW_WHY=$(cd "$API_DIR" && ./venv/bin/python scripts/web_commit_reviewed.py \
+    --checkout "$WEB_DIR" --wait "$3" "$1" "$2" 2>&1)
+  rc=$?
+  # A script that says nothing has not looked.
+  if [ -z "$WEB_REVIEW_WHY" ]; then
+    WEB_REVIEW_WHY="web_commit_reviewed.py said nothing (exit $rc)"
+    return 2
+  fi
+  return $rc
+}
+
 # The tests load the functions above and stop here. The deploy key's forced
 # command passes no environment, so this cannot be set from outside.
 if [ "${DEPLOY_SH_FUNCTIONS_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
@@ -873,6 +896,20 @@ git merge-base --is-ancestor "$SHA" origin/main \
 PREV=$(prev_recorded)
 [ -n "$PREV" ] || PREV=$(git rev-parse HEAD)
 log "previous=$PREV target=$SHA"
+
+if [ "$REPO" = moltrust-web ]; then
+  web_reviewed "$PREV" "$SHA" "$WEB_REVIEW_WAIT"; reviewed=$?
+  printf '%s\n' "$WEB_REVIEW_WHY" | while IFS= read -r l; do log "review: $l"; done
+  if [ "$reviewed" -ne 0 ]; then
+    log "FAIL review: no merged pull request with green checks for every commit — nothing deployed"
+    record_deploy refused "$SHA"
+    alert "MolTrust deploy abgelehnt — moltrust-web ${SHA:0:8}
+Die Website bleibt auf ${PREV:0:8}. Es fehlt ein gemergter PR mit grünen Checks, oder GitHub hat nicht geantwortet:
+$WEB_REVIEW_WHY
+Was tun: Roten oder abgebrochenen Check wiederholen und den Deploy neu starten. Einen direkten Push prüfen und per PR in moltrust-api in ops/deploy/web-accepted-commits.txt eintragen."
+    exit 1
+  fi
+fi
 
 checkout() {  # checkout <sha>, fast-forward only on the way up, hard on the way back
   local want=$1 rc

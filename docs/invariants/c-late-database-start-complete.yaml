@@ -1,0 +1,27 @@
+id: c-late-database-start-complete
+titel: Startet die API vor PostgreSQL, holt sie jeden Startschritt mit Datenbank nach
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_database_start.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops DEFEKT-API-START-OHNE-DB-1224, Vorschlag 8018623470). Die API
+  legte den Verbindungspool nur beim Start an. War PostgreSQL da noch nicht
+  bereit, blieb sie bis zum naechsten Neustart ohne Pool, ohne Tabellen und ohne
+  API-Schluessel: 503 auf Routen mit Datenbank, 403 auf jeden Kundenschluessel.
+  Seitdem versucht sie es alle fuenf Sekunden wieder und holt die Startschritte
+  nach. Ein Startschritt, der spaeter dazukommt und dort fehlt, wuerde nach
+  einem solchen Start fehlen, ohne dass irgendwo ein Fehler steht. Diese Pruefung
+  liest den Code und nennt ihn. Das Verhalten selbst prueft
+  tests/test_start_without_database.py im CI, den laufenden Dienst
+  c-health-names-database.

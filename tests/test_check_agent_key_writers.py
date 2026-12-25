@@ -1,5 +1,6 @@
 """scripts/check_agent_key_writers.py reports a further writer of
-agents.public_key_hex and stays silent on the repository (ops FIX-REGISTERKEY-1223)."""
+agents.public_key_hex and stays silent on the repository (ops FIX-REGISTERKEY-1223,
+ERSTSCHLUESSEL-1224)."""
 import re
 
 import pytest
@@ -18,13 +19,22 @@ async def rotate_key(conn):
     await conn.execute("UPDATE agents SET public_key_hex = $1 WHERE did = $2")
     await emit(conn, "key_rotated", {})
 '''
+FIRST = '''
+async def first_key(conn):
+    ok = verify_challenge(body.challenge)
+    did = await resolve_did_from_api_key(conn, api_key)
+    ok = _key_rotation.verify_first_key(new_hex, payload, body.signature)
+    await conn.execute("INSERT INTO agent_first_key (did, public_key_hex) VALUES ($1, $2)")
+    await conn.execute("UPDATE agents SET public_key_hex = $1 "
+                       "WHERE did = $2 AND public_key_hex IS NULL")
+'''
 
 
 @pytest.fixture
 def repo(tmp_path):
     """A checkout with the listed writers and nothing else."""
     (tmp_path / "app").mkdir()
-    (tmp_path / "app" / "main.py").write_text(REGISTER + ROTATE)
+    (tmp_path / "app" / "main.py").write_text(REGISTER + ROTATE + FIRST)
     for rel, function in checker.WRITERS:
         if not function:
             path = tmp_path / rel
@@ -91,7 +101,7 @@ def test_reports_sql_and_shell(repo):
 
 
 def test_reports_a_list_entry_that_writes_nothing(repo):
-    (repo / "app" / "main.py").write_text(ROTATE)
+    (repo / "app" / "main.py").write_text(ROTATE + FIRST)
     assert checker.findings(repo) == [
         "app/main.py: register_agent_pop is listed as a writer and writes nothing"]
 
@@ -102,8 +112,29 @@ def test_reports_a_list_entry_that_writes_nothing(repo):
 ])
 def test_reports_a_rotation_without_its_bookkeeping(repo, line, gap):
     kept = [row for row in ROTATE.splitlines() if line not in row]
-    (repo / "app" / "main.py").write_text(REGISTER + "\n".join(kept) + "\n")
+    (repo / "app" / "main.py").write_text(REGISTER + "\n".join(kept) + "\n" + FIRST)
     assert checker.findings(repo) == [f"app/main.py: rotate_key {gap}"]
+
+
+@pytest.mark.parametrize("old, new, gap", [
+    (" AND public_key_hex IS NULL", "", "can replace a key that is there"),
+    ("INSERT INTO agent_first_key", "SELECT 1 --", "stores no row in agent_first_key"),
+    ("await resolve_did_from_api_key(conn, api_key)", "body.did", "does not ask which DID the API key belongs to"),
+    ("verify_challenge(body.challenge)", "True", "does not check the challenge"),
+    ("_key_rotation.verify_first_key(new_hex, payload, body.signature)", "True",
+     "does not check the signature by the new key"),
+])
+def test_reports_a_first_key_that_lost_a_condition(repo, old, new, gap):
+    assert old in FIRST
+    (repo / "app" / "main.py").write_text(REGISTER + ROTATE + FIRST.replace(old, new))
+    assert checker.findings(repo) == [f"app/main.py: first_key {gap}"]
+
+
+def test_reports_a_missing_first_key(repo):
+    (repo / "app" / "main.py").write_text(REGISTER + ROTATE)
+    assert checker.findings(repo) == [
+        "app/main.py: first_key is listed as a writer and writes nothing",
+        "app/main.py: first_key not found"]
 
 
 def test_a_wrong_checkout_is_not_a_pass(tmp_path):

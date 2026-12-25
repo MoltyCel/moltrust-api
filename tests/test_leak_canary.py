@@ -442,7 +442,7 @@ class FakeMCP:
     def __init__(self):
         self.tools = {}
 
-    def tool(self):
+    def tool(self, title=None, annotations=None):
         def deco(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -464,7 +464,9 @@ async def test_mcp_tools_issue_list_and_events(async_client, parties, app_with_l
     assert sorted(fake.tools) == ["canary_events", "canary_issue", "canary_list"]
     t = fake.tools
 
-    assert json.loads(await t["canary_issue"](parties.counterparty))["error"] == "api_key_required"
+    with pytest.raises(tools_mod.Refused) as no_key:
+        await t["canary_issue"](parties.counterparty)
+    assert json.loads(str(no_key.value))["error"] == "api_key_required"
 
     issued = json.loads(await t["canary_issue"](parties.counterparty, ctx=_ctx(parties.issuer_key)))
     assert issued["mode"] == "bound" and issued["credential"]["proof"]
@@ -477,8 +479,9 @@ async def test_mcp_tools_issue_list_and_events(async_client, parties, app_with_l
     assert events["total"] == 1
     assert events["items"][0]["counterparty_did"] == parties.counterparty
 
-    refused = json.loads(await t["canary_issue"](parties.counterparty, mode="loud",
-                                                 ctx=_ctx(parties.issuer_key)))
+    with pytest.raises(tools_mod.Refused) as e:
+        await t["canary_issue"](parties.counterparty, mode="loud", ctx=_ctx(parties.issuer_key))
+    refused = json.loads(str(e.value))
     assert refused["error"] == "api_error" and refused["status"] == 422
 
 

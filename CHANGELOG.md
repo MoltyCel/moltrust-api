@@ -4,6 +4,53 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. A refused call of `canary_*`, `ads_*`,
+  `molcheck_*`, `moltproof_*` or `moltguard_credential_verify` now answers with
+  `isError: true`. Until now the refusal came back as an ordinary result.
+- Refused means: no API key or one the API does not accept, an argument the tool
+  cannot use, a secret or credential in the arguments, or an error status from
+  the service behind the tool. The text names the next step.
+- The text starts with `Error executing tool <name>:`, then the JSON of the
+  refusal. A client that read the text as JSON reads `isError` first.
+- `ads_check` without a verdict, for example with a key the API does not accept,
+  is such an error. The text still says `"disposition": "forbid"`.
+- An answer stays a result, an invalid credential included.
+- The other tools of the endpoint come from the `moltrust-mcp-server` package and
+  change with a later release of it.
+
+## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
+
+- Live since 25.12.2026. New: `POST /identity/first-key` enters the first
+  Ed25519 key of a DID that was registered without one. It needs the API key of
+  that DID and a signature by the new key: body `did`, `public_key` (64 hex),
+  `challenge` from `GET /identity/register-challenge` and `signature`
+  (base64url) over `moltrust-first-key/v1`, the DID, the public key in lowercase
+  hex and the challenge, joined by newlines.
+- It works once. A later call answers `409`; from then on the key is replaced
+  only with `POST /identity/rotate-key`. Another DID's API key gets `403`, a
+  wrong signature `401`, a challenge that does not verify `400`, and a revoked
+  DID or a key that is or was in use `409`.
+- `POST /identity/rotate-key` on a DID without a key still answers `409`; the
+  message now names the new route, and so does `upgrade` in the answer of
+  `POST /identity/register-usage`.
+- `GET /identity/key/{did}` does not report the anchor of the registration for a
+  key entered this way, because that anchor is older than the key.
+
+## Live with the deploy of ops FIX-FELDER-ERC8004-1224 — `erc8004/register` names the fields it ignored
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` answers with
+  `ignored_fields`, the names of the body fields the route does not know, as
+  the three other register routes do. Until now they were dropped without a
+  word.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except

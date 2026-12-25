@@ -60,6 +60,18 @@ def test_a_typed_start_password_is_found():
     assert check.typed_start_password("x.py", "from app.reseller import create_reseller\n") == []
 
 
+def test_a_route_that_drops_unknown_fields_is_found():
+    refuse = '    ignored_fields.refuse(body, "hint")\n'
+    create = "    await R.create_reseller(conn, body.login, start, 1)\n"
+    head = '@router.post("/create")\nasync def f(conn, body):\n'
+    assert check.drops_unknown_fields("x.py", head + refuse + create) == []
+    for body in (create, create + refuse, create + "    # ignored_fields.refuse(body)\n"):
+        assert "f creates a reseller without" in check.drops_unknown_fields("x.py", head + body)[0]
+    # a script has no request body, and another route creates no reseller
+    assert check.drops_unknown_fields("x.py", "async def f(conn, body):\n" + create) == []
+    assert check.drops_unknown_fields("x.py", head + "    return 1\n") == []
+
+
 def test_reading_or_comparing_the_hash_is_not_a_writer():
     src = ('A = "SELECT password_hash FROM reseller_accounts WHERE login = $1"\n'
            'B = "UPDATE reseller_accounts SET active = false WHERE password_hash = $1"\n')

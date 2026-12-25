@@ -27,6 +27,10 @@ verlässt diese Datei nicht, auch nicht gekürzt.
 `rotation_tage`, from ROTATION_NOTICE_DAYS before that date on. It is not part
 of the repo check, so a date that passes cannot turn an unrelated PR red.
 
+`--moltguard-register <file>` does the same for the keys of MoltGuard. Their
+register is config/key_purposes.json in MoltyCel/moltguard; the daily run reads
+the deployed copy. A register that cannot be read is a finding.
+
     python3 scripts/key_purposes_check.py            # nur das Repo
     python3 scripts/key_purposes_check.py --live     # dazu die Umgebung
 
@@ -37,6 +41,7 @@ laufen.
 from __future__ import annotations
 
 import argparse
+import calendar
 import datetime
 import json
 import os
@@ -51,6 +56,8 @@ CODE_SUFFIXES = (".py", ".js", ".ts", ".mjs", ".cjs", ".sh", ".bash")
 SKIP_PREFIXES = ("docs/", "audits/", "reports/")
 # A month: a rotation needs a hand on the server, and the check runs daily.
 ROTATION_NOTICE_DAYS = 30
+# How MoltGuard's register points to this one for a key both services read.
+THIS_REGISTER = "MoltyCel/moltrust-api:config/key_purposes.json"
 
 
 def tracked_files(root: str) -> list[str]:
@@ -135,6 +142,15 @@ def findings(root: str, config: dict) -> list[str]:
     return out
 
 
+def _due_findings(name: str, due: datetime.date, today: datetime.date) -> list[str]:
+    left = (due - today).days
+    if left < 0:
+        return [f"{name}: rotation overdue since {due}"]
+    if left <= ROTATION_NOTICE_DAYS:
+        return [f"{name}: rotation due on {due}"]
+    return []
+
+
 def rotation_findings(config: dict, today: datetime.date) -> list[str]:
     """Purposes whose rotation is due within ROTATION_NOTICE_DAYS or overdue."""
     out = []
@@ -147,12 +163,60 @@ def rotation_findings(config: dict, today: datetime.date) -> list[str]:
         except (KeyError, TypeError, ValueError):
             out.append(f"{name}: gesetzt_am and rotation_tage must both be readable")
             continue
-        left = (due - today).days
-        if left < 0:
-            out.append(f"{name}: rotation overdue since {due}")
-        elif left <= ROTATION_NOTICE_DAYS:
-            out.append(f"{name}: rotation due on {due}")
+        out.extend(_due_findings(name, due, today))
     return out
+
+
+def add_months(day: datetime.date, months: int) -> datetime.date:
+    """The same day `months` later, or the last day of a shorter month."""
+    year, month0 = divmod(day.year * 12 + day.month - 1 + months, 12)
+    last = calendar.monthrange(year, month0 + 1)[1]
+    return datetime.date(year, month0 + 1, min(day.day, last))
+
+
+def moltguard_rotation_findings(register: dict, config: dict,
+                                today: datetime.date) -> list[str]:
+    """The same for MoltGuard's register, per key.
+
+    A purpose has `rotation.months` and a date per variable in
+    `rotation.set_on`; `rotation.undated` gives the reason for a variable
+    without one. A purpose whose rotation is set in this repository names
+    THIS_REGISTER instead, and its variables have to be listed here.
+    """
+    listed_here = {v for purpose in config["zwecke"].values() for v in purpose["variablen"]}
+    out = []
+    for purpose_name, purpose in register["purposes"].items():
+        rotation = purpose["rotation"]
+        for var in purpose["variables"]:
+            name = f"moltguard {purpose_name}: {var}"
+            if "register" in rotation:
+                if rotation["register"] != THIS_REGISTER or var not in listed_here:
+                    out.append(f"{name}: the register it points to does not list it")
+                continue
+            if rotation.get("undated", {}).get(var):
+                continue
+            try:
+                set_on = datetime.date.fromisoformat(rotation["set_on"][var])
+                months = int(rotation["months"])
+            except (KeyError, TypeError, ValueError):
+                out.append(f"{name}: no readable date and interval")
+                continue
+            if set_on > today or months < 1:
+                out.append(f"{name}: set on {set_on} for {months} months is not usable")
+                continue
+            out.extend(_due_findings(name, add_months(set_on, months), today))
+    return out
+
+
+def moltguard_register_findings(path: str, config: dict, today: datetime.date) -> list[str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            register = json.load(fh)
+        if not register["purposes"]:
+            raise ValueError("no purposes")
+        return moltguard_rotation_findings(register, config, today)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return [f"moltguard register {path} is not readable ({type(exc).__name__})"]
 
 
 def _kms_finding(name: str, purpose: dict, addr: str) -> list[str]:
@@ -222,6 +286,8 @@ def main() -> int:
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
     ap.add_argument("--live", action="store_true",
                     help="dazu die Umgebung dieses Prozesses prüfen")
+    ap.add_argument("--moltguard-register", metavar="FILE",
+                    help="also report due rotations from MoltGuard's register")
     args = ap.parse_args()
 
     path = os.path.join(args.root, "config", "key_purposes.json")
@@ -235,6 +301,9 @@ def main() -> int:
     if args.live:
         problems += live_findings(config)
         problems += rotation_findings(config, datetime.date.today())
+    if args.moltguard_register:
+        problems += moltguard_register_findings(
+            args.moltguard_register, config, datetime.date.today())
 
     for p in problems:
         print(p)
