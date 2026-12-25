@@ -291,6 +291,26 @@ def test_mail_at_80_percent_once_with_the_same_link(client, db, mails):
     assert len(mails) == 1
 
 
+def test_an_unconfirmed_address_gets_the_link_and_no_notice(client, db, mails, monkeypatch):
+    """The same flow against Postgres: tests/test_signup_foreign_mail.py."""
+    links = []
+
+    async def link(to, subject, text):
+        links.append({"to": to, "text": text})
+        return True
+
+    from app import subscriptions
+    monkeypatch.setattr(subscriptions, "deliver_mail", link)
+    db.confirmed.discard("pyr_free")
+    _seed(db, "pyr_free", 7_999)
+    _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_000))
+    _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_100))
+    assert mails == []
+    assert [x["to"] for x in links] == ["checker@example.com"]
+    assert "/billing/confirm-email?token=" in links[0]["text"]
+    assert eq.upgrade_link("verifier_free") not in links[0]["text"]
+
+
 def test_failed_mail_is_retried_on_the_next_call(client, db, monkeypatch):
     attempts = []
 
@@ -444,6 +464,33 @@ def test_charge_over_free_quota_is_402(client, db):
 
 OPERATOR_DID = "did:moltrust:214298170282752d"
 TOKEN = "t" * 48
+
+
+@pytest.mark.parametrize("presented,granted", [
+    (TOKEN, True),
+    (TOKEN[:-1] + "x", False),      # last character differs
+    ("x" + TOKEN[1:], False),       # first character differs
+    (TOKEN[:-1], False),
+    (TOKEN + "t", False),
+    ("\u00fc" * 48, False),         # not ASCII: refused, no exception
+    ("\udcff" * 48, False),         # lone surrogate
+])
+def test_the_internal_token_is_compared_in_full(monkeypatch, presented, granted):
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
+    assert eq.prepaid_by_internal_token(presented) is granted
+
+
+@pytest.mark.parametrize("answer", [True, False])
+@pytest.mark.parametrize("presented", [TOKEN, "x" * 48, "x"])
+def test_only_the_constant_time_compare_decides(monkeypatch, presented, answer):
+    # The answer of hmac.compare_digest is the result, for a right token as for a
+    # wrong one. A plain == before it or instead of it would show in the response
+    # time how much of the token matched, and it fails here.
+    seen = []
+    monkeypatch.setenv(eq.PREPAID_TOKEN_VAR, TOKEN)
+    monkeypatch.setattr(eq.hmac, "compare_digest", lambda a, b: seen.append({a, b}) or answer)
+    assert eq.prepaid_by_internal_token(presented) is answer
+    assert seen == [{presented.encode(), TOKEN.encode()}]
 
 
 def test_molcheck_forward_with_the_internal_token_is_not_counted(client, db, monkeypatch):

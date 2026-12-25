@@ -13,6 +13,7 @@ Kritische Regel (Taxonomie / draft-kroehl-agentic-trust-aae-03 §2.3):
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -25,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app import egress
+from app.enforcement.envelope_store import stored_ancestors
 from app.enforcement.verdict_sign import sign_verdict
 
 ALLOW = "ALLOW"
@@ -276,6 +278,84 @@ async def _eval_revocation_check(validity: dict, vc_id: str = "",
     return _verdict(t, ALLOW, "not revoked", url, current=False)
 
 
+# Step 8 for the ancestors of a delegated AAE (-03 §2.4, §5 step 9, §5.2). A parent that
+# is revoked, or whose status cannot be determined, cannot carry the chain. Asked at
+# submit and again at every evaluation, because the revocation may come in between.
+ANCESTOR_REVOKED = "ancestor_revoked"
+ANCESTOR_REVOCATION_UNKNOWN = "ancestor_revocation_unknown"
+ANCESTORS_NOT_RECORDED = "ancestors_not_recorded"
+# All lookups of one chain together. Each one also has REVOCATION_TIMEOUT_SECONDS,
+# which does not cover name resolution.
+ANCESTOR_LOOKUP_TOTAL_SECONDS = 5.0
+
+
+def _ancestor_verdict(ancestor: dict, verdict: str, reason: str, code: str | None = None,
+                      current: Any = None) -> dict:
+    v = _verdict("ancestor_revocation", verdict, f"ancestor {ancestor['aae_id']}: {reason}",
+                 ancestor["revocation_check"], current, code=code)
+    return {**v, "ancestor": ancestor["aae_id"]}
+
+
+async def _eval_one_ancestor(ancestor: dict) -> dict | None:
+    try:
+        v = await _eval_revocation_check({"revocation_check": ancestor["revocation_check"]},
+                                         ancestor["aae_id"], ancestor["subject_did"])
+    except (ValueError, OSError) as e:  # a host name the resolver cannot encode, for one
+        return _ancestor_verdict(
+            ancestor, DENY, "revocation status could not be determined: "
+            f"{type(e).__name__} -> fail-closed", ANCESTOR_REVOCATION_UNKNOWN)
+    if v is None:
+        return None
+    code = None
+    if v["verdict"] != ALLOW:
+        code = ANCESTOR_REVOKED if v["code"] == "revoked" else ANCESTOR_REVOCATION_UNKNOWN
+    return _ancestor_verdict(ancestor, v["verdict"], v["reason"], code, v["current_value"])
+
+
+async def eval_ancestor_revocation(ancestors: list[dict]) -> list[dict]:
+    """One verdict per ancestor that names a revocation_check, in chain order.
+
+    `ancestors` are the records of acceptance_gate.verify_aae_jws, parent first.
+    An ancestor without revocation_check names nowhere to ask and gets no verdict.
+    """
+    try:
+        verdicts = await asyncio.wait_for(
+            asyncio.gather(*(_eval_one_ancestor(a) for a in ancestors)),
+            ANCESTOR_LOOKUP_TOTAL_SECONDS)
+    except asyncio.TimeoutError:
+        verdicts = [_ancestor_verdict(
+            a, DENY, "revocation status could not be determined: no answer within "
+            f"{ANCESTOR_LOOKUP_TOTAL_SECONDS:g} s -> fail-closed", ANCESTOR_REVOCATION_UNKNOWN)
+            for a in ancestors if a["revocation_check"] is not None]
+    return [v for v in verdicts if v is not None]
+
+
+def ancestor_denial(verdicts: list[dict]) -> dict | None:
+    """The denial to report: a revoked ancestor before one whose status is unknown."""
+    denials = [v for v in verdicts if v["verdict"] == DENY]
+    return min(denials, key=lambda v: v["code"] != ANCESTOR_REVOKED, default=None)
+
+
+async def _eval_stored_ancestors(mandate: Any, aae_ref: str, conn) -> list[dict]:
+    """The ancestors of a stored envelope; [] for one that is not delegated.
+
+    Envelopes stored before ops FIX-AAE-ELTERNWIDERRUF-1224 carry no record of their
+    ancestors, and the stored bytes name only the id of the parent. Its status cannot be
+    determined, so such an envelope is denied. The holder needs a newly issued AAE,
+    because the store takes the same (aae_id, scope) only once.
+    """
+    if not isinstance(mandate, dict) or mandate.get("delegation") is None:
+        return []
+    ancestors = await stored_ancestors(conn, aae_ref)
+    if not ancestors:
+        return [_verdict("ancestor_revocation", DENY,
+                         "the ancestors of this delegated AAE are not on record, so their "
+                         "revocation status cannot be determined -> fail-closed; have the AAE "
+                         "issued again under a new id and submit it with ancestor_jws",
+                         code=ANCESTORS_NOT_RECORDED)]
+    return await eval_ancestor_revocation(ancestors)
+
+
 def _subject_did(raw_canonical) -> str | None:
     """credentialSubject.id from the stored envelope, or None."""
     try:
@@ -341,6 +421,7 @@ _INPUTS_READ = {
     "nonce": ("action_context.nonce",),
     "envelope": ("aae_ref",),
     "revocation_check": ("aae_ref",),
+    "ancestor_revocation": ("aae_ref",),
 }
 
 
@@ -458,6 +539,10 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                             validity, env["aae_id"], _subject_did(env["raw_canonical"]))
                         if rc:
                             evaluations.append(rc)
+                        mandate = env["mandate_scope"]
+                        if isinstance(mandate, str):
+                            mandate = json.loads(mandate)
+                        evaluations.extend(await _eval_stored_ancestors(mandate, mandate_ref, conn))
                         su = await _eval_single_use(validity, mandate_ref, conn)
                         if su:
                             evaluations.append(su)

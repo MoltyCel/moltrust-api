@@ -1,0 +1,30 @@
+id: c-spiffe-svid-chains-to-bundle
+titel: POST /identity/spiffe/bind takes only an SVID that chains to the bundle of its trust domain
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m scripts.check_spiffe_trust_bundles
+erwartung:
+  operator: contains
+  wert: "SPIFFE BINDINGS CHAIN"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-8, from the ASVS 5.0 self-assessment of
+  21.12.2026, V9.1.3). The route checked that the caller held the key of the
+  certificate and never who had issued it, so a certificate the caller signed
+  itself bound a SPIFFE ID of any trust domain. RSA with PKCS#1 v1.5 and every
+  EC curve and RSA size passed as well. Since then the SVID chains to
+  config/spiffe_trust_bundles/<trust-domain>.crt, without a file the answer is
+  422, and keys and algorithms are on a list. This check asks the app's own
+  function with throwaway certificates, reads every configured bundle, also for
+  expiry, and looks for a second writer of spiffe_bindings. The rows themselves
+  are read by c-spiffe-binding-has-chain.
+  24.12.2026 (ops FIX-SPIFFE-BUNDLE-ABLAUF-1223): a bundle whose CAs had all
+  expired answered 403, as if the caller's SVID were wrong, and a trust domain
+  of 252 to 255 characters answered 503, because its name with .crt is too long
+  for a file name. The check now asks for 503 and 422.

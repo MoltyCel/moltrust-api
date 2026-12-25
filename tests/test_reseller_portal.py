@@ -53,6 +53,10 @@ async def reseller_env(app_module):
                 conn, login, password, price_cents,
                 display_name=login.upper(), email=f"{login}@test.local",
             )
+            # The start password has been changed; that step is under test in
+            # tests/test_reseller_password_and_sessions.py.
+            await conn.execute("UPDATE reseller_accounts SET password_change_required = false "
+                               "WHERE payer_ref = $1", pr)
         payers.append(pr)
         logins.append(login)
         return {"payer_ref": pr, "login": login, "password": password}
@@ -525,7 +529,9 @@ async def test_apply_stores_and_notifies(apply_env):
     assert row["ip_hash"].startswith("sha256:") and "127.0.0" not in row["ip_hash"]
     assert str(row["id"]) not in r.text
     assert await _counts() == acc_before   # no reseller_accounts / accounts row
-    assert len(apply_env.sent) == 1 and "Test Co <b>GmbH</b>" in apply_env.sent[0]
+    # The notice names the row and nothing typed (ops FIX-FORMULAR-KOPIEN-1223).
+    assert len(apply_env.sent) == 1 and str(row["id"]) in apply_env.sent[0]
+    assert "Test Co" not in apply_env.sent[0] and "Muster" not in apply_env.sent[0]
 
 
 # 19 — Telegram failure does not fail the request; the row is stored with notified=false

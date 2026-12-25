@@ -26,7 +26,7 @@ const USAGE = `usage: moltrust-ledger export --from <limit> --to <limit> [--form
 
        moltrust-ledger erase (--did <did> | --ip-net <net> | --payer <0x...>)
                              [--include-path] [--ledger <path>]
-       moltrust-ledger purge --retention-days <7..730> [--ledger <path>]
+       moltrust-ledger purge (--retention-days <7..730> | --profile <name>) [--ledger <path>]
        moltrust-ledger verify-chain [--expect <hash>] [--ledger <path>]
 
   --ledger       the ledger's sink path; default: $MOLTRUST_LEDGER
@@ -44,6 +44,8 @@ erase            removes the rows of one caller and records that it did
   --include-path also rows of other callers with the DID or address in the path
 
 purge            removes the rows older than this many days
+  --profile      standard (90 days) or regulated (184 days); with it,
+                 --retention-days may not be shorter than the profile allows
 verify-chain     checks that no row was changed or removed without a record
   --expect       a head printed earlier; it must still be part of the chain
 
@@ -99,9 +101,14 @@ async function runErase(argv) {
 }
 
 async function runPurge(argv) {
-  const v = parse(argv, { 'retention-days': { type: 'string' } });
-  if (v['retention-days'] === undefined) throw new UsageError('--retention-days is required');
-  const result = await usage(purge({ ledger: v.ledger, retentionDays: Number(v['retention-days']) }));
+  const v = parse(argv, { 'retention-days': { type: 'string' }, profile: { type: 'string' } });
+  const days = v['retention-days'];
+  if (days === undefined && v.profile === undefined) {
+    throw new UsageError('--retention-days or --profile is required');
+  }
+  const result = await usage(purge({
+    ledger: v.ledger, profile: v.profile, retentionDays: days === undefined ? undefined : Number(days),
+  }));
   process.stdout.write(`${result.rows} rows removed\n`);
   return unreadableNote(result);
 }

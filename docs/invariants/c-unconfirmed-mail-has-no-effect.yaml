@@ -1,0 +1,26 @@
+id: c-unconfirmed-mail-has-no-effect
+titel: An unconfirmed mail address blocks nobody's signup and gets no mail except the confirmation link
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_unconfirmed_mail.py
+erwartung:
+  operator: contains
+  wert: "UNCONFIRMED MAIL HAS NO EFFECT"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-SIGNUP-MAIL-1224, found by the diff review of DIFF-SICHTUNG-1223).
+  POST /auth/signup issued one key per mail address and never checked the address. A
+  stranger who named it first, also as name+x@, kept its holder from getting a key
+  there, and the notice at 80 % of the receipt quota would have gone to the holder
+  about the stranger's account. Signup looks nothing up by address since then, and a
+  notice goes only to an address confirmed for that account. The check reads the
+  deployed source with the AST: no statement in app/ selects a key or an account by a
+  mail address, and every function that sends mail asks is_confirmed or is listed in
+  the script with a reason. The behaviour against Postgres is in
+  tests/test_signup_foreign_mail.py.

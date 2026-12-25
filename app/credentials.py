@@ -15,6 +15,7 @@ from nacl.signing import SigningKey
 from app.crypto.kms_signer import get_decrypted_signing_key_hex
 from app.crypto.hybrid import dual_sign, verify_proof
 from app.crypto.issuer_did import build_issuer_did_document
+from app.error_log import reference
 
 ISSUER_DID = "did:web:api.moltrust.ch"
 
@@ -42,9 +43,14 @@ def vc_valid_until(vc: dict) -> str:
 
 
 def issue_credential(subject_did: str, credential_type: str, claims: dict,
-                     *, hybrid: bool = False) -> dict:
+                     *, hybrid: bool = False, credential_status: list | None = None) -> dict:
     """Sign a credential. `hybrid=True` only on the caller's explicit request;
-    raises app.crypto.hybrid.HybridUnavailable if it cannot be honoured."""
+    raises app.crypto.hybrid.HybridUnavailable if it cannot be honoured.
+
+    `credential_status` is what app.status_list.reserve returned for this
+    subject. Every caller in this repo that hands a credential out passes it
+    (scripts/check_status_list.py --static); without it a verifier that does
+    not ask us cannot see a revocation."""
     now = datetime.datetime.utcnow()
     credential = {
         "@context": [
@@ -60,6 +66,8 @@ def issue_credential(subject_did: str, credential_type: str, claims: dict,
             **claims,
         },
     }
+    if credential_status is not None:
+        credential["credentialStatus"] = credential_status
 
     signing_key = get_signing_key()
     credential = dual_sign(credential, signing_key, hybrid=hybrid)
@@ -95,6 +103,11 @@ def credential_type_refusal(credential_type: str, *, admin: bool) -> str | None:
 #: in issue_and_store_vc, `renew_at` by the renewal middleware. No proof covers
 #: them (ops VC-1).
 ISSUE_ANSWER_FIELDS = ("renew_at", "ipfs_cid", "ipfs_url")
+
+
+def signed_part(answer: dict) -> dict:
+    """The credential as signed, without the fields the issue answer adds."""
+    return {k: v for k, v in answer.items() if k not in ISSUE_ANSWER_FIELDS}
 
 
 def verify_credential(credential: dict) -> dict:
@@ -190,4 +203,5 @@ def _verify_signed(credential: dict) -> dict:
             "pqc_policy": result.get("pqc_policy"),
         }
     except Exception as e:
-        return {"valid": False, "error": str(e)}
+        return {"valid": False,
+                "error": f"the credential could not be checked. {reference('credential verification', e)}"}

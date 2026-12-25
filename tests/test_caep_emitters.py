@@ -20,7 +20,8 @@ from app.caep import EVENT_TYPES, emit_caep_event_logged
 from app.key_rotation import rotation_payload
 from scripts import check_caep_single_writer as checker
 from tests.test_identity_revoke_rotate import _agent_with_key, _b64url, _cleanup_history, _key
-from tests.test_spiffe_bind_proof import _challenge, _cleanup, make_svid, sign
+from tests.svid_rig import CA, TRUST_DOMAIN, configure, make_svid, sign
+from tests.test_spiffe_bind_proof import _challenge, _cleanup
 
 ROOT = Path(__file__).resolve().parent.parent
 ADMIN = "test-admin-caep-" + uuid.uuid4().hex[:8]
@@ -105,10 +106,17 @@ async def test_key_rotated(async_client, credit_test_agent):
         await _drop_events(did)
 
 
-async def _bind(client, did, api_key):
+@pytest.fixture
+def ca(monkeypatch, tmp_path):
+    ca = CA()
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [ca]})
+    return ca
+
+
+async def _bind(client, did, api_key, ca):
     uri = f"spiffe://test.local/caep/{uuid.uuid4().hex[:12]}"
     ch = await _challenge(client, api_key, uri, did)
-    key, svid = make_svid(uri)
+    key, svid = make_svid(uri, ca=ca)
     r = await client.post("/identity/spiffe/bind", json={
         "spiffe_uri": uri, "did": did, "nonce": ch["nonce"], "svid": svid,
         "signature": sign(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
@@ -116,11 +124,11 @@ async def _bind(client, did, api_key):
     return uri
 
 
-async def test_spiffe_bound(async_client, credit_test_agent):
+async def test_spiffe_bound(async_client, credit_test_agent, ca):
     did, api_key = await credit_test_agent()
     uri = None
     try:
-        uri = await _bind(async_client, did, api_key)
+        uri = await _bind(async_client, did, api_key, ca)
         _one(await _events(did, "spiffe_bound"), "spiffe_bound")
     finally:
         if uri:
@@ -128,11 +136,11 @@ async def test_spiffe_bound(async_client, credit_test_agent):
         await _drop_events(did)
 
 
-async def test_spiffe_unbound_is_raised_for_the_bound_did(async_client, credit_test_agent):
+async def test_spiffe_unbound_is_raised_for_the_bound_did(async_client, credit_test_agent, ca):
     did, api_key = await credit_test_agent()
     uri = None
     try:
-        uri = await _bind(async_client, did, api_key)
+        uri = await _bind(async_client, did, api_key, ca)
         r = await async_client.delete(f"/identity/spiffe/bind/{uri.removeprefix('spiffe://')}",
                                       headers={"X-API-Key": api_key, "x-admin-key": ADMIN})
         assert r.status_code == 200, r.text

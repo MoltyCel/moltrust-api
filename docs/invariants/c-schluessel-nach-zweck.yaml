@@ -7,7 +7,7 @@ abfrage:
   wert: |
     cd /home/moltstack/moltstack || exit 2
     set -a && . "$HOME/.moltrust_secrets" && set +a
-    out=$(venv/bin/python scripts/key_purposes_check.py --live 2>&1); rc=$?
+    out=$(venv/bin/python scripts/key_purposes_check.py --live --moltguard-register /home/moltstack/moltguard/config/key_purposes.json 2>&1); rc=$?
     printf '%s\n' "$out" | grep -v '^ok ' | head -8
     echo "$rc"
 erwartung:
@@ -27,4 +27,7 @@ herkunft: >
   Eintrag, der nicht mehr liest, einen umbenannten Zugang, eine fehlende
   Variable in der laufenden Umgebung und einen Kettenschluessel, der eine
   andere Adresse ableitet als die Liste nennt. Werte gibt sie nie aus, nur
-  Namen und Adressen.
+  Namen und Adressen. Seit 24.12.2026 (ops MG-SCHLUESSELFRIST-1223) meldet sie
+  faellige Rotationen auch fuer die Schluessel von MoltGuard, ab 30 Tagen vor
+  dem Termin, aus dem Register im ausgerollten Checkout. Vorher stand dort eine
+  Frist, und niemand wurde erinnert.

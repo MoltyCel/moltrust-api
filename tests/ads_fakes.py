@@ -23,13 +23,21 @@ class FakeDB:
         self.ev_ops: dict = {}        # (account_ref, month_key, op_id) -> kind
         self.ev_meter: dict = {}      # (account_ref, month_key, kind) -> {used, overage, warned_80_at}
         self.ev_overage: list = []    # (account_ref, month_key, op_id)
+        self.confirmed: set = set()   # account_ref with a confirmed mail address
 
     # -- helpers for tests
     def add_key(self, key, payer_ref=None, email="buyer@example.com", customer=None,
-                owner_did=None):
+                owner_did=None, confirmed=True):
         self.api_keys[key] = {"payer_ref": payer_ref, "email": email, "owner_did": owner_did}
         if payer_ref:
             self.accounts.setdefault(payer_ref, {"stripe_customer_id": customer, "email": email})
+            if confirmed:
+                self.confirmed.add(payer_ref)
+
+    def key_row(self, forms):
+        """The row for `key = ANY(forms)` (app/api_key_store.py). Rows are seeded
+        by the key itself, as they were written before keys were stored as digests."""
+        return next((self.api_keys[f] for f in forms if f in self.api_keys), None)
 
     def bind_agent(self, did, payer_ref):
         self.agent_payer[did] = payer_ref
@@ -72,7 +80,7 @@ class FakeConn:
         d = self.db
         d.statements.append(sql)
         if "SELECT payer_ref FROM api_keys WHERE key" in sql:
-            return (d.api_keys.get(a[0]) or {}).get("payer_ref")
+            return (d.key_row(a[0]) or {}).get("payer_ref")
         if "COALESCE(SUM(COALESCE(quantity" in sql:
             return sum((r["quantity"] or 1) for r in d.subs.values()
                        if r["payer_ref"] == a[0] and r["active"] and r["tier"] == a[1])
@@ -87,6 +95,8 @@ class FakeConn:
             return d.agent_payer.get(a[0])
         if "SELECT email FROM accounts WHERE payer_ref" in sql:
             return (d.accounts.get(a[0]) or {}).get("email")
+        if "FROM billing_email_confirmations" in sql and "confirmed_at IS NOT NULL" in sql:
+            return 1 if a[0] in d.confirmed else None
         if "SELECT kind FROM evidence_ops" in sql:
             return d.ev_ops.get((a[0], a[1], a[2]))
         if "SELECT used FROM evidence_meter" in sql:
@@ -110,13 +120,13 @@ class FakeConn:
         d = self.db
         d.statements.append(sql)
         if "k.owner_did AS did" in sql:
-            k = d.api_keys.get(a[0])
+            k = d.key_row(a[0])
             if k is None:
                 return None
             acc = d.accounts.get(k["payer_ref"]) or {}
             return {"did": k.get("owner_did"), "email": acc.get("email") or k["email"]}
         if "FROM api_keys k LEFT JOIN accounts a" in sql:
-            k = d.api_keys.get(a[0])
+            k = d.key_row(a[0])
             if k is None:
                 return None
             acc = d.accounts.get(k["payer_ref"]) or {}
@@ -188,7 +198,7 @@ class FakeConn:
         elif "INSERT INTO accounts" in sql:
             d.accounts.setdefault(a[0], {"stripe_customer_id": None, "email": a[1]})
         elif "UPDATE api_keys SET payer_ref" in sql:
-            d.api_keys.setdefault(a[1], {"email": None})["payer_ref"] = a[0]
+            (d.key_row(a[1]) or d.api_keys.setdefault(a[1][0], {"email": None}))["payer_ref"] = a[0]
         elif "INSERT INTO evidence_ops" in sql:
             d.ev_ops.setdefault((a[0], a[1], a[2]), a[3])
         elif "INSERT INTO evidence_meter" in sql:

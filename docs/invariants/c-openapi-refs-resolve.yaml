@@ -1,0 +1,30 @@
+id: c-openapi-refs-resolve
+titel: The served /openapi.json is whole - refs resolve, operationIds are unique, defaults fit
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # One public GET of the served document; nothing is written.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_openapi_refs.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "OPENAPI REFS RESOLVE"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  09.12.2026 (ops FILTER-SCAN-1209), fixed with ops OPENAPI-FILTER-1209. The
+  response filter scrub_secrets() took "#/components/schemas/<name>" for an AWS
+  key when the name had 20, 21, 32 or 40 characters and served "#[REDACTED]":
+  5 references on 09.12.2026, 18 on 23.12.2026, because new schemas had such
+  names too. A client generator fails on them. No test saw it: the schema in
+  the process was right and only the served document was not, so this reads the
+  served one. Trigger and silence: tests/test_check_openapi_refs.py; the filter
+  itself: tests/test_response_filter_leaves_data_alone.py. Since 23.12.2026 (ops
+  FIX-OPENAPI-OPERATIONID-1223) it also reads the operationIds: GET and HEAD of
+  /.well-known/agent.json, /identity, /a2a and /a2a/health shared one each, and
+  OpenAPI wants every operationId once. /api/search gave q the default "" beside
+  minLength 2, which openapi-spec-validator refuses. The app side of both:
+  tests/test_openapi_operation_ids.py.

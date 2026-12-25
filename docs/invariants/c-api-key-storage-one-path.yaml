@@ -1,0 +1,30 @@
+id: c-api-key-storage-one-path
+titel: Jede Anweisung auf api_keys.key laeuft ueber app/api_key_store.py
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest die Python-Dateien im Checkout (= deployter Stand), fuehrt nichts aus
+  # und schreibt nichts. Zaehlt Anweisungen, die einen Schluessel ohne
+  # stored_form() eintragen, ohne lookup_forms() vergleichen oder zuruecklesen.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_api_key_storage.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-APIKEY-HASH, Nebenbefund aus NACHWEIS-PAKET vom
+  21.12.2026). api_keys.key traegt seitdem den SHA-256 des Schluessels. Auf dem
+  Stand davor (7eed659) meldet die Pruefung 23 Stellen in acht Dateien: fuenf
+  INSERT, 16 Vergleiche, zwei Lesezugriffe. Eine neue Stelle nach altem Muster
+  speichert entweder wieder einen Schluessel oder findet keine Zeile und weist
+  einen gueltigen Schluessel ab.
+
+  Die Pruefung ist statisch und sieht nur Python. Eine Anweisung, die nicht
+  woertlich im Aufruf steht, zaehlt als Befund, weil ihre Parameter dort nicht
+  zu lesen sind. Den Bestand prueft c-api-key-stored-as-digest, beide Proben
+  fuer diesen Pruefer: tests/test_check_api_key_storage.py.

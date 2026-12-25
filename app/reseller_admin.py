@@ -13,7 +13,9 @@ harder than any reseller login, on THREE independent factors:
      case-insensitive.
   3. A confirmed TOTP second factor, verified at a step-up (POST .../elevate) that
      mints a short-lived elevated token. The data/action endpoints require that
-     elevated token — there is NO path to reseller-admin data without TOTP.
+     elevated token — there is NO path to reseller-admin data without TOTP. The
+     token works only while the admin session it was made from is live, so a
+     logout, an ended or an idle session takes it along.
 
 Enrollment (first time, no secret yet) is protected by factors (1)+(2) only — the
 verified existing admin auth + allowlist — because TOTP cannot yet exist. This is
@@ -36,9 +38,11 @@ import secrets
 import logging
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, Request, HTTPException, Depends
+from fastapi import APIRouter, Request, Response, HTTPException, Depends
 
-from app.admin_auth import verify_session, admin_token_from
+from app.admin_auth import admin_token_from, session_from, session_ref, session_ref_live
+from app import ignored_fields
+from app import password_policy
 from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
@@ -132,6 +136,8 @@ async def ensure_reseller_admin_tables(conn):
         )
         """
     )
+    # sha256 of the admin session token the elevation was made from (ops FIX-ASVS-4).
+    await conn.execute("ALTER TABLE reseller_admin_sessions ADD COLUMN IF NOT EXISTS admin_session_sha256 TEXT")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_admin_sessions_user ON reseller_admin_sessions(username)")
     await conn.execute(
         """
@@ -216,8 +222,7 @@ def _admin_session(request: Request):
 
     A cookie without the admin web client header and origin is refused with 403
     (app/admin_auth.py)."""
-    token = admin_token_from(request)
-    return verify_session(token) if token else None
+    return session_from(request)
 
 
 async def require_listed_admin(request: Request) -> str:
@@ -247,10 +252,13 @@ async def require_reseller_admin(request: Request) -> str:
         raise HTTPException(401, "reseller-admin elevation required")
     async with _pool().acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT username, expires_at, revoked FROM reseller_admin_sessions WHERE token_sha256 = $1",
+            "SELECT username, expires_at, revoked, admin_session_sha256 "
+            "FROM reseller_admin_sessions WHERE token_sha256 = $1",
             _hash_token(token),
         )
     if not row or row["revoked"] or datetime.now(timezone.utc) > row["expires_at"]:
+        raise HTTPException(401, "reseller-admin elevation required")
+    if not session_ref_live(row["admin_session_sha256"], touch=True):
         raise HTTPException(401, "reseller-admin elevation required")
     if (row["username"] or "").lower() not in admin_allowlist():
         raise HTTPException(403, "not authorized for reseller admin")
@@ -260,16 +268,16 @@ async def require_reseller_admin(request: Request) -> str:
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
-router = APIRouter(prefix="/admin/reseller", tags=["reseller-admin"])
+router = APIRouter(prefix="/admin/reseller", tags=["reseller-admin"],
+                   include_in_schema=False)
 
 
 class CodeBody(BaseModel):
     code: str
 
 
-class CreateBody(BaseModel):
+class CreateBody(ignored_fields.NamesIgnoredFields):
     login: str
-    password: str
     wholesale_price_cents: int
     display_name: str | None = None
     email: str | None = None
@@ -338,7 +346,7 @@ async def totp_confirm(body: CodeBody, username: str = Depends(require_listed_ad
 
 
 @router.post("/elevate")
-async def elevate(body: CodeBody, username: str = Depends(require_listed_admin)):
+async def elevate(body: CodeBody, request: Request, username: str = Depends(require_listed_admin)):
     key = _totp_key()
     if not key:
         raise HTTPException(503, "RESELLER_ADMIN_TOTP_KEY not configured (fail-closed)")
@@ -357,8 +365,9 @@ async def elevate(body: CodeBody, username: str = Depends(require_listed_admin))
         token = secrets.token_hex(32)
         expires = datetime.now(timezone.utc) + timedelta(minutes=ELEVATED_TTL_MIN)
         await conn.execute(
-            "INSERT INTO reseller_admin_sessions (token_sha256, username, expires_at) VALUES ($1,$2,$3)",
-            _hash_token(token), username, expires,
+            "INSERT INTO reseller_admin_sessions (token_sha256, username, expires_at, admin_session_sha256) "
+            "VALUES ($1,$2,$3,$4)",
+            _hash_token(token), username, expires, session_ref(admin_token_from(request)),
         )
         await _audit(conn, username, "elevate")
     return {"token": token, "expires_at": expires.isoformat()}
@@ -399,18 +408,50 @@ async def reseller_detail(payer_ref: str, actor: str = Depends(require_reseller_
 
 
 @router.post("/create")
-async def admin_create_reseller(body: CreateBody, actor: str = Depends(require_reseller_admin)):
+async def admin_create_reseller(body: CreateBody, response: Response,
+                                actor: str = Depends(require_reseller_admin)):
+    """The answer is the only place that shows the start password. A body with a
+    field this route does not know, `password` above all, creates nothing."""
+    ignored_fields.refuse(body, "No reseller was created. The server generates the "
+                                "start password and shows it in the answer.")
+    start_password = password_policy.new_start_password()
     async with _pool().acquire() as conn:
         try:
             payer_ref = await R.create_reseller(
-                conn, body.login, body.password, body.wholesale_price_cents,
+                conn, body.login, start_password, body.wholesale_price_cents,
                 display_name=body.display_name, email=body.email, vat_id=body.vat_id,
             )
+        except password_policy.WeakPassword as e:
+            raise HTTPException(422, str(e))
+        except password_policy.ListUnavailable as e:
+            log.error("create_reseller refused: %s", e)
+            raise HTTPException(503, "password check unavailable")
         except ValueError as e:
             raise HTTPException(409, str(e))
         await _audit(conn, actor, "create_reseller", target_payer_ref=payer_ref,
                      detail={"login": (body.login or "").strip().lower()})
-    return {"payer_ref": payer_ref, "login": (body.login or "").strip().lower()}
+        expires = await conn.fetchval(
+            "SELECT start_password_expires_at FROM reseller_accounts WHERE payer_ref = $1", payer_ref)
+    response.headers["Cache-Control"] = "no-store"
+    return {"payer_ref": payer_ref, "login": (body.login or "").strip().lower(),
+            "start_password": start_password, "start_password_expires_at": expires.isoformat()}
+
+
+@router.post("/tenant/{payer_ref}/password")
+async def admin_reset_password(payer_ref: str, response: Response,
+                               actor: str = Depends(require_reseller_admin)):
+    """A new start password for a reseller who forgot theirs. Ends all sessions.
+    The answer is the only place that shows it."""
+    async with _pool().acquire() as conn:
+        try:
+            result = await R.reset_password(conn, payer_ref, actor)
+        except R.ResellerNotFound:
+            raise HTTPException(404, "reseller not found")
+        except password_policy.ListUnavailable as e:
+            log.error("reseller password reset refused: %s", e)
+            raise HTTPException(503, "password check unavailable")
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/tenant/{payer_ref}/agents")
@@ -465,9 +506,10 @@ async def admin_draft_invoice(payer_ref: str, body: InvoiceBody, actor: str = De
         await _audit(conn, actor, "draft_invoice", target_payer_ref=payer_ref,
                      detail={"count": int(count), "finalize": bool(body.finalize)})
     # Stripe call outside the DB connection. Test-key-only + live-faktura flag lives in reseller_invoice.
-    result = create_reseller_invoice(
-        count=int(count), wholesale_price_cents=int(row["wholesale_price_cents"]), currency="eur",
-        email=row["email"], display_name=row["display_name"], existing_customer_id=row["stripe_customer_id"],
+    # A new customer is bound to this account there (ops FIX-RESELLER-KUNDE-1223).
+    result = await create_reseller_invoice(
+        _pool(), payer_ref, count=int(count), wholesale_price_cents=int(row["wholesale_price_cents"]), currency="eur",
+        email=row["email"], display_name=row["display_name"], bound_customer_id=row["stripe_customer_id"],
         recipient_vat_id=row["customer_vat_id"], finalize=bool(body.finalize),
     )
     return result
