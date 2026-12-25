@@ -25,7 +25,5 @@ herkunft: >
   for the market by its slug where the API takes the id, and would have written
   the market question into a column of ten characters. The run ended with exit 0
   every time, and /guard/api/flags/track-record answered 0. This check asks
-  Polymarket itself instead of trusting the tracker's reader. Until the first
-  writing run is released, open flags are expected; that hold ends on the date
-  HELD_UNTIL in agents/outcome_tracker.py, and from the next day they count.
+  Polymarket itself instead of trusting the tracker's reader.
   Trigger and silence: tests/test_check_flag_outcomes.py.
