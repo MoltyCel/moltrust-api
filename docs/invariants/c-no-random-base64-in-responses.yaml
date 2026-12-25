@@ -29,4 +29,9 @@ herkunft: >
   DEFEKT-SCHLUESSELFILTER-1223, CI-Laeufe 51322204965 und 51322224361). Seither
   zaehlt sie jede Stelle, die base64 erzeugt. Wer eine neue einfuehrt, nimmt Hex
   oder traegt sie in config/base64_outputs.json ein
-  (tests/test_check_base64_outputs.py).
+  (tests/test_check_base64_outputs.py). Seit ops DEFEKT-REGISTRY-JWK-1223
+  (25.12.2026) prueft sie auch, dass die Pfade mit reach verbatim: in
+  _VERBATIM_PATHS stehen. /.well-known/registry-key.json fehlte dort, der
+  Schluessel von 2026 kam zufaellig heil an. Ein neuer waere bis #1326 mit
+  1,8 % geschwaerzt worden, danach noch, wenn er wie ein Token beginnt (sk-,
+  ghs_; 2 von einer Million). Der Wechsel ist im Januar 2027 faellig.
