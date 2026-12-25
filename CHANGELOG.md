@@ -28,6 +28,17 @@ deprecated field goes away.
   issuer.
 - Reported externally on 24.12.2026.
 
+## Live with the deploy of ops FIX-PREDICTION-ALTBINDUNG-1225 — the integrity document names a DID only with a proven binding
+
+- Live since 25.12.2026. `GET /prediction/integrity/{market_id}` shows `did`
+  only when wallet and DID both signed the binding. Until 16.12.2026 a binding
+  was stored without a proof. One made before 17.12.2026 now shows as `null`,
+  and `verifiedWallets` does not count it.
+- The wallet, its score and its position stay in the document. The document of a
+  market with such a wallet changes, and its SHA-256 with it.
+- To get the DID back, bind the wallet again with
+  `POST /guard/prediction/wallet-link` and both proofs.
+
 ## Live with the deploy of ops FIX-ANKER-ROTATION-1225 — a rotated key is not anchored by an older transaction
 
 - Live since 25.12.2026. After a key rotation, `GET /identity/key/{did}` no
