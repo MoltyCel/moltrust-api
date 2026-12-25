@@ -34,5 +34,15 @@ herkunft: >
   reicht credential_status durch. Die Musik-Nachweise tragen keine Signatur und
   zaehlen nicht mit; ihr Widerruf steht in /music/verify.
 
-  Verhalten der Routen: tests/test_credential_status_routes.py. Beide Proben
+  25.12.2026, ops STATUSLISTE-MG-1223: Credentials aus MoltGuard nennen Plaetze
+  in denselben Listen, und ein einzelnes Credential laesst sich ueber POST
+  /credentials/revoke widerrufen, vorher nur per SQL ohne Grund und Ereignis.
+  Geprueft wird zusaetzlich: jeder solche Widerruf steht in der Liste, ist nicht
+  zurueckgenommen und hat sein Ereignis; und jedes Skill-Credential, das
+  MoltGuard seit seiner ersten Reservierung gespeichert hat, nennt seinen Platz.
+  Die uebrigen Ausstellungen von MoltGuard sind nirgends gespeichert, sie prueft
+  MoltGuard an seinen Quellen (docs/invariants/credential-names-status.md dort).
+
+  Verhalten der Routen: tests/test_credential_status_routes.py und
+  tests/test_credential_revocation.py. Beide Proben
   fuer diesen Pruefer: tests/test_check_status_list.py.

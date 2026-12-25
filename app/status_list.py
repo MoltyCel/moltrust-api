@@ -9,17 +9,20 @@ lists sees the revocation with an ordinary W3C library.
 Two lists, because the standard gives the two cases different meanings
 (https://www.w3.org/TR/2025/REC-vc-bitstring-status-list-20250515/, 2.1):
 
-  revocation  the credential itself was revoked (`credentials.revoked`).
+  revocation  the credential itself was revoked (`credentials.revoked`, or a row
+              in `credential_revocations`, app/credential_revocation.py).
               "This status is not reversible."
   suspension  the DID of the subject is revoked (`agents.revoked_at`). It is
               "reversible", and so is our DID revocation: POST
               /identity/unrevoke/{did} takes it back.
 
 A credential stands when both bits are 0. That is the same question
-POST /credentials/verify answers from the same two columns.
+POST /credentials/verify answers from the same source. Credentials MoltGuard
+signs name positions in the same lists. Their issuer is did:web:moltrust.ch, not
+the issuer of the lists, which the standard allows.
 
 The register stays the only source. No bit is stored: each request for a list
-reads the two columns and builds the bits from them, so a revocation written by
+reads the register and builds the bits from it, so a revocation written by
 a route, a cascade, a script or by hand is in the next answer. What is stored
 is which position belongs to which subject (`credential_status_entries`).
 Positions are drawn at random, as the standard recommends, so that a position
@@ -195,7 +198,11 @@ async def set_positions(conn, purpose: str, list_no: int) -> set[int]:
             pos = position_of(json.loads(raw) if isinstance(raw, str) else raw, purpose)
             if pos is not None and pos[0] == list_no:
                 out.add(pos[1])
-        return out
+        # Every revocation made through POST /credentials/revoke, credentials of
+        # MoltGuard among them. A row here is never taken back.
+        rows = await conn.fetch(
+            "SELECT idx FROM credential_revocations WHERE list_no = $1", list_no)
+        return out | {r["idx"] for r in rows}
     raise ValueError(f"unknown status purpose {purpose!r}")
 
 

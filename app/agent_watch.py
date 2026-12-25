@@ -183,7 +183,8 @@ async def observe(conn, did: str, now: dt.datetime,
 
     revocation  {revoked, at, reason}, the same reading as app/revocation.py
     credential  one entry per credential id: {type, status, expires_at},
-                status valid | revoked | expired
+                status valid | revoked | expired. For a credential of MoltGuard
+                only once it is revoked, with expires_at null
     trust_score {score, grade, withheld}; a revoked DID reads 0.0 / REVOKED,
                 as /skill/trust-score answers for it
     """
@@ -195,9 +196,14 @@ async def observe(conn, did: str, now: dt.datetime,
         if agent is None:
             # Not "not revoked": a DID we cannot find is a DID we cannot judge.
             raise SourceUnavailable("agent row not found")
+        # A credential of MoltGuard is stored nowhere and appears once it is
+        # revoked, under its entry in the status list.
         creds = await conn.fetch(
-            "SELECT id, credential_type, expires_at, revoked FROM credentials "
-            "WHERE subject_did = $1 ORDER BY id", did)
+            "SELECT id::text AS id, credential_type, expires_at, revoked FROM credentials "
+            "WHERE subject_did = $1 UNION ALL "
+            "SELECT 'status-lists/revocation/' || list_no || '#' || idx, credential_type, NULL, TRUE "
+            "FROM credential_revocations WHERE subject_did = $1 AND credential_id IS NULL "
+            "ORDER BY 1", did)
         revoked = agent["revoked_at"] is not None
         if revoked:
             score = {"score": 0.0, "grade": "REVOKED", "withheld": False}

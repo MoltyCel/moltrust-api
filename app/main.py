@@ -45,6 +45,7 @@ from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
 from app import status_list as _status_list
+from app import credential_revocation as _credential_revocation
 from app import jsonld_contexts as _jsonld_contexts
 from app import board as _board
 from app import oauth_flow as _oauth_flow
@@ -61,7 +62,7 @@ from app.revocation import (
     REVOKED_GRADE, revocation_of, revocation_for_did, revoked_among, revalidated_response,
 )
 # Every CAEP event goes through app/caep.py, which sets expires_at.
-from app.caep import emit_caep_event_logged
+from app.caep import emit_caep_event_logged, ensure_event_types as _ensure_event_types
 from app.settlement import run_settlement_cycle, settle_prediction as _settle_prediction_fn
 from app.signals import (
     ensure_signal_table, generate_provider_id, compute_credential_hash,
@@ -377,6 +378,7 @@ async def startup():
         try:
             async with db_pool.acquire() as conn:
                 await _status_list.ensure_table(conn)
+                await _credential_revocation.ensure_tables(conn)
             print("Credential status table ready")
         except Exception as e:
             print(f"Credential status table warning: {e}")
@@ -427,6 +429,7 @@ async def startup():
                 await ensure_reseller_tables(conn)
                 await ensure_reseller_admin_tables(conn)
                 await ensure_caep_table(conn)
+                await _ensure_event_types(conn)
                 await ensure_key_history_table(conn)
             print("Billing tables ready")
         except Exception as e:
@@ -5776,8 +5779,8 @@ class IssueVCRequest(BaseModel):
 async def _credential_revoked_at(credential: dict) -> str | None:
     """When the registry revoked this credential, or None if it was not.
 
-    Matched on the persisted Ed25519 proofValue (credentials.proof_value). A
-    credential we never stored has no row and is not revoked by us."""
+    Matched on the persisted Ed25519 proofValue (credentials.proof_value), and
+    for a credential without a row there on its position in the status lists."""
     if not db_pool or not isinstance(credential, dict):
         return None
     try:
@@ -5788,8 +5791,8 @@ async def _credential_revoked_at(credential: dict) -> str | None:
         row = await conn.fetchrow(
             "SELECT revoked_at FROM credentials WHERE proof_value = $1 AND revoked IS TRUE "
             "ORDER BY revoked_at DESC NULLS LAST LIMIT 1", proof_value)
-    if row is None:
-        return None
+        if row is None:
+            return await _credential_revocation.revoked_at_of(conn, credential)
     return row["revoked_at"].isoformat() + "Z" if row["revoked_at"] else "unknown"
 
 
@@ -14224,6 +14227,9 @@ app.include_router(public_usage_router)
 # Test accounts for teams that review MCP servers for a catalog (ops ARCADE-KATALOG-1223).
 from app.reviewer_access import router as reviewer_access_router  # noqa: E402
 app.include_router(reviewer_access_router)
+# Revoke one credential, and the status lists for MoltGuard (ops STATUSLISTE-MG-1223).
+app.include_router(_credential_revocation.router)
+app.include_router(_credential_revocation.internal)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router

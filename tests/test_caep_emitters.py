@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app.caep import EVENT_TYPES, emit_caep_event_logged
+from app.caep import EVENT_TYPES, emit_caep_event_logged, ensure_event_types
 from app.key_rotation import rotation_payload
 from scripts import check_caep_single_writer as checker
 from tests.test_identity_revoke_rotate import _agent_with_key, _b64url, _cleanup_history, _key
@@ -188,12 +188,18 @@ async def test_successful_write_logs_nothing(credit_test_agent, caplog):
         await _drop_events(did)
 
 
-# --- type list and migration agree ----------------------------------------
+# --- type list and table agree ---------------------------------------------
 
-def test_event_types_match_the_migration():
-    sql = (ROOT / "migrations" / "2026-12-13_caep_event_types.sql").read_text()
-    check = sql[sql.index("CHECK"):]
-    assert tuple(re.findall(r"'([a-z_]+)'", check)) == EVENT_TYPES
+async def test_the_table_takes_every_event_type_after_a_start(app_with_lifespan):
+    from app.main import db_pool
+    read = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'caep_events_event_type_check'"
+    async with db_pool.acquire() as conn:
+        assert tuple(re.findall(r"'([a-z_]+)'", await conn.fetchval(read))) == EVENT_TYPES
+        # From the list of the migration, as production had it on 2026-12-25.
+        await conn.execute((ROOT / "migrations" / "2026-12-13_caep_event_types.sql").read_text())
+        assert "credential_revoked" not in await conn.fetchval(read)
+        await ensure_event_types(conn)
+        assert tuple(re.findall(r"'([a-z_]+)'", await conn.fetchval(read))) == EVENT_TYPES
 
 
 # --- scripts/check_caep_single_writer.py ----------------------------------
