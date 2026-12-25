@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-SIGNUP-MAIL-1224 — `/auth/signup` issues a key on every call
+
+- Live since 25.12.2026. `POST /auth/signup` no longer looks up the mail address.
+  Every call answers `status: created` with a new key and an account of its own.
+  Until now a second signup with the same address, also written as
+  `name+tag@`, answered `status: exists` without a key.
+- Existing keys keep working.
+- The notice at 80 % of the monthly receipt quota goes only to an address
+  confirmed for that account. An unconfirmed address gets a confirmation link in
+  its place; once the link has been opened, the next counted receipt sends the
+  notice.
+- `POST /billing/checkout` answers `429` when one network has already had five
+  confirmation links sent to the same mail address within 24 hours.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first
