@@ -227,6 +227,14 @@ verifiers:
       cap: signed
       exp: signed
       prf: "compared:verify_ucan of each proof, proof aud == delegator"
+  - id: api-delegation-parent
+    file: app/delegation.py
+    function: prove_parent
+    signed: [iss, aud, cap, exp, nbf, fct, prf]
+    trusted:
+      parent_did: "compared:the delegator of the token against the DID before the subject"
+      child_did: "compared:the token's aud and the last DID of the chain against subject_did"
+      hop_depth: "compared:counted from the signed proofs (prf)"
   - id: api-key-rotation
     file: app/key_rotation.py
     function: verify_rotation
