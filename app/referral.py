@@ -301,6 +301,7 @@ async def refresh(conn, referrer_did: str,
     transaction per credential would be a gas payment for a claim the root
     already carries.
     """
+    from app import status_list
     from app.credentials import issue_credential, vc_valid_from, vc_valid_until
     from app.crypto.proof_utils import get_primary_proof_value
 
@@ -310,7 +311,8 @@ async def refresh(conn, referrer_did: str,
     if not should_issue(figures, last, now):
         return {"issued": False, **figures}
 
-    vc = issue_credential(referrer_did, CREDENTIAL_TYPE, claims(figures, now))
+    vc = issue_credential(referrer_did, CREDENTIAL_TYPE, claims(figures, now),
+                          credential_status=await status_list.reserve(conn, referrer_did))
     cred_id = await conn.fetchval(
         "INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, "
         "expires_at, proof_value, raw_vc) VALUES ($1, $2, $3, $4, $5, $6, $7) "

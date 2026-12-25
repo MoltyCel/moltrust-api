@@ -24,3 +24,7 @@ herkunft: >
   function with throwaway certificates, reads every configured bundle, also for
   expiry, and looks for a second writer of spiffe_bindings. The rows themselves
   are read by c-spiffe-binding-has-chain.
+  24.12.2026 (ops FIX-SPIFFE-BUNDLE-ABLAUF-1223): a bundle whose CAs had all
+  expired answered 403, as if the caller's SVID were wrong, and a trust domain
+  of 252 to 255 characters answered 503, because its name with .crt is too long
+  for a file name. The check now asks for 503 and 422.

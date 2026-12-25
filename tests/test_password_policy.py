@@ -53,6 +53,15 @@ def test_sixty_four_characters_are_accepted():
     pp.check(("seven grey herons cross the canal " * 2)[:64], *CONTEXT)
 
 
+def test_a_generated_start_password_is_random_and_passes():
+    made = {pp.new_start_password() for _ in range(500)}
+    assert len(made) == 500
+    for password in made:
+        pp.check(password, *CONTEXT)
+        # 25 characters out of 31 are 123 bits. None of them is easily misread.
+        assert len(password.replace("-", "")) == 25 and not set(password) & set("01ilo")
+
+
 def test_the_list_covers_more_than_the_3000_entries_asvs_names():
     assert len(pp.common_digests()) > 3000
 

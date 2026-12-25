@@ -1,0 +1,34 @@
+id: c-register-names-ignored-fields
+titel: Every register route names the body fields it ignored
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_register_names_ignored_fields.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Found on 23.12.2026 (ops REICHWEITE-CN-1223), fixed in ops
+  FIX-FELDER-STILL-1223. POST /identity/register-usage was called with
+  chain_mode and region and answered 200 without a word about either;
+  /identity/register and /identity/register-pop dropped them the same way and
+  anchored the agent. A caller that asked for no chain had to believe it got
+  none. The three routes now name what they ignored in ignored_fields
+  (app/ignored_fields.py). The check reads app/ with the AST and turns red on a
+  function that inserts an agent and either takes a request model without
+  NamesIgnoredFields or has a return without ignored_fields.answer. The
+  exceptions are a positive list with a reason each; a stale entry is a finding.
+  POST /identity/erc8004/register was on it until 24.12.2026 and dropped unknown
+  fields; since ops FIX-FELDER-ERC8004-1224 it names them like the other three.
+  POST /auth/reviewer-access/claim also inserts an agent and came in beside this
+  check without the base model; the check named it, and it answers like the
+  others since ops FIX-REGISTER-FELDER-1224.
+  Trigger and silence: tests/test_check_register_names_ignored_fields.py;
+  behaviour of the four routes: tests/test_register_ignored_fields.py, of the
+  claim route: tests/test_reviewer_access.py.

@@ -46,6 +46,8 @@ def eigene_ablage(tmp_path, monkeypatch):
     monkeypatch.setattr(za, "SECRETS", str(tmp_path / ".moltrust_secrets"), raising=False)
     monkeypatch.setattr(za, "DATEN", str(tmp_path / "data"), raising=False)
     monkeypatch.setattr(za.entscheidungen, "einzelpunkt", lambda *a, **kw: None)
+    # The LinkedIn token has its own file, tests/test_linkedin_expiry_reminder.py.
+    monkeypatch.setattr(za, "linkedin_zugang", lambda: None)
 
 
 @pytest.fixture

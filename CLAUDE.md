@@ -118,18 +118,24 @@ wenn dieselbe Wallet zahlt.
 Die Regel oben gilt für Oktober bis Dezember 2026 und bleibt als Historie
 stehen. Ab Januar 2027 gilt der folgende Abschnitt.
 
-### Defekt-Topf 2027 (Freigabe Lars, 10.12.2026)
+### Defekt-Topf 2027 (Freigabe Lars, 10.12.2026, erhöht am 16.12.2026)
 
-**20 USDC pro Monat, Januar bis März 2027, Deckel 60 USDC.** Überprüfung am
+**50 USDC pro Monat, Januar bis März 2027, Deckel 150 USDC.** Überprüfung am
 **31.03.2027**; ohne neue Freigabe zahlt der Topf ab April nichts mehr aus.
 Geführt als `BUDGETS["defect-bounty-2027"]` in `scripts/wallet_reconcile.py`,
 getrennt vom Herbsttopf und vom 21,10er-Deckel.
+
+Freigegeben waren am 10.12. zunächst 20 USDC pro Monat, die 50 stammen aus der
+Entscheidung vom 16.12.2026 (Kommentar 7783534604 in
+`MoltyCel/moltrust-security`). Der Deckel ist daraus abgeleitet, 3 × 50. Wer
+einen Betrag ändert, ändert Code und diesen Absatz im selben PR;
+`f-pots-match-the-rules` vergleicht beide täglich.
 
 - **Auszahlung aus `0xd8f5`**, Adressen programmatisch aus der Meldung, Dry-run
   zuerst, eigene Reproduktion vor jeder Zahlung — wie im Herbst.
 - **Staffel 1–10 USDC je reproduziertem Fund**, nach Schwere.
 - **Monatsrest verfällt**, kein Übertrag. Wer im Januar 6 USDC zahlt, hat im
-  Februar wieder 20.
+  Februar wieder 50.
 - **`pool_spend`-Zweck: `defect-bounty YYYY-MM`**, sofort gebucht. Der Monat im
   Zweck ist der Monat des Funds und bestimmt den Topf: `defect-bounty 2026-12`
   bleibt im Herbsttopf, auch wenn die Zahlung im Januar rausgeht;

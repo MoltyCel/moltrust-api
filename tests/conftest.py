@@ -1,4 +1,5 @@
 """Test fixtures — load secrets from .moltrust_secrets, provide DB connection."""
+import asyncio
 import os
 import pytest
 import pytest_asyncio
@@ -242,9 +243,19 @@ async def app_with_lifespan():
             pass
     for handler in getattr(app.router, "on_startup", []):
         await handler()
+    pool = _main.db_pool
     yield app
-    # Note: on_shutdown handlers intentionally NOT run — process exit handles
-    # pool cleanup; running them now would close the pool before later fixtures.
+    # Note: on_shutdown handlers intentionally NOT run. The pool is ended here,
+    # on the loop it belongs to: the terminate() above comes after pytest has
+    # closed that loop, fails at the first connection and leaves the rest to the
+    # garbage collector. With 170 more starts in tests/test_paid_calls.py
+    # PostgreSQL ran out of connections in some runs (25.12.2026).
+    # Fixtures that use the pool ask for this one and are torn down before it.
+    if pool is not None:
+        pool.terminate()
+        await asyncio.sleep(0)
+        if _main.db_pool is pool:
+            _main.db_pool = None
 
 
 @pytest.fixture
@@ -257,6 +268,21 @@ def ephemeral_signing_key(monkeypatch):
     """
     monkeypatch.setenv("DID_PRIVATE_KEY_HEX", os.urandom(32).hex())
     monkeypatch.delenv("DID_PRIVATE_KEY_ENCRYPTED", raising=False)
+
+
+@pytest.fixture
+def status_position(monkeypatch):
+    """A granted position in the status lists, for suites with a stand-in pool.
+
+    Every issued credential reserves one (app/status_list.py), and a stand-in
+    pool has no credential_status_entries. Reserving itself is tested in
+    tests/test_check_status_list.py and tests/test_credential_status_routes.py.
+    """
+    from app import status_list
+
+    async def granted(conn, subject_did):
+        return status_list.entries(1, 7)
+    monkeypatch.setattr(status_list, "reserve", granted)
 
 
 @pytest_asyncio.fixture

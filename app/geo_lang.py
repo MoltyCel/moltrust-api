@@ -12,7 +12,8 @@ applications.
 
 The lookup never asks a third party and keeps nothing: no IP, no country.
 scripts/geo_db_refresh.py replaces the file once a month; the reader notices
-the new file by its modification time and reopens it.
+the new file by its modification time and reopens it. app/network_geo.py reads
+the same file for the request log.
 """
 from __future__ import annotations
 

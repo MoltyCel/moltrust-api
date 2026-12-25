@@ -107,11 +107,12 @@ refresh = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(refresh)
 
 NOW = dt.datetime(2026, 11, 3, 4, 40, tzinfo=dt.timezone.utc)
+COUNTRY, ASN = "dbip-country-lite", "dbip-asn-lite"
 
 
 @pytest.fixture()
 def paths(tmp_path, monkeypatch):
-    monkeypatch.setattr(refresh, "TARGET", tmp_path / "geo" / "db.mmdb")
+    monkeypatch.setattr(refresh, "GEO_DIR", tmp_path / "geo")
     monkeypatch.setattr(refresh, "HEARTBEAT", tmp_path / "hb.json")
     return tmp_path
 
@@ -124,33 +125,90 @@ def test_months_tries_current_then_previous():
 def test_previous_month_when_the_current_is_not_out(paths, monkeypatch):
     seen = []
 
-    def fetch(month, dest):
-        seen.append(month)
+    def fetch(name, month, dest):
+        seen.append((name, month))
         if month == "2026-11":
             raise OSError("404")
-        dest.write_bytes(b"db " + month.encode())
-    monkeypatch.setattr(refresh, "check", lambda p: p.stat().st_size)
+        dest.write_bytes(f"{name} {month}".encode())
+    monkeypatch.setattr(refresh, "check", lambda name, p: NOW)
     assert refresh.main(now=NOW, fetch=fetch) == 0
-    assert seen == ["2026-11", "2026-10"]
-    assert (paths / "geo" / "db.mmdb").read_bytes() == b"db 2026-10"
+    assert seen == [(name, month) for name in (COUNTRY, ASN) for month in ("2026-11", "2026-10")]
+    for name in (COUNTRY, ASN):
+        assert (paths / "geo" / f"{name}.mmdb").read_text() == f"{name} 2026-10"
     assert json.loads((paths / "hb.json").read_text())["status"] == "ok"
 
 
 def test_a_file_that_fails_the_check_never_replaces_the_good_one(paths, monkeypatch):
-    target = paths / "geo" / "db.mmdb"
+    target = paths / "geo" / f"{COUNTRY}.mmdb"
     target.parent.mkdir(parents=True)
     target.write_bytes(b"good")
 
-    def fetch(month, dest):
+    def fetch(name, month, dest):
         dest.write_bytes(b"garbage")
 
-    def check(p):
+    def check(name, p):
         raise ValueError("8.8.8.8 resolves to None, expected US")
     monkeypatch.setattr(refresh, "check", check)
     assert refresh.main(now=NOW, fetch=fetch) == 1
     assert target.read_bytes() == b"good"
     hb = json.loads((paths / "hb.json").read_text())
     assert hb["status"] == "error" and "kept the previous file" in hb["detail"]
+
+
+def test_one_file_of_two_is_an_error_and_the_good_one_is_used(paths, monkeypatch):
+    def fetch(name, month, dest):
+        if name == ASN:
+            raise OSError("404")
+        dest.write_bytes(b"country")
+    monkeypatch.setattr(refresh, "check", lambda name, p: NOW)
+    assert refresh.main(now=NOW, fetch=fetch) == 1
+    assert (paths / "geo" / f"{COUNTRY}.mmdb").read_bytes() == b"country"
+    assert not (paths / "geo" / f"{ASN}.mmdb").exists()
+    hb = json.loads((paths / "hb.json").read_text())
+    assert hb["status"] == "error" and "no file in place" in hb["detail"]
+
+
+def _last_line(capsys):
+    return capsys.readouterr().out.splitlines()[-1]
+
+
+def test_check_counts_missing_unreadable_and_old_files(paths, monkeypatch, capsys):
+    assert refresh.main(["--check"], now=NOW) == 1
+    assert _last_line(capsys) == "2"
+    (paths / "geo").mkdir()
+    for name in (COUNTRY, ASN):
+        (paths / "geo" / f"{name}.mmdb").write_bytes(b"not a database")
+    assert refresh.main(["--check"], now=NOW) == 1
+    assert _last_line(capsys) == "2"
+    built = {COUNTRY: NOW - dt.timedelta(days=70), ASN: NOW - dt.timedelta(days=71)}
+    monkeypatch.setattr(refresh, "check", lambda name, p: built[name])
+    assert refresh.main(["--check"], now=NOW) == 1
+    assert _last_line(capsys) == "1"
+
+
+def test_check_is_silent_in_normal_operation_and_downloads_nothing(paths, monkeypatch, capsys):
+    (paths / "geo").mkdir()
+    for name in (COUNTRY, ASN):
+        (paths / "geo" / f"{name}.mmdb").write_bytes(b"db")
+    # The run on 3 November took the October file; checked just before the next run.
+    monkeypatch.setattr(refresh, "check", lambda name, p: dt.datetime(2026, 10, 1, 7, tzinfo=dt.timezone.utc))
+    before_next_run = dt.datetime(2026, 12, 3, 4, 39, tzinfo=dt.timezone.utc)
+
+    def no_fetch(*a):
+        raise AssertionError("--check must not download")
+    assert refresh.main(["--check"], now=before_next_run, fetch=no_fetch) == 0
+    assert _last_line(capsys) == "0"
+    assert not (paths / "hb.json").exists()
+
+
+def test_the_invariant_runs_the_check_and_repairs_with_the_refresh():
+    import yaml
+    from scripts import selftest
+    doc = yaml.safe_load((ROOT / "docs/invariants/c-geo-files-current.yaml").read_text(encoding="utf-8"))
+    assert "scripts/geo_db_refresh.py --check" in doc["abfrage"]["wert"]
+    assert doc["erwartung"] == {"operator": "eq", "wert": 0}
+    command = selftest.GREEN_FIXES[doc["autofix"]][-1]
+    assert command.endswith("scripts/geo_db_refresh.py")
 
 
 def test_download_unpacks_gzip(tmp_path, monkeypatch):
@@ -164,5 +222,5 @@ def test_download_unpacks_gzip(tmp_path, monkeypatch):
             return False
     monkeypatch.setattr(refresh.urllib.request, "urlopen", lambda req, timeout: Resp(payload))
     dest = tmp_path / "out.mmdb"
-    refresh.download("2026-10", dest)
+    refresh.download(ASN, "2026-10", dest)
     assert dest.read_bytes() == b"mmdb bytes"

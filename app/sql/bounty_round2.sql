@@ -36,8 +36,8 @@
 --                  operator behind two wallets — that needs the funding source,
 --                  which is still not measurable.
 --
---                  NOT one /24. 104.30.180.0 carries 32 of these DIDs and is
---                  Cloudflare WARP, a shared exit; capping on it would refuse
+--                  NOT one /24. One of Cloudflare WARP carries 32 of these DIDs.
+--                  It is a shared exit; capping on it would refuse
 --                  thirty submissions because of a VPN.
 
 \set ON_ERROR_STOP on

@@ -1,11 +1,14 @@
 """Warn Lars before a credential with a fixed expiry runs out.
 
-Two sources:
+Three sources:
 
 - config/zugaenge.yaml, for credentials whose expiry nobody can ask for.
 - every GitHub token in ~/.moltrust_secrets, recognised by its prefix. GitHub
   names the expiry of the calling token in a response header, so a renewed or a
   new token is covered without an entry anywhere (ops ZUGANG-ABLAUF-1221).
+- the stored LinkedIn token (app/linkedin_oauth.py), which carries its expiry.
+  LinkedIn gives this app no refresh token, so only Lars can renew it, in the
+  browser (ops DEFEKT-LINKEDIN-ABLAUF-1223).
 
 For each credential it sends one Telegram message (art zugang-abgelaufen,
 channel ALERTS) once VORLAUF_TAGE days or fewer are left, and one more from the
@@ -39,7 +42,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import entscheidungen, notify  # noqa: E402
+from app import entscheidungen, linkedin_oauth, notify  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTER = os.path.join(ROOT, "config", "zugaenge.yaml")
@@ -53,6 +56,8 @@ GITHUB_TOKEN = re.compile(r"^(github_pat_|gh[pous]_)")
 GITHUB_ERNEUERN = ("Auf GitHub unter Settings, Developer settings, Personal access tokens das "
                    "Token neu erzeugen und den Wert in ~/.moltrust_secrets auf dem Server unter "
                    "demselben Namen ersetzen. Wird es nicht mehr gebraucht: die Zeile dort entfernen.")
+
+LINKEDIN_NAME = "LinkedIn-Token"
 
 
 class Unlesbar(Exception):
@@ -115,6 +120,28 @@ def github_ablauf(token: str, *, versuche: int = 3, pause: float = 5.0) -> dt.da
     raise Unlesbar(grund)
 
 
+def linkedin_zugang() -> dict | None:
+    """The stored LinkedIn token, or None when there is nothing for Lars to do:
+    no token, or one that scripts/linkedin_auth_check.py renews by itself."""
+    try:
+        st = linkedin_oauth.status()
+    except Exception as e:
+        # Database, driver or a broken date. Whatever it is, the warnings for
+        # the other credentials still go out and this one counts as unreadable.
+        raise Unlesbar(f"Token-Speicher nicht erreichbar ({type(e).__name__})") from None
+    if st["state"] == "unreadable":
+        raise Unlesbar("der Token-Speicher lässt sich nicht öffnen")
+    if st["state"] == "none" or st.get("refreshable"):
+        return None
+    if not st.get("access_expires_at"):
+        raise Unlesbar("im gespeicherten Token steht kein Ablaufdatum")
+    ablauf = dt.datetime.fromisoformat(st["access_expires_at"]).astimezone(dt.timezone.utc)
+    return {"name": LINKEDIN_NAME, "beschreibung": "danach gehen keine Posts mehr über die LinkedIn-API",
+            "ablauf": ablauf.date(), "erneuern": linkedin_oauth.REAUTH_STEPS,
+            "befehl": linkedin_oauth.REAUTH_COMMAND,
+            "optionen": {"A": "neu autorisiert", "B": "liegen lassen"}}
+
+
 def sammeln(register: str, secrets: str, abrufen) -> tuple[list[dict], list[str], list[str]]:
     """(credentials with an expiry, names without one, 'name: reason' unreadable)."""
     zugaenge, ohne, unlesbar = lesen(register), [], []
@@ -134,7 +161,18 @@ def sammeln(register: str, secrets: str, abrufen) -> tuple[list[dict], list[str]
         else:
             zugaenge.append({"name": name, "beschreibung": "GitHub-Token auf dem Server",
                              "ablauf": ablauf, "erneuern": GITHUB_ERNEUERN})
+    try:
+        linkedin = linkedin_zugang()
+    except Unlesbar as e:
+        unlesbar.append(f"{LINKEDIN_NAME}: {e}")
+    else:
+        zugaenge += [linkedin] if linkedin else []
     return sorted(zugaenge, key=lambda z: (z["ablauf"], z["name"])), ohne, unlesbar
+
+
+def schluessel(z: dict) -> str:
+    """Under which name the sent messages are kept: a new expiry starts over."""
+    return f"{z['name']} {z['ablauf']}"
 
 
 def stufe(z: dict, heute: dt.date) -> str | None:
@@ -148,7 +186,9 @@ def stufe(z: dict, heute: dt.date) -> str | None:
 def text(z: dict, heute: dt.date, antwort: str | None = None) -> str:
     """The message. `antwort` is the answer line from entscheidungen.einzelpunkt
     (ops MELD-RUECKKANAL); without it (a probe run, an unwritable register)
-    the message keeps the old way through a Console tab."""
+    the message keeps the old way through a Console tab. A `befehl` stands on a
+    line of its own, to be copied; with it the message has the four lines a
+    HANDELN message may have (app/notify.py, kurz_fassen)."""
     rest = (z["ablauf"] - heute).days
     if rest < 0:
         wann = "ist abgelaufen"
@@ -158,6 +198,7 @@ def text(z: dict, heute: dt.date, antwort: str | None = None) -> str:
         wann = "läuft morgen ab" if rest == 1 else f"läuft in {rest} Tagen ab"
     return (f"{z['name']} {wann} ({z['ablauf']:%d.%m.%Y}): {z['beschreibung']}.\n"
             f"Erneuern: {' '.join(z['erneuern'].split())}\n"
+            + (f"{z['befehl']}\n" if z.get("befehl") else "")
             + (antwort or "Antwort an einen Console-Tab, wenn er übernehmen soll."))
 
 
@@ -216,12 +257,11 @@ def main(argv=None, *, send=None, jetzt: dt.datetime | None = None, abrufen=None
     gesendet, stumm = 0, []
     for z in zugaenge:
         rest = (z["ablauf"] - heute).days
-        schluessel = f"{z['name']} {z['ablauf']}"
         s = stufe(z, heute)
         if s is None:
             print(f"{z['name']}: {rest} Tage bis {z['ablauf']}, nichts zu melden")
             continue
-        if s in stand.get(schluessel, []):
+        if s in stand.get(schluessel(z), []):
             print(f"{z['name']}: {rest} Tage bis {z['ablauf']}, schon gemeldet")
             continue
         if probe:
@@ -230,7 +270,7 @@ def main(argv=None, *, send=None, jetzt: dt.datetime | None = None, abrufen=None
         try:
             antwort = entscheidungen.einzelpunkt(
                 "zugang-abgelaufen", text(z, heute).splitlines()[0],
-                volltext=text(z, heute), now=jetzt)
+                volltext=text(z, heute), optionen=z.get("optionen"), now=jetzt)
         except OSError:
             antwort = None   # register not writable: the message still goes out
         ok = send(text(z, heute, antwort), channel=notify.ALERTS, art="zugang-abgelaufen")
@@ -239,7 +279,7 @@ def main(argv=None, *, send=None, jetzt: dt.datetime | None = None, abrufen=None
             stumm.append(z["name"])
             continue
         gesendet += 1
-        stand[schluessel] = [*stand.get(schluessel, []), s]
+        stand[schluessel(z)] = [*stand.get(schluessel(z), []), s]
         schreiben(stand_pfad, stand)
     for name in ohne:
         print(f"{name}: ohne Ablaufdatum")

@@ -1,0 +1,24 @@
+id: c-redirect-targets-resolve
+titel: No redirect in nginx leads to a page that no longer exists
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_redirect_targets.py
+erwartung:
+  operator: contains
+  wert: "REDIRECT TARGETS AS EXPECTED"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops SMITHERY-KURZLINK-1223, found by SMITHERY-WATCHDOG-1223).
+  https://moltrust.ch/smithery answered 301 to our listing on smithery.ai, the
+  listing had been removed, and the visitor got a 404. nginx is not managed in
+  this repo and the page belongs to somebody else, so neither a review here nor
+  a check of our own pages could notice. The check reads the redirects from the
+  nginx configuration on the server; a new shortlink is covered without an entry.
+  Since 24.12.2026 /smithery leads to our listing on glama.ai.

@@ -6,14 +6,18 @@ age the suite is skipped, except where BACKUP_TESTS_REQUIRE_TOOLS=1 is set
 the skip cannot hide that nothing ran.
 """
 import datetime as dt
+import json
 import os
 import pathlib
 import shutil
 import stat
 import subprocess
+import sys
 import time
 
 import pytest
+
+from tests.test_check_offsite_retention import promised
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BACKUP_DB = ROOT / "scripts" / "backup_db.sh"
@@ -208,12 +212,13 @@ def test_encrypt_for_other_writers(box):
 
 # --- with the real restic: what the off-site copy holds ---------------------
 
-@pytest.mark.skipif(shutil.which("restic", path=_path()) is None
-                    and os.environ.get("BACKUP_TESTS_REQUIRE_TOOLS") != "1",
-                    reason="restic missing")
-def test_offsite_copy_is_readable_without_the_age_identity(box):
-    """offsite_backup.sh against a throwaway repository, two runs. The dump comes
-    back from restic with the restic password alone."""
+real_restic = pytest.mark.skipif(shutil.which("restic", path=_path()) is None
+                                 and os.environ.get("BACKUP_TESTS_REQUIRE_TOOLS") != "1",
+                                 reason="restic missing")
+
+
+def offsite_repo(box):
+    """A throwaway repository for offsite_backup.sh: (environment, restic)."""
     tmp, env = box["tmp"], box["env"]
     (tmp / "pass").write_text("lab\n")
     (tmp / "offsite.env").write_text(
@@ -233,22 +238,103 @@ def test_offsite_copy_is_readable_without_the_age_identity(box):
     (box["stub"] / "crontab").write_text("#!/usr/bin/env bash\necho '# stub'\n")
     (box["stub"] / "crontab").chmod(0o755)
     env = dict(env, OFFSITE_ENV=str(tmp / "offsite.env"), RESTIC_BIN=str(wrapper),
-               OFFSITE_WAIT_MIN="1", RESTIC_REPOSITORY=str(tmp / "repo"),
+               OFFSITE_WAIT_MIN="1", RESTIC_REPOSITORY=str(tmp / "repo"), TZ="UTC",
                RESTIC_PASSWORD_FILE=str(tmp / "pass"), RESTIC_CACHE_DIR=str(tmp / "cache"))
     subprocess.run([real, "init"], env=env, check=True, capture_output=True)
+    return env, real
+
+
+def snapshots(env, real) -> list:
+    return json.loads(subprocess.run([real, "snapshots", "--json"], env=env, check=True,
+                                     capture_output=True, text=True).stdout)
+
+
+@real_restic
+def test_offsite_copy_is_readable_without_the_age_identity(box):
+    """offsite_backup.sh against a throwaway repository, two runs. The dump comes
+    back from restic with the restic password alone."""
+    env, real = offsite_repo(box)
     for _ in range(2):
         p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=120)
         assert p.returncode == 0, p.stdout + p.stderr
     assert calls(box) == 1                       # the second run found the dump of the first
-    (tmp / "id.key").unlink()
+    (box["tmp"] / "id.key").unlink()
     got = subprocess.run([real, "dump", "--tag", "daily-db", "latest", "/moltstack.sql"], env=env,
                          check=True, capture_output=True, text=True).stdout
     assert MARK in got and LAST in got
-    # restic forget counts per list of paths: one list per tag over both runs, or
-    # the retention would never remove anything
-    import json
-    snaps = json.loads(subprocess.run([real, "snapshots", "--json"], env=env, check=True,
-                                      capture_output=True, text=True).stdout)
+    # one list of paths per tag over both runs; two snapshots each, because
+    # restic keeps the oldest one while the counts are not used up
+    snaps = snapshots(env, real)
     groups = {(s["tags"][0], tuple(s["paths"])) for s in snaps}
     assert sorted(t for t, _ in groups) == ["daily", "daily-db"], groups
     assert len(snaps) == 4
+
+
+@real_restic
+def test_changed_secrets_come_back_from_the_offsite_copy(box, tmp_path_factory):
+    """ops DEFEKT-SECRETS-SICHERUNG-TAKT-1224: nobody started secrets_backup.sh,
+    and the change is in the snapshot all the same."""
+    env, real = offsite_repo(box)
+    vault = tmp_path_factory.mktemp("vault")            # outside of HOME, as the script demands
+    vault.chmod(0o700)
+    (vault / "moltrust_secrets.20261012T172552Z.age").write_text("x")
+    (box["tmp"] / ".moltrust_secrets").write_text("A=1\nB=2\n")
+    (box["tmp"] / "moltguard" / ".env").write_text("C=3\n")
+    env.update(SECRETS_BACKUP_DIR=str(vault), SECRETS_BACKUP_IDENTITY=env["DB_BACKUP_IDENTITY"])
+    p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    listed = subprocess.run([real, "ls", "--tag", "daily", "latest"], env=env, check=True,
+                            capture_output=True, text=True).stdout.splitlines()
+    # MoltGuard's .env is in the snapshot too, encrypted and not as the file itself
+    # (ops DEFEKT-MOLTGUARD-ENV-SICHERUNG-1224)
+    assert not [ln for ln in listed if ln.endswith("/.env")], listed
+    for name, want in (("moltrust_secrets", b"A=1\nB=2\n"), ("moltguard_env", b"C=3\n")):
+        newest = max(ln for ln in listed if f"/{name}." in ln)
+        raw = subprocess.run([real, "dump", "--tag", "daily", "latest", newest], env=env, check=True,
+                             capture_output=True).stdout
+        assert raw.startswith(b"age-encryption.org/v1")
+        got = subprocess.run(["age", "-d", "-i", env["DB_BACKUP_IDENTITY"]], env=env, check=True,
+                             capture_output=True, input=raw).stdout
+        assert got == want, name
+
+
+@real_restic
+def test_old_snapshots_leave_under_the_policy(box):
+    """ops DEFEKT-RESTIC-AUFBEWAHRUNG-1223. Until 23.12.2026 the dump lay in the
+    snapshot of tag daily as a file with the date in its name, so every day was a
+    list of paths of its own, and restic applies a policy per list. 60 such days
+    and 30 days of a second writer into the same repository, then one run of
+    offsite_backup.sh: what stays of each is what 7 daily, 4 weekly and 6 monthly
+    promise, and the guard c-offsite-retention sees both states."""
+    env, real = offsite_repo(box)
+    today = dt.datetime.now(dt.timezone.utc).date()
+    days = [today - dt.timedelta(days=i) for i in range(60, 0, -1)]
+    old_dumps = box["tmp"] / "old"
+    old_dumps.mkdir()
+
+    def old(d, tag, host, *paths):
+        subprocess.run([real, "backup", "--tag", tag, "--host", host, "--time", f"{d} 03:30:05",
+                        *map(str, paths)], env=env, check=True, capture_output=True)
+
+    for d in days:
+        f = old_dumps / f"moltstack_{d:%Y%m%d}_030001.sql"
+        f.write_text(f"{d}\n")
+        old(d, "daily", "moltstack", f, box["tmp"] / "moltguard")
+        f.unlink()
+    for d in days[-30:]:
+        old(d, "notes", "other", box["tmp"] / "moltguard")
+    guard = [sys.executable, "-I", str(ROOT / "scripts" / "check_offsite_retention.py")]
+    before = subprocess.run(guard, env=env, capture_output=True, text=True)
+
+    p = subprocess.run(["bash", str(OFFSITE)], env=env, capture_output=True, text=True, timeout=240)
+    assert p.returncode == 0, p.stdout + p.stderr
+    left = snapshots(env, real)
+    held = {t: sorted(s["time"][:10] for s in left if s["tags"] == [t])
+            for t in ("daily", "daily-db", "notes")}
+    assert held["daily"] == sorted(str(d) for d in promised(days + [today]))
+    assert held["notes"] == sorted(str(d) for d in promised(days[-30:]))
+    assert held["daily-db"] == [str(today)]
+
+    after = subprocess.run(guard, env=env, capture_output=True, text=True)
+    assert before.returncode == 1 and "60 Staende" in before.stdout, before.stdout + before.stderr
+    assert after.returncode == 0 and after.stdout.strip() == "0", after.stdout + after.stderr

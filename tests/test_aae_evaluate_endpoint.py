@@ -14,7 +14,7 @@ import asyncpg
 async def _make_envelope(*, constraints=None, validity=None, aae_id=None):
     aae_id = aae_id or f"test:vc:ev{uuid.uuid4().hex[:10]}"
     conn = await asyncpg.connect(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
-    raw = uuid.uuid4().hex.encode()
+    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
     try:
         row = await conn.fetchrow(
             "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "

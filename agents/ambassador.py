@@ -1406,6 +1406,11 @@ def cmd_run(state: dict):
         # ~/.ambassador_state.json without going through `main`, so a pytest run
         # calling it directly overwrote the live agent's answered-comment ids —
         # on 27.09.2026 and again on 28.09.2026.
+        #
+        # The closing line all the same: ThreadWatch counts "Run done" and
+        # nothing else, and on 24.12.2026 it reported a stopped agent because
+        # every run after the sixth comment of the day ended here without one.
+        log.info(f"Run done: 0 replies; gate closed: {why}")
         return
 
     # Our own published pages, so a figure taken from them can be shown to come
