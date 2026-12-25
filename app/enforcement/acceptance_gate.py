@@ -170,8 +170,10 @@ def _valid_from(vc: dict) -> str | None:
     if value is not None:
         try:
             _parse_rfc3339(value, "validFrom")
-        except (DelegationChainError, OverflowError) as e:
-            raise AcceptanceError(f"AAE {vc['id']}: validFrom is not usable: {e}")
+        except DelegationChainError as e:
+            raise AcceptanceError(f"AAE {vc['id']}: {e}")
+        except OverflowError:  # year 1 or 9999 with an offset that leaves the calendar
+            raise AcceptanceError(f"AAE {vc['id']}: validFrom is out of range")
     return value
 
 
