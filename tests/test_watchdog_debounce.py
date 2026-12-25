@@ -58,6 +58,11 @@ def harness(tmp_path, monkeypatch):
                         lambda now: [surfaced("Moltbook/Ambassador")])
     monkeypatch.setattr(wd, "check_moltbook_unanswered",
                         lambda now: surfaced("Moltbook/Unbeantwortet"))
+    # Both were left real until ops WATCHDOG-BLIND-DAUER-1223: without network and
+    # database they answered ❔ in every test run, and nothing noticed.
+    monkeypatch.setattr(wd, "check_moltbook_accounts",
+                        lambda now: [surfaced("Moltbook/Konto moltguard_v1")])
+    monkeypatch.setattr(wd, "check_erc8004_owners", lambda: surfaced("ERC8004/Besitzer"))
 
     x402 = types.ModuleType("scripts.x402_validator_check")
     x402.run_checks = lambda: [dict(verdict("x402Validator/bazaar"), name="bazaar")]

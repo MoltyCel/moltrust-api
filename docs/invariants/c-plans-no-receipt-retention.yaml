@@ -1,0 +1,24 @@
+id: c-plans-no-receipt-retention
+titel: The served /billing/plans promises no storage of receipts
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # One public GET; nothing is written.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_plans_receipt_retention.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "PLANS PROMISE NO RETENTION"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops WEB-AUSSAGEN-1222), fixed with ops PLANS-FELDER-1223. The
+  answer said retention_months 12 for Base, Scale and the extra slot, and
+  receipt_retention_months 12 for Verifier Pro. MolTrust stores no receipts,
+  and pricing.html says so. An agent that reads the plans took it for a promise
+  and could have thrown its own copies away. A test pinned the 12, so the suite
+  held the wrong statement in place. Trigger and silence:
+  tests/test_check_plans_receipt_retention.py.

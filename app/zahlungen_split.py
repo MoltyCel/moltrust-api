@@ -17,6 +17,10 @@ already use (ops C4). This module only applies it to the digest.
         Exit 0 clean, 1 finding, 2 not checkable. Checks the delivered digest:
         the internal line is there, and the external count is not larger than
         the payments from foreign wallets in that window.
+
+x402_woche() applies the same list to x402_receipts for the Weekly Proof
+(agents/proof_post.py), which until 23.12.2026 reported our own test payments
+like a customer's (ops FIX-PROOF-X402-EIGENE-1223).
 """
 from __future__ import annotations
 
@@ -60,6 +64,29 @@ SELECT count(*) FROM payment_events
 """
 
 
+# x402_receipts is the replay table: it knows the transaction, the path and the
+# price, not the payer. The payer is in payment_events under the same hash, where
+# tx_hash is UNIQUE, so the join cannot count a receipt twice. Deposits claim
+# their hash here too (app/usdc.py DEPOSIT_RECEIPT_PATH); they buy credits and
+# are not x402 payments.
+SQL_X402_WOCHE = """
+SELECT
+  count(*)                  FILTER (WHERE payer <> '' AND NOT payer = ANY(%(eigen)s)),
+  coalesce(sum(amount_usdc) FILTER (WHERE payer <> '' AND NOT payer = ANY(%(eigen)s)), 0),
+  count(*)                  FILTER (WHERE payer = ANY(%(eigen)s)),
+  coalesce(sum(amount_usdc) FILTER (WHERE payer = ANY(%(eigen)s)), 0),
+  count(*)                  FILTER (WHERE payer = ''),
+  coalesce(sum(amount_usdc) FILTER (WHERE payer = ''), 0)
+FROM (
+  SELECT r.amount_usdc, lower(coalesce(p.from_address, '')) AS payer
+    FROM x402_receipts r
+    LEFT JOIN payment_events p ON p.tx_hash = r.tx_hash
+   WHERE r.seen_at > now() - interval '7 days'
+     AND r.path <> 'credits/deposit'
+) belege
+"""
+
+
 def eigene_adressen() -> list[str]:
     """Our wallets, lower case, including whatever BASE_ADDR names now."""
     adressen = set(OWN_ADDRESSES)
@@ -87,6 +114,24 @@ def zeile(conn=None) -> str:
     finally:
         conn.close()
     return "|".join(str(w) for w in werte)
+
+
+def x402_woche(cur) -> dict:
+    """x402 payments of the last seven days by payer, for the Weekly Proof.
+
+    Unlike the digest above, a payment without a known payer is not foreign
+    here. The post is public, so it claims only what it can attribute; the rest
+    comes back under its own name and goes to the log.
+    """
+    eigen = eigene_adressen()
+    if not eigen:
+        raise RuntimeError("no own addresses, refusing to count our money as paid")
+    cur.execute(SQL_X402_WOCHE, {"eigen": eigen})
+    n, usdc, own_n, own_usdc, unknown_n, unknown_usdc = cur.fetchone()
+    return {"x402_count": n, "x402_usdc": float(usdc),
+            "x402_own_count": own_n, "x402_own_usdc": float(own_usdc),
+            "x402_unattributed_count": unknown_n,
+            "x402_unattributed_usdc": float(unknown_usdc)}
 
 
 _RE_EXT = re.compile(r"^Payments \(12h, external\):\s*\n\s*Count: (\d+) \|", re.M)

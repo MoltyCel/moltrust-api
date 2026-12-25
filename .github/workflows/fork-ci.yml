@@ -103,7 +103,7 @@ jobs:
             [ -d "$d" ] && python -m compileall -q "$d" || true
           done
           # Also top-level scripts that aren't in a directory.
-          python -m compileall -q seed_ecosystem.py test_protocol_compliance.py test_sandbox.py 2>/dev/null || true
+          python -m compileall -q test_protocol_compliance.py test_sandbox.py 2>/dev/null || true
 
   unpublished-aae-revision:
     # This repository is public. A citation of the AAE draft goes to a published

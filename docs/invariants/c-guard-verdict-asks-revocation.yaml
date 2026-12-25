@@ -1,0 +1,36 @@
+id: c-guard-verdict-asks-revocation
+titel: Every deployed MoltGuard route that judges an author, issuer or holder asks for the revocation of that DID
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 60
+  # Runs the check of MoltGuard (src/invariants/verdict-revocation.ts) from the
+  # deployed build against the deployed sources. It reads files only: no
+  # database, no network, no secrets. The last line is the number of findings,
+  # the lines before name route and reason. No number means UNREADABLE.
+  wert: |
+    cd /home/moltstack/moltguard 2>/dev/null || { echo "UNREADABLE: /home/moltstack/moltguard is missing"; exit 0; }
+    [ -f dist/scripts/check_verdict_revocation.js ] || { echo "UNREADABLE: dist/scripts/check_verdict_revocation.js is missing"; exit 0; }
+    node dist/scripts/check_verdict_revocation.js
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops WIDERRUF-WAECHTER-MG-1223). A credential or an authorization
+  outlasts the revocation of the DID behind it, so a route that calls one valid
+  has to ask the registry. Three MoltGuard routes did not, and all three were
+  found on that one day: GET /skill/verify/:skillHash (moltguard#115),
+  POST /api/credential/verify (external report, moltguard#123) and
+  GET /salesguard/reseller/verify/:reseller_did (moltguard#131). The first two
+  invariants looked for certain function calls and did not see the third route.
+  This check knows every route: each one is listed in moltguard
+  docs/invariants/verdict-asks-revocation.md as judging somebody or nobody, and
+  one without a row is a finding. MoltGuard runs the same check in CI. This run
+  covers what CI cannot: the build that is deployed, and a merge past a red
+  check. c-no-endpoint-affirms-a-revoked-did asks the API routes live; it does
+  not ask MoltGuard.

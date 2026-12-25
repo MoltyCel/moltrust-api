@@ -4,10 +4,12 @@
     "writes": ["INSERT trust_score_cache", "INSERT caep_events"],
     "routes": [
       "/a2a/agent-card/{did}",
+      "/attestations/{attestation_id}",
       "/badge/{did:path}",
       "/explorer/agent/{identifier}",
       "/identity/badge/{did}",
       "/identity/badge/{did}.svg",
+      "/identity/spiffe/{spiffe_uri:path}",
       "/resolve/erc8004/{agent_id}",
       "/skill/trust-score/{did:path}",
       "/swarm/graph/{did:path}",
@@ -43,11 +45,6 @@
       "/operators/{operator_did}/agents/{agent_did}/budget-cap",
       "/operators/{operator_did}/budget-caps"
     ]
-  },
-  {
-    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time.",
-    "writes": ["UPDATE billing_email_confirmations"],
-    "routes": ["/billing/confirm-email"]
   },
   {
     "reason": "The provider sends the browser back with a GET. The flow is bound to the browser that started it (docs/invariants/c-oauth-flows-bound.yaml).",

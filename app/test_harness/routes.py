@@ -78,11 +78,12 @@ async def invoke(req: InvokeRequest):
         conn = await asyncpg.connect(**db_login())
 
         # Caller score lookup
-        cached = await conn.fetchrow(
-            "SELECT score FROM trust_score_cache WHERE did = $1", req.caller_did
+        cached = await conn.fetchval(
+            "SELECT score FROM trust_score_cache "
+            "WHERE did = $1 AND score >= 0 AND cache_valid_until > NOW()", req.caller_did
         )
-        if cached and cached["score"] is not None and cached["score"] >= 0:
-            score_before = float(cached["score"])
+        if cached is not None:
+            score_before = float(cached)
 
         # Record interaction in interaction_proof_records
         import uuid

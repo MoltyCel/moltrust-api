@@ -494,7 +494,7 @@ class _Pool:
 
 
 @pytest.mark.parametrize("form", ["ed25519", "hybrid"])
-def test_ambassador_self_registration_takes_both_forms(monkeypatch, form):
+def test_ambassador_self_registration_takes_both_forms(monkeypatch, status_position, form):
     import asyncio
     import agent.ambassador as amb
     ed, both = _both_forms(monkeypatch)

@@ -1092,6 +1092,81 @@ def debounce(observations: list, state: dict,
     return lines, new
 
 
+# --- Blind for days ----------------------------------------------------------
+# A check that cannot read its source raises nothing, on purpose: somebody
+# else's index being down for an hour is not our outage. Until ops
+# WATCHDOG-BLIND-DAUER-1223 nothing counted how long that went on. The Smithery
+# registry stopped resolving, the checks on it printed ❔ run after run, and
+# nobody was told, because the log was the only place that said so. Measured in
+# that log on 2026-12-24: the hourly Smithery check blind without a break since
+# 2026-12-16, the weekly Glama check on all six Mondays from 2026-11-16 to 12-21.
+#
+# So the state carries, per key, since when a check has been blind. Past
+# BLIND_HOURS it is a finding: one line, then silence until the source answers
+# again, the same rule as for a red check. Two days, because a third-party
+# outage of a day clears itself. The number also fits the weekly checks: they
+# look once in 168 hours, so the second blind Monday in a row is the first one
+# past the limit, and a single one stays silent.
+BLIND_HOURS = 48
+BLIND_ADVICE = ("Quelle von Hand abrufen. Gibt es sie nicht mehr, die Pruefung entfernen "
+                "oder auf eine andere Quelle umstellen; antwortet sie, liegt der Fehler in "
+                "der Pruefung oder am Zugang.")
+# Blocks of run() that log a crash under a name no verdict ever carries. They
+# are tried in every run, so a run that does not list one as blind has seen it
+# work, and that ends its count.
+CRASH_LABELS = ("x402Validator", "Moltbook", "Moltbook/Konto", "ReplyRadar/deadman",
+                "Supervisor")
+
+
+def blind_findings(unread: dict, measured: dict, before: dict, after: dict,
+                   now: datetime.datetime) -> "tuple[list, dict]":
+    """Count how long each check has been blind; report it once past BLIND_HOURS.
+
+    unread: key -> detail of the checks this run could not measure. measured:
+    key -> detail of the ones it did, None for one that is switched off. before:
+    the state this run started with, after: the state debounce() made of it. A
+    key in neither dict (a weekly check on another day) keeps its count: not
+    looked at is not readable again. Returns the lines to send and the state to
+    keep if they were delivered.
+    """
+    new = dict(after)
+    lines = []
+    at = now.isoformat(timespec="seconds")
+    for key, entry in before.items():
+        blind = (entry or {}).get("blind")
+        if not blind or key not in measured or key in unread:
+            continue
+        rest = {k: v for k, v in (new.get(key) or {}).items() if k != "blind"}
+        if rest:
+            new[key] = rest
+        else:
+            new.pop(key, None)
+        if blind.get("reported") and measured[key] is not None:
+            lines.append(f"ℹ️ <b>{key}</b> ist nach {_blind_hours(blind, now):.0f} Stunden "
+                         f"wieder messbar: {measured[key]}")
+    for key, detail in unread.items():
+        blind = dict((before.get(key) or {}).get("blind") or {"since": at})
+        hours = _blind_hours(blind, now)
+        if hours >= BLIND_HOURS and not blind.get("reported"):
+            lines.append(blind_line(key, hours, detail))
+            blind["reported"] = at
+        new[key] = dict(new.get(key) or {}, blind=blind)
+    return lines, new
+
+
+def _blind_hours(blind: dict, now: datetime.datetime) -> float:
+    return (now - (_parse_ts(blind.get("since", "")) or now)).total_seconds() / 3600
+
+
+def blind_line(key: str, hours: float, detail: str) -> str:
+    """The one message for a check that has not been able to look for days."""
+    return (f"❔ <b>{key}</b> ist seit {hours:.0f} Stunden nicht messbar und wird ab jetzt "
+            f"nicht mehr wiederholt.\n"
+            f"Was los ist: {detail}\n"
+            f"Was zu tun ist: {BLIND_ADVICE}\n"
+            f"Sobald die Pruefung wieder misst, kommt eine Nachricht.")
+
+
 def escalation_line(key: str, hours: float, detail: str, advice: "str | None") -> str:
     """The one message for a check that has stayed red past ESCALATE_HOURS."""
     return (f"⏰ <b>{key}</b> ist seit {hours:.0f} Stunden rot und wird ab jetzt "
@@ -1205,6 +1280,10 @@ NO_CADENCE = (
     # Ambassador's schedule as Moltbook/Ambassador.
     ("Moltbook/Unbeantwortet", "liest das Alter fremder Kommentare; Frist = "
                                "Moltbook/Ambassador, dort gegen den Takt geprueft"),
+    # Both missing here until ops WATCHDOG-BLIND-DAUER-1223: the tests left these
+    # two checks real, got no verdict from them, and never saw their keys.
+    ("Moltbook/Konto", "liest den Kontostand bei Moltbook"),
+    ("ERC8004/", "liest den Besitzer der verknuepften Token von Base"),
 )
 
 
@@ -1225,7 +1304,7 @@ def cadence_findings(keys) -> list:
     named = watched_names()
     out = []
     for key in sorted(keys):
-        if key in named or any(key.startswith(p) for p, _ in NO_CADENCE):
+        if key in named or key in CRASH_LABELS or any(key.startswith(p) for p, _ in NO_CADENCE):
             continue
         out.append(f"{key}: keine Takt-Zuordnung und nicht als taktlos erklaert")
     return out
@@ -1469,8 +1548,14 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
                        ".well-known/agent-card.json eintragen, neu signieren, deployen.")}
 
 
-# Each tool Glama has actually indexed renders an "<name>Arguments" block on the
-# listing page. Counting those counts Glama's crawl.
+# Each tool Glama has actually indexed has a link to its own page below our
+# listing, and those links are Glama's crawl. Until 2026-12-25 this matched
+# "<name>Arguments" blocks, which Glama stopped rendering in November (ops
+# FIX-GLAMA-LESER-1224). Glama's API carries the same list and answers 401
+# without a key: GET /api/mcp/v1/servers/{namespace}/{slug},
+# https://glama.ai/api/mcp/openapi.json. The full path is part of the pattern
+# because the page also links other servers, and names in our own description,
+# the hosted-only tools among them, have no such link.
 #
 # The earlier check was `live in {every "N tools" on the page}`, which is a much
 # weaker question. The page is 790 KB: it carries the neighbouring servers in
@@ -1480,13 +1565,15 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
 # analysis still read "With 48 tools, the count is excessive" — a listing that
 # had not re-crawled, reported as in sync. A check that can go quiet for the
 # wrong reason is worse than no check.
-_GLAMA_INDEXED_TOOL = re.compile(r"\b([a-z][a-z0-9_]{3,40})Arguments\b")
+_GLAMA_INDEXED_TOOL = re.compile(
+    'href="' + re.escape(GLAMA_LISTING_URL.removeprefix("https://glama.ai"))
+    + r'/tools/([\w.-]+)"')
 
 
-def _package_mcp_tool_count() -> "tuple[int | None, str]":
-    """What the published moltrust-mcp-server package declares, and why not.
+def _package_mcp_tools() -> "tuple[set | None, str]":
+    """The tool names the published moltrust-mcp-server package declares, or why not.
 
-    Not the same number as the running server. `services/mcp_http.py` composes
+    Not the same set as the running server. `services/mcp_http.py` composes
     the hosted endpoint from the package plus `register_molcheck_tools`, which
     lives in this repository and ships to nobody. The package is what a user
     installs and what the GitHub repository declares.
@@ -1496,7 +1583,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     imported, the comparison underneath never runs, and every Monday reports a
     green skip. Run from an interpreter without it installed — which is every
     ad-hoc `python3 -c` on this host — the whole Glama check reads as a quiet
-    success. The reason travels with the number so the alert can name it.
+    success. The reason travels with the names so the alert can name it.
     """
     import asyncio
 
@@ -1505,7 +1592,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
     try:
-        return len(asyncio.run(package_mcp.list_tools())), ""
+        return {t.name for t in asyncio.run(package_mcp.list_tools())}, ""
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
 
@@ -1539,7 +1626,7 @@ def _check_glama(live: int) -> dict:
         return {"surface": "MCP↔Glama", "ok": None, "unverifiable": True,
                 "detail": "no indexed tools found on the listing page, skipped"}
 
-    packaged, why = _package_mcp_tool_count()
+    packaged, why = _package_mcp_tools()
     if packaged is None:
         # Not a skip. Glama being unreachable is their side; the package not
         # importing is ours, and it silences the comparison indefinitely.
@@ -1550,16 +1637,25 @@ def _check_glama(live: int) -> dict:
                           f"Install the package into the watchdog venv: "
                           f"~/moltstack/venv/bin/pip install -U moltrust-mcp-server"}
 
-    hosted_extra = (live - packaged) if live is not None else None
+    hosted_extra = (live - len(packaged)) if live is not None else None
     suffix = ("" if not hosted_extra
               else f"; the hosted endpoint adds {hosted_extra} more, by design")
-    if len(indexed) == packaged:
+    if indexed == packaged:
         return {"surface": "MCP↔Glama", "ok": True,
-                "detail": f"{packaged} tools indexed (package == listing){suffix}"}
+                "detail": f"{len(packaged)} tools indexed (package == listing){suffix}"}
+    parts = []
+    if packaged - indexed:
+        parts.append(f"not on Glama: {', '.join(sorted(packaged - indexed))}")
+    if indexed - packaged:
+        parts.append(f"on Glama only: {', '.join(sorted(indexed - packaged))}")
+    # Glama reads the repository, this reads the installed release. Between a
+    # merge there and the release, Glama can be the newer of the two.
     return {"surface": "MCP↔Glama", "ok": False,
-            "detail": f"the package declares {packaged} tools, Glama has indexed "
-                      f"{len(indexed)} — the listing has not re-crawled since the "
-                      f"package changed{suffix}"}
+            "detail": f"the package declares {len(packaged)} tools, Glama has indexed "
+                      f"{len(indexed)} — {'; '.join(parts)}{suffix}",
+            "advice": ("Glama liest das Repo MoltyCel/moltrust-mcp-server. Steht main dort "
+                       "schon so wie bei Glama, fehlt ein Release oder das Paket-Update im "
+                       "venv. Sonst hat Glama das Repo seit der Aenderung nicht neu gelesen.")}
 
 
 def _version_key(v: str) -> tuple:
@@ -2020,6 +2116,8 @@ def check_agent_card_signature() -> list:
 # that could not look at six of its surfaces is not a healthy run, and "All
 # agents healthy" was the line it printed.
 _BLIND: list[str] = []
+# The same, by state key and with the reason: what blind_findings() counts.
+_UNREAD: dict = {}
 
 
 # BIND-CHECK 2: every sixth hourly run (00, 06, 12, 18 UTC) reads ownerOf for
@@ -2068,6 +2166,7 @@ def check_erc8004_owners(recheck=None) -> dict:
 
 def _blind(label: str, exc: BaseException) -> None:
     _BLIND.append(f"{label} ({type(exc).__name__})")
+    _UNREAD[label] = f"Pruefung nicht gelaufen ({type(exc).__name__})"
 
 
 def _mark(r: dict) -> str:
@@ -2116,6 +2215,7 @@ def deliver(lines: list, handeln_lines: list, blind: list) -> bool:
 def run():
     now = _now()
     _BLIND.clear()
+    _UNREAD.clear()
     log.info(f"Watchdog run at {now.strftime('%Y-%m-%d %H:%M UTC')}")
 
     # Every check reports here, red or green; debounce() decides what of it is
@@ -2126,11 +2226,20 @@ def run():
     # rest, but sent as their own HANDELN message instead of being filed.
     handeln_observations = []
     events = []
+    # Keys whose blind time ends in this run, with what the check says now.
+    measured: dict = {label: "Pruefung laeuft wieder" for label in CRASH_LABELS}
 
-    def observe(key: str, r: dict, line: str) -> None:
-        # Not measured is not a verdict: it neither raises nor clears a key.
-        if r.get("unverifiable"):
+    def observe(key: str, r: dict, line: str, paused: bool = False) -> None:
+        # Switched off by us is neither a verdict nor a source we cannot read.
+        if paused:
+            measured[key] = None
             return
+        # Not measured is not a verdict: it neither raises nor clears a key.
+        # How long it has been that way is counted in blind_findings().
+        if r.get("unverifiable"):
+            _UNREAD[key] = r.get("detail", "")
+            return
+        measured[key] = r.get("detail", "")
         (handeln_observations if r.get("handeln") else observations).append(
             {"key": key, "ok": bool(r.get("ok")),
              "line": line if not r.get("ok") else r.get("detail", ""),
@@ -2209,6 +2318,8 @@ def run():
 
     # Weekly: does the origin still tell withheld apart from not-found?
     if _is_weekly_slot(now, WITHHELD_CHECK_WEEKDAY):
+        # This key only ever says that the origin did not answer.
+        measured["Withheld/origin"] = "Origin antwortet"
         for wr in check_withheld_rendering():
             status = _mark(wr)
             log.info(f"  {status} {wr['surface']}: {wr['detail']}")
@@ -2239,7 +2350,8 @@ def run():
               else x_budget.check(x_post.get_auth(), now))
         status = _mark(xb)
         log.info(f"  {status} {xb['surface']}: {xb['detail']}")
-        observe(xb["surface"], xb, f"❌ <b>{xb['surface']}</b>: {xb['detail']}")
+        observe(xb["surface"], xb, f"❌ <b>{xb['surface']}</b>: {xb['detail']}",
+                paused=bool(x_off))
 
         # What today has cost so far, counted from the meter with the same
         # per-UTC-day deduplication X applies.
@@ -2298,7 +2410,7 @@ def run():
         log.info(f"  {'✅' if dm['ok'] else '❌'} {dm['surface']}: {dm['detail']}")
         observe(dm["surface"], dm, f"🔇 <b>{dm['surface']}</b>: {dm['detail']}")
     except Exception as e:
-        log.warning(f"  ❔ ReplyRadar: deadman did not run ({type(e).__name__})")
+        log.warning(f"  ❔ ReplyRadar/deadman: check did not run ({type(e).__name__})")
         _blind("ReplyRadar/deadman", e)
 
     # GitHub Actions runs the selftest on this machine at :17. Measured over the
@@ -2329,7 +2441,8 @@ def run():
     red = sorted(o["key"] for o in observations + handeln_observations if not o["ok"])
     if red and not lines and not handeln_lines:
         log.info(f"  (rot, schon gemeldet, keine Eskalation faellig: {', '.join(red)})")
-    lines += events
+    blind_lines, new_state = blind_findings(_UNREAD, measured, state, new_state, now)
+    lines += blind_lines + events
 
     if lines or handeln_lines:
         log.warning(f"Sending {len(lines) + len(handeln_lines)} line(s)")
