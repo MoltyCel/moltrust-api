@@ -56,3 +56,28 @@ Gebühren, die jede Korrektur kostet.
   CLI-Quelltext nachgelesen: ein `x402Post` mit dem gesamten Gewinner-Array. Bei
   5 USDC Preisgeld sind das 0,02 %, unabhängig von der Gewinnerzahl.
 - Anteile sind ganze Basispunkte und müssen auf 10 000 summieren.
+
+## Buchen: jeder zahlende Aufruf läuft über `scripts/taskmarket_pay.py`
+
+Die CLI zahlt aus `0xa175` und schreibt nichts in `pool_spend`. So fehlten bis
+zum 23.12.2026 zwei Escrows der Runde 5 (1,082 USDC) und fünf Annahmegebühren
+im Buch (ops FIX-ZAHLUNG-BUCHEN-1223). Der Aufruf bleibt, wie er ist, davor
+steht das Skript mit dem Zweck:
+
+```
+venv/bin/python scripts/taskmarket_pay.py --purpose "bounty-r6 Gruppe 1" -- \
+  taskmarket task create --reward 0.541 --duration 72 --description "…"
+```
+
+- Gebucht wird, was auf der Kette aus `0xa175` abgeflossen ist, je Transfer
+  eine Zeile, auch wenn die CLI mit einem Fehler endet. Der Kontostand muss
+  aufgehen, sonst endet der Lauf mit Exit 3.
+- `task create`, `task update` und `campaign top-up` buchen als `escrowed`,
+  eine Gebühr von 0,001 USDC als `spent`.
+- Sind Buch oder Kette nicht lesbar, läuft der Befehl nicht (Exit 2).
+- `npx -y @lucid-agents/taskmarket@<version> …` geht ebenso.
+- Das Skript läuft auf dem Server, mit geladenen Secrets für `BASE_RPC`.
+- Eine Aufstockung steht unter ihrer Einzahlung im Buch, die Task-ID steht im
+  Zweck. Über sie ordnet `escrow_reconcile.py` die Zeile ihrer Aufgabe zu, ab
+  #1396 (ops FIX-ESCROW-AUFSTOCKUNG-1223). Ohne #1396 meldet es sie als Zeile
+  ohne Aufgabe.

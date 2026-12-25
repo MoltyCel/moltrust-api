@@ -26,6 +26,10 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from scripts import payment_booking  # noqa: E402
+
 API = os.environ.get("GATE_PROOF_API_BASE", "").rstrip("/")
 GUARD = f"{API}/guard"
 
@@ -330,24 +334,22 @@ def main() -> int:
     paid_headers = dict(gate_headers)
     paid_headers.update({"X-MolTrust-Timestamp": ts2, "X-MolTrust-Proof": proof2,
                          "PAYMENT-SIGNATURE": pay_header})
-    st, resp = http("GET", GUARD + path, headers=paid_headers, timeout=180)
+    try:
+        st, resp = payment_booking.pay(
+            lambda: http("GET", GUARD + path, headers=paid_headers, timeout=180),
+            payer=acct.address, nonce=authorization["nonce"],
+            valid_before=int(authorization["validBefore"]),
+            usdc=f"{amount_units / 1e6:.6f}", purpose="gate-proof")
+    except payment_booking.NotBooked as exc:
+        step("payment", status="refused", reason=f"pool_spend: {exc}")
+        return 1
+    except OSError as exc:
+        step("gate paid request", status="no answer", error=f"{type(exc).__name__}: {exc}",
+             nonce=authorization["nonce"])
+        return 1
     step("gate paid request", status=st, amount_usdc=amount_usdc,
          nonce=authorization["nonce"])
     LOG.append({"step": "paid-response", "body": resp})
-
-    if st == 200:
-        try:
-            import psycopg2
-            dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack")
-            with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO pool_spend (pool, usdc, tx_hash, purpose, spent_at, recorded_at) "
-                    "VALUES (%s,%s,%s,%s,now(),now()) ON CONFLICT DO NOTHING",
-                    ("test-wallet", amount_usdc, f"nonce:{authorization['nonce']}", "gate-proof"),
-                )
-            step("pool_spend", status="booked", usdc=amount_usdc, purpose="gate-proof")
-        except Exception as exc:
-            step("pool_spend", status="FAILED", error=str(exc), usdc=amount_usdc)
 
     # --- 9. the counter ----------------------------------------------------
     st, stats = http("GET", f"{GUARD}/moltrust/gate-stats")

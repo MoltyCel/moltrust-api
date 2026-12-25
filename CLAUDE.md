@@ -50,6 +50,9 @@ ERC-8004-Identität: **agentId 95128**.
   eigene Adressen, alles andere.
 - **Protokollpflicht wie bei 0xd8f5:** Hash, Betrag und Zweck im Report **und**
   per Telegram. Zusätzlich die Pool-Zuordnung in `pool_spend`.
+- **Jeder zahlende Aufruf der CLI läuft über `scripts/taskmarket_pay.py`**
+  (Anlage, Aufstockung, Annahme, Abbruch). Die CLI bucht nicht selbst, das
+  Skript bucht, was auf der Kette abgeflossen ist (`docs/taskmarket-escrow.md`).
 
 - **Nicht ausgenommen:** jede andere Adresse, Testzwecke eingeschlossen — vor
   allem `BASE_WRITE_KEY` / `BASE_ADDR` (`0xD63f…5800` seit der Rotation vom

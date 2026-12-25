@@ -1,0 +1,31 @@
+id: f-zahlung-bucht-selbst
+titel: Every script that pays from our wallets books the payment itself, before it knows the answer
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    ./venv/bin/python scripts/check_payments_booked_first.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ZAHLUNG-BUCHEN-1223), out of the reconciliation of
+  GELD-ABGLEICH-1216: 1.167 USDC in eleven transfers since 21.09. had no row in
+  pool_spend. x402_self_payment.py and gate_proof.py booked on HTTP 200 only,
+  and on 14.12. a payment of 0.01 USDC was answered with 402 after the money
+  had moved. The taskmarket CLI pays escrows and fees and books nothing, which
+  is where 1.082 USDC of round 5 went missing. dauerrunde_zahle.cjs wrote the
+  hash of a transfer down only after its receipt. Since then a payment is
+  booked under its nonce before it is sent (scripts/payment_booking.py), a
+  paying taskmarket command runs through scripts/taskmarket_pay.py, and the
+  payer of the standing round writes the hash first. This check reads the
+  scripts and finds a payer that goes around them. f-abfluss-gebucht compares
+  the chain with the book and finds what was paid outside the repository.
+  Behaviour: tests/test_payment_booked_whatever_the_answer.py,
+  tests/test_taskmarket_pay.py, tests/test_dauerrunde_hash_first.py; negative
+  cases of the check: tests/test_check_payments_booked_first.py.
