@@ -83,7 +83,7 @@ class Archive:
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     minted = []
 
     async def none(*a, **k):
@@ -100,7 +100,7 @@ def env(monkeypatch):
     monkeypatch.setattr(erc8004, "register_onchain_agent", onchain)
     monkeypatch.setattr(m, "check_registration_rate", lambda *a, **k: None)
     monkeypatch.setattr(m, "issue_credential",
-                        lambda did, typ, claims: {"issuer": "did:web:api.moltrust.ch"})
+                        lambda did, typ, claims, **kw: {"issuer": "did:web:api.moltrust.ch"})
     monkeypatch.setattr(m, "vc_valid_from", lambda vc: "2026-12-19T00:00:00Z")
     monkeypatch.setattr(m, "vc_valid_until", lambda vc: "2027-12-19T00:00:00Z")
     monkeypatch.setattr(m, "get_primary_proof_value", lambda vc: "z")
