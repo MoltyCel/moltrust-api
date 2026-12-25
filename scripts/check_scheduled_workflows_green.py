@@ -37,13 +37,13 @@ SCHWELLE_STUNDEN = 12
 ROT = {"failure", "timed_out", "startup_failure"}
 GRUEN = {"success", "neutral"}
 SEITE = 100
-# Workflows whose red run repeats a verdict that is reported elsewhere, each with
-# the reason. Everything not listed is judged.
+# Workflows whose red run is already reported by another check, each with the
+# reason. Everything not listed is judged.
 AUSGENOMMEN = {
     ("moltrust-api", ".github/workflows/supervise.yml"):
-        "ends red when this server's own self-test is red, and that self-test "
-        "runs this check: a finding here would keep supervise red and be fed by it. "
-        "The self-test alerts by itself.",
+        "c-supervise-red-named names each check that stays red in it, hourly, and "
+        "agents/watchdog.py reports runs that stop reaching the server. A finding "
+        "here would repeat both without the name of the check.",
 }
 
 

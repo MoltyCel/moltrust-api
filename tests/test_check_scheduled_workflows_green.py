@@ -70,7 +70,7 @@ def test_silence_not_a_scheduled_public_workflow(kw):
     assert run([lauf(48, "failure")], **kw) == ([], 0)
 
 
-def test_silence_supervise_repeats_our_own_self_test():
+def test_silence_supervise_is_covered_by_c_supervise_red_named():
     red = [lauf(6, "failure"), lauf(48, "failure")]
     supervise = ".github/workflows/supervise.yml"
     assert run(red, repo="moltrust-api", path=supervise) == ([], 1)

@@ -26,10 +26,10 @@ herkunft: >
   Mit dem täglichen Takt liegt zwischen dem ersten roten Lauf und der Meldung
   höchstens anderthalb Tage. Ein grüner Lauf von Hand (workflow_dispatch) auf
   dem Standardzweig beendet die Serie, ein Push-Lauf nicht. supervise.yml in
-  diesem Repo ist ausgenommen: es endet rot, wenn der Selbsttest hier rot ist,
-  und der Selbsttest fährt diese Prüfung; der Befund würde sich selbst nähren.
-  Den Selbsttest meldet der Server ohnehin. Gelesen werden die öffentlichen
-  Repos; die Repo-Liste der Prüfung nennt private nicht. warn, weil ein roter
-  Lauf ein Befund des Laufs ist und kein Ausfall hier; fehlender Token,
+  diesem Repo ist ausgenommen: c-supervise-red-named nennt dort stündlich jede
+  Prüfung, die rot bleibt, und agents/watchdog.py meldet, wenn die Läufe den
+  Server nicht mehr erreichen. Ein Befund hier wäre derselbe noch einmal, ohne
+  den Namen der Prüfung. Gelesen werden die öffentlichen Repos; die Repo-Liste
+  der Prüfung nennt private nicht. warn, weil ein roter Lauf ein Befund des Laufs ist und kein Ausfall hier; fehlender Token,
   unvollständige Liste oder null gefundene Zeitpläne ist UNREADABLE. Auslöser
   und Schweigeprobe: tests/test_check_scheduled_workflows_green.py.
