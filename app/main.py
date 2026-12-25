@@ -5206,6 +5206,8 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
                 403,
                 "Bridge carries no control proof; a score import needs a bridge made via POST /identity/bridge",
             )
+        # evidence_hash below names the external DID: one import per DID, not per spelling.
+        body = body.model_copy(update={"external_did": canonical_external_did(body.external_did)})
 
         # Map score
         if body.external_system == "meeet":
@@ -5222,7 +5224,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
                     evidence_timestamp, vertical, weight, issued_at, expires_at)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW() + interval '90 days')""",
                 "did:moltrust:external_import", body.moltrust_did,
-                "general", hashlib.sha256(f"{canonical_external_did(body.external_did)}:{body.external_system}".encode()).hexdigest(),
+                "general", hashlib.sha256(f"{body.external_did}:{body.external_system}".encode()).hexdigest(),
                 datetime.datetime.utcnow(), "core", min(mapped_score / 100.0, 1.0),
             )
         except Exception as e:
