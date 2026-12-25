@@ -291,7 +291,28 @@ verifiers:
       spiffe_uri: signed
       did: signed
       nonce: "compared:check_nonce (HMAC over SPIFFE ID and DID)"
-      certificate_chain: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      certificate_chain: "compared:verify_chain (trust bundle of the ID's own trust domain)"
+  - id: api-spiffe-chain
+    file: app/spiffe_proof.py
+    function: verify_chain
+    wrapper: true
+    primitive: cryptography.x509.verification client verifier
+    signed: [leaf, intermediates]
+    trusted:
+      leaf: signed
+      trust_domain: "compared:config/spiffe_trust_bundles, only the CAs of that domain"
+      validity: "compared:the time of the request"
+      leaf_key: "compared:_check_key (accepted curves and RSA sizes)"
+  - id: api-spiffe-signature
+    file: app/spiffe_proof.py
+    function: _verify_signature
+    wrapper: true
+    primitive: ECDSA / RSA-PSS key.verify
+    signed: [msg]
+    trusted: {}
+    notes: >
+      Raises InvalidSignature. verify_svid_proof builds the message from the
+      SPIFFE ID, the DID and the nonce, and takes the key from the checked leaf.
 
   # --- foreign proofs (app/foreign_proof) -----------------------------------
   - id: api-foreign-dispatch
