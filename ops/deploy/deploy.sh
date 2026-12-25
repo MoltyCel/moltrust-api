@@ -306,7 +306,9 @@ moltrust-api $SHA is deployed; the next deploy will refuse until deploy.sh match
 # security/index.html and security/de/index.html (since 2026-12-22, ops
 # NACHWEIS-SEITE: moltrust-web#475 merged with a green deploy that shipped
 # llms.txt, sitemap.xml and four footers linking to /security/, while
-# /security/ stayed a 404). A new folder of pages is a change to this list, by
+# /security/ stayed a 404), and the JSON-LD contexts MoltGuard names in its
+# credentials, schemas/<name>/vN and credentials/vN (since 2026-12-25, ops
+# DEFEKT-VC-KONTEXT-404-1225). A new folder of pages is a change to this list, by
 # PR; sitemap_unshipped below names a sitemap page that is not on it.
 WEB_ALLOW='^[^/]+\.html$
 ^(blog|publications|bindings/trust-registry|enterprise|partners|pricing|verify|admin|reseller|zh|ads)/[^/]+\.html$
@@ -315,7 +317,8 @@ WEB_ALLOW='^[^/]+\.html$
 ^blog/(feed\.xml|og-blog\.png)$
 ^[^/]+\.pdf$
 ^(publications|papers)/[^/]+\.pdf$
-^(contexts|ns)/[a-z0-9-]+/v[0-9]+$
+^(contexts|ns|schemas)/[a-z0-9-]+/v[0-9]+$
+^credentials/v[0-9]+$
 ^rounds/r[0-9]+/[^/]+\.json$
 ^rounds/dauer/index\.html$
 ^rounds/dauer/[0-9]{4}-W[0-9]{2}/[^/]+\.json$
@@ -418,7 +421,7 @@ WEB_SYNC_DIRS='use-cases extensions billing participation blog/data security'
 # web_allowed: reads paths on stdin, prints those a web deploy ships. One
 # filter for web_files and sitemap_unshipped, so the two cannot disagree.
 web_allowed() {
-  grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns)/[a-z0-9-]+/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
+  grep -E '\.(html|xml|txt|json|css|js|png|jpe?g|svg|webp|ico|pdf|woff2?)$|^(contexts|ns|schemas)/[a-z0-9-]+/v[0-9]+$|^credentials/v[0-9]+$|^registry-proof\.py$|^blog/data/[a-z0-9-]+/[A-Za-z0-9_.-]+\.(py|csv|sha256)$' \
     | grep -v -E '^(docs|scripts|checks|partials|test|tests|\.github)/' \
     | grep -v -E '(^|/)CLAUDE\.md$' \
     | grep -v -E '^blog/index\.html$' \

@@ -1,22 +1,16 @@
 id: c-context-urls-resolve
-titel: Jede JSON-LD-Kontext-URL, die die API ausliefert, loest auf (200, application/ld+json)
+titel: Jede JSON-LD-Kontext-URL, die API oder MoltGuard ausliefert, loest auf (200, application/ld+json)
 kategorie: "C"
 tempo: hourly
 abfrage:
   art: shell
   wert: |
-    f=/home/moltstack/moltstack/config/published_contexts.txt
-    [ -f "$f" ] || { echo "UNREADABLE $f fehlt"; exit 0; }
-    bad=""; n=0
-    for u in $(grep -v '^#' "$f" | grep -v '^$'); do
-      n=$((n+1))
-      r=$(curl -s -m 15 -o /dev/null -w '%{http_code} %{content_type}' "$u")
-      case "$r" in "200 application/ld+json"*) : ;; *) bad="$bad $u=$r;" ;; esac
-    done
-    if [ -z "$bad" ]; then echo "gleich $n Kontexte loesen auf"; else echo "ABWEICHUNG$bad"; fi
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_context_urls.py --pending 2027-01-15
 erwartung:
   operator: contains
   wert: "gleich "
+detail_aus_wert: true
 schweregrad: fail
 autofix: none
 deckel: 0
@@ -27,3 +21,8 @@ herkunft: >
   4.1a8): eine Kontext-URL kommt erst in ein ausgeliefertes Dokument, wenn sie
   aufloest. Dieser Test prueft die Liste config/published_contexts.txt live; bis
   moltrust-web #308 und #309 mit nginx-Locations live sind, schlaegt er zu Recht an.
+  25.12.2026 (ops DEFEKT-VC-KONTEXT-404-1225): Sechs Adressen in den Credentials
+  von MoltGuard lieferten ebenfalls 404. Sie standen nicht in der Liste. Seitdem
+  fragt der Test auch die Kontexte ab, die moltguard unter config/contexts als
+  Kopie fuehrt, und vergleicht die Bytes. Bis 15.01.2027 ist ein
+  moltguard-Checkout ohne diesen Ordner nur ein Hinweis.
