@@ -1,0 +1,36 @@
+id: c-violation-penalty-applies
+titel: A confirmed violation costs its penalty in every branch, and an unreadable one withholds the score
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them. The
+  # probe rows go into temporary tables; no live table is written.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    ./venv/bin/python scripts/check_violation_penalty.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-IMPORT-REHAB-1223). The penalty for a confirmed violation
+  shrinks by a fifth per new endorser, and a score import counted as one,
+  although the agent reports that score itself. Reproducing it showed that the
+  penalty was not applied at all: confirmed_at is TEXT and went to asyncpg as a
+  timestamptz parameter, the query failed, and compute_violation_penalty()
+  answers a failed query with 0. That also dropped the penalty for breached
+  constraints of the same agent. No test and no check read the penalty, so
+  nothing was red since July. The probe runs the shipped code against the
+  column types of the live tables. Behaviour per route:
+  tests/test_score_import_is_no_rehab.py, in the whole-suite CI job.
+  25.12.2026 (ops FIX-STRAFE-RUECKFALL-1223). Three more ways a violation cost
+  nothing. The answer 0 for a failed query is gone: the score is withheld and
+  the gate denies. A seed without endorsers got its base_score before the
+  penalty was computed. identity-spoofing, sybil and clone-impersonation were
+  recorded and read by nothing; they mean score 0 until the record is reversed.
+  The probe asks the score itself for all three. Behaviour per route:
+  tests/test_violation_penalty_fails_closed.py.

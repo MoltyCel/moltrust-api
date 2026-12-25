@@ -12,6 +12,8 @@ import bcrypt
 import pytest
 import pytest_asyncio
 
+from tests.reseller_login import TOTP_KEY, with_code
+
 START = "harbour crane lifts nine crates"
 NEW = "violet tram stops at seven bridges"
 COMPANY = "Nordwind Handel GmbH"
@@ -21,6 +23,7 @@ COMPANY = "Nordwind Handel GmbH"
 def _no_rate_limit(monkeypatch):
     import app.main as m
     monkeypatch.setattr(m.limiter, "enabled", False, raising=False)
+    monkeypatch.setenv("RESELLER_ADMIN_TOTP_KEY", TOTP_KEY)
 
 
 async def _db(method, sql, *args):
@@ -51,7 +54,7 @@ async def account(async_client):
 
 
 async def _login(client, acct, password):
-    return await client.post("/reseller/login", json={"login": acct["login"], "password": password})
+    return await with_code(lambda path, body: client.post(path, json=body), acct["login"], password)
 
 
 async def _change(client, acct, old, new):
@@ -96,6 +99,51 @@ async def test_a_session_is_refused_while_a_change_is_required(async_client, acc
     await _db("execute", "UPDATE reseller_accounts SET password_change_required = true "
                          "WHERE payer_ref = $1", a["payer_ref"])
     assert (await async_client.get("/reseller/me", headers=h)).status_code == 401
+
+
+# --- a start password expires (ops RESELLER-PW-RESET-1223) ------------------
+@pytest.fixture
+def days_later(monkeypatch):
+    """Factory: app.reseller reads a clock that is this many days ahead."""
+    from app import reseller
+
+    def move(days):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(days=days)
+        monkeypatch.setattr(reseller, "datetime", Clock)
+    return move
+
+
+async def test_a_start_password_expires_after_seven_days(async_client, account, days_later):
+    a = await account()
+    before = await _hash(a)
+    days_later(6.9)
+    assert (await _login(async_client, a, START)).json()["detail"] == "password change required"
+    days_later(7.1)
+    login = await _login(async_client, a, START)
+    change = await _change(async_client, a, START, NEW)
+    for r in (login, change):
+        assert r.status_code == 403 and r.json()["detail"] == "start password expired"
+    assert await _hash(a) == before
+    # Only who holds the password learns that it has expired.
+    assert (await _login(async_client, a, NEW)).status_code == 401
+
+
+async def test_a_password_the_reseller_chose_does_not_expire(async_client, account, days_later):
+    a = await account()
+    assert (await _change(async_client, a, START, NEW)).status_code == 200
+    days_later(400)
+    assert (await _login(async_client, a, NEW)).status_code == 200
+
+
+async def test_a_start_password_without_a_recorded_expiry_is_refused(async_client, account):
+    a = await account()
+    await _db("execute", "UPDATE reseller_accounts SET start_password_expires_at = NULL "
+                         "WHERE payer_ref = $1", a["payer_ref"])
+    r = await _login(async_client, a, START)
+    assert r.status_code == 403 and r.json()["detail"] == "start password expired"
 
 
 # --- changing it ------------------------------------------------------------

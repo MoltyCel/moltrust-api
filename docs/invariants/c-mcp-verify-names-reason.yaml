@@ -1,0 +1,25 @@
+id: c-mcp-verify-names-reason
+titel: The hosted MCP tool names why a credential was refused
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Loads services/mcp_http.py with the installed package, a stand-in for
+  # MoltGuard behind it. Nothing is written and no running service is called.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_verify_reason.py 2>/dev/null | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-MCP-VERIFY-GRUND-1223). moltguard_credential_verify said
+  "signature verification failed" for every refused credential, an expired one
+  and one of a revoked DID included. The text stood in two places, the
+  moltrust-mcp-server package and services/moltguard_mcp_tools.py, and FastMCP
+  serves whichever is registered first. A package bump or a changed order in
+  mcp_http.py can bring the old text back, so the check asks the assembled
+  server. Trigger and silence: tests/test_mcp_verify_names_reason.py.

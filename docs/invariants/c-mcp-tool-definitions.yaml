@@ -1,0 +1,29 @@
+id: c-mcp-tool-definitions
+titel: Every tool of the hosted MCP endpoint is annotated, MolCheck and canary tools announce their fields, and a refused call names no internal address
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads tools/list on 127.0.0.1:8002 and makes two read-only calls: the MolCheck
+  # registry, and one that MolCheck refuses (empty actions). Nothing is written.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_tool_definitions.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops ARCADE-KATALOG-1223). A call of all 64 tools on the hosted
+  endpoint showed 16 without annotations, all of them from services/, and
+  molcheck_verify answering a refused call with the address of the MolCheck
+  service on the loopback interface and without the reason. Catalogs that review
+  MCP servers read both. The package has had a test for its 48 tools since
+  1.2.7; the tools from services/ had none. Trigger and silence:
+  tests/test_check_mcp_tool_definitions.py; the definitions themselves:
+  tests/test_mcp_hosted_tool_definitions.py. Since 25.12.2026 (ops MCP-SPEC-1224)
+  it also finds a molcheck_*, moltproof_* or canary_* tool that announces only a
+  text as its output, as all 64 did until then; the answers themselves:
+  tests/test_mcp_structured_answers.py.

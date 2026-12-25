@@ -23,8 +23,16 @@ UNITS = ("moltstack", "moltguard", "moltrust-agent")
 
 
 def tcp_sessions(ss_lines, pid: int) -> int:
-    """Connections in `ss -tnpH` output that belong to process `pid`."""
-    return sum(f"pid={pid}," in line for line in ss_lines)
+    """Connections in `ss -tnpeH` output that belong to process `pid`.
+
+    `ss` names the process only when it runs under our own account. For a service
+    with another account (ops FIX-MOLTGUARD-KONTO-1223) the account is compared,
+    which `ss -e` prints for every connection.
+    """
+    uid = process_uid(pid)
+    if uid == os.getuid():
+        return sum(f"pid={pid}," in line for line in ss_lines)
+    return sum(f"uid:{uid}" in line.split() for line in ss_lines)
 
 
 def findings(method: str, sessions: dict[str, int]) -> list[str]:
@@ -48,6 +56,10 @@ def socket_method() -> str:
     return (text.strip().splitlines() or ["no answer"])[-1]
 
 
+def process_uid(pid: int) -> int:
+    return os.stat(f"/proc/{pid}").st_uid
+
+
 def main_pid(unit: str) -> int:
     r = subprocess.run(["systemctl", "show", unit, "-p", "MainPID", "--value"],
                        capture_output=True, text=True, timeout=30)
@@ -60,7 +72,7 @@ def main() -> int:
     if silent:
         print("UNREADABLE: no process for " + ", ".join(silent))
         return 2
-    ss = subprocess.run(["ss", "-tnpH", "dport = :5432"],
+    ss = subprocess.run(["ss", "-tnpeH", "dport = :5432"],
                         capture_output=True, text=True, timeout=30, check=True)
     lines = ss.stdout.splitlines()
     found = findings(socket_method(), {u: tcp_sessions(lines, p) for u, p in pids.items()})

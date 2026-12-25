@@ -8,7 +8,9 @@
  *
  * Skipped when:
  *   - toolName starts with "moltrust_" (own tools — avoid recursion)
- *   - toolName not in any cfg.sensitivePrefixes AND cfg.gateAllTools is false
+ *   - toolName not in any cfg.sensitivePrefixes AND cfg.gateAllTools is false.
+ *     A tool of an MCP server is called <server>__<tool> by the host; a prefix
+ *     matches the whole name or any part between the separators.
  *   - cfg.minTrustScore <= 0 (opt-in design)
  *
  * A score that is withheld, missing or not a number counts as below the
@@ -40,13 +42,18 @@ export interface BeforeToolCallDeps {
   logger: OpenClawLogger;
 }
 
+/** Between server and tool in the name of an MCP tool, e.g. wallet__pay_send. */
+const MCP_SEPARATOR = "__";
+
 function isSensitive(
   toolName: string,
   prefixes: string[],
   gateAll: boolean,
 ): boolean {
   if (gateAll) return true;
-  return prefixes.some((p) => toolName.startsWith(p));
+  // Every part, so that a server name with the separator in it hides nothing.
+  const names = [toolName, ...toolName.split(MCP_SEPARATOR)];
+  return prefixes.some((p) => names.some((n) => n.startsWith(p)));
 }
 
 export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
@@ -59,8 +66,11 @@ export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
     const toolName = event.toolName;
     if (!toolName) return undefined;
 
-    // Skip moltrust's own tools — avoid self-recursion
-    if (toolName.startsWith("moltrust_")) return undefined;
+    // Skip moltrust's own tools — avoid self-recursion. A tool of an MCP server
+    // named moltrust_* is not one of them.
+    if (toolName.startsWith("moltrust_") && !toolName.includes(MCP_SEPARATOR)) {
+      return undefined;
+    }
 
     if (!isSensitive(toolName, cfg.sensitivePrefixes, cfg.gateAllTools)) {
       return undefined;

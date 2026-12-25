@@ -291,6 +291,26 @@ def test_mail_at_80_percent_once_with_the_same_link(client, db, mails):
     assert len(mails) == 1
 
 
+def test_an_unconfirmed_address_gets_the_link_and_no_notice(client, db, mails, monkeypatch):
+    """The same flow against Postgres: tests/test_signup_foreign_mail.py."""
+    links = []
+
+    async def link(to, subject, text):
+        links.append({"to": to, "text": text})
+        return True
+
+    from app import subscriptions
+    monkeypatch.setattr(subscriptions, "deliver_mail", link)
+    db.confirmed.discard("pyr_free")
+    _seed(db, "pyr_free", 7_999)
+    _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_000))
+    _check(client, {"X-API-Key": FREE_KEY}, tx=_tx(18_100))
+    assert mails == []
+    assert [x["to"] for x in links] == ["checker@example.com"]
+    assert "/billing/confirm-email?token=" in links[0]["text"]
+    assert eq.upgrade_link("verifier_free") not in links[0]["text"]
+
+
 def test_failed_mail_is_retried_on_the_next_call(client, db, monkeypatch):
     attempts = []
 

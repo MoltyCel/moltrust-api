@@ -7,6 +7,7 @@ import asyncpg
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
+from app import status_list
 from app.credentials import issue_credential, vc_valid_from, vc_valid_until
 from app.crypto.proof_utils import get_primary_proof_value
 from app.funnel import is_organic, own_agent_dids
@@ -79,7 +80,7 @@ async def ensure_self_registered():
             "reputation": {"score": 0.0, "total_ratings": 0},
             "verified": True,
             "role": "ambassador",
-        })
+        }, credential_status=await status_list.reserve(conn, AMBASSADOR_DID))
         await conn.execute(
             """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
             VALUES ($1, $2, $3, $4, $5, $6, $7)""",

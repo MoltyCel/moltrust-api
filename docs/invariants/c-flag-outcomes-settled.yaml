@@ -1,0 +1,31 @@
+id: c-flag-outcomes-settled
+titel: No flag stays open more than a day after its market has closed
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # One request per market with an open flag. Reads the public Polymarket API and
+  # the pending flags, writes nothing.
+  timeout: 300
+  # The last line is the number of flags, the lines before name the markets.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_flag_outcomes.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-OUTCOME-TRACKER-1223). The outcome tracker ran every six
+  hours from April to December 2026 and closed none of 711 flags. It waited for
+  a field Polymarket does not send (resolutionTime instead of closedTime), asked
+  for the market by its slug where the API takes the id, and would have written
+  the market question into a column of ten characters. The run ended with exit 0
+  every time, and /guard/api/flags/track-record answered 0. This check asks
+  Polymarket itself instead of trusting the tracker's reader. Until the first
+  writing run is released, open flags are expected; that hold ends on the date
+  HELD_UNTIL in agents/outcome_tracker.py, and from the next day they count.
+  Trigger and silence: tests/test_check_flag_outcomes.py.

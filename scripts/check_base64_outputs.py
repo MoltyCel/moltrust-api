@@ -21,13 +21,16 @@ second one in a listed function and an entry without a place are all problems.
   field:<name>    a field in _KNOWN_PUBLIC_CREDENTIAL_FIELDS
   public_key      a field `public_key` with 32 bytes in standard base64
   envelope:<type> a DSSE envelope of a payloadType in _PUBLIC_ENVELOPE_TYPES
-  verbatim:<path> a path in _VERBATIM_PATHS
-  live:<path>     one fixed value at this path; --live asks for it
+  verbatim:<path> a path in _VERBATIM_PATHS; read from app/main.py here, because a
+                  path that goes missing shows only when a key is matched, which
+                  can be a rotation later (ops DEFEKT-REGISTRY-JWK-1223)
 
-tests/test_check_base64_outputs.py holds the entries against app/main.py.
+"The value in use is not matched" is no reach: the next one can be.
+
+tests/test_check_base64_outputs.py holds the other entries against app/main.py.
 
 With --live, the documents that publish our keys are fetched and must not contain
-"[REDACTED]": a rotated key can be matched where the old one was not.
+"[REDACTED]".
 
 Last line is BASE64 OUTPUTS DECLARED, or the number of problems. Exit 0, 1, and 2 when
 a source or the API cannot be read.
@@ -46,7 +49,7 @@ CONFIG = "config/base64_outputs.json"
 ENCODERS = {"b64encode", "standard_b64encode", "urlsafe_b64encode", "encodebytes",
             "b2a_base64", "token_urlsafe"}
 PUBLISHED = ("/.well-known/registry-key.json", "/enforce/trust-list", "/canary/trust-list")
-REACHES = ("none", "public_key", "field:", "envelope:", "verbatim:", "live:")
+REACHES = ("none", "public_key", "field:", "envelope:", "verbatim:")
 
 
 def _imports(tree: ast.AST, module: str) -> dict[str, tuple[str, str | None]]:
@@ -169,13 +172,34 @@ def compare(places: dict, declared: dict) -> list[str]:
     return problems
 
 
+def verbatim_paths(main_source: str) -> set[str]:
+    """The paths written out in _VERBATIM_PATHS of app/main.py."""
+    for node in ast.parse(main_source).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "_VERBATIM_PATHS" for t in node.targets):
+            return {n.value for n in ast.walk(node.value)
+                    if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    raise ValueError("no _VERBATIM_PATHS in app/main.py")
+
+
+def check_verbatim(declared: dict, paths: set[str]) -> list[str]:
+    problems = []
+    for place, entry in sorted(declared.items()):
+        kind, _, path = str(entry.get("reach", "")).partition(":")
+        if kind == "verbatim" and path not in paths:
+            problems.append(f"{place}: {path} is not in _VERBATIM_PATHS, so the filter can "
+                            "redact the value")
+    return problems
+
+
 def check_tree(root: pathlib.Path) -> list[str]:
     sources = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
                for p in sorted((root / "app").rglob("*.py"))}
     if not sources:
         raise OSError("no source under app/")
     declared = json.loads((root / CONFIG).read_text(encoding="utf-8"))["places"]
-    return compare(find(sources), declared)
+    return (compare(find(sources), declared)
+            + check_verbatim(declared, verbatim_paths(sources["app/main.py"])))
 
 
 def check_live(base: str, get) -> list[str]:

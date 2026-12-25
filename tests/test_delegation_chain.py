@@ -553,9 +553,10 @@ async def test_absent_constraints_member_is_refused_not_crashed(tx_conn):
 
 
 async def test_the_parent_side_constraints_block_is_checked_too(tx_conn):
-    """The monotonicity step reads both sides, so the parent can crash it as well."""
+    """The monotonicity step reads both sides, so the parent can crash it as well. The
+    core verification of the parent refuses it before the step runs."""
     chain = await _two_link(tx_conn, root_patch=lambda r: r["credentialSubject"]["aae"].update(constraints=None))
-    with pytest.raises(DelegationChainError) as exc:
+    with pytest.raises(AcceptanceError) as exc:
         await _walk(tx_conn, chain)
     assert "aae.constraints must be an array" in str(exc.value)
 

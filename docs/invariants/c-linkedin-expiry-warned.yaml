@@ -1,0 +1,27 @@
+id: c-linkedin-expiry-warned
+titel: Lars hears about the LinkedIn token seven days before it expires and on the day
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_linkedin_expiry_warned.py
+erwartung:
+  operator: contains
+  wert: "LINKEDIN EXPIRY WARNED"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-LINKEDIN-ABLAUF-1223, found while closing FIX-ASVS-5).
+  LinkedIn gives this app no refresh token, so the access token ends after sixty
+  days unless Lars authorises again. scripts/linkedin_auth_check.py --renew took
+  the state before the expiry (reauth_due) as "not due": measured with 7, 6, 3,
+  1 and 0.1 days left it sent nothing, and the first message came the day after.
+  The supervisor grades that state yellow, and only red is passed on. Since then
+  scripts/zugang_ablauf.py lists the stored token. This check reads the token
+  itself and compares: the run knows the same expiry, is quiet at 30 and 8 days,
+  speaks at 7 and at 0, and once a warning day is over its message is on record.
+  The first part would have been red on every day since the token was stored, not
+  only in its last week.

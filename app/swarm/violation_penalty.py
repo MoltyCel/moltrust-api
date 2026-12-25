@@ -2,9 +2,12 @@
 
 Two sources, split by adjudicator (verified against live data):
   * adjudicated (admin, adjudicator_type != 'evaluator'): the five §2.7 types.
-    Only authorization-abuse / behavioral-fraud are graded (score-affecting);
-    identity-spoofing / sybil / clone-impersonation are revoke-tier (score 0,
-    handled elsewhere) and never feed this term.
+    authorization-abuse / behavioral-fraud are graded: some points, less with
+    every new endorser. identity-spoofing / sybil / clone-impersonation mean
+    score 0: 100 points that no endorser reduces, until the record is reversed.
+    The DID itself is not revoked; that stays a step of its own (POST
+    /identity/revoke). Until ops FIX-STRAFE-RUECKFALL-1223 this text said the
+    three were "handled elsewhere", and nothing handled them.
   * constraint-breach (auto, adjudicator_type = 'evaluator'): AAE-evaluator
     guardrail DENYs. Each breached constraint type is classified P/O/A:
       P = penalized (max_transaction_value/validity/single_use/allowed_domains/
@@ -17,16 +20,26 @@ Two sources, split by adjudicator (verified against live data):
 All reference numbers are config constants (VD5) so calibration is a config
 change, not a code change. Pure helpers are import-clean (no db/app deps) so they
 unit-test in isolation; the async readers do the DB I/O.
+
+A penalty that cannot be read is no penalty of 0: compute_violation_penalty()
+raises ViolationsUnreadable, and compute_phase2_score() withholds the score.
 """
 
 from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
 
 # --- tunable reference constants (VD5) --------------------------------------
 SEVERITY_ADJUDICATED = {
     "authorization-abuse": 15.0,
     "behavioral-fraud": 25.0,
+    # The whole range of the score: these three mean score 0.
+    "identity-spoofing": 100.0,
+    "sybil": 100.0,
+    "clone-impersonation": 100.0,
 }
-GRADED_ADJUDICATED = frozenset(SEVERITY_ADJUDICATED)  # graded admin types
+GRADED_ADJUDICATED = frozenset({"authorization-abuse", "behavioral-fraud"})  # reduced by rehab
 
 SEVERITY_P = {
     "max_transaction_value": 20.0,
@@ -50,6 +63,10 @@ _OPERATIONAL_REASONS = (
     "not yet enforceable",
     "unknown constraint (required)",
 )
+
+
+class ViolationsUnreadable(Exception):
+    """The violations of the DID in args[0] could not be read; its penalty is unknown."""
 
 
 def classify_constraint(ctype: str, reason: str = "") -> str:
@@ -81,10 +98,10 @@ def decay_c(allow_since_last_deny: int) -> float:
 
 
 def adjudicated_graded_penalty(records: list) -> float:
-    """Sum severity(type)*rehab over active adjudicated graded records.
+    """Sum severity(type)*rehab over active adjudicated records.
 
     records: iterable of dicts {type, rehab} (already filtered: confirmed,
-    ¬reversed, adjudicator != evaluator, type in GRADED_ADJUDICATED).
+    ¬reversed, adjudicator != evaluator, type in SEVERITY_ADJUDICATED).
     """
     total = 0.0
     for r in records:
@@ -109,26 +126,52 @@ def constraint_breach_penalty(breaches: list) -> float:
 
 
 # --- async DB readers -------------------------------------------------------
-async def _adjudicated_breaches(conn, did: str) -> list:
-    """Active adjudicated graded records for `did`, each with its rehab factor.
+def _confirmed_at(value) -> datetime | None:
+    """violation_records.confirmed_at as a time, None when it is not one.
 
-    rehab counts distinct endorsers that vouched for the agent after confirmedAt
-    (excluding the record's principal). issued_at/confirmed_at casts per schema.
+    The column is TEXT and asyncpg takes only a datetime for a timestamptz
+    parameter. A time without an offset is UTC, as the writers mean it.
     """
+    if not isinstance(value, datetime):
+        try:
+            value = datetime.fromisoformat(value.strip())
+        except (AttributeError, ValueError):
+            return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+async def _adjudicated_breaches(conn, did: str) -> list:
+    """Active adjudicated records for `did`, each with its rehab factor.
+
+    A type outside GRADED_ADJUDICATED keeps the factor 1.0. For the others,
+    rehab counts distinct endorsers that vouched for the agent after confirmedAt,
+    excluding the record's principal and score imports: the agent reports an
+    imported score itself. Without a readable confirmedAt no endorser can be
+    shown to be new, so the penalty stays whole.
+    """
+    # Imported here because trust_score imports this module.
+    from app.swarm.trust_score import IMPORT_ENDORSER
+
     rows = await conn.fetch(
         "SELECT violation_type, confirmed_at, principal_did FROM violation_records "
         "WHERE agent_did = $1 AND reversed = false AND adjudicator_type <> 'evaluator' "
         "AND violation_type = ANY($2::text[])",
-        did, list(GRADED_ADJUDICATED),
+        did, list(SEVERITY_ADJUDICATED),
     )
     out = []
     for r in rows:
-        new_endorsers = await conn.fetchval(
-            "SELECT COUNT(DISTINCT endorser_did) FROM endorsements "
-            "WHERE endorsed_did = $1 AND issued_at > $2::timestamptz "
-            "AND endorser_did <> $3",
-            did, r["confirmed_at"], r["principal_did"],
-        )
+        if r["violation_type"] not in GRADED_ADJUDICATED:
+            out.append({"type": r["violation_type"], "rehab": 1.0})
+            continue
+        confirmed_at = _confirmed_at(r["confirmed_at"])
+        new_endorsers = 0
+        if confirmed_at is not None:
+            new_endorsers = await conn.fetchval(
+                "SELECT COUNT(DISTINCT endorser_did) FROM endorsements "
+                "WHERE endorsed_did = $1 AND issued_at > $2::timestamptz "
+                "AND endorser_did <> $3 AND endorser_did <> $4",
+                did, confirmed_at, r["principal_did"], IMPORT_ENDORSER,
+            )
         out.append({"type": r["violation_type"], "rehab": rehab(int(new_endorsers or 0))})
     return out
 
@@ -171,13 +214,19 @@ async def _constraint_breaches(conn, did: str) -> list:
 
 
 async def compute_violation_penalty(conn, did: str) -> tuple[float, dict]:
-    """Return (violation_penalty, breakdown) for `did`. Never raises for a
-    missing table/agent — a scoring term must not crash the score."""
+    """Return (violation_penalty, breakdown) for `did`; the penalty is 0.0 without a violation.
+
+    Raises ViolationsUnreadable when a query fails. It answered 0.0 until ops
+    FIX-STRAFE-RUECKFALL-1223, which raised the score of whoever had a
+    violation and hid from July to December that the query failed for each one.
+    """
+    import asyncpg  # here, to keep the module import-clean
+
     try:
         adj = await _adjudicated_breaches(conn, did)
         cb = await _constraint_breaches(conn, did)
-    except Exception:
-        return 0.0, {"adjudicated_graded": 0.0, "constraint_breach": 0.0, "error": True}
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as exc:
+        raise ViolationsUnreadable(did) from exc
     ag = adjudicated_graded_penalty(adj)
     cbp = constraint_breach_penalty(cb)
     # Itemize which violation contributes how much, after rehab/decay. The

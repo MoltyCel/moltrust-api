@@ -4,8 +4,9 @@
 # day itself. No secret goes in here: name, date, and where it is renewed.
 #
 # GitHub tokens in ~/.moltrust_secrets need no entry: the script asks GitHub for
-# their expiry (ops ZUGANG-ABLAUF-1221). An entry is for a credential whose
-# expiry nobody can ask for.
+# their expiry (ops ZUGANG-ABLAUF-1221). Neither does the LinkedIn token: its
+# expiry is stored with it (ops DEFEKT-LINKEDIN-ABLAUF-1223). An entry is for a
+# credential whose expiry nobody can ask for.
 zugaenge: []
 # NPM_TOKEN (npm token moltrust-publish-3, expiry 2027-02-07) was the first
 # entry. Removed 16.11.2026 (ops NPM-TP): the token is deleted on npmjs.com,

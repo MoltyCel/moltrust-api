@@ -13,6 +13,8 @@ Design anchors (from the Phase-1 Ist-Stand of this repo):
     ON CONFLICT DO NOTHING into an explicit 409 (no leak of the current owner).
   * Sessions are DB-backed (reseller_sessions), token hashed at rest — unlike the
     in-memory admin SESSIONS dict, these survive restart and span workers.
+  * A session needs the password and a code from an authenticator app
+    (app/reseller_totp.py).
   * The invoice is seat-based: N agents x wholesale_price (EUR). It does NOT
     depend on per-call metering. Stripe invoicing runs against a SEPARATE
     test-mode key and never touches the live key; live faktura is flag-gated off.
@@ -28,10 +30,10 @@ import logging
 from datetime import datetime, timezone, timedelta
 
 import bcrypt
-from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Depends
+from fastapi import APIRouter, BackgroundTasks, Request, Response, HTTPException, Depends
 from pydantic import BaseModel, Field
 
-from app import password_policy, session_policy
+from app import password_policy, reseller_totp, session_policy, totp
 
 log = logging.getLogger("reseller")
 
@@ -100,6 +102,7 @@ async def ensure_reseller_tables(conn):
         """
     )
     await ensure_reseller_password_schema(conn)
+    await reseller_totp.ensure_table(conn)
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_payer ON reseller_sessions(payer_ref)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_expires ON reseller_sessions(expires_at)")
     await conn.execute(
@@ -157,16 +160,20 @@ async def ensure_reseller_tables(conn):
 
 
 async def ensure_reseller_password_schema(conn):
-    """Idempotent. Mirrors app/migrations/2026-12-23_reseller_password_sessions.sql (up).
+    """Idempotent. Mirrors app/migrations/2026-12-23_reseller_password_sessions.sql
+    and 2026-12-24_reseller_start_password_expiry.sql (up).
 
     password_change_required defaults to true: until this column existed every
     password was one we had assigned, and create_reseller still assigns one.
+    start_password_expires_at has no default: a start password without a
+    recorded expiry counts as expired.
     """
     await conn.execute(
         "ALTER TABLE reseller_accounts "
         "ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT true"
     )
     await conn.execute("ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ")
+    await conn.execute("ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS start_password_expires_at TIMESTAMPTZ")
     await conn.execute(
         "ALTER TABLE reseller_sessions "
         "ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()"
@@ -223,9 +230,10 @@ async def create_reseller(conn, login, password, wholesale_price_cents,
     Returns the payer_ref. Raises ValueError on bad input / duplicate login, and
     its subclass password_policy.WeakPassword before anything is written.
     Password is bcrypt-hashed; the plaintext is never stored or logged. It is a
-    start password: the reseller has to replace it before the first session
-    (password_change_required). vat_id is the recipient USt-IdNr (may be set
-    later via set_reseller_vat_id).
+    start password, so callers take it from password_policy.new_start_password:
+    the reseller has to replace it before the first session
+    (password_change_required) and within START_PASSWORD_VALID. vat_id is the
+    recipient USt-IdNr (may be set later via set_reseller_vat_id).
     """
     from app.accounts import new_payer_ref
     login = _norm_login(login)
@@ -256,13 +264,54 @@ async def create_reseller(conn, login, password, wholesale_price_cents,
     pw_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     await conn.execute(
         "INSERT INTO reseller_accounts "
-        "(payer_ref, login, password_hash, display_name, wholesale_price_cents, customer_vat_id) "
-        "VALUES ($1, $2, $3, $4, $5, $6)",
+        "(payer_ref, login, password_hash, display_name, wholesale_price_cents, customer_vat_id, "
+        "start_password_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         payer_ref, login, pw_hash, display_name, wholesale_price_cents,
-        (vat_id or "").strip() or None,
+        (vat_id or "").strip() or None, _start_password_expiry(),
     )
     log.info("reseller created payer_ref=%s login=%s", payer_ref, login)
     return payer_ref
+
+
+def _start_password_expiry() -> datetime:
+    return datetime.now(timezone.utc) + password_policy.START_PASSWORD_VALID
+
+
+async def reset_password(conn, payer_ref, actor):
+    """Give an existing reseller a new start password, for one who forgot theirs.
+
+    Ends every session of the reseller and writes one reseller_admin_audit row
+    (action 'start_password_set') in the same transaction. The account status
+    stays as it is: a suspended reseller remains suspended. The plaintext is in
+    the return value only. Raises ResellerNotFound.
+    """
+    import json
+    password = password_policy.new_start_password()
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            "SELECT r.login, r.display_name, a.email FROM reseller_accounts r "
+            "JOIN accounts a ON a.payer_ref = r.payer_ref WHERE r.payer_ref = $1 FOR UPDATE OF r",
+            payer_ref,
+        )
+        if not row:
+            raise ResellerNotFound("reseller not found")
+        password_policy.check(password, row["login"], row["display_name"], row["email"])
+        pw_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+        expires = _start_password_expiry()
+        await conn.execute(
+            "UPDATE reseller_accounts SET password_hash = $1, password_change_required = true, "
+            "start_password_expires_at = $2 WHERE payer_ref = $3",
+            pw_hash, expires, payer_ref,
+        )
+        ended = await _revoke_sessions(conn, payer_ref)
+        await conn.execute(
+            "INSERT INTO reseller_admin_audit (actor, action, target_payer_ref, detail) "
+            "VALUES ($1, 'start_password_set', $2, $3)",
+            actor, payer_ref, json.dumps({"expires_at": expires.isoformat(), "revoked_sessions": ended}),
+        )
+    log.info("reseller start password set payer_ref=%s actor=%s revoked_sessions=%s", payer_ref, actor, ended)
+    return {"payer_ref": payer_ref, "login": row["login"], "start_password": password,
+            "start_password_expires_at": expires.isoformat(), "ended_sessions": ended}
 
 
 async def set_reseller_vat_id(conn, payer_ref, vat_id):
@@ -365,6 +414,11 @@ class PasswordChangeRequired(Exception):
     """Correct start password. It opens POST /reseller/password and no session."""
 
 
+class StartPasswordExpired(Exception):
+    """Correct start password, but too late. It opens nothing; an admin sets a new
+    one (reset_password). Raised only after the password was verified."""
+
+
 def _password_matches(password, password_hash) -> bool:
     try:
         return bcrypt.checkpw((password or "").encode(), password_hash.encode())
@@ -375,13 +429,13 @@ def _password_matches(password, password_hash) -> bool:
 async def _account_for(conn, login, password):
     """Return the account row on success, else None. Generic on failure (no user enum).
 
-    Raises ResellerSuspended only when the password is correct and the reseller
-    is suspended. Unknown login, wrong password and active=false all stay the
-    same generic None, with one bcrypt verification spent on every path.
+    Raises ResellerSuspended or StartPasswordExpired only when the password is
+    correct. Unknown login, wrong password and active=false all stay the same
+    generic None, with one bcrypt verification spent on every path.
     """
     row = await conn.fetchrow(
         "SELECT r.payer_ref, r.login, r.display_name, r.password_hash, r.active, r.status, "
-        "r.password_change_required, a.email "
+        "r.password_change_required, r.start_password_expires_at, a.email "
         "FROM reseller_accounts r JOIN accounts a ON a.payer_ref = r.payer_ref WHERE r.login = $1",
         _norm_login(login),
     )
@@ -393,6 +447,10 @@ async def _account_for(conn, login, password):
         return None
     if row["status"] != "active":
         raise ResellerSuspended()
+    if row["password_change_required"]:
+        expires = row["start_password_expires_at"]
+        if expires is None or datetime.now(timezone.utc) >= expires:
+            raise StartPasswordExpired()
     return row
 
 
@@ -420,8 +478,8 @@ async def change_password(conn, login, password, new_password):
     """Replace the password. The old one is the proof, for the start password too.
 
     Returns the number of sessions ended with it (all of them), or None when
-    login and password do not match. Raises password_policy.WeakPassword or
-    ResellerSuspended; nothing is written then.
+    login and password do not match. Raises password_policy.WeakPassword,
+    ResellerSuspended or StartPasswordExpired; nothing is written then.
     """
     import json
     row = await _account_for(conn, login, password)
@@ -653,6 +711,12 @@ router = APIRouter(prefix="/reseller", tags=["reseller"])
 class LoginBody(BaseModel):
     login: str
     password: str
+    code: str | None = Field(default=None, max_length=16)   # from the authenticator app
+
+
+class EnrollBody(BaseModel):
+    login: str = Field(max_length=200)
+    password: str = Field(max_length=1024)
 
 
 class PasswordChangeBody(BaseModel):
@@ -693,22 +757,59 @@ def _throttle_password(request: Request, login: str) -> None:
         raise HTTPException(429, "too many attempts, slow down")
 
 
+# Codes per reseller and window, whatever address they come from: who has the
+# password may still not try codes at will. Three of a million are right at any
+# moment, so ten in a quarter of an hour hit one in 0.3 % of the days.
+CODE_LIMIT, CODE_WINDOW = 10, 900.0
+
+
+def _throttle_code(payer_ref: str, code: str | None) -> None:
+    import time
+    if code and not _throttle_ok(f"code|{payer_ref}", time.time(), CODE_LIMIT, CODE_WINDOW):
+        raise HTTPException(429, "too many codes, try again in 15 minutes")
+
+
+async def _check_password(conn, body) -> str:
+    """The payer_ref for the right password, everything else refused."""
+    try:
+        payer_ref = await _authenticate(conn, body.login, body.password)
+    except ResellerSuspended:
+        # Correct password, suspended account: tell the owner, issue nothing.
+        raise HTTPException(403, "reseller account suspended")
+    except StartPasswordExpired:
+        raise HTTPException(403, "start password expired")
+    except PasswordChangeRequired:
+        # Correct start password: POST /reseller/password is the only way on.
+        raise HTTPException(403, "password change required")
+    if not payer_ref:
+        raise HTTPException(401, "invalid credentials")
+    return payer_ref
+
+
 @router.post("/login")
 async def reseller_login(body: LoginBody, request: Request):
+    """Password and code. Only somebody with the right password learns whether a
+    code is needed or has to be set up first (reseller_totp.require)."""
     _throttle_password(request, body.login)
     async with _pool().acquire() as conn:
-        try:
-            payer_ref = await _authenticate(conn, body.login, body.password)
-        except ResellerSuspended:
-            # Correct password, suspended account: tell the owner, issue nothing.
-            raise HTTPException(403, "reseller account suspended")
-        except PasswordChangeRequired:
-            # Correct start password: POST /reseller/password is the only way on.
-            raise HTTPException(403, "password change required")
-        if not payer_ref:
-            raise HTTPException(401, "invalid credentials")
+        payer_ref = await _check_password(conn, body)
+        _throttle_code(payer_ref, body.code)
+        await reseller_totp.require(conn, payer_ref, body.code)
         token, expires = await _issue_session(conn, payer_ref)
     return {"token": token, "expires_at": expires.isoformat()}
+
+
+@router.post("/2fa/enroll")
+async def reseller_enroll(body: EnrollBody, request: Request, response: Response):
+    """A secret for the authenticator app, with the password. The first login
+    with a code from it confirms it; after that this route answers 409."""
+    _throttle_password(request, body.login)
+    async with _pool().acquire() as conn:
+        payer_ref = await _check_password(conn, body)
+        secret = await reseller_totp.enroll(conn, payer_ref)
+    response.headers["Cache-Control"] = "no-store"
+    return {"secret": secret,
+            "otpauth_uri": totp.otpauth_uri(reseller_totp.ISSUER, _norm_login(body.login), secret)}
 
 
 @router.post("/password")
@@ -721,6 +822,8 @@ async def reseller_change_password(body: PasswordChangeBody, request: Request):
             ended = await change_password(conn, body.login, body.password, body.new_password)
         except ResellerSuspended:
             raise HTTPException(403, "reseller account suspended")
+        except StartPasswordExpired:
+            raise HTTPException(403, "start password expired")
         except password_policy.WeakPassword as e:
             raise HTTPException(422, str(e))
         except password_policy.ListUnavailable as e:
@@ -794,13 +897,51 @@ async def reseller_agents(payer_ref: str = Depends(require_reseller)):
         return {"agents": await list_agents(conn, payer_ref)}
 
 
+async def require_agent_consent(conn, payer_ref, did, agent_key, actor=None):
+    """Self-service binding of a registered agent needs that agent's own key.
+
+    The reseller session proves who the reseller is, not that the agent agreed
+    to be billed through it. A DID that is already registered (a row in
+    `agents`) is bound only when the request also carries an active API key
+    whose owner_did is exactly that DID (X-API-Key), the same owner check as
+    POST /vc/ipr/{ipr_id}/outcome. A DID already on this reseller's payer_ref
+    (for example registered with one of its own keys) needs nothing more. A
+    DID that is not registered yet stays a pending assignment, as before.
+    The admin path (POST /admin/reseller/tenant/{payer_ref}/agents) does not
+    go through here. 403 is uniform for a missing and for a foreign key.
+    """
+    if not _valid_did(did):
+        return  # onboard_agent answers 400
+    current = await conn.fetchval("SELECT payer_ref FROM agent_payer WHERE did = $1", did)
+    if current is not None:
+        return  # ours: nothing to bind; another payer's: onboard_agent answers 409
+    registered = await conn.fetchval("SELECT 1 FROM agents WHERE did = $1", did)
+    if not registered:
+        return
+    owner = None
+    if agent_key:
+        from app.api_key_store import lookup_forms
+        owner = await conn.fetchval(
+            "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            lookup_forms(agent_key))
+    if owner != did:
+        await conn.execute(
+            "INSERT INTO reseller_assignment_audit (payer_ref, did, action, actor) VALUES ($1, $2, 'rejected_no_consent', $3)",
+            payer_ref, did, actor,
+        )
+        raise HTTPException(403, "this DID is a registered agent: send that agent's own "
+                                 "API key in X-API-Key to bind it to your account")
+
+
 @router.post("/agents")
 async def reseller_onboard(body: OnboardBody, request: Request,
                            payer_ref: str = Depends(require_reseller)):
+    did = body.did.strip()
     async with _pool().acquire() as conn:
         actor = await conn.fetchval("SELECT login FROM reseller_accounts WHERE payer_ref = $1", payer_ref)
-        result = await onboard_agent(conn, payer_ref, body.did.strip(), actor=actor)
-    return {"did": body.did.strip(), "status": result}
+        await require_agent_consent(conn, payer_ref, did, request.headers.get("x-api-key"), actor=actor)
+        result = await onboard_agent(conn, payer_ref, did, actor=actor)
+    return {"did": did, "status": result}
 
 
 @router.get("/billing")
@@ -812,9 +953,10 @@ async def reseller_billing(payer_ref: str = Depends(require_reseller)):
 # ---------------------------------------------------------------------------
 # Reseller applications (POST /reseller/apply) — intake only, no account
 # ---------------------------------------------------------------------------
-# An application is a row in reseller_applications plus a Telegram notice to
-# the operator. It NEVER creates an accounts or reseller_accounts row: becoming
-# a reseller stays a manual step (scripts/create_reseller.py / admin tab).
+# An application is a row in reseller_applications, a mail copy, and a Telegram
+# notice to the operator that names the row id and nothing the applicant typed.
+# It NEVER creates an accounts or reseller_accounts row: becoming a reseller
+# stays a manual step (scripts/create_reseller.py / admin tab).
 #
 # Rate limit: a local slowapi limiter (precedent: app/caep.py), keyed on the
 # CIDR-gated client IP resolver from app.main, imported lazily because main
@@ -890,20 +1032,16 @@ def _ip_hash(request: Request) -> str:
     return "sha256:" + hashlib.sha256(f"reseller-apply|{anon}".encode()).hexdigest()
 
 
-def _application_notice(body: ApplyBody) -> str:
-    """Plain text (sent with parse_mode=None), so nothing the applicant typed can
-    be interpreted as Telegram markup. Long free text is truncated."""
-    desc = body.product_description
-    if len(desc) > 600:
-        desc = desc[:600] + " [...]"
-    return (
-        "New reseller application (stored in reseller_applications, status=new)\n"
-        f"Company: {body.company}\n"
-        f"Contact: {body.contact_name}\n"
-        f"Email: {body.email}\n"
-        f"Expected agents: {body.expected_agent_count}\n"
-        f"Product: {desc}"
-    )
+def _application_notice(app_id) -> str:
+    """The Telegram notice: the number of the application and where to read it.
+
+    Takes the row id and nothing else, so no field of the form can get in
+    (ops FIX-FORMULAR-KOPIEN-1223). The text is kept outside the database as
+    well: in the decision queue, its register and the daily filing.
+    """
+    return (f"Neuer Reseller-Antrag {app_id}. Lesen und beantworten im Postfach "
+            f"{RESELLER_APPLY_MAIL_TO}; fehlt die Mail, steht der Antrag in der "
+            "Tabelle reseller_applications.")
 
 
 def _send_application_notice(text: str) -> bool:
@@ -1020,7 +1158,7 @@ async def reseller_apply(request: Request, body: ApplyBody,
         )
     sent = False
     try:
-        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(body)))
+        sent = bool(await asyncio.to_thread(_send_application_notice, _application_notice(app_id)))
     except Exception as e:  # never fail the request on a notification problem
         log.error("reseller apply: telegram notice failed: %s", type(e).__name__)
     if sent:

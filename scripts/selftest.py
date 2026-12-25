@@ -62,6 +62,12 @@ GREEN_FIXES = {
         "bash", "-lc",
         "cd ~/moltstack && scripts/registry_proof_publish.sh",
     ],
+    # Fetches the two DB-IP files again; a file that fails its check never
+    # replaces the one in place (c-geo-files-current).
+    "refresh_geo_files": [
+        "bash", "-lc",
+        "cd ~/moltstack && ./venv/bin/python scripts/geo_db_refresh.py",
+    ],
 }
 
 

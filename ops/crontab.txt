@@ -1,7 +1,7 @@
 SHELL=/bin/bash
 0 8,18 * * * set -a && source /home/moltstack/.moltrust_secrets && set +a && cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python agents/scout.py >> /home/moltstack/moltstack/logs/scout.log 2>&1
 */5 * * * * cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python operator/agent.py >> /home/moltstack/moltstack/logs/operator.log 2>&1
-0 3 * * * /home/moltstack/backup_db.sh
+0 3 * * * /home/moltstack/moltstack/scripts/backup_db.sh >> /home/moltstack/moltstack/logs/backup_db.log 2>&1
 # Off-site copy, encrypted with restic, after the DB dump (ops BAK-1025)
 30 3 * * * /home/moltstack/moltstack/scripts/offsite_backup.sh >> /home/moltstack/moltstack/logs/offsite_backup.log 2>&1
 */5 * * * * /home/moltstack/monitor.sh
@@ -49,7 +49,7 @@ SHELL=/bin/bash
 # Moltbook Poster - 2x/day (09:00, 19:00 UTC)
 # abgeschaltet 08.10.2026 (Lars, AS1): seit 03.05. 159 OOM-Kills, Feeds seit 21.03. nicht erneuert, null externe Abrufe in 14 Tagen. Nichts geloescht; Entscheidung 07.11.
 # 0 4 * * 0 /bin/bash ~/trouvart/scripts/backup.sh >> ~/trouvart/logs/backup.log 2>&1
-0 3 * * * /home/moltstack/scripts/backup_moltrust.sh >> /var/log/moltrust-backup.log 2>&1
+0 3 * * * /home/moltstack/moltstack/scripts/backup_moltrust.sh >> /var/log/moltrust-backup.log 2>&1
 0 14 22 3 * cd ~/moltstack && ~/moltstack/venv/bin/python3 ~/moltstack/scripts/telegram_hn_remind.py >> ~/moltstack/logs/telegram_hn.log 2>&1
 
 # News Scout - daily 17:00 UTC
