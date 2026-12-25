@@ -27,6 +27,9 @@ FILTERS = {"scrub_secrets", "through_filter"}
 ENCODERS = {"urlsafe_b64encode", "token_urlsafe"}
 
 EXEMPT = {
+    "tests/test_registry_key_survives_scrub.py::"
+    "test_control_each_fixed_key_is_one_the_filter_matches":
+        "the keys come from fixed seeds, and the test wants them redacted",
     "tests/test_check_base64_outputs.py::test_the_exemption_an_entry_names_exists":
         "the values go into fields the filter skips by name",
     "tests/test_scrub_sweep.py::test_the_registry_signature_is_exempt_by_name":

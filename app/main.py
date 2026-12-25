@@ -950,6 +950,11 @@ _VERBATIM_PATHS = frozenset({
     # into `[REDACTED]` and the published key into garbage (ops
     # DID-PRINCIPAL-1209, 09.12.2026).
     "/.well-known/did.json",
+    # The registry key (get_public_jwk in app/registry_keys.py), the public half
+    # only. A key can start like an OpenAI or GitHub token (2 in a million; the AWS
+    # pattern matched 1.8 % until #1326), and a rotation to such a key would publish
+    # `[REDACTED]` as `x` (ops DEFEKT-REGISTRY-JWK-1223, 25.12.2026).
+    "/.well-known/registry-key.json",
 })
 
 
@@ -1705,6 +1710,67 @@ def _normalize_email(email: str) -> str:
         domain = "gmail.com"
     return f"{local}@{domain}"
 
+
+async def _credited_registration_gate(conn, api_key: str, reg_ip: str | None) -> str | None:
+    """Sybil cost for every route that grants FREE_REGISTRATION_CREDITS to a new DID.
+
+    Two independent DID-count gates over the rows `_record_credited_registration`
+    and the agents INSERT (with registration_ip) leave behind; the per-key
+    backoff check_registration_rate runs before this in the route. Raises 429
+    when a cap is reached. Returns the email domain of the key, for the record.
+
+    One helper for both credit-granting register routes: POST
+    /identity/erc8004/register granted the same 100 credits with none of these
+    gates and wrote no registration_ip, so the caps of /identity/register could
+    not see its rows (kta1kri, 19.12.2026, ops DEFEKT-API-1219-2). Guarded by
+    scripts/check_credit_grant_sybil_gate.py (c-credit-grant-sybil-gate.yaml).
+    The keyless PoP funnel (0 credits) is deliberately left untouched.
+    """
+    #  (B) per anonymized network: IPv4 /24, IPv6 /64 (app/ip_anon.py)
+    if reg_ip and reg_ip not in ("unknown", "localhost", "127.0.0.1", "::1"):
+        ip_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM agents WHERE registration_ip = $1 AND created_at > now() - interval '24 hours'",
+            reg_ip,
+        )
+        if ip_count >= EMAIL_PATH_MAX_DIDS_PER_IP_24H:
+            raise HTTPException(429, (
+                f"Registration limit for this network reached (max "
+                f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per IPv4 /24 or IPv6 /64 per 24h). "
+                f"For higher volume use keyless registration, which is gated by "
+                f"proof-of-work rather than by your network: "
+                f"GET /identity/register-challenge, then POST /identity/register-pop, "
+                f"then POST /auth/signup-did for a key bound to the new DID."
+            ))
+    #  (A) per email domain, non-public providers only. Domains are
+    #  tracked in email_path_registrations (owned by this role) because
+    #  the agents table is postgres-owned and can't take a new column.
+    reg_domain = None
+    key_email = await conn.fetchval("SELECT email FROM api_keys WHERE key = ANY($1::text[])", _api_key_store.lookup_forms(api_key))
+    if key_email:
+        reg_domain = _email_domain(key_email)
+    if reg_domain and reg_domain not in PUBLIC_EMAIL_PROVIDERS:
+        dom_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM email_path_registrations WHERE email_domain = $1 AND created_at > now() - interval '24 hours'",
+            reg_domain,
+        )
+        if dom_count >= EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H:
+            raise HTTPException(429, (
+                f"Registration limit for this email domain reached (max "
+                f"{EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H} new agents per domain per 24h)."
+            ))
+    return reg_domain
+
+
+async def _record_credited_registration(conn, agent_did: str, reg_domain: str | None,
+                                        reg_ip: str | None) -> None:
+    """Abuse-tracking row for the per-domain / per-IP gates above. Kept in a
+    role-owned table so the credited path can be rate-limited without altering
+    the postgres-owned agents table."""
+    await conn.execute(
+        "INSERT INTO email_path_registrations (did, email_domain, registration_ip) VALUES ($1, $2, $3) ON CONFLICT (did) DO NOTHING",
+        agent_did, reg_domain, reg_ip
+    )
+
 # --- Welcome Email ---
 async def send_welcome_email(to_email: str, agent_did: str, display_name: str, base_tx_hash: str | None = None):
     if not SMTP_PASS:
@@ -2063,41 +2129,8 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
 
             # --- Sybil cost for the credit-granting email/keyed path ---------
             # This path grants FREE_REGISTRATION_CREDITS, so it must not be a
-            # free DID/credit faucet. Two independent DID-count gates over the
-            # indexed columns stored at registration; the keyless PoP funnel
-            # (0 credits) is deliberately left untouched.
-            #  (B) per anonymized network: IPv4 /24, IPv6 /64 (app/ip_anon.py)
-            if reg_ip and reg_ip not in ("unknown", "localhost", "127.0.0.1", "::1"):
-                ip_count = await conn.fetchval(
-                    "SELECT COUNT(*) FROM agents WHERE registration_ip = $1 AND created_at > now() - interval '24 hours'",
-                    reg_ip,
-                )
-                if ip_count >= EMAIL_PATH_MAX_DIDS_PER_IP_24H:
-                    raise HTTPException(429, (
-                        f"Registration limit for this network reached (max "
-                        f"{EMAIL_PATH_MAX_DIDS_PER_IP_24H} new agents per IPv4 /24 or IPv6 /64 per 24h). "
-                        f"For higher volume use keyless registration, which is gated by "
-                        f"proof-of-work rather than by your network: "
-                        f"GET /identity/register-challenge, then POST /identity/register-pop, "
-                        f"then POST /auth/signup-did for a key bound to the new DID."
-                    ))
-            #  (A) per email domain, non-public providers only. Domains are
-            #  tracked in email_path_registrations (owned by this role) because
-            #  the agents table is postgres-owned and can't take a new column.
-            reg_domain = None
-            key_email = await conn.fetchval("SELECT email FROM api_keys WHERE key = ANY($1::text[])", _api_key_store.lookup_forms(api_key))
-            if key_email:
-                reg_domain = _email_domain(key_email)
-            if reg_domain and reg_domain not in PUBLIC_EMAIL_PROVIDERS:
-                dom_count = await conn.fetchval(
-                    "SELECT COUNT(*) FROM email_path_registrations WHERE email_domain = $1 AND created_at > now() - interval '24 hours'",
-                    reg_domain,
-                )
-                if dom_count >= EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H:
-                    raise HTTPException(429, (
-                        f"Registration limit for this email domain reached (max "
-                        f"{EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H} new agents per domain per 24h)."
-                    ))
+            # free DID/credit faucet. Same helper as /identity/erc8004/register.
+            reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
 
             # A named referrer is checked before the agent row is written, as
             # on register-pop: a refused referral leaves no registration behind.
@@ -2135,13 +2168,8 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 agent_card_url=body.agent_card_url, framework=body.framework,
             )
             asyncio.create_task(_agent_profile.enrich_in_background(db_pool, agent_did))
-            # Abuse-tracking row for the per-domain / per-IP gates above. Kept in
-            # a role-owned table so the credited email path can be rate-limited
-            # without altering the postgres-owned agents table.
-            await conn.execute(
-                "INSERT INTO email_path_registrations (did, email_domain, registration_ip) VALUES ($1, $2, $3) ON CONFLICT (did) DO NOTHING",
-                agent_did, reg_domain, reg_ip
-            )
+            # Abuse-tracking row for the per-domain / per-IP gates above.
+            await _record_credited_registration(conn, agent_did, reg_domain, reg_ip)
     badge = f"\u2713 Verified by MolTrust | {agent_did} | Register with this agent as referrer: https://api.moltrust.ch/join?ref={agent_did}"
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
@@ -8079,7 +8107,13 @@ class ERC8004ValidateRequest(BaseModel):
 @limiter.limit("5/minute")
 async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, api_key: str = Depends(verify_api_key)):
     """Dual registration: create MolTrust DID + register on ERC-8004 IdentityRegistry."""
+    # Grants FREE_REGISTRATION_CREDITS like /identity/register, so it pays the
+    # same Sybil cost: key backoff here, network and domain caps in the helper,
+    # and the rows they count (registration_ip, email_path_registrations). Until
+    # 19.12.2026 it had none of them (kta1kri, ops DEFEKT-API-1219-2).
+    check_registration_rate(api_key)
     agent_did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
+    reg_ip = _anonymize_ip(_get_client_ip(request))
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -8090,6 +8124,7 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         )
         if dup > 0:
             raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
+        reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
         # wallet_address stays empty: a claimed address without a signature
         # would be resolvable as this agent's wallet (GET /identity/erc8004/
         # {address}) and would block the real owner's /identity/bind (409).
@@ -8097,9 +8132,10 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
             # The same slot check and record as on /identity/register.
             await _slot_gate.claim(conn, api_key, agent_did)
             await conn.execute(
-                "INSERT INTO agents (did, display_name, platform, agent_type, created_at) VALUES ($1, $2, $3, 'external', $4)",
-                agent_did, body.name, body.platform, datetime.datetime.utcnow()
+                "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
+                agent_did, body.name, body.platform, datetime.datetime.utcnow(), reg_ip
             )
+            await _record_credited_registration(conn, agent_did, reg_domain, reg_ip)
 
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
