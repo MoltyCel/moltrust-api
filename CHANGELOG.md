@@ -4,6 +4,21 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-REGISTER-RENNEN-1225 — registrations sent at once keep the limits, and the welcome mail needs a confirmed address
+
+- Live since 25.12.2026. Calls sent at the same moment can no longer register one
+  name twice on `POST /identity/register`, `/identity/erc8004/register` and
+  `/identity/register-pop`, or pass the limit per network or per mail domain on
+  the first two. The number of agents each limit allows is unchanged.
+- The limit per mail domain counts a key only when its address is confirmed for
+  the account. An address that was only typed at signup no longer counts, so it
+  cannot use up the limit of a domain.
+- `POST /identity/register` sends the welcome mail only to an address confirmed
+  for the account of the API key. A call with `email` gets `welcome_email` in the
+  answer: `{"status": "queued"}`, or `{"status": "not_sent", "reason":
+  "address_not_confirmed"}` with a `message`. A call without `email` gets the
+  same answer as before.
+
 ## Live with the deploy of ops FIX-MAILLINK-KLICK-1225 — opening a confirmation link no longer confirms the address
 
 - Live since 25.12.2026. `GET /billing/confirm-email?token=…` changes nothing.
