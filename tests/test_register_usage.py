@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 import app.main as m
 from app import referral, register_hint, usage_register
+from app.api_key_store import stored_form
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATH = "/identity/register-usage"
@@ -122,12 +123,11 @@ def test_an_empty_body_registers_in_one_call(env):
     assert body["did"].startswith("did:moltrust:")
     assert re.fullmatch(r"mt_[0-9a-f]{32}", body["api_key"])
     assert pool.agents[body["did"]]["platform"] == usage_register.PLATFORM
-    assert pool.keys[body["api_key"]] == {"did": body["did"],
-                                          "method": usage_register.SIGNUP_METHOD,
-                                          "active": True}
+    assert pool.keys[stored_form(body["api_key"])] == {
+        "did": body["did"], "method": usage_register.SIGNUP_METHOD, "active": True}
     assert body["credits"]["balance"] == 0
     assert body["monthly_credit_floor"] == 0
-    assert body["api_key"] in m.API_KEYS
+    assert stored_form(body["api_key"]) in m.API_KEY_DIGESTS
 
 
 def test_no_body_at_all_registers_too(env):
@@ -170,8 +170,8 @@ def test_a_repeat_call_never_creates_or_invalidates_a_key(env):
         assert body["did"] == first["did"]
 
     assert pool.keys == keys_before
-    assert active_keys(pool, first["did"]) == [first["api_key"]]
-    assert first["api_key"] in m.API_KEYS
+    assert active_keys(pool, first["did"]) == [stored_form(first["api_key"])]
+    assert stored_form(first["api_key"]) in m.API_KEY_DIGESTS
 
 
 def test_a_repeat_call_points_at_the_existing_key_and_the_pop_route(env):
@@ -205,7 +205,7 @@ def test_the_module_has_no_key_retirement():
     end = route.index("\n@app.", start)
     assert "retire_keys" not in route[start:end]
     assert "UPDATE api_keys" not in route[start:end]
-    assert "API_KEYS.discard" not in route[start:end]
+    assert "API_KEY_DIGESTS.discard" not in route[start:end]
 
 
 def test_a_different_user_agent_is_a_different_caller(env):
@@ -222,7 +222,7 @@ def test_after_the_window_the_same_caller_registers_anew(env):
     b = client.post(PATH, json={}, headers=ua("agent-d/1.0")).json()
     assert b["status"] == "created" and b["did"] != a["did"]
     # The first key is not touched by the second registration either.
-    assert pool.keys[a["api_key"]]["active"] is True
+    assert pool.keys[stored_form(a["api_key"])]["active"] is True
 
 
 def test_optional_fields_are_stored(env):

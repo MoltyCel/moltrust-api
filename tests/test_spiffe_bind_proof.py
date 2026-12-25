@@ -6,17 +6,13 @@ the binding and its proof row. Unit tests for app/spiffe_proof.py at the end.
 
 Needs the API rig in tests/conftest.py (sandbox database).
 """
-import base64
-import datetime
 import uuid
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from app import spiffe_proof
+from tests.svid_rig import CA, TRUST_DOMAIN, configure, make_svid, sign
 
 
 @pytest.fixture(autouse=True)
@@ -28,28 +24,13 @@ def _no_rate_limit(app_with_lifespan):
     limiter.enabled = previous
 
 
-def make_svid(spiffe_uri: str, key=None, *, days: int = 1, start_days: int = -1):
-    key = key or ec.generate_private_key(ec.SECP256R1())
-    now = datetime.datetime.now(datetime.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "test")]))
-        .issuer_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "test-ca")]))
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now + datetime.timedelta(days=start_days))
-        .not_valid_after(now + datetime.timedelta(days=start_days + days + 1))
-        .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(spiffe_uri)]),
-                       critical=False)
-        .sign(key, None if isinstance(key, ed25519.Ed25519PrivateKey) else hashes.SHA256())
-    )
-    return key, cert.public_bytes(serialization.Encoding.PEM).decode()
-
-
-def sign(key, message: bytes) -> str:
-    if isinstance(key, ed25519.Ed25519PrivateKey):
-        return base64.b64encode(key.sign(message)).decode()
-    return base64.b64encode(key.sign(message, ec.ECDSA(hashes.SHA256()))).decode()
+@pytest.fixture(autouse=True)
+def ca(monkeypatch, tmp_path):
+    """The CA of test.local and a.example for these tests; the chain itself is
+    tested in test_spiffe_trust_bundle.py and test_spiffe_proof_chain.py."""
+    ca, unit = CA(), CA("a.example")
+    configure(monkeypatch, tmp_path, {TRUST_DOMAIN: [ca], "a.example": [unit]})
+    return {TRUST_DOMAIN: ca, "a.example": unit}
 
 
 def _uri():
@@ -94,13 +75,13 @@ async def test_bind_without_proof_is_refused(async_client, credit_test_agent):
     assert await _stored(uri) == (0, 0)
 
 
-async def test_bind_with_foreign_proof_is_refused(async_client, credit_test_agent):
+async def test_bind_with_foreign_proof_is_refused(async_client, credit_test_agent, ca):
     """The SVID is right, the signature comes from a key the caller does not hold
     for it; and separately, a correctly signed SVID for another SPIFFE ID."""
     did, api_key = await credit_test_agent()
     uri = _uri()
     ch = await _challenge(async_client, api_key, uri, did)
-    _, svid = make_svid(uri)
+    _, svid = make_svid(uri, ca=ca[TRUST_DOMAIN])
     other_key = ec.generate_private_key(ec.SECP256R1())
     r = await async_client.post("/identity/spiffe/bind", json={
         "spiffe_uri": uri, "did": did, "nonce": ch["nonce"], "svid": svid,
@@ -109,7 +90,7 @@ async def test_bind_with_foreign_proof_is_refused(async_client, credit_test_agen
     assert r.json()["detail"]["code"] == "svid_proof_invalid"
     assert await _stored(uri) == (0, 0)
 
-    key2, svid_other_id = make_svid(_uri())
+    key2, svid_other_id = make_svid(_uri(), ca=ca[TRUST_DOMAIN])
     r = await async_client.post("/identity/spiffe/bind", json={
         "spiffe_uri": uri, "did": did, "nonce": ch["nonce"], "svid": svid_other_id,
         "signature": sign(key2, ch["message"].encode())}, headers={"X-API-Key": api_key})
@@ -118,12 +99,12 @@ async def test_bind_with_foreign_proof_is_refused(async_client, credit_test_agen
     assert await _stored(uri) == (0, 0)
 
 
-async def test_bind_with_valid_proof_is_stored(async_client, credit_test_agent):
+async def test_bind_with_valid_proof_is_stored(async_client, credit_test_agent, ca):
     did, api_key = await credit_test_agent()
     uri = _uri()
     try:
         ch = await _challenge(async_client, api_key, uri, did)
-        key, svid = make_svid(uri)
+        key, svid = make_svid(uri, ca=ca[TRUST_DOMAIN])
         r = await async_client.post("/identity/spiffe/bind", json={
             "spiffe_uri": uri, "did": did, "nonce": ch["nonce"], "svid": svid,
             "signature": sign(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
@@ -132,11 +113,12 @@ async def test_bind_with_valid_proof_is_stored(async_client, credit_test_agent):
         assert await _stored(uri) == (1, 1)
         look = await async_client.get(f"/identity/spiffe/{uri}")
         assert look.status_code == 200 and look.json()["moltrust_did"] == did
+        assert r.json()["svid_chain"] == look.json()["svid_chain"] == "verified"
     finally:
         await _cleanup(uri)
 
 
-async def test_bind_to_a_foreign_did_is_refused(async_client, credit_test_agent):
+async def test_bind_to_a_foreign_did_is_refused(async_client, credit_test_agent, ca):
     """AUTHZ-2: a valid SVID proof for another agent's DID is refused with 403
     and stores nothing; the same proof shape for the caller's own DID binds."""
     own_did, api_key = await credit_test_agent()
@@ -144,7 +126,7 @@ async def test_bind_to_a_foreign_did_is_refused(async_client, credit_test_agent)
     uri = _uri()
     try:
         ch = await _challenge(async_client, api_key, uri, foreign_did)
-        key, svid = make_svid(uri)
+        key, svid = make_svid(uri, ca=ca[TRUST_DOMAIN])
         r = await async_client.post("/identity/spiffe/bind", json={
             "spiffe_uri": uri, "did": foreign_did, "nonce": ch["nonce"], "svid": svid,
             "signature": sign(key, ch["message"].encode())}, headers={"X-API-Key": api_key})
@@ -177,11 +159,9 @@ def test_nonce_is_bound_to_uri_and_did_and_expires():
         spiffe_proof.check_nonce(SECRET, uri, did, n, now=1000 + spiffe_proof.NONCE_MAX_AGE + 1)
 
 
-@pytest.mark.parametrize("keytype", ["ec", "ed25519"])
-def test_proof_accepts_the_svid_key(keytype):
+def test_proof_accepts_the_svid_key(ca):
     uri, did = "spiffe://a.example/w", "did:moltrust:0123456789abcdef"
-    key = ed25519.Ed25519PrivateKey.generate() if keytype == "ed25519" else None
-    key, svid = make_svid(uri, key)
+    key, svid = make_svid(uri, ca=ca["a.example"])
     n = spiffe_proof.issue_nonce(SECRET, uri, did)
     out = spiffe_proof.verify_svid_proof(spiffe_uri=uri, did=did, nonce=n, svid_pem=svid,
                                          signature_b64=sign(key, spiffe_proof.binding_message(uri, did, n)),
@@ -189,9 +169,9 @@ def test_proof_accepts_the_svid_key(keytype):
     assert len(out["svid_sha256"]) == 64
 
 
-def test_proof_refuses_an_expired_svid():
+def test_proof_refuses_an_expired_svid(ca):
     uri, did = "spiffe://a.example/w", "did:moltrust:0123456789abcdef"
-    key, svid = make_svid(uri, start_days=-10, days=1)
+    key, svid = make_svid(uri, ca=ca["a.example"], start_days=-10, days=1)
     n = spiffe_proof.issue_nonce(SECRET, uri, did)
     with pytest.raises(spiffe_proof.SpiffeProofError, match="validity"):
         spiffe_proof.verify_svid_proof(spiffe_uri=uri, did=did, nonce=n, svid_pem=svid,

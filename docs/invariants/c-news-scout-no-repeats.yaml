@@ -1,0 +1,22 @@
+id: c-news-scout-no-repeats
+titel: Der letzte News-Scout-Digest fuehrt keine Meldung, die schon im Digest des Vortags stand
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/news_scout_digest_check.py --max-age-days 3
+erwartung:
+  operator: contains
+  wert: "news-scout-repeats=0"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops NEWS-SCOUT-BREITE-1220). Zwei Meldungen vom 21.12.2026
+  standen mit demselben Link auch im Digest vom 22.12.2026. Der Cache der
+  gesendeten Links behielt die 500 groessten Hashwerte statt der 500 zuletzt
+  gesendeten, ein neuer Link mit kleinem Hashwert fiel deshalb sofort wieder
+  heraus. Die Pruefung vergleicht die Links des letzten Digests mit denen des
+  letzten Digests eines frueheren Tages. Digests vor dem 24.12.2026 sind noch
+  mit dem alten Cache geschrieben und werden nicht verglichen.

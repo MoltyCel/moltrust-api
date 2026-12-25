@@ -231,4 +231,4 @@ def test_invariant_reports_a_hanging_claim():
 
 def test_cli_flag_exit_code(capsys):
     assert MA.main(["--pruefe-melder-job"]) == 0
-    assert "befunde=0" in capsys.readouterr().out
+    assert capsys.readouterr().out.splitlines()[-1] == "0"

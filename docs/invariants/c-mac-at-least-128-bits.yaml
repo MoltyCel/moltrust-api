@@ -1,0 +1,25 @@
+id: c-mac-at-least-128-bits
+titel: No MAC in the code is cut below 128 bits, and the wallet nonce we hand out carries 128
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Reads the source with the AST and fetches one nonce from GET /identity/nonce,
+    # a public route that stores nothing.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m scripts.check_mac_length --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "MACS HAVE 128 BITS"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-NONCE-MAC-1223, from the ASVS 5.0 self-assessment of
+  21.12.2026, V11.2.3). The nonce for binding a wallet carried an HMAC cut to 16
+  hex characters, 64 bits, while the nonce for binding a SPIFFE ID had 128.
+  Guessing one within its five minutes was not realistic and the wallet
+  signature is checked as well, but nothing compared the lengths. This check
+  follows every HMAC in the source to the slices taken from it. The one-time
+  code of the reseller login is exempt, RFC 6238 defines its length.

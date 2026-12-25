@@ -1,6 +1,9 @@
 {
   "herkunft": "Ops-Job S5, 14.10.2026. BASE_WALLET_KEY und BASE_WRITE_KEY trugen dasselbe Schlüsselmaterial unter zwei Namen, BASE_KEY stand als Rückfall dahinter, und MOLTRUST_REGISTRY_PRIVATE_KEY diente neben der Agent-Card-Signatur zweimal als HMAC-Saat. Wer die Leser eines Schlüssels nicht aufzählen kann, kann ihn für einen Zweck nicht tauschen und für den anderen behalten.",
   "regel": "Je Zweck ein Schlüssel, je Schlüssel eine Lesestelle. Ein Rohzugriff auf eine dieser Variablen gilt nur aus den hier genannten Dateien, jede mit Grund. Die Liste kann kürzer werden, nicht länger: scripts/key_purposes_check.py meldet einen neuen Leser und auch einen Eintrag, der nicht mehr liest.",
+  "weitere_register": {
+    "moltguard": "MoltyCel/moltguard:config/key_purposes.json lists the keys MoltGuard reads (credential signature, JWT_SECRET, CDP key and others). It is kept beside that code, where src/invariants/key-register.test.ts compares the two on every pull request. scripts/key_purposes_check.py --moltguard-register reports its due rotations every day."
+  },
   "zwecke": {
     "vc-anker": {
       "beschreibung": "Credential- und Publikations-Anker, Namensraum MolTrust/VC/v1",
@@ -66,6 +69,15 @@
       "adresse": null,
       "zugang": "app/enforcement/subject_binding.py:_secret",
       "rotationsweg": "Wie pop-challenge, eigener Wert. Die Domänentrennung der beiden Nonces hängt am Label, nicht am Wert — zwei Werte machen sie unabhängig voneinander tauschbar."
+    },
+    "internal-quota-token": {
+      "beschreibung": "Shared token between moltguard and this API on the same host. It marks a forwarded MolCheck call as already paid, so the call is not counted a second time. It opens no account and moves no money. Both services read the variable; the reader in moltguard is src/services/evidence-quota.ts.",
+      "variablen": ["MOLTRUST_INTERNAL_QUOTA_TOKEN"],
+      "adresse": null,
+      "zugang": "app/evidence_quota.py:_prepaid_token",
+      "gesetzt_am": "2026-12-16",
+      "rotation_tage": 365,
+      "rotationsweg": "Replace the value in ~/.moltrust_secrets (at least 32 characters, e.g. openssl rand -hex 32), restart moltstack, then moltguard, and set gesetzt_am here. Between the two restarts the values differ: forwarded calls are counted on the operator's own quota, none is let through uncounted. The date is also the end of the exception for plain HTTP between the two services (ops FIX-ASVS-11, invariant c-internal-ports-loopback): decide at rotation whether it still holds."
     }
   },
   "ausgelaufen": {
@@ -126,6 +138,9 @@
     },
     "AAE_CHALLENGE_SECRET": {
       "app/enforcement/subject_binding.py": "die Lesestelle für aae-challenge"
+    },
+    "MOLTRUST_INTERNAL_QUOTA_TOKEN": {
+      "app/evidence_quota.py": "the reader for internal-quota-token"
     }
   }
 }

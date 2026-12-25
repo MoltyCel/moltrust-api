@@ -1,5 +1,5 @@
 id: c-mail-auth-kopf-vom-eigenen-mx
-titel: A sender's own Authentication-Results header never turns our MX's failed sender check into a pass
+titel: A sender's own Authentication-Results header never turns our MX's failed or missing sender check into a pass
 kategorie: "C"
 tempo: hourly
 abfrage:
@@ -31,3 +31,13 @@ herkunft: >
   deployed zerlegen() and auth_fehler(): the three forged shapes stay failed,
   our MX's own pass stays a pass (silence probe). Exit 1 lists the probe that
   broke. No autofix: a forged pass is a finding about the parser.
+  23.12.2026 (ops FIX-DMARC-FEHLT-1221). Without a DMARC result of our MX,
+  auth_fehler() read the sender's: one added dmarc=pass was enough, and a mail
+  with no result at all passed too (7 of 10 lab cases against 5b42870). Now
+  only results above the Received line of our MX's acceptance count for DMARC,
+  and a mail without one is unchecked, which is not passed. Counted the same
+  day over the stored mail of both mailboxes: 4 of 4392 mails lack the
+  result, none since 09.12. The check therefore carries four probes without
+  our DMARC result, and it reads the stored classifications: three newest
+  mails of one mailbox in a row without it mean that Infomaniak changed its
+  headers or server names, and every sender there counts as unchecked.

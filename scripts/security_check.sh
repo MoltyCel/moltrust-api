@@ -134,7 +134,7 @@ check_backup() {
     local latest age_sec age_days size name why out rc
     latest=""
     if [ -d "$BACKUP_DIR" ]; then
-        latest=$(ls -t "$BACKUP_DIR"/*.sql 2>/dev/null | head -1) || latest=""
+        latest=$(ls -t "$BACKUP_DIR"/moltstack_*.sql.age 2>/dev/null | head -1) || latest=""
     fi
     if [ -n "$latest" ]; then
         age_sec=$(( $(date +%s) - $(stat -c %Y "$latest" 2>/dev/null || echo 0) ))
@@ -147,7 +147,7 @@ check_backup() {
         fi
         why="newest DB dump $name is $age_days days old"
     elif [ -d "$BACKUP_DIR" ]; then
-        why="no SQL dump in $BACKUP_DIR"
+        why="no encrypted DB dump in $BACKUP_DIR"
     else
         why="backup directory $BACKUP_DIR does not exist"
     fi

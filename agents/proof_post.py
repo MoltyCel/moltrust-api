@@ -18,6 +18,11 @@ all, and eleven of those verified their own DID once and stopped — which is a
 step in the task text. A proof post that reports that as growth is not a proof
 post.
 
+x402 payments from our own wallets are not revenue. We pay our own endpoints to
+test them, and until 2026-12-23 this file reported those payments together with
+everybody else's (ops FIX-PROOF-X402-EIGENE-1223). app/zahlungen_split.py tells
+them apart, with the wallet list the daily stats use.
+
 The post goes through both gates in agents/voice_gate.py, and the numbers go
 through gate 2 (g) against the same figures that produced them, so a drafted
 figure that does not appear in the measurement blocks the post.
@@ -40,7 +45,7 @@ import httpx
 import psycopg2
 
 from app import notify
-from app import public_count, tagesbericht_eingang
+from app import public_count, tagesbericht_eingang, zahlungen_split
 from agents import digest_card, voice_gate, x_meter, x_post
 
 DATA_DIR = os.path.expanduser("~/moltstack/data")
@@ -203,11 +208,7 @@ def measure() -> dict:
             (EXCLUDED_PLATFORMS,))
         m["platforms_total"] = cur.fetchone()[0]
 
-        cur.execute("""SELECT count(*), coalesce(sum(amount_usdc), 0)
-                         FROM x402_receipts
-                        WHERE seen_at > now() - interval '7 days'""")
-        m["x402_count"], usdc = cur.fetchone()
-        m["x402_usdc"] = float(usdc)
+        m.update(zahlungen_split.x402_woche(cur))
 
         cur.execute("""SELECT count(*), count(DISTINCT tx_hash)
                          FROM credential_anchors
@@ -269,6 +270,15 @@ def tiles_for(m: dict) -> list[dict]:
     ]
 
 
+def x402_fact(m: dict) -> str:
+    """What strangers paid. Our own payments stay out of the facts, so the
+    drafter never sees that figure."""
+    if m.get("x402_count") is None:
+        return "x402 receipts this week: not measured, do not mention x402 payments"
+    return (f"x402 receipts this week: {m['x402_count']}, {m['x402_usdc']} USDC settled, "
+            "payments from our own wallets excluded")
+
+
 def facts_block(m: dict) -> str:
     """The figures the drafter may use, and what gate 2 (g) checks against."""
     lines = [
@@ -283,7 +293,7 @@ def facts_block(m: dict) -> str:
         + (" — " + ", ".join(f"{p} {n}" for p, n in (m.get('top_platforms') or []))
            if m.get('top_platforms') else ""),
         f"Distinct platforms ever seen: {m.get('platforms_total')}",
-        f"x402 receipts this week: {m.get('x402_count')}, {m.get('x402_usdc')} USDC settled",
+        x402_fact(m),
         f"Credential anchors written to Base: {m.get('anchors')} "
         f"in {m.get('anchor_txs')} transactions",
         f"ClawHub installs of moltrust-vet: {m.get('clawhub_installs')}, "

@@ -184,8 +184,10 @@ def test_a_throttled_send_counts_as_delivered(env, monkeypatch):
 
 
 def test_a_failed_run_is_urgent_once(env):
-    dr.main(["--urgent"], now=NOW, run=_run(crash=True), **env["kw"])
-    dr.main(["--urgent"], now=NOW + datetime.timedelta(hours=1), run=_run(crash=True), **env["kw"])
+    """From the third hourly run in a row (ops DEFEKT-BERICHT-EXIT2-1223)."""
+    for hour in range(5):
+        dr.main(["--urgent"], now=NOW + datetime.timedelta(hours=hour),
+                run=_run(crash=True), **env["kw"])
     assert len(env["sent"]) == 1
 
 

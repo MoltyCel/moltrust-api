@@ -265,7 +265,7 @@ function recorder(options) {
   // Well-formed: half a surrogate pair does not survive a SQLite column, and
   // the row would no longer match its hash.
   const site = clip(o.site.trim(), FIELD_MAX).toWellFormed();
-  const days = retentionDays(o.retentionDays);
+  const days = retentionDays(o.retentionDays, o.profile);
   const now = typeof o.now === 'function' ? o.now : Date.now;
 
   const gateOptions = { jwks: loadJwks(o.jwks), autoRegister: false };
@@ -331,6 +331,8 @@ function recorder(options) {
  *   retentionDays
  *            rows older than this are removed at the start and once a day,
  *            7 to 730, default 90. Applies to file sinks.
+ *   profile  'standard' (default, the values above) or 'regulated': kept 184
+ *            days, at least six months; a smaller retentionDays is refused.
  *   now      () => milliseconds, for tests. Defaults to Date.now.
  *
  * The returned function carries `stats()`, `flush()`, `purge()` and `close()`.
