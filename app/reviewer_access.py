@@ -203,7 +203,8 @@ _sweeper: asyncio.Task | None = None
 @router.on_event("startup")
 async def _start() -> None:
     """Runs after the pool and the key set exist: app/main.py registers its own
-    startup handlers before it includes this router."""
+    startup handlers before it includes this router. Runs again from there when
+    the database came up after the API."""
     global _sweeper
     from app import main as m
     if m.db_pool is None:
@@ -214,7 +215,8 @@ async def _start() -> None:
         await sweep_once(m.db_pool, m.API_KEY_DIGESTS)
     except Exception as e:  # noqa: BLE001 - the API starts without this route rather than not at all
         logger.error("reviewer access start failed: %s", type(e).__name__)
-    _sweeper = asyncio.create_task(_sweep_forever())
+    if _sweeper is None or _sweeper.done():
+        _sweeper = asyncio.create_task(_sweep_forever())
 
 
 @router.on_event("shutdown")
