@@ -32,7 +32,9 @@ from app.enforcement.jws_common import (
     reject_duplicate_keys,
     split_kid,
 )
-from app.enforcement.delegation_chain import DelegationChainError, verify_delegation_chain
+from app.enforcement.delegation_chain import (
+    DelegationChainError, _parse_rfc3339, verify_delegation_chain,
+)
 from app.enforcement.did_key import KeyResolutionError, require_current_key
 from app.enforcement.subject_binding import SubjectBindingError, verify_subject_binding
 
@@ -62,6 +64,21 @@ async def _resolve_moltrust_ed25519(signing_did: str, kid: str, conn) -> bytes:
         return await require_current_key(conn, signing_did, kid)
     except KeyResolutionError as e:
         raise AcceptanceError(f"signing DID: {e}")
+
+
+_MEMBER_TYPES = (("mandate", dict, "an object"), ("constraints", list, "an array"),
+                 ("validity", dict, "an object"))
+
+
+def _require_member_types(aae: dict) -> None:
+    """§5 Step 2: a member of the wrong JSON type is a rejection."""
+    for name, kind, wanted in _MEMBER_TYPES:
+        if not isinstance(aae[name], kind):
+            raise AcceptanceError(f"credentialSubject.aae.{name} must be {wanted}, "
+                                  f"not {type(aae[name]).__name__}")
+    if "delegation" in aae["mandate"] and not isinstance(aae["mandate"]["delegation"], dict):
+        # delegation_chain.py reads anything but an object as "not delegated".
+        raise AcceptanceError("mandate.delegation must be an object")
 
 
 async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, str]:
@@ -135,6 +152,7 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     aae = cs.get("aae")
     if not isinstance(aae, dict) or not all(k in aae for k in ("mandate", "constraints", "validity")):
         raise AcceptanceError("credentialSubject.aae must contain mandate, constraints, validity")
+    _require_member_types(aae)
 
     # --- signing-authority: the signing DID MUST equal the VC issuer. A delegated AAE
     # narrows this further in Step 9, where both must also equal delegator_did. ---
@@ -144,11 +162,26 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     return vc, signing_did, payload_bytes, issuer_trust_tier
 
 
+def _valid_from(vc: dict) -> str | None:
+    """The validFrom of the credential (§2.4), None when it carries none. null counts as
+    absent, as in envelope_proof.py. Anything but a timestamp is a rejection: nobody
+    could say whether it has been reached."""
+    value = vc.get("validFrom")
+    if value is not None:
+        try:
+            _parse_rfc3339(value, "validFrom")
+        except (DelegationChainError, OverflowError) as e:
+            raise AcceptanceError(f"AAE {vc['id']}: validFrom is not usable: {e}")
+    return value
+
+
 def _ancestor_record(vc: dict) -> dict:
-    """What Step 8 needs to ask about an ancestor, now and at every evaluation."""
+    """What Steps 3 and 8 need of an ancestor, now and at every evaluation. Its
+    not_before is not in here: the walk has the child's start no earlier."""
     subject = vc["credentialSubject"]
     return {"aae_id": vc["id"], "issuer_did": vc["issuer"], "subject_did": subject["id"],
-            "revocation_check": subject["aae"]["validity"].get("revocation_check")}
+            "revocation_check": subject["aae"]["validity"].get("revocation_check"),
+            "valid_from": _valid_from(vc)}
 
 
 async def _core_for_ancestor(aae_jws: str, conn) -> tuple[dict, str]:
@@ -164,17 +197,20 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
     Returns the verified envelope fields (incl. raw_canonical = exact signed bytes,
     issuer_trust_tier) on success; raises AcceptanceError (fail-closed) on any failure.
 
-    SCOPE: temporal validity (§5 Step 3), single_use (Step 5), action and constraint
+    SCOPE: the validity window (§5 Step 3), single_use (Step 5), action and constraint
     evaluation (Step 6+7) are enforced by the Evaluator at evaluate-time, and so is the
     revocation status (Step 8) of the presented AAE. The status of the ancestors is not
     asked here, because this function holds a database connection: `ancestors` lists what
     to ask, parent first, and the caller asks before it stores anything
-    (evaluator.eval_ancestor_revocation). did:web resolution and ancestor retrieval over
+    (evaluator.eval_ancestor_revocation). `valid_from` here and in `ancestors` is the
+    validFrom of each credential, well-formed but not compared with the clock: the caller
+    does that too (evaluator.valid_from_denial). did:web resolution and ancestor retrieval over
     delegator_aae_uri are deferred; see docs/specs/d1-acceptance-gate-design.md.
     """
     vc, signing_did, payload_bytes, issuer_trust_tier = await _verify_envelope_core(aae_jws, conn)
     cs = vc["credentialSubject"]
     aae = cs["aae"]
+    valid_from = _valid_from(vc)  # before Step 4: a form error does not cost the nonce
 
     # --- Step 4: subject-binding challenge-response (holder proof-of-possession) ---
     if not isinstance(subject_challenge_jws, str) or not subject_challenge_jws:
@@ -199,8 +235,16 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
         chain = await verify_delegation_chain(
             vc, aae_jws=aae_jws, ancestor_jws=ancestor_jws, conn=conn,
             verify_core=ancestor_core, signing_did=signing_did)
+    except AcceptanceError:
+        raise
     except DelegationChainError as e:
         raise AcceptanceError(f"delegation chain rejected: {e}")
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as e:
+        # Members of an ancestor in a shape the walk does not expect, a missing
+        # delegation.depth for one. Same answer as in envelope_proof.py.
+        raise AcceptanceError(
+            f"delegation chain unreadable ({type(e).__name__}): a member of mandate.delegation, "
+            "constraints or validity is missing or has the wrong type")
 
     return {
         "raw_canonical": payload_bytes,      # exact signed bytes (-> aae_ref = sha256(raw_canonical))
@@ -211,6 +255,7 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
         "mandate": aae["mandate"],
         "constraints": aae["constraints"],
         "validity": aae["validity"],
+        "valid_from": valid_from,
         "aae_version": str(aae.get("aae_version", "1.0")),
         "taxonomy_version": str(aae.get("taxonomy_version", "1.0")),
         "issuer_trust_tier": issuer_trust_tier,

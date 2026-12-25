@@ -40,8 +40,9 @@ def test_a_submit_that_lost_the_check_is_reported(old, new, finding):
 
 
 def test_an_evaluation_that_lost_the_check_is_reported():
-    source = _without(EVALUATOR, "evaluations.extend(await _eval_stored_ancestors("
-                                 "mandate, mandate_ref, conn))", "pass")
+    source = _without(EVALUATOR, "evaluations.extend(await _eval_stored_ancestors(\n"
+                                 "                            mandate, mandate_ref, conn, now))",
+                      "pass")
     out = check.wiring(MAIN, source)
     assert len(out) == 1 and "stored ancestors" in out[0], out
 

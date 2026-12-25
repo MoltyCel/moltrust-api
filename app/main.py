@@ -93,7 +93,7 @@ from app.enforcement.envelope_store import (
     ensure_ancestors_table, persist_envelope, validate_envelope, EnvelopeValidationError,
 )
 from app.enforcement.evaluator import (
-    ancestor_denial, eval_ancestor_revocation, evaluate_envelope,
+    ancestor_denial, eval_ancestor_revocation, evaluate_envelope, valid_from_denial,
 )
 from app.enforcement.acceptance_gate import verify_aae_jws, AcceptanceError
 from app.enforcement.delegation_chain import MAX_ANCESTORS
@@ -11007,7 +11007,9 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
     AAEs of a delegated envelope inline; retrieval over delegator_aae_uri is deferred.
     422 invalid/unverifiable, 409 single_use collision. The revocation_check of every
     ancestor is looked up: 422 with `code` ancestor_revoked or
-    ancestor_revocation_unknown, and the id of that AAE in `ancestor`.
+    ancestor_revocation_unknown, and the id of that AAE in `ancestor`. Before the
+    validFrom of the AAE or of an ancestor: 422 with `code` valid_from_in_future or
+    ancestor_valid_from_in_future.
     """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -11046,6 +11048,11 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
                 raise HTTPException(422, f"AAE rejected: {e}")
             except NotImplementedError as e:
                 raise HTTPException(422, str(e))  # did:web = Phase B (egress-proxy)
+        early = valid_from_denial(v["valid_from"], v["ancestors"])
+        if early:
+            return JSONResponse(status_code=422, content={
+                "detail": f"AAE rejected: {early['reason']}", "code": early["code"],
+                **({"ancestor": early["ancestor"]} if "ancestor" in early else {})})
         # Step 8 for the ancestors, with the connection back in the pool: how long the
         # answer takes is up to a host the envelope names.
         denial = ancestor_denial(await eval_ancestor_revocation(v["ancestors"]))
