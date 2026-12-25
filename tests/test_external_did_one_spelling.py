@@ -68,7 +68,7 @@ def _spellings(address):
 
 async def _prove(client, did, key, ext):
     import app.main as m
-    wallet = "0x" + secrets.token_hex(20)
+    wallet = "0x" + ext[-40:].lower()  # the account the DID names
     async with m.db_pool.acquire() as conn:
         await conn.execute("UPDATE agents SET wallet_address = $1, wallet_chain = 'base' WHERE did = $2", wallet, did)
     return await client.post("/identity/bridge", headers={"X-API-Key": key}, json={
