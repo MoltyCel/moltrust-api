@@ -82,6 +82,8 @@ async def spend(conn, username: str, secret_b32: str, code: str | None) -> str:
     INVALID use nothing up. A database error is raised, never read as OK."""
     if not code:
         return MISSING
+    if not secret_b32:  # an empty key has codes too, and anybody can compute them
+        return INVALID
     step = matching_step(secret_b32, code)
     if step is None:
         return INVALID

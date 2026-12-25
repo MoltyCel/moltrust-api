@@ -1,6 +1,7 @@
 """Second factor for /admin/login (app/admin_totp.py, 2026-10-08)."""
 import asyncio
 import pathlib
+import time
 
 import pytest
 
@@ -30,6 +31,12 @@ def test_matching_step_refuses_old_wrong_and_malformed_codes():
                                                            int(NOW // 30), int(NOW // 30) + 1)
     for bad in ("", None, "12345a", "1234567", " "):
         assert totp.matching_step(SECRET, bad, now=NOW) is None
+
+
+def test_an_empty_secret_accepts_no_code():
+    code = totp.totp_at("", time.time())
+    for empty in ("", None):
+        assert _run(totp.spend(_Conn(), "bernd", empty, code)) == totp.INVALID
 
 
 class _Conn:
