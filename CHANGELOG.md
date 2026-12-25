@@ -4,6 +4,29 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-AAE-VALIDFROM-1225 — an AAE is refused before its validFrom
+
+- Live since 25.12.2026. `POST /vc/aae/submit` refuses an AAE whose `validFrom`
+  is ahead with `422` and `code` `valid_from_in_future`. If it is the
+  `validFrom` of an ancestor, the code is `ancestor_valid_from_in_future` and
+  `ancestor` holds the id of that AAE. Nothing is stored. The subject challenge
+  is used up by then; request a new one.
+- A `validFrom` that is not an RFC 3339 timestamp with an offset is a `422` too.
+  `null` counts as absent.
+- `POST /vc/aae/evaluate` answers `DENY` with the same codes, in an evaluation
+  of type `validity` for the presented AAE and `ancestor_validity` for an
+  ancestor. The clock skew is the 30 seconds of `not_before`. Until now both
+  routes read only `validity.not_before`.
+- AAEs stored before this deploy: the `validFrom` of the AAE itself is read from
+  its signed bytes. That of an ancestor was not recorded, so evaluate denies
+  such a delegated AAE with `ancestor_valid_from_not_recorded`. Have it issued
+  again under a new id and submit it with `ancestor_jws`.
+- `POST /vc/aae/submit` answers `422` with the reason when `mandate`,
+  `constraints`, `validity` or `mandate.delegation` has the wrong JSON type, or
+  when an ancestor has no usable `delegation.depth`. Until then some of these
+  ended in a server error, and a `delegation` that was not an object was stored
+  as not delegated.
+
 ## Live with the deploy of ops FIX-MAILLINK-KLICK-1225 — opening a confirmation link no longer confirms the address
 
 - Live since 25.12.2026. `GET /billing/confirm-email?token=…` changes nothing.
