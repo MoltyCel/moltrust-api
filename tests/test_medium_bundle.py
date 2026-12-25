@@ -159,10 +159,10 @@ def test_api_key_check_still_accepts_and_rejects():
 
 def test_no_plain_equality_left_on_admin_key():
     """M4 — every ADMIN_KEY comparison goes through compare_digest."""
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    source = open(os.path.join(root, "app", "main.py")).read()
-    assert "admin_key == expected" not in source
-    assert "admin_key == expected_admin" not in source
+    from scripts import check_admin_key_compare as check
+    good, problems = check.find(check.read_tree(check.ROOT))
+    assert good >= 15
+    assert problems == []
 
 
 def test_verify_api_key_does_not_use_set_membership():
