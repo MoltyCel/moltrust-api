@@ -27,6 +27,8 @@ BESTELLT = {
     "workers/content_scout/pipeline.py": "Content-Scout",
 }
 # What shared the kind until 12.11.2026 and stays filed.
+# agents/watchdog.py left the list on 23.12.2026: its one report under this kind
+# was about the Smithery rescan and went with the check.
 ABGELEGT = (
     "scripts/threadwatch.py",
     "scripts/w3c_listwatch.py",
@@ -34,7 +36,6 @@ ABGELEGT = (
     "agents/ai_review.py",
     "agents/ai_review_v2.py",
     "scripts/concept_review.py",
-    "agents/watchdog.py",
 )
 
 
