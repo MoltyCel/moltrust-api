@@ -66,6 +66,9 @@ async def env(app_module):
             pr = await reseller.create_reseller(conn, login, "pw-correct-horse", 400,
                                                 display_name=login.upper(),
                                                 email=f"{login}@test.local")
+            # The start password has been changed, as in tests/test_reseller_portal.py.
+            await conn.execute("UPDATE reseller_accounts SET password_change_required = false "
+                               "WHERE payer_ref = $1", pr)
             tok, _ = await reseller._issue_session(conn, pr)
         payers.append(pr)
         return pr, tok
