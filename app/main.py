@@ -5676,7 +5676,14 @@ class IssueVCRequest(BaseModel):
     # before the handler ran.
     delegation_chain: list[str] | None = Field(
         default=None, max_length=1000,
-        description="DIDs of the delegation chain; more than 8 hops is refused with 400")
+        description="DIDs of the delegation chain, ending at subject_did; more than 8 hops is "
+                    "refused with 400. The DID before subject_did is the parent and needs "
+                    "delegation_proof")
+    delegation_proof: str | None = Field(
+        default=None, max_length=100000,
+        description="Token the parent minted for subject_did with POST /delegation/create, "
+                    "capability delegation/record on moltrust:delegation. Without it a chain "
+                    "that names a parent is refused with 403")
 
     @field_validator("subject_did")
     @classmethod
@@ -5760,11 +5767,28 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
                 "max_depth": 8,
                 "actual_depth": depth,
             })
+    # The caller is the child. That the parent delegated to it is the parent's
+    # to say (ops DEFEKT-API-1223); the admin key does not say it either.
     try:
-        vc = await issue_and_store_vc(body.subject_did, body.credential_type, chain,
-                                      hybrid=hybrid)
+        delegation = _ucan.prove_parent(chain, body.subject_did, body.delegation_proof)
+    except _ucan.DelegationRefused as e:
+        return JSONResponse(status_code=e.status, content={
+            "error": e.error, "detail": e.detail, "hint": _ucan.RECORD_HINT})
+    if delegation:
+        refused = await _revocation_guard.refuse_revoked(
+            db_pool, None, {"parent": delegation.parent_did})
+        if refused:
+            return refused
+    try:
+        vc = await issue_and_store_vc(body.subject_did, body.credential_type,
+                                      delegation=delegation, hybrid=hybrid)
     except _hybrid.HybridUnavailable as e:
         return _hybrid_unavailable_response(e.reason)
+    except _ucan.DelegationNotRecorded as e:
+        logger.error("credentials/issue: delegation row not written (%s)", e)
+        return JSONResponse(status_code=503, content={
+            "error": "delegation_not_recorded",
+            "detail": "the delegation could not be recorded; no credential was stored or charged"})
     if _asks_for_vc(request):
         # Not application/json, so neither renew_at_middleware nor the content
         # filter touches the signed document.
@@ -5773,15 +5797,18 @@ async def issue_vc(request: Request, body: IssueVCRequest, api_key: str = Depend
     return vc
 
 
-async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list | None = None,
-                             *, hybrid: bool = False) -> dict:
+async def issue_and_store_vc(subject_did: str, credential_type: str, *,
+                             delegation: "_ucan.ProvenDelegation | None" = None,
+                             hybrid: bool = False) -> dict:
     """Issue, store and publish one credential: the one path every issued VC takes.
 
     POST /credentials/issue and the leak canary (app/leak_canary.py) both come
     through here, so a canary is issued, stored and published exactly like any
     other credential. A second path would be the first place the two differ.
+
+    With `delegation` the row parent -> subject is stored in the transaction of
+    the credential: both or neither, DelegationNotRecorded when the row fails.
     """
-    chain = chain or []
     reputation = {"score": 0.0, "total_ratings": 0}
     if db_pool and DID_PATTERN.match(subject_did):
         async with db_pool.acquire() as conn:
@@ -5801,15 +5828,29 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
                           credential_status=await _status_list.reserve_from(db_pool, subject_did))
     if db_pool:
         async with db_pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)""",
-                subject_did, credential_type, vc["issuer"],
-                datetime.datetime.fromisoformat(vc_valid_from(vc).replace("Z","")),
-                datetime.datetime.fromisoformat(vc_valid_until(vc).replace("Z","")),
-                get_primary_proof_value(vc),
-                json.dumps(vc)
-            )
+            async with conn.transaction():
+                await conn.execute(
+                    """INSERT INTO credentials (subject_did, credential_type, issuer, issued_at, expires_at, proof_value, raw_vc)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+                    subject_did, credential_type, vc["issuer"],
+                    datetime.datetime.fromisoformat(vc_valid_from(vc).replace("Z","")),
+                    datetime.datetime.fromisoformat(vc_valid_until(vc).replace("Z","")),
+                    get_primary_proof_value(vc),
+                    json.dumps(vc)
+                )
+                if delegation:
+                    try:
+                        await conn.execute(
+                            """INSERT INTO agent_delegations
+                               (parent_did, child_did, aae_id, credential_type, hop_depth, created_at)
+                               VALUES ($1, $2, $3, $4, $5, NOW())
+                               ON CONFLICT (parent_did, child_did, aae_id) DO NOTHING""",
+                            delegation.parent_did, delegation.child_did,
+                            vc.get("id", get_primary_proof_value(vc)[:32]),
+                            credential_type, delegation.hop_depth,
+                        )
+                    except _revocation_guard.LOOKUP_ERRORS as exc:
+                        raise _ucan.DelegationNotRecorded(type(exc).__name__) from exc
 
             # IPFS: since ops IP-1 only the credential's hash is pinned; the
             # full credential is kept in vc_archive (non-blocking, as before).
@@ -5829,25 +5870,6 @@ async def issue_and_store_vc(subject_did: str, credential_type: str, chain: list
             if ipfs_cid:
                 vc["ipfs_cid"] = ipfs_cid
                 vc["ipfs_url"] = get_ipfs_url(ipfs_cid)
-
-
-            # Track delegation relationship (ZeroID Feature 2)
-            if chain and len(chain) >= 2:
-                parent_did = chain[-2] if len(chain) >= 2 else None
-                if parent_did and DID_PATTERN.match(parent_did):
-                    try:
-                        await conn.execute(
-                            """INSERT INTO agent_delegations
-                               (parent_did, child_did, aae_id, credential_type, hop_depth, created_at)
-                               VALUES ($1, $2, $3, $4, $5, NOW())
-                               ON CONFLICT (parent_did, child_did, aae_id) DO NOTHING""",
-                            parent_did, subject_did,
-                            vc.get("id", get_primary_proof_value(vc)[:32]),
-                            credential_type,
-                            len(chain) - 1,
-                        )
-                    except Exception:
-                        pass  # Non-critical: don't break VC issuance
 
     await update_last_seen(subject_did)
     return vc
