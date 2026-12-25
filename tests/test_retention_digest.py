@@ -42,10 +42,34 @@ def test_state_path_follows_the_notify_state_dir(state_dir):
 
 
 def test_trigger_successful_run_renders_the_counts():
+    R.record(ok=True, request_log=1234, contact_inbox=2, known_callers=7,
+             days=31, now=LAUF)
+    assert R.lines(NOW) == [
+        "DSGVO Retention: 1234 request_log, 2 contact_inbox, 7 known_callers "
+        "gelöscht, 31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
+
+
+def test_trigger_a_skipped_table_is_named_and_not_a_zero():
     R.record(ok=True, request_log=1234, contact_inbox=2, days=31, now=LAUF)
     assert R.lines(NOW) == [
         "DSGVO Retention: 1234 request_log, 2 contact_inbox gelöscht, "
-        "31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
+        "known_callers NICHT bereinigt, 31 Tage verdichtet (Lauf 19.10. 03:30Z)"]
+
+
+def test_trigger_a_failed_address_rule_is_named():
+    R.record(ok=True, request_log=1, contact_inbox=0, known_callers=0, days=31, now=LAUF,
+             addresses={"agents.registration_ip": 5, "gate_events.caller_ip": None,
+                        "ip_geo_cache.ip_prefix": 2})
+    (line,) = R.lines(NOW)
+    assert line.endswith("(Lauf 19.10. 03:30Z); 7 Netzadressen entfernt, "
+                         "NICHT bereinigt: gate_events.caller_ip")
+
+
+def test_silence_a_complete_address_run_names_no_table():
+    R.record(ok=True, request_log=1, known_callers=0, days=31, now=LAUF,
+             addresses={"agents.registration_ip": 0})
+    (line,) = R.lines(NOW)
+    assert line.endswith("; 0 Netzadressen entfernt")
 
 
 def test_trigger_aborted_run_is_named_as_aborted():
@@ -89,8 +113,8 @@ class _Conn:
 
     async def execute(self, sql, *args):
         self.sql.append(sql)
-        if "INSERT INTO known_callers" in sql:
-            return "INSERT 0 3"
+        if "DELETE FROM known_callers" in sql:
+            return "DELETE 3"
         if "DELETE FROM request_log" in sql:
             return "DELETE 1234"
         if "DELETE FROM contact_inbox" in sql:
@@ -139,8 +163,8 @@ def test_silence_successful_run_sends_nothing_itself(monkeypatch):
     assert gesendet == []
     assert any("DELETE FROM request_log" in s for s in conn.sql)
     (line,) = R.lines(dt.datetime.now(UTC))
-    assert line.startswith("DSGVO Retention: 1234 request_log, 2 contact_inbox "
-                           "gelöscht, 31 Tage verdichtet (Lauf ")
+    assert line.startswith("DSGVO Retention: 1234 request_log, 2 contact_inbox, "
+                           "3 known_callers gelöscht, 31 Tage verdichtet (Lauf ")
 
 
 def test_trigger_aborted_rollup_alerts_immediately_via_notify(monkeypatch):
@@ -151,7 +175,10 @@ def test_trigger_aborted_rollup_alerts_immediately_via_notify(monkeypatch):
     assert text == ("Retention aborted: usage rollup failed (RuntimeError). "
                     "request_log was NOT pruned.")
     assert kw == {"channel": notify.ALERTS, "art": "dsgvo-retention"}
-    assert not any("DELETE" in s for s in conn.sql)
+    # No usage figure is computed from the address columns, so their limit holds
+    # in an abort too. The log and the messages stay.
+    assert not any(f"DELETE FROM {t}" in s for s in conn.sql
+                   for t in ("request_log", "contact_inbox"))
     (line,) = R.lines(dt.datetime.now(UTC))
     assert "abgebrochen" in line
 
@@ -209,11 +236,11 @@ def _digest(tmp_path, monkeypatch):
 
 
 def test_trigger_digest_carries_the_retention_line(tmp_path, monkeypatch):
-    R.record(ok=True, request_log=1234, contact_inbox=2, days=31,
+    R.record(ok=True, request_log=1234, contact_inbox=2, known_callers=7, days=31,
              now=dt.datetime.now(UTC) - dt.timedelta(hours=1))
     text = _digest(tmp_path, monkeypatch)
-    assert "DSGVO Retention: 1234 request_log, 2 contact_inbox gelöscht, " \
-           "31 Tage verdichtet" in text
+    assert "DSGVO Retention: 1234 request_log, 2 contact_inbox, 7 known_callers " \
+           "gelöscht, 31 Tage verdichtet" in text
 
 
 def test_trigger_digest_says_no_run_without_state(tmp_path, monkeypatch):

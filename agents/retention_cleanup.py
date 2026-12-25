@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """DSGVO Retention: delete request_log entries older than 30 days. Daily cron.
 
-Before pruning, every external IP MIN(ts) is frozen into the known_callers
-ledger (ON CONFLICT DO NOTHING) so retention can never strip an IP history
-and let it re-float as "truly new" in traffic_monitor.
+No address is copied out of request_log before the pruning. Until 23.12.2026
+every one of them went into known_callers, which nothing ever deleted (ops
+KNOWN-CALLERS-FRIST-1223). What that table still holds goes after the same 30
+days, and so does every other stored caller address (app/address_retention.py,
+ops FIX-IP-FRISTEN-1223).
 """
 import asyncio, logging, os
 
@@ -16,7 +18,7 @@ import sys
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify
+from app import address_retention, notify
 from scripts import retention_status
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
@@ -27,6 +29,10 @@ log = logging.getLogger("retention")
 # message arrived, and short enough not to become a standing liability.
 CONTACT_RETENTION_MONTHS = 12
 
+# The same limit as request_log, where the addresses came from.
+# docs/invariants/c-known-callers-within-retention.yaml checks it, with one day
+# on top for the gap between two runs.
+KNOWN_CALLERS_RETENTION_DAYS = 30
 
 
 def _record(**kw):
@@ -46,24 +52,21 @@ async def main():
     import asyncpg
     conn = await asyncpg.connect(user="moltstack", database="moltstack")
     try:
-        # Freeze every external IP true first_seen into the known_callers ledger
-        # BEFORE pruning, so retention can never strip an IP history and let it
-        # re-float as "truly new". ON CONFLICT DO NOTHING keeps curated/existing
-        # rows. Trusted-prefix list mirrors traffic_monitor.TRUSTED_PREFIXES.
-        backfill = await conn.execute("""
-            INSERT INTO known_callers (ip, first_seen, label, category)
-            SELECT ip, MIN(ts), NULL, 'auto'
-            FROM request_log
-            WHERE ip IS NOT NULL
-              AND ip NOT LIKE '127.%'     AND ip <> '::1'
-              AND ip NOT LIKE '10.%'      AND ip NOT LIKE '172.16.%'
-              AND ip NOT LIKE '192.168.%' AND ip NOT LIKE '88.99.%'
-              AND ip NOT LIKE '116.202.%' AND ip NOT LIKE '46.225.175.%'
-            GROUP BY ip
-            ON CONFLICT (ip) DO NOTHING
-        """)
-        backfilled = int(backfill.split()[-1]) if backfill else 0
-        log.info("Ledger backfill: %d new IP(s) frozen before pruning", backfilled)
+        # Before the rollup, so an abort below does not keep the addresses: no
+        # usage figure is computed from this table.
+        known_deleted = None
+        try:
+            known_result = await conn.execute(
+                "DELETE FROM known_callers "
+                "WHERE first_seen < NOW() - ($1::int * INTERVAL '1 day')",
+                KNOWN_CALLERS_RETENTION_DAYS,
+            )
+            known_deleted = int(known_result.split()[-1]) if known_result else 0
+            log.info("Caller ledger: %d row(s) older than %d days deleted",
+                     known_deleted, KNOWN_CALLERS_RETENTION_DAYS)
+        except Exception as exc:
+            log.error("Caller ledger retention skipped (%s)", type(exc).__name__)
+        addresses = await address_retention.clear_expired(conn)
 
         # Aggregate before deleting. Scheduling the rollup as its own cron entry
         # would make the ordering a matter of clock luck; calling it here makes
@@ -120,7 +123,7 @@ async def main():
         # sind Routine und stehen als eine Zeile in der Sammelmeldung
         # (scripts/selftest.py --digest, ueber scripts/retention_status.py).
         _record(ok=True, request_log=deleted, contact_inbox=contact_deleted,
-                days=days)
+                known_callers=known_deleted, addresses=addresses, days=days)
     finally:
         await conn.close()
 

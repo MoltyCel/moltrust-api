@@ -1,0 +1,29 @@
+id: c-address-columns-within-retention
+titel: Every column with a caller address has a limit, and no value is past it
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Read-only. OVERDUE names a column whose limit is not kept, UNLISTED a column
+  # with addresses that app/address_retention.py does not know, MISSING a listed
+  # column that is gone. Counts and names only, no address. The limits carry one
+  # day on top, because agents/retention_cleanup.py runs once a day at 03:30 UTC.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    /home/moltstack/moltstack/venv/bin/python scripts/check_address_columns.py
+erwartung:
+  operator: contains
+  wert: "ADDRESS COLUMNS OK"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-IP-FRISTEN-1223). request_log is deleted after 30 days.
+  gate_events, agents, email_path_registrations, x402_free_calls, ip_geo_cache
+  and caller_labels kept the shortened address of the same callers without an end
+  date, x402_verify_calls the full one (ops FIX-X402-VERIFY-IP-1223), and
+  usage_registrations, reseller_applications, evidence_ops and evidence_meter a
+  hash of it. No program removed either, and the privacy notice
+  named only the log. Each table had been added on its own, and nothing asked
+  for a limit. This check does: a new address column is red until somebody
+  writes down what it is for and when it goes.
