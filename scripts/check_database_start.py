@@ -8,7 +8,7 @@ would be missing after such a start, without an error anywhere. This check reads
 app/ (AST, nothing is imported or executed) and counts
 
 - a startup handler that uses `db_pool` and is not called in `_finish_db_start`,
-- a second place that creates the pool of app/main.py,
+- a function of app/main.py other than `startup` that creates a pool,
 - a `startup` that does not hand a failed connect to `_retry_db_start`.
 
 Seen is a use of `db_pool` in the handler itself. A handler that hides it in a
@@ -73,7 +73,7 @@ def findings(app: Path) -> list[str]:
                     main[node.name] = node
                 if _is_startup_handler(node):
                     handlers.append(("" if is_main else path.stem, node, path.relative_to(app.parent)))
-    missing = {"startup", "_connect_db", "_finish_db_start"} - set(main)
+    missing = {"startup", "_finish_db_start"} - set(main)
     if missing or not handlers:
         raise LookupError(f"app/main.py has no {', '.join(sorted(missing)) or 'startup handler'}")
 
@@ -84,8 +84,8 @@ def findings(app: Path) -> list[str]:
             out.append(f"{path}:{func.lineno}: {func.name} uses the pool at the start "
                        "and is not repeated in _finish_db_start")
     for name, func in main.items():
-        if name != "_connect_db" and "create_pool" in _names(ast.walk(func)):
-            out.append(f"app/main.py:{func.lineno}: {name} creates a pool besides _connect_db")
+        if name != "startup" and "create_pool" in _names(ast.walk(func)):
+            out.append(f"app/main.py:{func.lineno}: {name} creates a pool besides startup")
     caught = [n for h in _own_nodes(main["startup"]) if isinstance(h, ast.ExceptHandler) for n in ast.walk(h)]
     if ("", "_retry_db_start") not in _calls(caught):
         out.append(f"app/main.py:{main['startup'].lineno}: a failed connect in startup is not tried again")

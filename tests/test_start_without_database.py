@@ -196,12 +196,15 @@ async def test_keys_the_start_could_not_read_are_read_later(monkeypatch):
     async def nothing():
         pass
 
+    async def no_second_pool():
+        raise AssertionError("the pool is there")
+
     pool = PoolThatFailsOnce(stored_form("mt_late"))
     monkeypatch.setattr(m, "db_pool", pool)
     monkeypatch.setattr(m, "DB_RETRY_SECONDS", 0)
     monkeypatch.setattr(m, "_db_start_task", None)
     monkeypatch.setattr(m, "API_KEY_DIGESTS", set())
-    monkeypatch.setattr(m, "_ensure_tables", nothing)
+    monkeypatch.setattr(m, "startup", no_second_pool)
     monkeypatch.setattr(reviewer_access, "_start", nothing)
 
     assert await m.load_api_keys() is False

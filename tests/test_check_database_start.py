@@ -10,21 +10,21 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_database_start.py"
 
 MAIN = """
-async def _connect_db():
-    global db_pool
-    db_pool = await asyncpg.create_pool()
-
 async def _finish_db_start():
-    await _connect_db()
+    await startup()
     await other._start()
     await load_api_keys()
 
 @app.on_event("startup")
 async def startup():
+    global db_pool
     try:
-        await _connect_db()
+        db_pool = await asyncpg.create_pool()
     except Exception:
         _retry_db_start()
+
+@app.on_event("startup")
+async def start_schedulers():
     async def later():
         await run(db_pool)
     schedule(later)
@@ -72,6 +72,7 @@ def test_a_step_without_the_pool_and_a_job_that_runs_later_are_no_finding(tree):
 
 @pytest.mark.parametrize("main, other, named", [
     (MAIN.replace("    await load_api_keys()\n", ""), OTHER, "load_api_keys uses the pool"),
+    (MAIN.replace("    await startup()\n", ""), OTHER, "startup uses the pool"),
     (MAIN.replace("    await other._start()\n", ""), OTHER, "_start uses the pool"),
     (MAIN.replace("other._start()", "third._start()"), OTHER, "_start uses the pool"),
     (MAIN.replace("await fetch()", "await warm(db_pool)"), OTHER, "warm_cache uses the pool"),

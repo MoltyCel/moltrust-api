@@ -296,31 +296,24 @@ DB_RETRY_SECONDS = 5
 _db_start_task: asyncio.Task | None = None
 
 
-async def _connect_db() -> None:
-    global db_pool
-    # On the server: the local socket, no password (app/db_login.py).
-    from app.db_login import db_login
-    db_pool = await asyncpg.create_pool(**db_login(), min_size=2, max_size=10)
-
-
 async def _finish_db_start() -> None:
-    """Do what the startup handlers could not, once PostgreSQL answers.
+    """Repeat the startup handlers that use the pool, once PostgreSQL answers.
 
-    Until 25.12.2026 an API that started before its database ran without it until
-    somebody restarted it (ops DEFEKT-API-START-OHNE-DB-1224). Every startup
-    handler that uses the pool is repeated here; scripts/check_database_start.py
-    turns red on one that is not. The keys come last: the reviewer step first
-    ends the keys whose time is over, and until the keys are there no caller is
-    let in on them.
+    Until 25.12.2026 an API that started without its database ran without it until
+    somebody restarted it (ops DEFEKT-API-START-OHNE-DB-1224).
+    scripts/check_database_start.py turns red on a handler that uses the pool and
+    is not repeated here. The keys come last: the reviewer step first ends the
+    keys whose time is over, and until the keys are there no caller gets in on them.
     """
     from app import reviewer_access
+    from app.db_login import db_login
     began, failed = time.monotonic(), 0
     while True:
         await asyncio.sleep(DB_RETRY_SECONDS)
         try:
             if db_pool is None:
-                await _connect_db()
-            await _ensure_tables()
+                await (await asyncpg.connect(**db_login())).close()
+                await startup()
             await reviewer_access._start()
             if await load_api_keys():
                 logger.info("database connected %.0f s after the start, start complete",
@@ -342,8 +335,19 @@ def _retry_db_start() -> None:
         _db_start_task = asyncio.get_running_loop().create_task(_finish_db_start())
 
 
-async def _ensure_tables() -> None:
-    """Create what is missing. Safe to repeat."""
+@app.on_event("startup")
+async def startup():
+    """The pool and the tables. Runs again from _finish_db_start."""
+    global db_pool
+    # The marker c-app-info-reaches-journal looks for after each start.
+    logger.info("app logging ready: INFO from moltrust reaches stderr")
+    # On the server: the local socket, no password (app/db_login.py).
+    from app.db_login import db_login
+    try:
+        db_pool = await asyncpg.create_pool(**db_login(), min_size=2, max_size=10)
+    except Exception as e:
+        print(f"DB pool warning: {e} - running without DB, trying again every {DB_RETRY_SECONDS} s")
+        _retry_db_start()
     # Create sports table
     if db_pool:
         try:
@@ -496,15 +500,7 @@ async def _ensure_tables() -> None:
 
 
 @app.on_event("startup")
-async def startup():
-    # The marker c-app-info-reaches-journal looks for after each start.
-    logger.info("app logging ready: INFO from moltrust reaches stderr")
-    try:
-        await _connect_db()
-    except Exception as e:
-        print(f"DB pool warning: {e} - running without DB, trying again every {DB_RETRY_SECONDS} s")
-        _retry_db_start()
-    await _ensure_tables()
+async def start_schedulers():
     # Start settlement scheduler
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
     global _settlement_scheduler
