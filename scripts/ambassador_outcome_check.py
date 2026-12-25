@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ambassador runs that found posts, replied to none and gave no reason.
+"""Ambassador runs that ended without saying why they replied to nobody.
 
 Guard for ops AMB-NULL (28.10.2026). From 27.10. to 28.10.2026 forty-two runs
 of agents/ambassador.py logged "Found 10 posts: ... 2 foreign threads that
@@ -11,8 +11,14 @@ loop passed over them without a line. Since AMB-NULL every run closes with
 A run is the stretch of log lines from "MOLTRUST AMBASSADOR — run" to its
 "Run done:" line. It is silent when it found at least one post, wrote no
 reply, and its closing line does not account for every post: no outcomes
-part, settled and found differ, the parts do not add up to the found count,
-or the run has no closing line at all. The expected count is zero.
+part, settled and found differ, or the parts do not add up to the found count.
+
+A run without a closing line is silent too, whether it found posts or not. On
+24.12.2026 the runs after the sixth comment of the day stopped at "Comment
+gate: daily cap reached (6/6)" without one; ThreadWatch counts closing lines
+and reported a stopped agent (ops DEFEKT-MOLTBOOK-BOTSCHAFTER-1224). The one
+exception is "No posts found", which names its reason; ThreadWatch reports it
+when it lasts. The expected count is zero.
 
     python3 scripts/ambassador_outcome_check.py [--hours 1] [LOG ...]
 
@@ -30,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 LINE_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\] (\w+): (.*)$")
 START = "MOLTRUST AMBASSADOR — run"
 FOUND_RE = re.compile(r"^Found (\d+) posts")
+NO_POSTS = "No posts found"
 DONE_RE = re.compile(r"^Run done: (\d+) replies")
 OUTCOMES_RE = re.compile(r"outcomes (\d+) of (\d+) posts: (.*)$")
 PART_RE = re.compile(r"(?:^|, )(\d+) [a-z_]+")
@@ -58,6 +65,8 @@ def runs(lines):
         f = FOUND_RE.match(msg)
         if f:
             cur[1] = int(f.group(1))
+        elif msg.startswith(NO_POSTS):
+            cur[1] = 0
         elif DONE_RE.match(msg):
             cur[2] = msg
             out.append(cur)
@@ -68,11 +77,15 @@ def runs(lines):
 
 
 def silent(found, closing):
-    """True when a run found posts, replied to none and left posts unaccounted."""
+    """True when a run has no closing line, or left posts it found unaccounted.
+
+    found is None when the run never got as far as reading posts, 0 when it
+    read them and said that there were none.
+    """
+    if closing is None:
+        return found != 0
     if not found:
         return False
-    if closing is None:
-        return True
     if int(DONE_RE.match(closing).group(1)) > 0:
         return False
     o = OUTCOMES_RE.search(closing)

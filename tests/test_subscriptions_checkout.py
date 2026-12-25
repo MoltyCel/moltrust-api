@@ -141,7 +141,7 @@ def _confirm(client, db, mails, key, tier="verifier_pro"):
     r = _checkout(client, key, tier)
     assert r.status_code == 202, r.text
     token = re.search(r"token=([A-Za-z0-9_\-]+)", mails[-1]["text"]).group(1)
-    assert client.get("/billing/confirm-email", params={"token": token}).status_code == 200
+    assert client.post("/billing/confirm-email", params={"token": token}).status_code == 200
     return token
 
 
@@ -234,12 +234,12 @@ def test_unconfirmed_address_gets_a_link_not_a_checkout(client, db, catalog, str
 
 
 def test_unknown_or_old_token_is_404(client, db, catalog, stripe_rec, mails):
-    assert client.get("/billing/confirm-email", params={"token": "nope"}).status_code == 404
+    assert client.post("/billing/confirm-email", params={"token": "nope"}).status_code == 404
     _checkout(client, KEY_A)
     token = re.search(r"token=(\S+)", mails[-1]["text"]).group(1)
     row = db.confirmations[("pyr_a", "ops@acme-robotics.example")]
     row["sent_at"] = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=49)
-    assert client.get("/billing/confirm-email", params={"token": token}).status_code == 404
+    assert client.post("/billing/confirm-email", params={"token": token}).status_code == 404
     assert row["confirmed_at"] is None
 
 

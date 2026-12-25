@@ -19,7 +19,8 @@ Two kinds of route reach the productive signer:
   app/main.py, which call `is_test_platform`.
 - routes acting for an agent that already exists (sports commits, signal
   provider registration, music credentials, /anchors/batch, ratings and
-  ERC-8004 validation feedback). The request carries no platform, so the doors
+  ERC-8004 validation feedback), and the scheduled anchors of the skill
+  credentials (app/skill_anchor.py). There is no platform in hand, so the doors
   for these (`anchor_for_agents`, `anchor_calldata_for_agents`,
   `reputation_feedback_for_agents`, `schedule_music_anchor`) look the platform
   up with `any_test_agent`: if any agent the transaction would be for is a test

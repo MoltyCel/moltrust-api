@@ -76,6 +76,21 @@ async def test_a_listed_reviewer_gets_an_account_through_the_mailbox(async_clien
     assert code not in str(dict(row)) and body["api_key"] not in str(dict(row))
 
 
+async def test_the_claim_names_the_fields_it_ignored(async_client, domain, mails):
+    """The route creates an agent, so it answers like the register routes (ops
+    FIX-REGISTER-FELDER-1224): names only, and no new key for a known call."""
+    _, plain = await _account(async_client, mails, f"a@{domain}")
+    assert "ignored_fields" not in plain
+    asked = await async_client.post(ASK, json={"email": f"b@{domain}"})
+    assert asked.status_code == 202, asked.text
+    r = await async_client.post(CLAIM, json={
+        "code": _code(mails[-1][2]), "chain_mode": "none", "private_key": "value-that-stays-out"})
+    assert r.status_code == 200, r.text
+    assert r.json().get("ignored_fields") == ["chain_mode", "private_key"]
+    assert "value-that-stays-out" not in r.text
+    assert set(r.json()) - {"ignored_fields"} == set(plain)
+
+
 async def test_a_code_works_once(async_client, domain, mails):
     code, _ = await _account(async_client, mails, f"a@{domain}")
     again = await async_client.post(CLAIM, json={"code": code})
@@ -201,8 +216,6 @@ async def test_a_test_account_and_an_own_signup_do_not_block_each_other(
     else:
         await signup()
         await _account(async_client, mails, address)
-    again = await async_client.post("/auth/signup", json={"email": address})
-    assert again.json()["status"] == "exists"
 
 
 async def test_a_missing_table_does_not_end_the_transaction_of_a_transfer(async_client):

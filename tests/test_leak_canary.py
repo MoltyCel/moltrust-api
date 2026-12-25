@@ -464,21 +464,27 @@ async def test_mcp_tools_issue_list_and_events(async_client, parties, app_with_l
     assert sorted(fake.tools) == ["canary_events", "canary_issue", "canary_list"]
     t = fake.tools
 
-    assert json.loads(await t["canary_issue"](parties.counterparty))["error"] == "api_key_required"
+    with pytest.raises(tools_mod.Refused) as no_key:
+        await t["canary_issue"](parties.counterparty)
+    assert json.loads(str(no_key.value))["error"] == "api_key_required"
 
-    issued = json.loads(await t["canary_issue"](parties.counterparty, ctx=_ctx(parties.issuer_key)))
+    issued = await t["canary_issue"](parties.counterparty, ctx=_ctx(parties.issuer_key))
+    tools_mod.IssuedCanary.model_validate(issued)
     assert issued["mode"] == "bound" and issued["credential"]["proof"]
     await _present(async_client, issued["credential"], parties.stranger_key)
 
-    listed = json.loads(await t["canary_list"](ctx=_ctx(parties.issuer_key)))
+    listed = await t["canary_list"](ctx=_ctx(parties.issuer_key))
+    tools_mod.CanaryPage.model_validate(listed)
     assert listed["total"] == 1 and listed["items"][0]["events"] == 1
-    events = json.loads(await t["canary_events"](canary_id=issued["canary_id"],
-                                                 ctx=_ctx(parties.issuer_key)))
+    events = await t["canary_events"](canary_id=issued["canary_id"],
+                                      ctx=_ctx(parties.issuer_key))
+    tools_mod.EventPage.model_validate(events)
     assert events["total"] == 1
     assert events["items"][0]["counterparty_did"] == parties.counterparty
 
-    refused = json.loads(await t["canary_issue"](parties.counterparty, mode="loud",
-                                                 ctx=_ctx(parties.issuer_key)))
+    with pytest.raises(tools_mod.Refused) as e:
+        await t["canary_issue"](parties.counterparty, mode="loud", ctx=_ctx(parties.issuer_key))
+    refused = json.loads(str(e.value))
     assert refused["error"] == "api_error" and refused["status"] == 422
 
 

@@ -155,7 +155,7 @@ EVALUATIONS = "SELECT count(*) FROM aae_evaluations WHERE aae_ref = $1"
 
 
 async def _stored_envelope(issuer):
-    raw = uuid.uuid4().hex.encode()
+    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
     return await _db(
         "fetchrow",
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "

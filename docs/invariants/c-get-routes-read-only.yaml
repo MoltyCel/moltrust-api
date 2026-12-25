@@ -24,3 +24,9 @@ herkunft: >
   config/get_route_writes.json, and an entry nothing needs any more is a
   finding too. It also asks the running API twice without credentials: the GET
   has to answer 405, the POST 403. Neither call reaches the database.
+  Extended 25.12.2026 (ops FIX-MAILLINK-KLICK-1225): GET /billing/confirm-email
+  confirmed a mail address, and the list allowed it. A mail server that opens
+  links to check them thereby confirmed an address for whoever had named it, who
+  could then start the trial of the address and its domain. The POST confirms
+  since then. A route in MAILED takes no entry in the list. The behaviour against
+  Postgres is in tests/test_confirm_link_needs_a_click.py.

@@ -50,6 +50,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter
 
+from app import ignored_fields
 from app.api_key_store import stored_form
 
 logger = logging.getLogger("moltrust.reviewer_access")
@@ -101,7 +102,7 @@ class ReviewerRequest(BaseModel):
         return v
 
 
-class ReviewerClaim(BaseModel):
+class ReviewerClaim(ignored_fields.NamesIgnoredFields):
     code: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$",
                       description="The one-time code from the mail.")
 
@@ -203,7 +204,8 @@ _sweeper: asyncio.Task | None = None
 @router.on_event("startup")
 async def _start() -> None:
     """Runs after the pool and the key set exist: app/main.py registers its own
-    startup handlers before it includes this router."""
+    startup handlers before it includes this router. Runs again from there when
+    the database came up after the API."""
     global _sweeper
     from app import main as m
     if m.db_pool is None:
@@ -214,7 +216,8 @@ async def _start() -> None:
         await sweep_once(m.db_pool, m.API_KEY_DIGESTS)
     except Exception as e:  # noqa: BLE001 - the API starts without this route rather than not at all
         logger.error("reviewer access start failed: %s", type(e).__name__)
-    _sweeper = asyncio.create_task(_sweep_forever())
+    if _sweeper is None or _sweeper.done():
+        _sweeper = asyncio.create_task(_sweep_forever())
 
 
 @router.on_event("shutdown")
@@ -338,4 +341,5 @@ async def claim_reviewer_access(request: Request, body: ReviewerClaim):
                    "accounts_per_domain": ACCOUNTS_PER_DOMAIN},
         "guide": GUIDE_URL,
         "note": "Save this key. It is shown once.",
+        **ignored_fields.answer(body),
     }

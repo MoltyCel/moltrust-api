@@ -26,7 +26,9 @@ from urllib.parse import quote
 
 import httpx
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from mcp_refusal import next_step
 
 MOLCHECK_URL = "http://127.0.0.1:3006"
 
@@ -44,6 +46,107 @@ TITLES = {
 Agent = Annotated[str, Field(
     description="Public identifier of the agent: Base address (0x and 40 hex characters), "
                 "did:moltrust or did:web DID, or ERC-8004 reference. Never a key.")]
+
+
+# --- what the tools return (ops MCP-SPEC-1224) --------------------------------
+# FastMCP derives `outputSchema` from these and checks every answer against them,
+# so a client gets the fields themselves in `structuredContent`; the text block
+# carries the same JSON as before. Fields MolCheck adds later pass through. The
+# shapes are those of src/service.ts and src/types.ts in MoltyCel/molcheck.
+
+class _Answer(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+_VERDICT = ("ADHERENT: every action kept to the mandate. BREACHED: at least one did not. "
+            "NEEDS_REVIEW: some actions could not be decoded. NO_MANDATE: none is published.")
+_TIGHTNESS = ("How narrow the mandate is, 0 (allows almost anything) to 1; null without a "
+              "mandate.")
+_COMPUTED = "When the verdict was computed, ISO 8601 UTC."
+
+
+class Counts(_Answer):
+    evaluated: int = Field(description="Actions checked.")
+    adherent: int = Field(description="Actions that kept to the mandate.")
+    breached: int = Field(description="Actions that did not.")
+    inconclusive: int = Field(description="Actions that could not be decoded.")
+
+
+class VerdictAnswer(_Answer):
+    agent: str = Field(description="The agent as asked for.")
+    verdict: str = Field(description=_VERDICT)
+    mandate: Optional[dict[str, Any]] = Field(
+        description="The mandate, null when none is published.")
+    tightness: Optional[dict[str, Any]] = Field(
+        description="`score` from 0 to 1 with its factors; null without a mandate.")
+    counts: Counts
+    breaches: list[dict[str, Any]] = Field(
+        description="Actions that breached the mandate, each with its single checks and reasons.")
+    inconclusiveActions: list[dict[str, Any]] = Field(
+        description="Actions that could not be decoded, each with the reasons.")
+    window: Optional[dict[str, Any]] = Field(
+        description="Validity of the mandate, `from` and `until`; null without a mandate.")
+    recompute: dict[str, Any] = Field(description="How to compute the verdict yourself.")
+    computedAt: str = Field(description=_COMPUTED)
+    signature: Optional[dict[str, Any]] = Field(
+        None, description="Signature over the verdict, for molcheck_verify; null when unsigned.")
+
+
+class MandateAnswer(_Answer):
+    agent: str = Field(description="The agent as asked for.")
+    mandate: Optional[dict[str, Any]] = Field(
+        description="The mandate with its constraints and, under `vc`, the credential as "
+                    "published; null when none is published.")
+    mandate_tightness: Optional[dict[str, Any]] = Field(
+        None, description="`score` from 0 to 1 with its factors; null without a mandate.")
+    verdict: Optional[str] = Field(
+        None, description="NO_MANDATE when none is published, otherwise null: this tool does "
+                          "not judge.")
+
+
+class EvidenceAnswer(_Answer):
+    agent: str = Field(description="The agent as asked for.")
+    verdict: str = Field(description=_VERDICT)
+    mandate_tightness: Optional[float] = Field(description=_TIGHTNESS)
+    breaches: list[dict[str, Any]] = Field(
+        description="Transactions that breached the mandate: txHash, chain, blockNumber, "
+                    "timestamp, venues, notional, outputToken, failedChecks, reasons.")
+    needs_review: list[dict[str, Any]] = Field(
+        description="Transactions that could not be decoded: txHash and reasons.")
+    computedAt: str = Field(description=_COMPUTED)
+
+
+class RegistryEntry(_Answer):
+    agent: str = Field(description="DID of the agent.")
+    addresses: list[str] = Field(description="Its on-chain addresses.")
+    verdict: str = Field(description=_VERDICT)
+    mandate_tightness: Optional[float] = Field(description=_TIGHTNESS)
+    breaches: int = Field(description="Number of actions that breached the mandate.")
+
+
+class RegistryAnswer(_Answer):
+    count: int = Field(description="Number of agents listed.")
+    agents: list[RegistryEntry]
+    computedAt: str = Field(description=_COMPUTED)
+
+
+class SignatureCheck(_Answer):
+    present: bool = Field(description="Whether you sent a signature.")
+    valid: Optional[bool] = Field(
+        description="Whether it fits the recomputed verdict; null when it was not checked.")
+    note: str = Field(description="The same in words.")
+
+
+class VerifyAnswer(_Answer):
+    agent: str = Field(description="The agent as sent.")
+    recomputedVerdict: str = Field(description=_VERDICT)
+    tightness: Optional[dict[str, Any]] = Field(
+        description="`score` from 0 to 1 with its factors.")
+    counts: Counts
+    breaches: list[dict[str, Any]] = Field(
+        description="Actions that breached the mandate, each with its single checks and reasons.")
+    signature: SignatureCheck
+
 
 # --- read-only hard gate (mirror of the TS noSecrets scanner) ----------------
 _SECRET_KEY_NAMES = {
@@ -106,6 +209,7 @@ def reject_if_secret(**inputs: Any) -> Optional[str]:
             "error": "secret_shaped_input_rejected",
             "detail": "MolCheck MCP tools accept only public inputs (agent address / DID / mandate ref). A secret-shaped field was rejected.",
             "field": str(e),
+            "next": "Take the value out of the field and call again.",
         })
 
 
@@ -140,10 +244,12 @@ async def _call(method: str, path: str, body: Optional[dict] = None) -> dict:
         try:
             r = await client.request(method, f"{MOLCHECK_URL}{path}", json=body)
         except httpx.HTTPError:
-            raise MolCheckError("MolCheck did not answer. Try again in a minute; "
-                                "status: https://status.moltrust.ch") from None
+            raise MolCheckError("MolCheck did not answer.\n"
+                                f"Next step: {next_step(503)}") from None
     if r.status_code >= 400:
-        raise MolCheckError(f"MolCheck refused the call (HTTP {r.status_code}): {_reason(r)}")
+        step = next_step(r.status_code, retry_after=r.headers.get("retry-after", ""))
+        raise MolCheckError(f"MolCheck refused the call (HTTP {r.status_code}): {_reason(r)}\n"
+                            f"Next step: {step}")
     return r.json()
 
 
@@ -159,7 +265,7 @@ def register_molcheck_tools(mcp) -> None:
     """Register the five read-only MolCheck tools on the shared MCP server, each
     as molcheck_<name> and as the deprecated alias moltproof_<name>."""
 
-    async def verdict(agent: Agent) -> str:
+    async def verdict(agent: Agent) -> VerdictAnswer:
         """Check whether an on-chain agent kept to the mandate it committed to.
 
         Returns the verdict ADHERENT, BREACHED, NEEDS_REVIEW or NO_MANDATE with each
@@ -170,10 +276,10 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/verdict/{_segment(agent)}"), indent=2)
+            raise MolCheckError(err)
+        return await _get(f"/proof/verdict/{_segment(agent)}")
 
-    async def mandate(agent: Agent) -> str:
+    async def mandate(agent: Agent) -> MandateAnswer:
         """Show the mandate an agent committed to: allowed venues, position cap, validity.
 
         A mandate is a signed statement of what the agent is allowed to do (AAE, Agent
@@ -182,10 +288,10 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/mandate/{_segment(agent)}"), indent=2)
+            raise MolCheckError(err)
+        return await _get(f"/proof/mandate/{_segment(agent)}")
 
-    async def evidence(agent: Agent) -> str:
+    async def evidence(agent: Agent) -> EvidenceAnswer:
         """Show the verdict on an agent with the decoded transactions that breached its mandate.
 
         Use it after molcheck_verdict answered BREACHED or NEEDS_REVIEW. Returns JSON with
@@ -194,16 +300,16 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
-        return json.dumps(await _get(f"/proof/evidence/{_segment(agent)}"), indent=2)
+            raise MolCheckError(err)
+        return await _get(f"/proof/evidence/{_segment(agent)}")
 
-    async def registry() -> str:
+    async def registry() -> RegistryAnswer:
         """List the agents that committed to a mandate, each with its current verdict.
 
         Use it to find an agent to look at with molcheck_verdict or molcheck_evidence.
         Returns JSON with `count` and `agents`. Read-only, free, no API key, no input.
         """
-        return json.dumps(await _get("/proof/registry"), indent=2)
+        return await _get("/proof/registry")
 
     async def verify(
         agent: Agent,
@@ -216,7 +322,7 @@ def register_molcheck_tools(mcp) -> None:
         signature: Annotated[Optional[dict], Field(
             description="Optional: the signature object of an earlier MolCheck verdict, "
                         "to check it against the recomputed one.")] = None,
-    ) -> str:
+    ) -> VerifyAnswer:
         """Recompute a verdict from inputs you supply and check an earlier signature.
 
         Nothing is looked up: the answer depends only on the mandate and the actions in
@@ -226,11 +332,11 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent, mandate=mandate, actions=actions, signature=signature)
         if err:
-            return err
+            raise MolCheckError(err)
         body: dict = {"agent": agent, "mandate": mandate, "actions": actions}
         if signature is not None:
             body["signature"] = signature
-        return json.dumps(await _post("/proof/verify", body), indent=2)
+        return await _post("/proof/verify", body)
 
     for fn in (verdict, mandate, evidence, registry, verify):
         doc, title = fn.__doc__, TITLES[fn.__name__]

@@ -408,6 +408,8 @@ def test_the_ratchet_stays_quiet_on_a_filing():
 @pytest.fixture()
 def eingang(tmp_path, monkeypatch):
     monkeypatch.setenv("MOLTRUST_NOTIFY_STATE_DIR", str(tmp_path / "selftest"))
+    # The inbox also hands out data/notices.jsonl, and other tests write to it.
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
     from app import tagesbericht_eingang
     return tagesbericht_eingang
 
