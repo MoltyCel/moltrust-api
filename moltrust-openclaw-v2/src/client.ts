@@ -122,12 +122,22 @@ export class LRUCache<T> {
 
 export interface ClientOptions {
   fetchImpl?: typeof fetch;
+  /** Per request, in ms. */
+  timeoutMs?: number;
 }
+
+/**
+ * Below the host's 15 s budget for a tool-call gate, so that a silent API ends
+ * in our own fail-closed answer. For before_dispatch the host has no budget of
+ * its own, and one set by the operator lets the message through on expiry.
+ */
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export class MolTrustClient {
   private apiKey: string;
   private baseUrl: string;
   private fetchImpl: typeof fetch;
+  private timeoutMs: number;
   private verifyCache: LRUCache<VerifyResult>;
   private scoreCache: LRUCache<TrustScoreResult>;
   private walletCache: LRUCache<WalletScoreResult>;
@@ -141,6 +151,7 @@ export class MolTrustClient {
     while (_baseUrl.endsWith("/")) _baseUrl = _baseUrl.slice(0, -1);
     this.baseUrl = _baseUrl;
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    this.timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const ttl = cfg.cacheTtlMs ?? 300_000;
     this.verifyCache = new LRUCache<VerifyResult>(ttl);
     this.scoreCache = new LRUCache<TrustScoreResult>(ttl);
@@ -154,6 +165,7 @@ export class MolTrustClient {
     };
     if (this.apiKey) headers["x-api-key"] = this.apiKey;
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      signal: AbortSignal.timeout(this.timeoutMs),
       ...init,
       headers: { ...headers, ...((init.headers as Record<string, string>) ?? {}) },
     });

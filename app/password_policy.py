@@ -11,6 +11,10 @@ Until 23.12.2026 create_reseller took any non-empty string. ASVS 5.0:
            address, and HOUSE_WORDS) do not count towards the length. What is
            left without them still has to reach MIN_LENGTH.
 
+  V6.4.1   a start password is random and expires: new_start_password and
+           START_PASSWORD_VALID (ops RESELLER-PW-RESET-1223). Until 24.12.2026
+           an admin typed it in, and it stayed valid until it was used.
+
 There is no rule about character classes (V6.2.5). MAX_BYTES is the limit of
 bcrypt, which ignores every byte after the 72nd.
 
@@ -23,7 +27,9 @@ import functools
 import hashlib
 import pathlib
 import re
+import secrets
 import unicodedata
+from datetime import timedelta
 
 MIN_LENGTH = 15
 MAX_BYTES = 72
@@ -31,6 +37,10 @@ LIST_PATH = pathlib.Path(__file__).resolve().parents[1] / "config" / "common_pas
 HOUSE_WORDS = ("moltrust", "reseller")
 # Shorter pieces of a company name ("AG", "KG") would hit half the dictionary.
 MIN_CONTEXT_WORD = 3
+
+START_PASSWORD_VALID = timedelta(days=7)
+# Without 0, 1, i, l and o: a start password is read out or typed from a letter.
+START_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
 _SPLIT = re.compile(r"[\W_]+")
 _ENTRIES = re.compile(r"^# entries: (\d+)$", re.M)
@@ -42,6 +52,12 @@ class WeakPassword(ValueError):
 
 class ListUnavailable(RuntimeError):
     """The list of common passwords cannot be read in full."""
+
+
+def new_start_password() -> str:
+    """Five groups of five random characters, 123 bits. No pattern of the
+    response filter in app/main.py (SENSITIVE_PATTERNS) can match it."""
+    return "-".join("".join(secrets.choice(START_ALPHABET) for _ in range(5)) for _ in range(5))
 
 
 def normalise(text: str) -> str:

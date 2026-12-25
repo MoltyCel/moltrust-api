@@ -7,10 +7,10 @@ MoltGuard under ``/guard`` and have their own spec at ``/guard/openapi.json``;
 the FastAPI schema of this app did not name them, so x402scan found nothing.
 
 This module adds those operations to ``app.openapi()``. It reads the MoltGuard
-spec from the cache that ``app.moltguard_discovery`` already keeps (warmed at
-startup, one hour TTL), so serving ``/openapi.json`` makes no network call.
-While that cache is empty the schema is served without the guard routes:
-a missing listing, never an invented one.
+spec from the cache that ``app.moltguard_discovery`` already keeps (read at
+startup and every 30 minutes after that), so serving ``/openapi.json`` makes no
+network call. While that cache is empty the schema is served without the guard
+routes: a missing listing, never an invented one.
 
 Only operations that declare both ``x-moltrust-pricing`` and a ``402`` response
 are taken over. A route that answers 200 without payment is not a paid route,
@@ -160,7 +160,9 @@ def _kick_refill(state: dict) -> None:
 def install(app) -> None:
     """Wrap ``app.openapi`` so the served schema carries the paid guard routes."""
     base_openapi = app.openapi
-    state = {"spec_key": None, "schema": None, "refill": None}
+    # "merged_from" holds the two documents themselves, not their id(): once a replaced
+    # spec is freed, a later one can get its id, and its changes would not be merged.
+    state = {"merged_from": (None, None), "schema": None, "refill": None}
 
     def openapi() -> dict:
         base = operation_ids.per_method(base_openapi())
@@ -168,14 +170,14 @@ def install(app) -> None:
         if not spec:
             _kick_refill(state)
             return base
-        key = (id(spec), id(base))
-        if state["spec_key"] != key:
+        merged_spec, merged_base = state["merged_from"]
+        if merged_spec is not spec or merged_base is not base:
             try:
                 state["schema"] = merge_guard_paths(base, spec)
             except (KeyError, TypeError, ValueError, AttributeError):
                 # A malformed MoltGuard spec must not take /openapi.json down.
                 return base
-            state["spec_key"] = key
+            state["merged_from"] = (spec, base)
         return state["schema"]
 
     app.openapi = openapi

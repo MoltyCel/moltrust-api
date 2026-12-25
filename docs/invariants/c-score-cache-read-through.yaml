@@ -1,5 +1,5 @@
 id: c-score-cache-read-through
-titel: No route hands out the raw value of trust_score_cache, a withheld score is null and an expired one is computed again
+titel: No route hands out the raw value of trust_score_cache or a number for a withheld score, and an expired score is computed again
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -26,3 +26,8 @@ herkunft: >
   rows, or be listed with a reason in the script. It also compares
   /attestations with /skill/trust-score on the running API, for a scored and a
   withheld DID of our own.
+  Same day (ops DEFEKT-SCORE-NULL-1223): GET /x402/verify and GET
+  /a2a/agent-card/{did} did go through compute_phase2_score and then made 0.0
+  of its null, so a new agent looked like one with the worst score. The check
+  now also finds a number put in the place of a missing score, and compares
+  both routes with /skill/trust-score on the running API.

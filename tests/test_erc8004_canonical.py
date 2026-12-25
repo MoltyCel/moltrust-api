@@ -150,7 +150,7 @@ class TestAutolinkWiring:
         """RegisterRequest has no wallet field, so a branch there could never
         fire. Binding is where one appears."""
         assert "wallet_address: str" not in _block(
-            MAIN, "class RegisterRequest(BaseModel):", "class WalletBindRequest")
+            MAIN, "class RegisterRequest(", "class WalletBindRequest")
         blk = _block(MAIN, "async def bind_wallet", "@app.get(\"/x402/verify\")")
         assert "find_existing_agent_id" in blk
 

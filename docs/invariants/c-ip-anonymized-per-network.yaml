@@ -6,11 +6,11 @@ abfrage:
   art: sql
   # The columns _anonymize_ip (app/ip_anon.py) fills on every request path:
   # agents.registration_ip, which the per-network registration limit compares,
-  # gate_events.caller_ip and x402_verify_calls.caller_ip. A value counts as
-  # bad when it is IPv6 text that does not parse, or when it is not exactly
-  # host(network(...)) of its /64 (IPv6) or /24 (IPv4): host bits left, or
-  # another spelling of the same network, which the limit would count as a
-  # second network. The strings the app stores for a client without an address
+  # gate_events.caller_ip, x402_verify_calls.caller_ip and request_log.ip. A
+  # value counts as bad when it is IPv6 text that does not parse, or when it is
+  # not exactly host(network(...)) of its /64 (IPv6) or /24 (IPv4): host bits
+  # left, or another spelling of the same network, which the limit would count
+  # as a second network. The strings the app stores for a client without an address
   # stay outside.
   # pg_input_is_valid needs Postgres 16 (production runs 16.16, 17.12.2026).
   # The count ends in ';', so "=0;" cannot match "=05;".
@@ -24,6 +24,8 @@ abfrage:
         UNION ALL
         SELECT caller_ip FROM x402_verify_calls WHERE called_at > now() - interval '24 hours'
                                                   AND called_at >= timestamp '2026-12-26 00:00:00'
+        UNION ALL
+        SELECT ip FROM request_log WHERE ts > now() - interval '24 hours'
     ), checked AS (
         SELECT CASE
                  WHEN ip IS NULL OR ip IN ('unknown', 'localhost', '127.0.0.1', '::1') THEN false
@@ -52,3 +54,7 @@ herkunft: >
   address into x402_verify_calls.caller_ip in all three branches. The table was
   in no check, so nothing reported it. The route now cuts the address like the
   others, and the column is counted here.
+  23.12.2026 (ops FIX-HARNESS-PROTOKOLL-1223): request_log.ip added. An INSERT in
+  POST /test-harness/endorse passed the full address to it and stored nothing
+  only because its column names were wrong. Measured on live data the same
+  day: 904215 rows, none with a full address.

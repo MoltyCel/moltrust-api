@@ -109,6 +109,23 @@ FLOWS = oauth_flow.Flows(cookie_name="linkedin_oauth_flow",
 
 EXPECTED_MEMBER_VAR = "LINKEDIN_EXPECTED_MEMBER_SUB"
 
+# How Lars authorises again, for every message that asks for it. The start
+# route takes the admin cookie only with the x-admin-client header, so opening
+# its address in the browser answers 403; the console of the admin page sends
+# both (ops DEFEKT-LINKEDIN-ABLAUF-1223).
+REAUTH_STEPS = (
+    "1. Auf https://moltrust.ch/admin/ anmelden, dort die Entwicklerkonsole des "
+    "Browsers öffnen und den Befehl aus der nächsten Zeile einfügen (Chrome "
+    "verlangt davor einmal „allow pasting“). "
+    "2. Mit dem LinkedIn-Konto bestätigen, über das MolTrust posten soll. "
+    "Fertig ist es, wenn \"authorised\": true erscheint; bei einer anderen "
+    "Anzeige bitte die Meldung hier schicken.")
+REAUTH_COMMAND = (
+    "fetch('https://api.moltrust.ch/admin/oauth/linkedin/start',"
+    "{credentials:'include',headers:{'x-admin-client':'web'}})"
+    ".then(r=>r.json())"
+    ".then(d=>d.authorize_url?location.href=d.authorize_url:console.log(d))")
+
 
 class MemberRefused(PermissionError):
     """The token belongs to somebody else, or nobody said whose it must be."""

@@ -38,10 +38,11 @@ import secrets
 import logging
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, Request, HTTPException, Depends
+from fastapi import APIRouter, Request, Response, HTTPException, Depends
 from pydantic import BaseModel
 
 from app.admin_auth import admin_token_from, session_from, session_ref, session_ref_live
+from app import ignored_fields
 from app import password_policy
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
@@ -275,9 +276,8 @@ class CodeBody(BaseModel):
     code: str
 
 
-class CreateBody(BaseModel):
+class CreateBody(ignored_fields.NamesIgnoredFields):
     login: str
-    password: str
     wholesale_price_cents: int
     display_name: str | None = None
     email: str | None = None
@@ -408,11 +408,17 @@ async def reseller_detail(payer_ref: str, actor: str = Depends(require_reseller_
 
 
 @router.post("/create")
-async def admin_create_reseller(body: CreateBody, actor: str = Depends(require_reseller_admin)):
+async def admin_create_reseller(body: CreateBody, response: Response,
+                                actor: str = Depends(require_reseller_admin)):
+    """The answer is the only place that shows the start password. A body with a
+    field this route does not know, `password` above all, creates nothing."""
+    ignored_fields.refuse(body, "No reseller was created. The server generates the "
+                                "start password and shows it in the answer.")
+    start_password = password_policy.new_start_password()
     async with _pool().acquire() as conn:
         try:
             payer_ref = await R.create_reseller(
-                conn, body.login, body.password, body.wholesale_price_cents,
+                conn, body.login, start_password, body.wholesale_price_cents,
                 display_name=body.display_name, email=body.email, vat_id=body.vat_id,
             )
         except password_policy.WeakPassword as e:
@@ -424,7 +430,28 @@ async def admin_create_reseller(body: CreateBody, actor: str = Depends(require_r
             raise HTTPException(409, str(e))
         await _audit(conn, actor, "create_reseller", target_payer_ref=payer_ref,
                      detail={"login": (body.login or "").strip().lower()})
-    return {"payer_ref": payer_ref, "login": (body.login or "").strip().lower()}
+        expires = await conn.fetchval(
+            "SELECT start_password_expires_at FROM reseller_accounts WHERE payer_ref = $1", payer_ref)
+    response.headers["Cache-Control"] = "no-store"
+    return {"payer_ref": payer_ref, "login": (body.login or "").strip().lower(),
+            "start_password": start_password, "start_password_expires_at": expires.isoformat()}
+
+
+@router.post("/tenant/{payer_ref}/password")
+async def admin_reset_password(payer_ref: str, response: Response,
+                               actor: str = Depends(require_reseller_admin)):
+    """A new start password for a reseller who forgot theirs. Ends all sessions.
+    The answer is the only place that shows it."""
+    async with _pool().acquire() as conn:
+        try:
+            result = await R.reset_password(conn, payer_ref, actor)
+        except R.ResellerNotFound:
+            raise HTTPException(404, "reseller not found")
+        except password_policy.ListUnavailable as e:
+            log.error("reseller password reset refused: %s", e)
+            raise HTTPException(503, "password check unavailable")
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/tenant/{payer_ref}/agents")

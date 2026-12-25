@@ -1,0 +1,40 @@
+id: e-openclaw-host-loads-gate
+titel: A current OpenClaw host starts the published @moltrust/openclaw-plugin and its gates block
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs @moltrust/openclaw-plugin@latest from npm into a temporary
+  # directory and applies the host's loading rules to it before driving the
+  # gates it would call. The rules are in the script's header, the cases in
+  # tests/test_openclaw_plugin_suite.py. Nothing goes to api.moltrust.ch.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    if ! npm install --prefix "$d" --no-save --ignore-scripts --no-audit --no-fund @moltrust/openclaw-plugin@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/openclaw-plugin"; exit 0
+    fi
+    node ~/moltstack/scripts/check_openclaw_host_contract.mjs "$d/node_modules/@moltrust/openclaw-plugin"
+erwartung:
+  operator: contains
+  wert: "openclaw-host=gates;"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops DEFEKT-OPENCLAW-HOST-1223. @moltrust/openclaw-plugin
+  2.0.0-alpha.3 installed into OpenClaw 2026.12.18 with "Installed plugin:
+  moltrust" and gated nothing: a payment to a DID with score 10 went through
+  with zero score lookups. The manifest lacked activation.onStartup, so the
+  host never started the plugin; it lacked contracts.tools and the tools had
+  handler() instead of execute(), so the host dropped all three; and
+  inbound_claim runs only for conversations bound to the plugin. With the
+  manifest repaired, a payment tool of an MCP server (wallet__pay_send) still
+  passed, because the prefixes were compared with the whole name.
+  e-openclaw-gate-blocks-withheld was green throughout, because it calls the
+  hook functions itself. Fixed in 2.0.0-alpha.4. This check is warn until that
+  version is `latest` on npm and becomes fail with it, as its sibling did
+  after 2.0.0-alpha.3. A rule the host adds later is caught by
+  .github/workflows/openclaw-host.yml, which runs the plugin in a real gateway
+  every week.

@@ -1,0 +1,29 @@
+id: c-request-log-one-writer
+titel: request_log is written in one place, RequestLoggerMiddleware, and a failed entry is logged
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_request_log_writer.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026, ops FIX-HARNESS-PROTOKOLL-1223, found by reading the code during
+  FIX-X402-VERIFY-IP-1223. POST /test-harness/endorse carried an INSERT of its
+  own into request_log. It named path, api_key_prefix, response_status and
+  logged_at, none of which the table has, so it failed on every call, and an
+  "except Exception: pass" hid that. With the right names it would have stored
+  the full address and counted the call a second time, because
+  RequestLoggerMiddleware writes a row for every request. The middleware
+  swallowed its own failures the same way. Since the fix the middleware is the
+  only writer and logs a failed write as a warning. The check reads the Python
+  sources with the AST. It does not see a table name put together at run time.
+  Negative cases: tests/test_check_request_log_writer.py; behaviour:
+  tests/test_harness_endorse_request_log.py. The stored addresses are read by
+  c-ip-anonymized-per-network.

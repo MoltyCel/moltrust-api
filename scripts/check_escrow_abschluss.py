@@ -45,15 +45,18 @@ def main() -> int:
             print(f"UNREADABLE #{z['id']} ohne tx_hash")
             return 0
         try:
-            neu, text, _, _ = er.beurteile(z)
+            neu, text, task, offen = er.beurteile(z)
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - Markt oder Kette
             # SystemExit mit: ein fehlendes BASE_RPC ist keine Abweichung in
             # der Buchhaltung, sondern eine Prüfung, die nicht gelesen hat.
             print(f"UNREADABLE #{z['id']}: {type(exc).__name__}: {exc}")
             return 0
         gelesen += 1
-        if neu in er.SCHREIBBAR:
-            abweichend.append(f"#{z['id']} {neu} — {text}")
+        # Eine teils ausgezahlte und geschlossene Kampagne schreibt der Abgleich
+        # nicht fort. Schwiege die Wache dazu, zaehlte f-no-stale-escrow die
+        # Zeile nach 14 Tagen als liegendes Escrow.
+        if neu in er.SCHREIBBAR or (offen and er.ist_kampagne(task)):
+            abweichend.append(f"#{z['id']} {neu or 'von Hand'} — {text}")
 
     if abweichend:
         print("ABWEICHUNG " + "; ".join(abweichend)[:800])

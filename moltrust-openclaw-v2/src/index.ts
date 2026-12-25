@@ -1,9 +1,13 @@
 /**
- * @moltrust/openclaw v2 — entry.
+ * @moltrust/openclaw-plugin v2 — entry.
  *
  * Wires the four lifecycle hooks (before_install, before_tool_call,
- * inbound_claim, gateway_start) plus the v1 surface (tools, slash commands,
+ * before_dispatch, gateway_start) plus the v1 surface (tools, slash commands,
  * gateway RPC, CLI).
+ *
+ * The host reads openclaw.plugin.json before it imports this file. Without
+ * `activation.onStartup: true` nothing below runs, and a tool registered here
+ * but missing from `contracts.tools` is dropped (tests/host-contract.test.ts).
  *
  * Hook handlers live in src/hooks/ — each exposes a makeXxxHandler(deps)
  * factory so they're independently unit-testable without an OpenClaw host.
@@ -14,15 +18,19 @@ import {
   type TrustScoreResult,
   type WalletScoreResult,
 } from "./client.js";
+import { makeBeforeDispatchHandler } from "./hooks/before-dispatch.js";
 import { makeBeforeInstallHandler } from "./hooks/before-install.js";
 import { makeBeforeToolCallHandler } from "./hooks/before-tool-call.js";
 import { makeGatewayStartHandler } from "./hooks/gateway-start.js";
-import { makeInboundClaimHandler } from "./hooks/inbound-claim.js";
 import {
   DEFAULT_CONFIG,
   type MolTrustConfig,
   type OpenClawPluginApi,
+  type ToolSpec,
 } from "./openclaw-types.js";
+
+/** Kept equal to package.json by tests/host-contract.test.ts. */
+export const PLUGIN_VERSION = "2.0.0-alpha.4";
 
 function gradeColor(score: number): string {
   if (score >= 80) return "🟢";
@@ -39,6 +47,22 @@ function didLine(r: TrustScoreResult): string {
 
 function walletLine(r: WalletScoreResult): string {
   return `${gradeColor(r.score)} Score: ${r.score}/100 — wallet ${r.wallet}`;
+}
+
+/** A tool in the host's shape, from a function that returns its answer as text. */
+function textTool(
+  spec: Omit<ToolSpec, "execute"> & {
+    run: (args: Record<string, unknown>) => Promise<string>;
+  },
+): ToolSpec {
+  const { run, ...tool } = spec;
+  return {
+    ...tool,
+    execute: async (_toolCallId, params) => ({
+      content: [{ type: "text", text: await run(params ?? {}) }],
+      details: {},
+    }),
+  };
 }
 
 function resolveConfig(api: OpenClawPluginApi): Required<MolTrustConfig> {
@@ -64,8 +88,8 @@ export default function register(api: OpenClawPluginApi): void {
     makeBeforeToolCallHandler({ cfg, client, logger }),
   );
   api.on(
-    "inbound_claim",
-    makeInboundClaimHandler({ cfg, client, logger }),
+    "before_dispatch",
+    makeBeforeDispatchHandler({ cfg, client, logger }),
   );
   api.on(
     "gateway_start",
@@ -82,7 +106,7 @@ export default function register(api: OpenClawPluginApi): void {
     );
   }
 
-  if (cfg.registerMoltrustTools) api.registerTool?.({
+  if (cfg.registerMoltrustTools) api.registerTool?.(textTool({
     name: "moltrust_verify",
     description:
       "Verify an AI agent's W3C DID identity against MolTrust. Returns verified status, trust score, and Verifiable Credential details.",
@@ -93,7 +117,7 @@ export default function register(api: OpenClawPluginApi): void {
         did: { type: "string", description: "DID to verify, e.g. did:moltrust:abc123" },
       },
     },
-    handler: async (args) => {
+    run: async (args) => {
       const did = String((args as { did?: unknown }).did ?? "");
       try {
         const r = await client.verifyDid(did);
@@ -119,9 +143,9 @@ export default function register(api: OpenClawPluginApi): void {
         return `❌ MolTrust verify failed: ${(err as Error).message}`;
       }
     },
-  });
+  }));
 
-  if (cfg.registerMoltrustTools) api.registerTool?.({
+  if (cfg.registerMoltrustTools) api.registerTool?.(textTool({
     name: "moltrust_trust_score",
     description:
       "Get the MolTrust trust score (0-100) for an AI agent by DID or wallet address. Includes sybil detection and behavioral history.",
@@ -132,7 +156,7 @@ export default function register(api: OpenClawPluginApi): void {
         identifier: { type: "string", description: "DID or 0x EVM address" },
       },
     },
-    handler: async (args) => {
+    run: async (args) => {
       const identifier = String((args as { identifier?: unknown }).identifier ?? "");
       try {
         if (identifier.startsWith("0x")) {
@@ -143,9 +167,9 @@ export default function register(api: OpenClawPluginApi): void {
         return `❌ MolTrust trust score failed: ${(err as Error).message}`;
       }
     },
-  });
+  }));
 
-  if (cfg.registerMoltrustTools) api.registerTool?.({
+  if (cfg.registerMoltrustTools) api.registerTool?.(textTool({
     name: "moltrust_endorse",
     description:
       "Endorse another agent's skill via MolTrust SkillEndorsementCredential (W3C VC, 90-day expiry). Requires apiKey in plugin config.",
@@ -169,7 +193,7 @@ export default function register(api: OpenClawPluginApi): void {
         },
       },
     },
-    handler: async (args) => {
+    run: async (args) => {
       const a = args as {
         endorsed_did?: string;
         skill?: string;
@@ -191,7 +215,7 @@ export default function register(api: OpenClawPluginApi): void {
         return `❌ MolTrust endorse failed: ${(err as Error).message}`;
       }
     },
-  });
+  }));
 
   api.registerCommand?.({
     name: "trust",
@@ -241,7 +265,7 @@ export default function register(api: OpenClawPluginApi): void {
       respond(true, {
         ok: true,
         api: health,
-        version: "2.0.0",
+        version: PLUGIN_VERSION,
         config: {
           apiUrl: cfg.apiUrl,
           hasApiKey: Boolean(cfg.apiKey),
@@ -340,6 +364,6 @@ export default function register(api: OpenClawPluginApi): void {
   );
 
   logger.info(
-    "[moltrust] v2 plugin registered — hooks: before_install, before_tool_call, inbound_claim, gateway_start",
+    "[moltrust] v2 plugin registered — hooks: before_install, before_tool_call, before_dispatch, gateway_start",
   );
 }

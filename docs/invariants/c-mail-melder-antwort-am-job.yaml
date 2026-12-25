@@ -1,0 +1,31 @@
+id: c-mail-melder-antwort-am-job
+titel: A reporter's reply joins the job of the report it answers, and opens no second one
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mail_reply_joins_job.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+detail_aus_wert: true
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops MELDER-ANTWORT-1224). A reporter confirmed a fix by replying
+  to the report. The mail agent looked for path, file name and subject of the
+  reply in the existing jobs, did not read References, and posted a second
+  urgent job for a report that already had one. A reply can also carry a new
+  defect, as on 22.12.2026, so it is never dropped: the agent posts a note that
+  names the job and the filed mail, and for a finished job the note is a job
+  draft the coordinator has to settle. This check runs the deployed step in an
+  empty directory against a GitHub double: a reply to an open and to a finished
+  job gives one note and no job, a new subject in the thread and a report
+  outside any thread still get a job. It then reads the stored records without
+  the agent's own matching: no job since the fix for a mail that answers a mail
+  with a job, no joined mail without its note. A missing or broken record is
+  UNREADABLE. No autofix: which job a mail belongs to is for the coordinator.
+  Trigger and silence probe: tests/test_check_mail_reply_joins_job.py.

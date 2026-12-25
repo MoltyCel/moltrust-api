@@ -26,8 +26,58 @@ async def get_attestation(attestation_id, did=None):
 '''
 
 
+# The two fallbacks as they were until ops DEFEKT-SCORE-NULL-1223.
+PAYMENT_BEFORE = '''
+async def x402_verify(request, did):
+    score_data = await compute_phase2_score(did, conn)
+    trust_score = score_data.get("score", 0.0) or 0.0
+'''
+CARD_BEFORE = '''
+async def a2a_trust_card(request, did):
+    phase2 = await compute_phase2_score(did, conn)
+    trust_score = round(float(phase2["score"] or 0), 2)
+'''
+
+
 def test_the_current_tree_passes():
-    assert check.check_sources(check.load(_ROOT)) == []
+    sources = check.load(_ROOT)
+    assert check.check_sources(sources) == []
+    assert check.check_fallbacks(sources) == []
+
+
+@pytest.mark.parametrize("source, where", [
+    (PAYMENT_BEFORE, "x402_verify"), (CARD_BEFORE, "a2a_trust_card")])
+def test_the_fallbacks_before_the_fix_are_found(source, where):
+    problems = check.check_fallbacks({"app/main.py": source}, allowed={})
+    assert len(problems) == 1
+    assert problems[0].startswith("app/main.py:4 " + where)
+
+
+@pytest.mark.parametrize("code", [
+    'r["score"] or 0', 'r.get("score") or 0.0', 'r.get("score", 0.0)', 'r.get("trust_score", 50)',
+    "score or 0", "trust_score or 0.0", 'float(r["score"] or 0)', '(r["score"] or 0) >= 50',
+    'r["score"] if r["score"] is not None else 0', '0 if r["score"] is None else r["score"]',
+])
+def test_a_number_for_a_missing_score_is_found(code):
+    assert check.number_fallbacks(f"def f(r, score, trust_score):\n    return {code}\n") == [("f", 2)]
+
+
+@pytest.mark.parametrize("code", [
+    'r["score"]', 'r.get("score")', 'r.get("score", None)', 'r["score"] or None',
+    'None if r["score"] is None else round(r["score"], 2)',
+    'r["score"] if r["score"] is not None else None',
+    'r["propagated_score"] or 0', 'r.get("endorser_count", 0)', 'r["score"] is None or r["score"] < 0',
+    'r["score"] or False',
+])
+def test_any_other_expression_is_silent(code):
+    assert check.number_fallbacks(f"def f(r):\n    return {code}\n") == []
+
+
+def test_the_allowed_fallbacks_are_held_to_the_code():
+    source = {"app/x.py": 'def f(r):\n    return r["score"] or 0\n'}
+    assert check.check_fallbacks(source, allowed={("app/x.py", "f"): "why"}) == []
+    assert len(check.check_fallbacks(source, allowed={("app/x.py", "g"): "why"})) == 2
+    assert all(reason.strip() for reason in check.FALLBACKS.values())
 
 
 @pytest.mark.parametrize("source, where", [
@@ -109,16 +159,27 @@ def _attest(score, **changed):
             "expires_at": score["cache_valid_until"], **changed}
 
 
-def _api(scores, attestations):
+def _api(scores, attestations, payment=None, trust=None):
+    """payment and trust change the answer for the last DID on the two other routes."""
     answers = {}
     for did, score, attestation in zip(check.PROBES, scores, attestations):
         answers[f"/skill/trust-score/{did}"] = score
         answers[f"/attestations/{did.split(':')[-1]}"] = attestation
+        value, withheld = (score["trust_score"], score["withheld"]) if score else (None, None)
+        last = did == check.PROBES[-1]
+        answers[f"/x402/verify?did={did}"] = {
+            "trust_score": value, "withheld": withheld, **(payment or {} if last else {})}
+        answers[f"/a2a/agent-card/{did}"] = {"trust": {
+            "score": None if value is None else round(value, 2), "withheld": withheld,
+            **(trust or {} if last else {})}}
     return lambda path: (200, answers[path]) if answers[path] else (429, None)
 
 
 def test_the_live_probe_is_silent_when_both_routes_agree():
     assert check.check_live(_api([SCORED, WITHHELD], [_attest(SCORED), _attest(WITHHELD)])) == []
+    # The card rounds, the score route does not.
+    long = {**SCORED, "trust_score": 62.4857}
+    assert check.check_live(_api([long, WITHHELD], [_attest(long), _attest(WITHHELD)])) == []
 
 
 @pytest.mark.parametrize("changed", [
@@ -126,6 +187,14 @@ def test_the_live_probe_is_silent_when_both_routes_agree():
     {"expires_at": "2026-12-23T20:41:00+00:00"}])
 def test_the_live_probe_finds_each_difference(changed):
     api = _api([SCORED, WITHHELD], [_attest(SCORED), _attest(WITHHELD, **changed)])
+    assert len(check.check_live(api)) == 1
+
+
+@pytest.mark.parametrize("changed", [
+    {"payment": {"trust_score": 0.0}}, {"payment": {"withheld": None}},
+    {"trust": {"score": 0.0}}, {"trust": {"withheld": None}}])
+def test_the_live_probe_finds_a_zero_for_a_withheld_score(changed):
+    api = _api([SCORED, WITHHELD], [_attest(SCORED), _attest(WITHHELD)], **changed)
     assert len(check.check_live(api)) == 1
 
 

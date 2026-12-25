@@ -47,8 +47,8 @@
     ]
   },
   {
-    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time.",
-    "writes": ["UPDATE billing_email_confirmations"],
+    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time. The first call also gives back this month's quota notice, which the link stood in for.",
+    "writes": ["UPDATE billing_email_confirmations", "UPDATE evidence_meter"],
     "routes": ["/billing/confirm-email"]
   },
   {

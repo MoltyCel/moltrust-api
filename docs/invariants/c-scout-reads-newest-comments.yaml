@@ -1,0 +1,29 @@
+id: c-scout-reads-newest-comments
+titel: Der Prompt des Content-Scouts enthält bei einem langen Thread den neuesten Kommentar
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_scout_newest_comments.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Gefunden am 23.12.2026 (ops DEFEKT-SCOUT-KOMMENTARE-1223). Der Scout rief
+  /issues/{n}/comments mit sort=created und direction=desc auf. Diese
+  Parameter kennt GitHub dort nicht und ignoriert sie ohne Fehler; geliefert
+  wurden die ältesten fünf Kommentare. Danach schnitt der Scout bei 12000 und
+  8000 Zeichen das Ende ab. Leads zu langen Threads beruhten deshalb auf dem
+  Anfangsstand, nachgestellt an x402-foundation/x402#3758 mit 32 Kommentaren.
+  Kein Lauf brach ab, und am Lead war es nicht zu sehen. Die Prüfung baut den
+  Prompt für moltrust-api#8 (sechs Kommentare, zusammen länger als der Prompt)
+  mit dem Code des Scouts und sucht darin den neuesten Kommentar, den sie
+  selbst aus der ganzen Liste bestimmt. Hat der Thread fünf Kommentare oder
+  weniger, oder ist er nicht lesbar, meldet sie UNREADABLE. Auslöser und
+  Schweigeprobe: tests/test_check_scout_newest_comments.py.
