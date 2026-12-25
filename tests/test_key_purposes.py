@@ -206,13 +206,14 @@ def test_a_reason_for_one_variable_does_not_cover_the_others(tmp_path):
     assert len(out) == 1 and "BASE_WRITE_KEY has neither" in out[0], out
 
 
-def test_the_agent_card_key_is_reported_thirty_days_before_its_date():
+@pytest.mark.parametrize("name", ["agent-card-jws", "vc-anker", "ipr-anker"])
+def test_the_key_is_reported_thirty_days_before_its_date(name):
     """The date comes from the register, so this holds after a replacement."""
     config = _config()
-    purpose = config["zwecke"]["agent-card-jws"]
+    purpose = config["zwecke"][name]
     due = (datetime.date.fromisoformat(purpose["gesetzt_am"])
            + datetime.timedelta(days=purpose["rotation_tage"]))
-    line = f"agent-card-jws: rotation due on {due}"
+    line = f"{name}: rotation due on {due}"
     assert line in checker.rotation_findings(config, due - datetime.timedelta(days=30))
     assert line not in checker.rotation_findings(config, due - datetime.timedelta(days=31))
 
