@@ -1,0 +1,29 @@
+id: c-prediction-score-same-in-both
+titel: /prediction/integrity computes a prediction score as the deployed MoltGuard does
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 90
+  # Puts made-up wallets through the query of the route and through the deployed
+  # build of MoltGuard. Reads no table, stores nothing, no network. The last line
+  # is the number of findings, the lines before name wallet and both scores.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE: /home/moltstack/moltstack is missing"; exit 0; }
+    ./venv/bin/python -m scripts.check_prediction_score
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-PREDICTION-INTEGRITY-SCORE-1224). MoltGuard dropped an
+  invented win rate from the score on 2026-11-11 and, since 2026-12-24, computes
+  the score of older rows from the four parts that remain. The free route
+  /prediction/integrity/{market_id} in this repository still read the stored
+  column, so the evidence document of a market named another score than the
+  leaderboard and the profile. The route now computes it in SQL, with the weights
+  written a second time. CI of either repository cannot see the other one change.
+  The behaviour of the route is held by tests/test_prediction_integrity_score.py.

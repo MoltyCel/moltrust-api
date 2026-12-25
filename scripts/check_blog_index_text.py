@@ -16,7 +16,8 @@ generator's reading does not repeat itself here:
         been decoded once. The wording itself may differ from the page: existing
         feed items stay as published (moltrust-web scripts/generate_feed.py).
 
-A redirect stub has no title of its own and is counted, not compared.
+A card for a page that only redirects is a problem of its own: the page has no
+title, so the card shows the file name (ops FIX-BLOG-STUB-KARTE-1224).
 
 Last line is BLOG TEXT MATCHES ITS PAGES, or the number of problems.
 Exit 0, 1, and 2 when a file cannot be read or holds no card or item.
@@ -126,12 +127,13 @@ def judge_card(title: str, desc: str, page_title: str, page_desc: str) -> list[s
 
 
 def check_cards(blog: pathlib.Path) -> tuple[list[str], int, int]:
-    """(problems, cards compared, redirect stubs)."""
+    """(problems, cards compared, cards of redirect stubs)."""
     problems, compared, stubs = [], 0, 0
     for name, title, desc in _parse(Cards(), blog / "index.html").cards:
         page = _parse(Page(), blog / name)
         if page.stub:
             stubs += 1
+            problems.append(f"card {name}: the page only redirects")
             continue
         compared += 1
         problems += [f"card {name}: {p}" for p in judge_card(title, desc, *page.texts())]
