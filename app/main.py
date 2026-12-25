@@ -383,6 +383,13 @@ async def startup():
 
         try:
             async with db_pool.acquire() as conn:
+                await ensure_first_key_table(conn)
+            print("First key table ready")
+        except Exception as e:
+            print(f"First key table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
                 await ensure_spiffe_proof_table(conn)
             print("SPIFFE proof table ready")
         except Exception as e:
@@ -2526,8 +2533,9 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
     with your own key proof (GET /identity/register-challenge, then POST
     /identity/register-pop). Rate-limited per IP.
 
-    For an identity bound to a key you hold, use the two-call path instead:
-    GET /identity/register-challenge, then POST /identity/register-pop.
+    To bind this DID to a key you hold, send it once to POST
+    /identity/first-key. To start with a key of your own, use GET
+    /identity/register-challenge, then POST /identity/register-pop.
     """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -2595,7 +2603,8 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
         "headers": {"X-API-Key": "<api_key>", "X-MolTrust-DID": agent_did},
         "upgrade": {
             "why": "This DID is not bound to a key you hold, so it cannot prove key possession.",
-            "how": "GET /identity/register-challenge, then POST /identity/register-pop.",
+            "how": "GET /identity/register-challenge, then POST /identity/first-key with this API key. "
+                   "It enters your own Ed25519 key for this DID, once.",
         },
         "note": "Save this key. It is shown once.",
         **_ignored_fields.answer(body),
@@ -4064,6 +4073,20 @@ async def ensure_key_history_table(conn):
     )
 
 
+async def ensure_first_key_table(conn):
+    """First key of a DID registered without one, with its proof (POST /identity/first-key).
+    The same table as migrations/2026-12-24_agent_first_key.sql."""
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_first_key (
+            did            varchar PRIMARY KEY,
+            public_key_hex varchar(64) NOT NULL,
+            added_at       timestamptz NOT NULL DEFAULT now(),
+            challenge      text NOT NULL,
+            signature      text NOT NULL
+        )
+    """)
+
+
 async def _key_history(conn, did: str) -> list:
     """Retired keys for the DID document. A missing table reads as no history,
     so resolution keeps working on a database the migration has not reached."""
@@ -4344,7 +4367,10 @@ async def get_agent_public_key(request: Request, did: str):
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT did, public_key_hex, key_anchor_tx, key_anchor_block, "
-            "       base_tx_hash "
+            # Not for a key entered after the registration (POST
+            # /identity/first-key): that anchor was made before the key existed.
+            "       CASE WHEN EXISTS (SELECT 1 FROM agent_first_key f WHERE f.did = agents.did) "
+            "            THEN NULL ELSE base_tx_hash END AS base_tx_hash "
             "FROM agents WHERE did = $1", did
         )
     if not row:
@@ -9594,9 +9620,10 @@ async def rotate_key(
                 raise HTTPException(409, "Agent is revoked; a deactivated DID takes no new key")
             current_hex = agent["public_key_hex"]
             if not current_hex:
-                # Nothing could sign the request. Binding a first key here
-                # would be a registration without proof of possession.
-                raise HTTPException(409, "No key on record for this DID, so there is nothing to rotate")
+                # Nothing could sign the request. The first key has its own
+                # route and its own proof.
+                raise HTTPException(409, "No key on record for this DID, so there is nothing to rotate. "
+                                         "Enter a first key with POST /identity/first-key.")
             payload = _key_rotation.rotation_payload(body.did, current_hex, new_hex)
             if not _key_rotation.verify_rotation(current_hex, payload, body.signature):
                 raise HTTPException(401, "Signature does not verify against the key in force")
@@ -9611,10 +9638,13 @@ async def rotate_key(
             history = await conn.fetch(
                 "SELECT key_index, revoked_at FROM agent_key_history WHERE did = $1", body.did)
             retired_index = len(history) + 1
-            # The key in force was added at registration, or when the previous
-            # rotation retired its predecessor.
+            # The key in force was added at registration, through
+            # /identity/first-key, or when the previous rotation retired its
+            # predecessor.
             added_at = (max(h["revoked_at"] for h in history) if history
-                        else agent["created_at"])
+                        else await conn.fetchval(
+                            "SELECT added_at FROM agent_first_key WHERE did = $1", body.did)
+                        or agent["created_at"])
             if added_at is not None and added_at.tzinfo is None:
                 # agents.created_at is a naive UTC timestamp; the column is timestamptz.
                 added_at = added_at.replace(tzinfo=datetime.timezone.utc)
@@ -9639,6 +9669,88 @@ async def rotate_key(
         "key_in_force": f"{body.did}#key-{retired_index + 1}",
         "public_key_hex": new_hex,
     }
+
+
+class FirstKeyRequest(BaseModel):
+    did: str = Field(max_length=128)
+    public_key: str = Field(
+        max_length=128,
+        description="The new Ed25519 public key as 64 hex characters (32 bytes)",
+        examples=["469c5b9f3a3cf1295cd33bddbcb40fc03ad8e163f443218fac4fadf0951ee65f"])
+    challenge: str = Field(max_length=256, pattern=r"^[0-9a-f.]+$",
+                           description="Challenge from GET /identity/register-challenge, valid for 300 s")
+    signature: str = Field(max_length=256, description=(
+        "base64url Ed25519 signature by the NEW key over "
+        "'moltrust-first-key/v1\\n<did>\\n<public key, 64 lowercase hex>\\n<challenge>'"))
+
+    @field_validator("public_key", mode="before")
+    @classmethod
+    def _validate_public_key(cls, v):
+        return normalise_public_key(v if isinstance(v, str) else str(v))
+
+
+@app.post("/identity/first-key")
+@limiter.limit("10/minute")
+async def first_key(
+    request: Request,
+    body: FirstKeyRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Enter the first key of a DID that was registered without one. Works once.
+
+    For a DID from /identity/register or /identity/register-usage. Two proofs:
+    the API key of the DID, and a signature by the new key over the DID, the
+    key and a challenge from GET /identity/register-challenge. The identifier
+    does not change and is not derived from the key; the DID document binds the
+    two. Once a key is on record, only POST /identity/rotate-key replaces it.
+    """
+    if not DID_PATTERN.match(body.did):
+        raise HTTPException(400, "Invalid DID format")
+    ok, err = verify_challenge(body.challenge)
+    if not ok:
+        raise HTTPException(400, f"invalid challenge: {err}")
+    if not db_pool:
+        raise HTTPException(503, "Database unavailable")
+
+    new_hex = body.public_key
+    key_used = HTTPException(409, "This key is registered or was retired; a key is used once")
+    async with db_pool.acquire() as conn:
+        if await resolve_did_from_api_key(conn, api_key) != body.did:
+            raise HTTPException(403, "Not authorized to enter a key for this agent")
+        try:
+            async with conn.transaction():
+                agent = await conn.fetchrow(
+                    "SELECT public_key_hex, revoked_at FROM agents WHERE did = $1 FOR UPDATE", body.did)
+                if not agent:
+                    raise HTTPException(404, "Agent not found")
+                if agent["revoked_at"]:
+                    raise HTTPException(409, "Agent is revoked; a deactivated DID takes no new key")
+                # The two side tables as well: a key somebody cleared by hand
+                # does not open this route again.
+                if agent["public_key_hex"] is not None or await conn.fetchval(
+                        "SELECT EXISTS (SELECT 1 FROM agent_first_key WHERE did = $1) "
+                        "OR EXISTS (SELECT 1 FROM agent_key_history WHERE did = $1)", body.did):
+                    raise HTTPException(409, "This DID already has its first key. "
+                                             "Replace it with POST /identity/rotate-key.")
+                payload = _key_rotation.first_key_payload(body.did, new_hex, body.challenge)
+                if not _key_rotation.verify_first_key(new_hex, payload, body.signature):
+                    raise HTTPException(401, "Signature does not verify against the new key")
+                if await conn.fetchval(
+                        "SELECT EXISTS (SELECT 1 FROM agents WHERE public_key_hex = $1) "
+                        "OR EXISTS (SELECT 1 FROM agent_key_history WHERE public_key_hex = $1)", new_hex):
+                    raise key_used
+                await conn.execute(
+                    "INSERT INTO agent_first_key (did, public_key_hex, challenge, signature) "
+                    "VALUES ($1, $2, $3, $4)", body.did, new_hex, body.challenge, body.signature)
+                await conn.execute(
+                    "UPDATE agents SET public_key_hex = $1 WHERE did = $2 AND public_key_hex IS NULL",
+                    new_hex, body.did)
+        except asyncpg.exceptions.UniqueViolationError:
+            # The same key for another DID, committed between the check and the write.
+            raise key_used
+
+    logger.info("FIRST KEY %s", body.did)
+    return {"did": body.did, "key_in_force": f"{body.did}#key-1", "public_key_hex": new_hex}
 
 
 @app.post("/identity/unrevoke/{did}", include_in_schema=False)
