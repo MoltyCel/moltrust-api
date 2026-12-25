@@ -155,7 +155,20 @@ async def _once(caller):
 
 
 @pytest_asyncio.fixture
-async def caller(async_client, credit_test_agent, ephemeral_signing_key, monkeypatch):
+async def pool_closed_after():
+    """Ends the pool of this test while its event loop still runs. The one in
+    conftest.py is ended by the next start, on a closed loop, and keeps its
+    connections until the garbage collector comes by: with the 170 starts here
+    PostgreSQL once ran out of them in a later suite."""
+    yield
+    import app.main as m
+    m.db_pool.terminate()
+    await asyncio.sleep(0.01)
+
+
+@pytest_asyncio.fixture
+async def caller(pool_closed_after, async_client, credit_test_agent, ephemeral_signing_key,
+                 monkeypatch):
     import app.main as m
     from app.api_key_store import stored_form
 
