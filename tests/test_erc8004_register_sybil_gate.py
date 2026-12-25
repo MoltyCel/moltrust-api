@@ -125,7 +125,7 @@ def lab(monkeypatch, status_position):
         db.chain.append(("anchor", did))
         return None, "not_anchored"
 
-    def registry(platform, did):
+    async def registry(platform, did):
         db.chain.append(("erc8004", did))
         return ChainResult()
 

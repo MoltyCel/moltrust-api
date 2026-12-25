@@ -40,7 +40,7 @@ async def env(app_with_lifespan, async_client, ephemeral_signing_key, monkeypatc
         sent.append(("anchor", payload))
         return None, "recorded"
 
-    def mint(platform, did):
+    async def mint(platform, did):
         sent.append(("erc8004", did))
         return {"agent_id": None, "status": "recorded"}
 
