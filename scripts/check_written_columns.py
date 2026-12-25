@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import os
 import re
 import subprocess
 import sys
@@ -180,8 +179,11 @@ def creators(root: Path = ROOT) -> dict[str, set[str]]:
 
 def schema(db: str) -> dict[str, set[str]]:
     """Columns per table in the public schema of `db`."""
+    sys.path.insert(0, str(ROOT))
+    from app.db_login import db_host
+
     run = subprocess.run(
-        ["psql", "-h", os.environ.get("DB_HOST", "localhost"), "-U", "moltstack", "-d", db,
+        ["psql", "-h", db_host(), "-U", "moltstack", "-d", db,
          "-X", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1"],
         input="SELECT table_name, column_name FROM information_schema.columns "
               "WHERE table_schema = 'public'",

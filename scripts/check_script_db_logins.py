@@ -33,6 +33,7 @@ LOCAL = ("localhost", "127.0.0.1", "::1")
 DRIVERS = {"asyncpg", "psycopg2", "psycopg"}
 CLIENTS = "psql|pg_dump|pg_restore|pg_isready"
 PASSWORD_NAMES = {"MOLTSTACK_DB_PW", "PGPASSWORD"}
+HOST_NAMES = {"DB_HOST", "PGHOST"}
 
 _HOST = r"(?:localhost|127\.0\.0\.1|\[?::1\]?)"
 URL = re.compile(rf"postgres(?:ql)?://(?:[^@/\s\"']*@)?{_HOST}(?=[:/?\s\"']|$)")
@@ -73,6 +74,10 @@ def _python(source: str) -> list[tuple[int, str]]:
                     out.append((n.lineno, "names a network host for the database"))
                 if k.arg in PASSWORD_NAMES:
                     out.append((n.lineno, f"uses {k.arg}"))
+            # os.getenv("DB_HOST", "localhost") goes over TCP wherever DB_HOST is unset.
+            if (len(n.args) == 2 and isinstance(n.args[0], ast.Constant)
+                    and n.args[0].value in HOST_NAMES and _names_local(n.args[1])):
+                out.append((n.lineno, "names a network host for the database"))
         elif isinstance(n, (ast.List, ast.Tuple)):
             words = [e.value if isinstance(e, ast.Constant) else None for e in n.elts]
             if words and isinstance(words[0], str) and re.fullmatch(rf"(.*/)?({CLIENTS})", words[0]):
@@ -81,7 +86,7 @@ def _python(source: str) -> list[tuple[int, str]]:
                         isinstance(w, str) and w.startswith("--host=") and w[7:] in LOCAL for w in words):
                     out.append((n.lineno, "names a network host for the database"))
         elif isinstance(n, ast.Assign) and _names_local(n.value):
-            if any(isinstance(t, ast.Name) and t.id in ("DB_HOST", "PGHOST") for t in n.targets):
+            if any(isinstance(t, ast.Name) and t.id in HOST_NAMES for t in n.targets):
                 out.append((n.lineno, "names a network host for the database"))
         elif isinstance(n, ast.JoinedStr):
             text = "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values)
