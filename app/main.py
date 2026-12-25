@@ -942,6 +942,11 @@ _VERBATIM_PATHS = frozenset({
     # into `[REDACTED]` and the published key into garbage (ops
     # DID-PRINCIPAL-1209, 09.12.2026).
     "/.well-known/did.json",
+    # The registry key (get_public_jwk in app/registry_keys.py), the public half
+    # only. A key can start like an OpenAI or GitHub token (2 in a million; the AWS
+    # pattern matched 1.8 % until #1326), and a rotation to such a key would publish
+    # `[REDACTED]` as `x` (ops DEFEKT-REGISTRY-JWK-1223, 25.12.2026).
+    "/.well-known/registry-key.json",
 })
 
 
