@@ -16,6 +16,17 @@ deprecated field goes away.
   issuer.
 - Reported externally on 24.12.2026.
 
+## Live with the deploy of ops FIX-ANKER-ROTATION-1225 — a rotated key is not anchored by an older transaction
+
+- Live since 25.12.2026. After a key rotation, `GET /identity/key/{did}` no
+  longer names the transaction that anchored the registration. A key without an
+  anchor of its own answers `anchor_verified: false`, with `key_anchor_tx`,
+  `key_anchor_block`, `anchor_source` and `explorer` set to `null`.
+- `POST /identity/rotate-key` clears the anchor of the retired key. Neither
+  `/identity/key/{did}` nor `keyAnchor` in the DID document shows it for the new
+  key.
+- Keys that were never rotated answer as before.
+
 ## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
 
 - Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
