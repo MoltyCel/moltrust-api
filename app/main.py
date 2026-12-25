@@ -10449,9 +10449,7 @@ async def delegation_create(request: Request, body: DelegationCreateRequest, api
         raise HTTPException(503, "Database unavailable")
     async with db_pool.acquire() as conn:
         caller_did = await resolve_did_from_api_key(conn, api_key)
-        admin_key = request.headers.get("x-admin-key", "")
-        is_admin = os.environ.get("ADMIN_KEY", "") and admin_key == os.environ.get("ADMIN_KEY", "")
-        if caller_did != body.delegator_did and not is_admin:
+        if caller_did != body.delegator_did and not _sign_guard.is_admin(request):
             raise HTTPException(403, "caller must be the delegator (or admin)")
         refused = await _revocation_guard.refusal(
             conn, caller_did, {"delegator": body.delegator_did, "audience": body.audience_did})
