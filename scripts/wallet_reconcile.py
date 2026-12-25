@@ -20,8 +20,9 @@ different kinds of hash and both are legitimate:
 
 Reconciling on hashes alone flags every relayed payout as missing from the
 chain, which is a false alarm that trains people to ignore the real one. So
-amounts per wallet are the primary comparison and hashes are reported as
-supporting detail.
+every booking is paired with the transfer it stands for, by hash, by EIP-3009
+nonce or by relay (see match_bookings). What is left over on the chain side is
+spending nobody wrote down, and that is the alarm.
 """
 from __future__ import annotations
 
@@ -294,6 +295,8 @@ def chain_outflows(wallet: str) -> list[dict]:
         to = t.get("toAddress") or ""
         ts = t.get("timestamp")
         out.append({
+            "wallet": wallet,
+            "block": int(t.get("blockHeight") or 0),
             "ts": (datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)
                    .strftime("%Y-%m-%dT%H:%M:%S") if ts else ""),
             "usdc": value,
@@ -370,16 +373,20 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
     purpose_by_tx = {r["tx"]: r["purpose"] for r in book if r.get("tx")}
     totals = {name: 0.0 for name in BUDGETS}
     this_month = {name: 0.0 for name in BUDGETS}
+    internal = {name: 0.0 for name in BUDGETS}
     unattributed = 0.0
 
     for row in outflows:
         purpose = purpose_by_tx.get(row["tx"])
         if purpose is None:
-            unattributed += row["usdc"]
+            if not row.get("internal"):
+                unattributed += row["usdc"]
             name = "test/bounty-r1"
         else:
             name = budget_of(purpose, row.get("ts"))
         totals[name] += row["usdc"]
+        if row.get("internal"):
+            internal[name] += row["usdc"]
         if (row.get("ts") or "")[:7] == month:
             this_month[name] += row["usdc"]
 
@@ -388,6 +395,7 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
         spent = round(totals[name], 6)
         entry = {
             "spent": spent,
+            "internal": round(internal[name], 6),
             "cap": spec["cap"],
             "remaining": round(spec["cap"] - spent, 6),
             "note": spec["note"],
@@ -411,16 +419,154 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
     return out
 
 
+# `x402_self_payment.py` and `gate_proof.py` book an x402 payment under its
+# EIP-3009 nonce, because the answer does not carry the settlement hash. USDC
+# emits AuthorizationUsed(authorizer, nonce) in the same transaction, so the
+# chain itself says which transfer a nonce became.
+NONCE_PREFIX = "nonce:"
+AUTHORIZATION_USED = "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5"
+
+# An escrow deposit is two transactions: the wallet pays the market's x402
+# address, and the market's relayer opens the escrow in the same block or some
+# later. The book holds the second hash, the outflow is the first. Measured on
+# the thirteen escrows from 2026-09-20 to 2026-12-25: 0 to 3 blocks, and 15 for
+# the last one. Ten times the slowest is five minutes. Of several equal
+# deposits a relay takes the one closest before it, and each only once.
+RELAY_WINDOW_BLOCKS = 150
+
+
+def _receipt(tx: str) -> dict | None:
+    """Transaction receipt from our own node. Raises when it cannot be read:
+    a booking that could not be checked must not pass as one that was."""
+    url = _base_rpc_configured()
+    if not url.startswith("https://"):
+        raise RuntimeError("BASE_RPC fehlt, Belege nicht lesbar")
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionReceipt",
+                       "params": [tx]}).encode()
+    req = urllib.request.Request(url, data=body, headers={**UA, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:  # nosec B310 - scheme checked above
+        res = json.loads(r.read())
+    if "error" in res:
+        raise RuntimeError(f"Beleg {tx[:12]} nicht lesbar: {str(res['error'])[:120]}")
+    return res.get("result")
+
+
+def _nonces_used(receipt: dict | None, wallet: str) -> set[str]:
+    """EIP-3009 nonces `wallet` spent in this transaction."""
+    used = set()
+    for log in (receipt or {}).get("logs") or []:
+        topics = [str(x).lower() for x in log.get("topics") or []]
+        if (str(log.get("address", "")).lower() == USDC and len(topics) == 3
+                and topics[0] == AUTHORIZATION_USED
+                and topics[1][-40:] == wallet.lower().removeprefix("0x")):
+            used.add(topics[2])
+    return used
+
+
+def _units(usdc: float) -> int:
+    return round(usdc * 10 ** 6)
+
+
+def match_bookings(outflows: list[dict], book: list[dict], receipt=None) -> dict:
+    """Pair every booking with the one transfer it stands for.
+
+    Until 2026-12-23 the two sides were compared as two sums, and the sums did
+    not count the same things: the book held transfers between our own wallets,
+    the chain side left them out. The book was 12.88 USDC ahead for that reason
+    alone, and as only a chain that runs ahead raises the alarm, any unbooked
+    spending up to that amount would have passed as "reconciled" (ops
+    GELD-ABGLEICH-1216). Two sums can hide a gap, a row without a partner can
+    not.
+
+    Three ways a booking names its transfer, tried in this order, each transfer
+    used once:
+      hash    the booked hash is the transfer
+      nonce   `nonce:0x…`, resolved through AuthorizationUsed in the receipt
+      relay   the booked hash is the relayer's: same amount, same pool's
+              wallet, within RELAY_WINDOW_BLOCKS
+
+    `receipt` is only asked for what the hash alone does not settle.
+    """
+    receipt = receipt or _receipt
+    cache: dict[str, dict | None] = {}
+
+    def read(tx: str) -> dict | None:
+        if tx not in cache:
+            cache[tx] = receipt(tx)
+        return cache[tx]
+
+    free = {(r["tx"] or "").lower(): r for r in outflows}
+    if len(free) != len(outflows):
+        # Two transfers of ours in one transaction would share a key, and one
+        # of them would vanish. It has not happened; if it does, say so.
+        raise RuntimeError("zwei Abfluesse in einer Transaktion, Zuordnung nicht eindeutig")
+    pairs: list[dict] = []
+    rest: list[dict] = []
+
+    def take(row: dict, flow: dict, how: str) -> None:
+        free.pop(flow["tx"].lower())
+        pairs.append({"book": row, "flow": flow, "how": how})
+
+    for row in book:
+        flow = free.get((row["tx"] or "").lower())
+        if flow:
+            take(row, flow, "hash")
+        else:
+            rest.append(row)
+
+    by_nonce = {r["tx"].lower().removeprefix(NONCE_PREFIX): r
+                for r in rest if (r["tx"] or "").lower().startswith(NONCE_PREFIX)}
+    if by_nonce:
+        for flow in list(free.values()):
+            for nonce in _nonces_used(read(flow["tx"]), flow["wallet"]) & by_nonce.keys():
+                take(by_nonce.pop(nonce), flow, "nonce")
+                break
+    matched = {id(p["book"]) for p in pairs}
+
+    wallet_of = {pool: w.lower() for w, pool in GOVERNED.items()}
+    without: list[dict] = []
+    not_usdc: list[dict] = []
+    for row in rest:
+        if id(row) in matched:
+            continue
+        tx = (row["tx"] or "").lower()
+        relay = read(tx) if tx.startswith("0x") else None
+        at = int(str(relay.get("blockNumber")), 16) if relay else None
+        near = [f for f in free.values()
+                if at is not None and f["wallet"].lower() == wallet_of.get(row["pool"])
+                and _units(f["usdc"]) == _units(row["usdc"])
+                and 0 <= at - f["block"] <= RELAY_WINDOW_BLOCKS]
+        if near:
+            take(row, max(near, key=lambda f: f["block"]), "relay")
+        elif (relay and str(relay.get("from", "")).lower() in wallet_of.values()
+                and not any(str(x.get("address", "")).lower() == USDC for x in relay.get("logs") or [])):
+            # Sent by a governed wallet, and no USDC moved: an ETH transfer.
+            # There is no USDC outflow to look for, and its figure does not
+            # belong into a sum of USDC.
+            not_usdc.append(row)
+        else:
+            without.append(row)
+
+    return {
+        "pairs": pairs,
+        "unbooked": [f for f in free.values() if not f["internal"]],
+        "unbooked_internal": [f for f in free.values() if f["internal"]],
+        "without_transfer": without,
+        "not_usdc": not_usdc,
+        "amount_differs": [p for p in pairs if _units(p["book"]["usdc"]) != _units(p["flow"]["usdc"])],
+    }
+
+
 def recorded(conn_str: str) -> list[dict]:
     import psycopg2  # imported late: the chain side works without a database
 
     with psycopg2.connect(conn_str) as conn, conn.cursor() as cur:
-        cur.execute("SELECT pool, usdc, tx_hash, purpose, spent_at, state "
-                    "FROM pool_spend ORDER BY spent_at")
+        cur.execute("SELECT id, pool, usdc, tx_hash, purpose, spent_at, state "
+                    "FROM pool_spend ORDER BY spent_at, id")
         return [
-            {"pool": p, "usdc": float(u), "tx": h, "purpose": (pu or "")[:120],
+            {"id": i, "pool": p, "usdc": float(u), "tx": h, "purpose": (pu or "")[:120],
              "ts": s.isoformat()[:19] if s else None, "state": st}
-            for p, u, h, pu, s, st in cur.fetchall()
+            for i, p, u, h, pu, s, st in cur.fetchall()
         ]
 
 
@@ -442,13 +588,23 @@ def main() -> int:
         print(f"UNGEPRUEFT — pool_spend nicht lesbar: {exc}", file=sys.stderr)
         return 2
 
-    booked_hashes = {r["tx"] for r in book if r["tx"]}
+    try:
+        m = match_bookings([r for rows in chain.values() for r in rows], book)
+    except Exception as exc:  # noqa: BLE001
+        print(f"UNGEPRUEFT — Buchungen nicht zuzuordnen: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    # The purpose of a transfer, whichever of the three ways named it.
+    purposes = [{"tx": p["flow"]["tx"], "purpose": p["book"]["purpose"]} for p in m["pairs"]]
     month = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
     # Against the chain, everything that left a wallet counts — an escrow
     # deposit moved real money. The split matters for the other question, which
     # is how much is gone for good.
     result = {
-        "wallets": [], "unbooked": [],
+        "wallets": [], "unbooked": m["unbooked"], "unbooked_internal": m["unbooked_internal"],
+        "without_transfer": m["without_transfer"], "not_usdc": m["not_usdc"],
+        "amount_differs": [{"id": p["book"]["id"], "tx": p["flow"]["tx"], "booked": p["book"]["usdc"],
+                            "moved": p["flow"]["usdc"]} for p in m["amount_differs"]],
+        "matched": {how: sum(1 for p in m["pairs"] if p["how"] == how) for how in ("hash", "nonce", "relay")},
         "booked_total": round(sum(r["usdc"] for r in book), 6),
         "by_state": {st: round(sum(r["usdc"] for r in book if r["state"] == st), 6)
                      for st in ("spent", "escrowed", "refunded")},
@@ -472,15 +628,24 @@ def main() -> int:
             # Two budgets share this wallet. The cap counts internal transfers
             # too: the money really did leave, and the exception is about this
             # wallet's balance, not about where the money went next.
-            **({"budgets": split_by_budget(external + internal, book, month)}
+            **({"budgets": split_by_budget(external + internal, purposes, month)}
                if pool == "test-wallet" else {}),
         })
-        for r in external:
-            if r["tx"] not in booked_hashes:
-                result["unbooked"].append({**r, "wallet": wallet, "pool": pool})
 
+    # Both sides count the same thing: money that left for somebody else. A
+    # booked transfer between our own wallets is in the book on purpose and is
+    # shown on its own line.
+    result["booked_internal"] = round(sum(p["book"]["usdc"] for p in m["pairs"] if p["flow"]["internal"]), 6)
+    result["booked_not_usdc"] = round(sum(r["usdc"] for r in m["not_usdc"]), 6)
+    result["booked_external"] = round(
+        result["booked_total"] - result["booked_internal"] - result["booked_not_usdc"], 6)
     result["chain_total"] = round(chain_total, 6)
-    result["difference"] = round(chain_total - result["booked_total"], 6)
+    result["difference"] = round(chain_total - result["booked_external"], 6)
+    # The alarm is the money without a record, never the balance of two sums: a
+    # booking without a transfer must not pay for a transfer without a booking.
+    result["unrecorded"] = round(
+        sum(r["usdc"] for r in m["unbooked"])
+        + sum(max(p["flow"]["usdc"] - p["book"]["usdc"], 0.0) for p in m["pairs"]), 6)
 
     if args.json:
         print(json.dumps(result))
@@ -501,6 +666,9 @@ def main() -> int:
                     detail += (f"  | {b['month']}: {b['month_spent']:.4f} von "
                                f"{b['monthly']:.1f}, Rest {b['month_remaining']:.4f}")
                 print(detail + f"   ({b['note']})")
+                if b["internal"] > 0.0001:
+                    print(f"             {'':<18} davon {b['internal']:.4f} an eigene Wallets umgebucht, "
+                          f"{b['spent'] - b['internal']:.4f} an andere gezahlt")
             # Escrow that was deposited and never claimed sits here and is easy
             # to forget: 0xa175 held 0.048 USDC after the first bounty round.
             if w["pool"] == "taskmarket" and w["balance"]:
@@ -528,30 +696,27 @@ def main() -> int:
                           f"gezahlt, bevor die Regeln-Seite freigegeben ist. Ein Bounty ohne "
                           f"veroeffentlichte Regeln laedt dazu ein, sie nachher zu bestreiten.")
         print(f"\nKette gesamt : {result['chain_total']:.4f} USDC")
-        print(f"pool_spend   : {result['booked_total']:.4f} USDC")
+        print(f"pool_spend   : {result['booked_external']:.4f} USDC, dazu "
+              f"{result['booked_internal']:.4f} Umbuchungen zwischen eigenen Wallets "
+              f"und {result['booked_not_usdc']:.6f} fuer ETH")
         print(f"Differenz    : {result['difference']:+.4f} USDC")
-        # The sign says which side is ahead, and only one direction is an
-        # incident. A payment made minutes before this runs is booked before
-        # the block explorer has indexed it; treating that as a discrepancy
-        # would raise an alarm every time somebody spends on a Sunday morning.
-        if result["difference"] > 0.0001:
-            print("               die Kette liegt vorn — eine Ausgabe wurde nicht gebucht. Das ist der Alarm.")
-        elif result["difference"] < -0.0001:
-            print("               das Buch liegt vorn — vermutlich eine Zahlung, die der Index noch nicht")
-            print("               indexiert hat. Beim naechsten Lauf pruefen, bevor daraus ein Befund wird.")
-        if result["unbooked"]:
-            print(f"\n{len(result['unbooked'])} Abfluesse ohne passenden Hash in pool_spend:")
-            for r in result["unbooked"]:
-                print(f"  {r['ts']}  {r['usdc']:>8.4f}  -> {r['to'][:14]}…  {r['tx'][:22]}…  [{r['pool']}]")
-            print("\nEin Relay-Hash in pool_spend zaehlt hier als 'ohne Treffer', obwohl die")
-            print("Buchung stimmt — die Differenz oben ist das belastbare Signal, nicht die Liste.")
+        print(f"Zuordnung    : {result['matched']['hash']} ueber Hash, {result['matched']['nonce']} ueber "
+              f"Nonce, {result['matched']['relay']} ueber Relay")
+        if result["unrecorded"] > 0.0001:
+            print(f"\nALARM: {result['unrecorded']:.4f} USDC sind abgeflossen und nicht gebucht.")
+        for r in result["unbooked"]:
+            print(f"  ohne Buchung    {r['ts']}  {r['usdc']:>9.6f}  -> {r['to'][:14]}…  {r['tx']}")
+        for d in result["amount_differs"]:
+            print(f"  Betrag weicht ab  Zeile {d['id']}: gebucht {d['booked']:.6f}, bewegt {d['moved']:.6f}  {d['tx']}")
+        # The book running ahead is no incident: a payment made minutes before
+        # this runs is booked before the index has it. It is listed by row, so
+        # one that stays is seen as the same row again next week.
+        for r in result["without_transfer"]:
+            print(f"  ohne Transfer   Zeile {r['id']} {r['ts']}  {r['usdc']:>9.6f}  [{r['pool']}] {r['purpose'][:60]}")
+        for r in result["unbooked_internal"]:
+            print(f"  Umbuchung ohne Buchung  {r['ts']}  {r['usdc']:>9.6f}  -> {r['to'][:14]}…  {r['tx']}")
 
-    # The difference is the alarm. An unmatched hash alone is not, for the
-    # relay reason in the module docstring.
-    # Only the chain running ahead is an incident: that is money out with no
-    # record. The book running ahead resolves itself once the explorer catches
-    # up, so it reports without failing.
-    return 1 if result["difference"] > 0.0001 else 0
+    return 1 if result["unrecorded"] > 0.0001 else 0
 
 
 if __name__ == "__main__":
