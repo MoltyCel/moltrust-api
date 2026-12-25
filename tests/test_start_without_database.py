@@ -1,9 +1,11 @@
 """The API started before PostgreSQL connects by itself once the database answers.
 
 ops DEFEKT-API-START-OHNE-DB-1224. The pool, the tables and the API keys were
-read in the startup handlers only. When PostgreSQL came up later, for example
-after a reboot of the server, the API ran without them until somebody restarted
-it: routes with a database answered 503 and every customer key 403.
+read in the startup handlers only. When PostgreSQL was not ready at that moment,
+the API ran without them until somebody restarted it: routes with a database
+answered 503 and every customer key 403. At boot systemd starts PostgreSQL first.
+That leaves a start while PostgreSQL restarts (package updates did that twice
+between 09. and 25.12.2026) or after its own start failed.
 
 The API runs as a process of its own here, as in production. Its database port
 leads to the test database, but only once the test opens it.
