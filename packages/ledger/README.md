@@ -6,8 +6,9 @@ what, when, and with which result. It works whether or not the caller has a
 MolTrust identity, and it runs entirely on your side. Rows stay in your files;
 MolTrust never sees them.
 
-Version 0.1.0. **Not published**: `private: true` in `package.json`. Use it
-from this repository.
+Version 0.1.0: `npm install @moltrust/ledger express`.
+[docs/quickstart.md](docs/quickstart.md) leads to the first rows,
+[docs/profiles.md](docs/profiles.md) says how long they are kept.
 
 ```js
 const express = require('express');
