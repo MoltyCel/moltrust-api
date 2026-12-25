@@ -183,6 +183,7 @@ def test_a_purpose_with_neither_date_nor_reason_is_a_finding(tmp_path):
     {"gesetzt_am": "2062-12-16", "rotation_tage": 365},      # a typo would silence it
     {"ohne_frist": {"BASE_WRITE_KEY": " "}},                 # no reason
     {"ohne_frist": "because"},                               # names no variable
+    {"gesetzt_am": "2026-12-16", "rotation_tage": 365, "ohne_frist": {"BASE_WRITE_KEY": ""}},
     {"gesetzt_am": "2026-12-16", "rotation_tage": 365,
      "ohne_frist": {"GONE_KEY": "not a variable of this purpose"}},
 ])
