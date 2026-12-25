@@ -201,8 +201,6 @@ async def test_a_test_account_and_an_own_signup_do_not_block_each_other(
     else:
         await signup()
         await _account(async_client, mails, address)
-    again = await async_client.post("/auth/signup", json={"email": address})
-    assert again.json()["status"] == "exists"
 
 
 async def test_a_missing_table_does_not_end_the_transaction_of_a_transfer(async_client):

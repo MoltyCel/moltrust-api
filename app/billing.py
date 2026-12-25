@@ -383,6 +383,7 @@ async def list_plans():
 @router.post("/checkout")
 async def create_checkout(
     req: CheckoutRequest,
+    request: Request,
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ):
     """
@@ -410,7 +411,9 @@ async def create_checkout(
     if req.tier in _subs.SUBSCRIPTION_TIERS:
         # Base, Scale, Verifier Pro (28-day trial) and Verifier usage: X-API-Key,
         # prices from configuration (ops CHECKOUT-API-1216, docs/billing-checkout.md).
-        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key)
+        from app.main import _contact_ratelimit_key
+        return await _subs.checkout(req, x_api_key, _pool(), _require_key, _account_for_key,
+                                    caller=_contact_ratelimit_key(request))
     if req.tier not in TIERS:
         raise HTTPException(
             400, f"Unknown tier: {req.tier}. Use: {sorted(set(TIERS) | set(_subs.SUBSCRIPTION_TIERS))}")
@@ -617,7 +620,7 @@ async def _ads_checkout(req: CheckoutRequest, x_api_key: Optional[str]):
 
 @router.get("/confirm-email")
 async def confirm_email(token: str = ""):
-    """Confirm the mail address for a trial checkout (link from the confirmation mail)."""
+    """Confirm the mail address of an account (link from the confirmation mail)."""
     from app import subscriptions as _subs
     if not token or len(token) > 128:
         raise HTTPException(400, "token missing")
@@ -626,8 +629,9 @@ async def confirm_email(token: str = ""):
     if not ok:
         raise HTTPException(404, "Link unknown or older than 48 hours. Call POST /billing/checkout again for a new one.")
     return {"confirmed": True,
-            "next": "Call POST https://api.moltrust.ch/billing/checkout again with the same "
-                    "API key and body; the answer carries the checkout link."}
+            "next": "Account notices now reach this address. For a trial, call POST "
+                    "https://api.moltrust.ch/billing/checkout again with the same API key "
+                    "and body; the answer carries the checkout link."}
 
 
 @router.post("/portal")

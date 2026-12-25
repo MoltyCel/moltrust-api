@@ -29,6 +29,7 @@ from typing import Optional
 import stripe
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from limits import parse as _parse_limit
 
 logger = logging.getLogger("subscriptions")
 
@@ -43,6 +44,11 @@ CANCEL_URL = "https://moltrust.ch/pricing.html?checkout=cancelled"
 CONFIRM_URL = "https://api.moltrust.ch/billing/confirm-email?token="
 CONFIRM_TTL = _dt.timedelta(hours=48)
 CONFIRM_RESEND_AFTER = _dt.timedelta(minutes=10)
+# Links one network (/24 or /64) may send to one mail address, over all accounts.
+# An account costs nothing, so the ten minutes per account alone would let one
+# caller fill a stranger's mailbox. Counted per network and not for the mail
+# address as a whole: a stranger could use up a common count before the holder asks.
+CONFIRM_LINKS_PER_CALLER = _parse_limit("5/day")
 
 PUBLIC_MAIL_DOMAINS_FILE = Path(__file__).resolve().parent.parent / "config" / "public_mail_domains.txt"
 
@@ -227,6 +233,20 @@ def trial_end_mail(trial_end: Optional[int], portal_url: str) -> tuple:
     return subject, text
 
 
+def notice_confirmation_mail(token: str) -> tuple:
+    """The link in place of an account notice, while the address is unconfirmed."""
+    subject = "Confirm your mail address for MolTrust account notices"
+    text = (
+        "A MolTrust API account names this mail address, and there is a notice for "
+        "its holder. Notices go to confirmed addresses only.\n\n"
+        f"If the account is yours, confirm the address: {CONFIRM_URL}{token}\n\n"
+        "The link is valid for 48 hours. If you did not open the account, ignore this "
+        "mail and leave the link closed. The account then gets no notice through to you.\n\n"
+        "-- MolTrust | https://moltrust.ch"
+    )
+    return subject, text
+
+
 # ── email confirmation ───────────────────────────────────────────────────────
 
 def _token_hash(token: str) -> str:
@@ -234,14 +254,26 @@ def _token_hash(token: str) -> str:
 
 
 async def is_confirmed(conn, payer_ref: str, email: str) -> bool:
+    """True when the link sent to this address was opened for this account. An
+    address confirmed for one account says nothing about another account."""
     return bool(await conn.fetchval(
         "SELECT 1 FROM billing_email_confirmations WHERE payer_ref = $1 AND email_norm = $2 "
         "AND confirmed_at IS NOT NULL",
         payer_ref, normalize_email(email)))
 
 
-async def request_confirmation(conn, payer_ref: str, email: str, tier: str, now=None) -> dict:
-    """Send (or, within 10 minutes, do not resend) the confirmation link."""
+def _link_allowed(caller: str, email_norm: str) -> bool:
+    from app.main import limiter
+    return limiter.limiter.hit(CONFIRM_LINKS_PER_CALLER, "confirm-link", caller, email_norm)
+
+
+async def request_confirmation(conn, payer_ref: str, email: str, tier: Optional[str],
+                               now=None, caller: Optional[str] = None) -> dict:
+    """Send (or, within 10 minutes, do not resend) the confirmation link.
+
+    `tier` is the plan whose trial waits for it, None when an account notice does.
+    `caller` is the network that asked; None when no request asked for the
+    link itself (app/evidence_quota.py, one per account and month)."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
     norm = normalize_email(email)
     last = await conn.fetchval(
@@ -249,13 +281,15 @@ async def request_confirmation(conn, payer_ref: str, email: str, tier: str, now=
         payer_ref, norm)
     if last is not None and now - last < CONFIRM_RESEND_AFTER:
         return {"sent": False, "reason": "recently_sent"}
+    if caller is not None and not _link_allowed(caller, norm):
+        return {"sent": False, "reason": "too_many_links"}
     token = secrets.token_urlsafe(32)
     await conn.execute(
         "INSERT INTO billing_email_confirmations (payer_ref, email_norm, token_hash, sent_at) "
         "VALUES ($1, $2, $3, $4) ON CONFLICT (payer_ref, email_norm) DO UPDATE SET "
         "token_hash = EXCLUDED.token_hash, sent_at = EXCLUDED.sent_at",
         payer_ref, norm, _token_hash(token), now)
-    subject, text = confirmation_mail(token, tier)
+    subject, text = confirmation_mail(token, tier) if tier else notice_confirmation_mail(token)
     sent = await deliver_mail(email, subject, text)
     if not sent:
         # Allow an immediate retry instead of a 10-minute wait for a mail that never left.
@@ -272,9 +306,14 @@ async def confirm_token(conn, token: str, now=None) -> bool:
         "WHERE token_hash = $1", _token_hash(token or ""))
     if row is None or now - row["sent_at"] > CONFIRM_TTL:
         return False
-    await conn.execute(
-        "UPDATE billing_email_confirmations SET confirmed_at = COALESCE(confirmed_at, $3) "
-        "WHERE payer_ref = $1 AND email_norm = $2", row["payer_ref"], row["email_norm"], now)
+    first = await conn.fetchval(
+        "UPDATE billing_email_confirmations SET confirmed_at = $3 "
+        "WHERE payer_ref = $1 AND email_norm = $2 AND confirmed_at IS NULL RETURNING 1",
+        row["payer_ref"], row["email_norm"], now)
+    if first:
+        # The link stood in for this month's quota notice; now the notice may go out.
+        from app.evidence_quota import rearm_warning
+        await rearm_warning(conn, row["payer_ref"], now)
     return True
 
 
@@ -418,7 +457,7 @@ def session_params(tier: str, customer_id: str, payer_ref: str, trial: bool,
 
 
 async def checkout(req, x_api_key: Optional[str], pool, require_key, account_for_key,
-                   cfg: Optional[CatalogConfig] = None):
+                   cfg: Optional[CatalogConfig] = None, caller: str = "unknown"):
     """POST /billing/checkout for Base, Scale, Verifier Pro and Verifier usage."""
     from app import accounts as _accounts
     api_key = require_key(x_api_key)
@@ -460,7 +499,10 @@ async def checkout(req, x_api_key: Optional[str], pool, require_key, account_for
                 raise HTTPException(400, "A mail address is needed for the trial: send \"email\" "
                                          "in the body. A confirmation link goes to that address.")
             if not await is_confirmed(conn, payer_ref, email):
-                sent = await request_confirmation(conn, payer_ref, email, tier)
+                sent = await request_confirmation(conn, payer_ref, email, tier, caller=caller)
+                if sent["reason"] == "too_many_links":
+                    raise HTTPException(429, "Too many confirmation links to this mail address in "
+                                             "24 hours. Open the last one or try again tomorrow.")
                 return JSONResponse(status_code=202, content={
                     "status": "email_confirmation_required",
                     "message": "A confirmation link went to the account's mail address. Open it, "

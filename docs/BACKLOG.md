@@ -95,6 +95,9 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Token-Ablauf und Resend-Pfad. Bis dahin wird API-Key-Farming nur durch
   5/min/IP und die Sybil-Detection gedämpft, nicht verhindert.
   Ort: `app/main.py`, `SignupRequest` / `signup_for_api_key`.
+  Stand 25.12.2026 (ops FIX-SIGNUP-MAIL-1224): bleibt zurückgestellt, der Schlüssel
+  kommt weiter ohne Bestätigung. Eine fremde Adresse sperrt ihren Inhaber nicht
+  mehr aus, und Kontomails gehen erst raus, wenn die Adresse bestätigt ist.
 
 - **M12 — `PQC_ENFORCE` auf ON** · zurückgestellt bis die Credential-Rotation
   abgeschlossen ist. Der Flip macht die Dual-Signature-Policy verbindlich statt
