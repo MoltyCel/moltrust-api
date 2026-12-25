@@ -22,6 +22,18 @@ deprecated field goes away.
 - `GET /identity/key/{did}` does not report the anchor of the registration for a
   key entered this way, because that anchor is older than the key.
 
+## Live with the deploy of ops FIX-FELDER-ERC8004-1224 — `erc8004/register` names the fields it ignored
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` answers with
+  `ignored_fields`, the names of the body fields the route does not know, as
+  the three other register routes do. Until now they were dropped without a
+  word.
+- Unknown fields are still accepted. The key is there only when something was
+  ignored, so a call with known fields gets the same answer as before.
+- At most 32 names are listed, each cut after 64 characters;
+  `ignored_fields_total` gives the count when there were more. Values are never
+  repeated.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
