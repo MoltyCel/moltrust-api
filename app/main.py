@@ -4455,8 +4455,10 @@ async def get_agent_public_key(request: Request, did: str):
         row = await conn.fetchrow(
             "SELECT did, public_key_hex, key_anchor_tx, key_anchor_block, "
             # Not for a key entered after the registration (POST
-            # /identity/first-key): that anchor was made before the key existed.
+            # /identity/first-key, POST /identity/rotate-key): that anchor was
+            # made before the key existed.
             "       CASE WHEN EXISTS (SELECT 1 FROM agent_first_key f WHERE f.did = agents.did) "
+            "              OR EXISTS (SELECT 1 FROM agent_key_history h WHERE h.did = agents.did) "
             "            THEN NULL ELSE base_tx_hash END AS base_tx_hash "
             "FROM agents WHERE did = $1", did
         )
@@ -9745,7 +9747,8 @@ async def rotate_key(
             raise HTTPException(403, "Not authorized to rotate the key of this agent")
         async with conn.transaction():
             agent = await conn.fetchrow(
-                "SELECT did, public_key_hex, created_at, revoked_at FROM agents WHERE did = $1 FOR UPDATE",
+                "SELECT did, public_key_hex, key_anchor_tx, created_at, revoked_at "
+                "FROM agents WHERE did = $1 FOR UPDATE",
                 body.did,
             )
             if not agent:
@@ -9787,8 +9790,11 @@ async def rotate_key(
                 "VALUES ($1, $2, $3, $4, $5)",
                 body.did, retired_index, current_hex, added_at, body.signature,
             )
+            # key_anchor_tx belongs to the retired key: its calldata names that
+            # key. Left on the row it would pass for an anchor of the new one.
             await conn.execute(
-                "UPDATE agents SET public_key_hex = $1 WHERE did = $2", new_hex, body.did)
+                "UPDATE agents SET public_key_hex = $1, key_anchor_tx = NULL, key_anchor_block = NULL "
+                "WHERE did = $2", new_hex, body.did)
             # Its own savepoint, so a failed event write cannot abort the rotation.
             await emit_caep_event_logged(conn, body.did, "key_rotated", {
                 "type": "key_rotated", "did": body.did,
@@ -9796,7 +9802,7 @@ async def rotate_key(
                 "key_in_force": f"{body.did}#key-{retired_index + 1}",
                 "timestamp": datetime.datetime.utcnow().isoformat() + "Z"})
 
-    logger.info("ROTATE %s key-%d retired", body.did, retired_index)
+    logger.info("ROTATE %s key-%d retired, its anchor: %s", body.did, retired_index, agent["key_anchor_tx"])
     return {
         "did": body.did,
         "retired_key": f"{body.did}#key-{retired_index}",
