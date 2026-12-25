@@ -28,6 +28,8 @@ import httpx
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from mcp_refusal import next_step
+
 MOLCHECK_URL = "http://127.0.0.1:3006"
 
 # What a client may run without asking its user (ops ARCADE-KATALOG-1223).
@@ -106,6 +108,7 @@ def reject_if_secret(**inputs: Any) -> Optional[str]:
             "error": "secret_shaped_input_rejected",
             "detail": "MolCheck MCP tools accept only public inputs (agent address / DID / mandate ref). A secret-shaped field was rejected.",
             "field": str(e),
+            "next": "Take the value out of the field and call again.",
         })
 
 
@@ -140,10 +143,12 @@ async def _call(method: str, path: str, body: Optional[dict] = None) -> dict:
         try:
             r = await client.request(method, f"{MOLCHECK_URL}{path}", json=body)
         except httpx.HTTPError:
-            raise MolCheckError("MolCheck did not answer. Try again in a minute; "
-                                "status: https://status.moltrust.ch") from None
+            raise MolCheckError("MolCheck did not answer.\n"
+                                f"Next step: {next_step(503)}") from None
     if r.status_code >= 400:
-        raise MolCheckError(f"MolCheck refused the call (HTTP {r.status_code}): {_reason(r)}")
+        step = next_step(r.status_code, retry_after=r.headers.get("retry-after", ""))
+        raise MolCheckError(f"MolCheck refused the call (HTTP {r.status_code}): {_reason(r)}\n"
+                            f"Next step: {step}")
     return r.json()
 
 
@@ -170,7 +175,7 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
+            raise MolCheckError(err)
         return json.dumps(await _get(f"/proof/verdict/{_segment(agent)}"), indent=2)
 
     async def mandate(agent: Agent) -> str:
@@ -182,7 +187,7 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
+            raise MolCheckError(err)
         return json.dumps(await _get(f"/proof/mandate/{_segment(agent)}"), indent=2)
 
     async def evidence(agent: Agent) -> str:
@@ -194,7 +199,7 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent)
         if err:
-            return err
+            raise MolCheckError(err)
         return json.dumps(await _get(f"/proof/evidence/{_segment(agent)}"), indent=2)
 
     async def registry() -> str:
@@ -226,7 +231,7 @@ def register_molcheck_tools(mcp) -> None:
         """
         err = reject_if_secret(agent=agent, mandate=mandate, actions=actions, signature=signature)
         if err:
-            return err
+            raise MolCheckError(err)
         body: dict = {"agent": agent, "mandate": mandate, "actions": actions}
         if signature is not None:
             body["signature"] = signature

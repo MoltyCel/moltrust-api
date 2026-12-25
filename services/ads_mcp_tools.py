@@ -30,13 +30,14 @@ if _SDK not in sys.path:
 
 from moltrust_enforce import EnforceClient  # noqa: E402
 from moltrust_enforce.adapters.amazon_ads import (  # noqa: E402
-    DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, build_mandate,
+    DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, GuardOutcome, build_mandate,
 )
 
 from mcp.server.fastmcp import Context  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 from pydantic import Field  # noqa: E402
 
+from mcp_refusal import KEY_REQUIRED, Refused, next_step  # noqa: E402
 from molcheck_mcp_tools import _scan, SecretShapedInput  # noqa: E402
 
 API_URL = os.environ.get("MOLTRUST_API_URL", "http://127.0.0.1:8000")
@@ -125,14 +126,13 @@ def _reject_secrets(**inputs: Any) -> Optional[str]:
     return None
 
 
-def _refusal(field: str) -> str:
-    return json.dumps({
-        "error": "credential_shaped_input_rejected",
-        "detail": "MolTrust Ads tools take the tool name, its arguments and your account "
-                  "state, never Amazon or MolTrust credentials. Send your MolTrust key as "
-                  "the X-API-Key header of the MCP connection.",
-        "field": field,
-    })
+def _refusal(field: str) -> Refused:
+    return Refused(
+        "credential_shaped_input_rejected",
+        "MolTrust Ads tools take the tool name, its arguments and your account "
+        "state, never Amazon or MolTrust credentials. Send your MolTrust key as "
+        "the X-API-Key header of the MCP connection.",
+        "Take the value out of the field and call again.", field=field)
 
 
 def _usd_to_cents(value: Any, label: str) -> int:
@@ -206,11 +206,38 @@ def _request_api_key(ctx) -> Optional[str]:
     return key or None
 
 
-def run_check(api_key: str, profile: dict, tool: str, arguments: dict,
-              context: Optional[dict], client: Any = None) -> dict:
+def _decide(api_key: str, profile: dict, tool: str, arguments: dict,
+            context: Optional[dict], client: Any = None) -> GuardOutcome:
     p = _profile_from_dict(profile)
     enforce = client or EnforceClient(API_URL, api_key=api_key)
-    outcome = AmazonAdsGuard(enforce, p).decide(tool, arguments or {}, context or {})
+    return AmazonAdsGuard(enforce, p).decide(tool, arguments or {}, context or {})
+
+
+def _no_verdict(outcome: GuardOutcome) -> Optional[Refused]:
+    """The refusal when the API gave no verdict: plan used up, key refused, outage.
+
+    The SDK turns that into a DENY of its own, so the call to Amazon stays blocked.
+    It is still no finding about the call, and the client has to see that. A forbid
+    the server did give for another part of the call stands as the answer.
+    """
+    forbidding = [c for c in outcome.checks if c.disposition == "forbid"]
+    if not forbidding or any(c.verdict.from_server for c in forbidding):
+        return None
+    reason = forbidding[0].verdict.reason
+    http = re.match(r"server returned HTTP (\d{3})", reason)
+    status = int(http.group(1)) if http else 503
+    step = ("The plan may be used up: GET https://api.moltrust.ch/ads/plan shows it, "
+            "ads_onboard names the plans." if status == 402 else next_step(status))
+    return Refused("no_verdict", reason, f"Do not send the call to Amazon. {step}",
+                   disposition="forbid", tool=outcome.tool)
+
+
+def run_check(api_key: str, profile: dict, tool: str, arguments: dict,
+              context: Optional[dict], client: Any = None) -> dict:
+    return _as_dict(_decide(api_key, profile, tool, arguments, context, client))
+
+
+def _as_dict(outcome: GuardOutcome) -> dict:
     return {
         "disposition": outcome.disposition,
         "reason": outcome.reason,
@@ -305,7 +332,7 @@ def register_ads_tools(mcp) -> None:
         """
         err = _reject_secrets(account_ids=account_ids, brands=brands, approvers=approvers)
         if err:
-            return _refusal(err)
+            raise _refusal(err)
         try:
             valid_from, valid_until = _template_dates(valid_from, valid_until)
             p = profile_from_args(
@@ -318,7 +345,8 @@ def register_ads_tools(mcp) -> None:
                 principal_public_key=principal_public_key, approvers=approvers)
             mandate = build_mandate(p)
         except (ValueError, TypeError) as e:
-            return json.dumps({"error": "invalid_profile", "detail": str(e)})
+            raise Refused("invalid_profile", str(e),
+                          "Correct what the detail names and call again.") from None
         return json.dumps({"profile": profile_to_dict(p), "mandate": mandate,
                            "grants": len(mandate["grants"]),
                            "note": "Money values in the profile are cents; percent values "
@@ -349,15 +377,17 @@ def register_ads_tools(mcp) -> None:
         """
         err = _reject_secrets(tool=tool, arguments=arguments, context=context, profile=profile)
         if err:
-            return _refusal(err)
+            raise _refusal(err)
         key = _request_api_key(ctx)
         if not key:
-            return json.dumps({"error": "api_key_required",
-                               "detail": "Send your MolTrust API key as X-API-Key on the MCP "
-                                         "connection. Free key: POST "
-                                         "https://api.moltrust.ch/auth/signup."})
+            raise Refused("api_key_required", "This tool needs an API key.", KEY_REQUIRED)
         try:
-            result = await asyncio.to_thread(run_check, key, profile, tool, arguments, context)
-            return json.dumps(result, indent=2)
+            outcome = await asyncio.to_thread(_decide, key, profile, tool, arguments, context)
         except (KeyError, TypeError, ValueError) as e:
-            return json.dumps({"error": "invalid_input", "detail": f"{type(e).__name__}: {e}"})
+            raise Refused("invalid_input", f"{type(e).__name__}: {e}",
+                          "Pass the profile from ads_mandate_template unchanged and the "
+                          "arguments as the agent would send them.") from None
+        refused = _no_verdict(outcome)
+        if refused:
+            raise refused
+        return json.dumps(_as_dict(outcome), indent=2)

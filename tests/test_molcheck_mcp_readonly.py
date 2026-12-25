@@ -135,15 +135,17 @@ async def test_verify_is_the_only_post_and_hits_verify(tools, calls, prefix):
 @pytest.mark.parametrize("prefix", ["molcheck", "moltproof"])
 async def test_tools_reject_secret_before_forwarding(tools, calls, prefix):
     # secret in the agent argument
-    out = await tools[f"{prefix}_verdict"](agent="sk_live_deadbeefcafe1234")
-    assert json.loads(out)["error"] == "secret_shaped_input_rejected"
+    with pytest.raises(mp.MolCheckError) as e:
+        await tools[f"{prefix}_verdict"](agent="sk_live_deadbeefcafe1234")
+    assert json.loads(str(e.value))["error"] == "secret_shaped_input_rejected"
     # secret nested in the verify mandate body
-    out2 = await tools[f"{prefix}_verify"](
-        agent=AGENT,
-        mandate={"private_key": "0x" + "a" * 64},
-        actions=[],
-    )
-    assert json.loads(out2)["error"] == "secret_shaped_input_rejected"
+    with pytest.raises(mp.MolCheckError) as e:
+        await tools[f"{prefix}_verify"](
+            agent=AGENT,
+            mandate={"private_key": "0x" + "a" * 64},
+            actions=[],
+        )
+    assert json.loads(str(e.value))["error"] == "secret_shaped_input_rejected"
     # NOTHING was forwarded
     assert calls["get"] == [] and calls["post"] == []
 
