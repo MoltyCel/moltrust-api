@@ -9,6 +9,8 @@ Until 23.12.2026 (ops FIX-ASVS-3) only /admin/login recorded its codes. The
 three /admin/reseller routes had a second, stateless check and took the same
 code again for as long as its window was open.
 
+Reseller logins use it too (app/reseller_totp.py), under a name of their own.
+
 The steps are kept per user, not per secret. After a re-enrollment the first
 code of the new secret can therefore be refused as used if it falls into the
 time step that authorised the re-enrollment; the next one works.
@@ -20,12 +22,24 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import secrets
 import struct
 import time
+from urllib.parse import quote
 
 STEP = 30
 
 OK, MISSING, INVALID, REPLAYED = "ok", "missing", "invalid", "replayed"
+
+
+def new_secret() -> str:
+    """160 bits for an authenticator app, in the base32 it expects."""
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def otpauth_uri(issuer: str, account: str, secret_b32: str) -> str:
+    return (f"otpauth://totp/{quote(f'{issuer}:{account}')}?secret={secret_b32}"
+            f"&issuer={quote(issuer)}&digits=6&period=30")
 
 
 def totp_at(secret_b32: str, ts: float, step: int = STEP, digits: int = 6) -> str:
@@ -68,6 +82,8 @@ async def spend(conn, username: str, secret_b32: str, code: str | None) -> str:
     INVALID use nothing up. A database error is raised, never read as OK."""
     if not code:
         return MISSING
+    if not secret_b32:  # an empty key has codes too, and anybody can compute them
+        return INVALID
     step = matching_step(secret_b32, code)
     if step is None:
         return INVALID

@@ -28,6 +28,23 @@ async def admin_login(request, body):
 '''
 
 
+PORTAL = '''
+async def reseller_login(body, request):
+    async with _pool().acquire() as conn:
+        payer_ref = await _check_password(conn, body)
+        await reseller_totp.require(conn, payer_ref, body.code)
+        token, expires = await _issue_session(conn, payer_ref)
+'''
+REQUIRE = '''
+async def require(conn, payer_ref, code):
+    result = await check(conn, payer_ref, code)
+    if result == SETUP:
+        raise HTTPException(403, "setup")
+    if result != totp.OK:
+        raise HTTPException(401, "invalid code")
+'''
+
+
 def _problems(src, rel=ADMIN):
     return check.check_file(rel, src)[0]
 
@@ -39,6 +56,7 @@ def test_the_current_tree_passes():
 def test_good_code_is_silent():
     assert _problems(ROUTE) == [] and _problems(LOGIN, "app/main.py") == []
     assert check.check_home(HOME) == []
+    assert _problems(PORTAL, "app/reseller.py") == [] and _problems(REQUIRE, "app/reseller_totp.py") == []
 
 
 def test_other_uses_of_sha1_and_of_the_word_are_silent():
@@ -73,6 +91,28 @@ def test_each_loss_in_the_login_is_found(old, new, word):
     src = LOGIN.replace(old, new)
     assert src != LOGIN
     assert any(word in p for p in _problems(src, "app/main.py"))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("        await reseller_totp.require(conn, payer_ref, body.code)\n", ""),
+    ("        await reseller_totp.require(", "        if body.code:\n            await reseller_totp.require("),
+    ("        await reseller_totp.require(", "        ok = await reseller_totp.check("),
+    ("async def reseller_login", "async def quick_login"),
+])
+def test_each_loss_in_the_portal_login_is_found(old, new):
+    src = PORTAL.replace(old, new)
+    assert src != PORTAL and _problems(src, "app/reseller.py")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("    if result != totp.OK:\n        raise HTTPException(401, \"invalid code\")\n", ""),
+    ("if result != totp.OK:", "if result == totp.INVALID:"),
+    ("    if result == SETUP:\n        raise HTTPException(403, \"setup\")\n",
+     "    if result == SETUP:\n        return\n"),
+])
+def test_each_loss_in_require_is_found(old, new):
+    src = REQUIRE.replace(old, new)
+    assert src != REQUIRE and _problems(src, "app/reseller_totp.py")
 
 
 def test_a_second_implementation_and_the_switch_are_found():

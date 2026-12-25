@@ -1,5 +1,5 @@
 id: c-totp-single-path
-titel: A TOTP code is accepted in one place and once, and no admin session starts without one
+titel: A TOTP code is accepted in one place and once, and no admin or reseller session starts without one
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -24,3 +24,7 @@ herkunft: >
   reads the source with the AST and fails on a second comparison, on a route
   that writes before the code is used up, on a new place that starts an admin
   session, and on the switch coming back.
+  25.12.2026 (same job, V6.3.3): the reseller portal, which shows the agents and
+  the invoice amounts of a reseller, opened with the password alone. A session
+  now needs a code as well (app/reseller_totp.py). The check fails on a reseller
+  session that starts without it. Behaviour: tests/test_reseller_second_factor.py.

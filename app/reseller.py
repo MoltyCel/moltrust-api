@@ -13,6 +13,8 @@ Design anchors (from the Phase-1 Ist-Stand of this repo):
     ON CONFLICT DO NOTHING into an explicit 409 (no leak of the current owner).
   * Sessions are DB-backed (reseller_sessions), token hashed at rest — unlike the
     in-memory admin SESSIONS dict, these survive restart and span workers.
+  * A session needs the password and a code from an authenticator app
+    (app/reseller_totp.py).
   * The invoice is seat-based: N agents x wholesale_price (EUR). It does NOT
     depend on per-call metering. Stripe invoicing runs against a SEPARATE
     test-mode key and never touches the live key; live faktura is flag-gated off.
@@ -28,10 +30,10 @@ import logging
 from datetime import datetime, timezone, timedelta
 
 import bcrypt
-from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Depends
+from fastapi import APIRouter, BackgroundTasks, Request, Response, HTTPException, Depends
 from pydantic import BaseModel, Field
 
-from app import password_policy, session_policy
+from app import password_policy, reseller_totp, session_policy, totp
 
 log = logging.getLogger("reseller")
 
@@ -100,6 +102,7 @@ async def ensure_reseller_tables(conn):
         """
     )
     await ensure_reseller_password_schema(conn)
+    await reseller_totp.ensure_table(conn)
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_payer ON reseller_sessions(payer_ref)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_reseller_sessions_expires ON reseller_sessions(expires_at)")
     await conn.execute(
@@ -708,6 +711,12 @@ router = APIRouter(prefix="/reseller", tags=["reseller"])
 class LoginBody(BaseModel):
     login: str
     password: str
+    code: str | None = Field(default=None, max_length=16)   # from the authenticator app
+
+
+class EnrollBody(BaseModel):
+    login: str = Field(max_length=200)
+    password: str = Field(max_length=1024)
 
 
 class PasswordChangeBody(BaseModel):
@@ -748,24 +757,59 @@ def _throttle_password(request: Request, login: str) -> None:
         raise HTTPException(429, "too many attempts, slow down")
 
 
+# Codes per reseller and window, whatever address they come from: who has the
+# password may still not try codes at will. Three of a million are right at any
+# moment, so ten in a quarter of an hour hit one in 0.3 % of the days.
+CODE_LIMIT, CODE_WINDOW = 10, 900.0
+
+
+def _throttle_code(payer_ref: str, code: str | None) -> None:
+    import time
+    if code and not _throttle_ok(f"code|{payer_ref}", time.time(), CODE_LIMIT, CODE_WINDOW):
+        raise HTTPException(429, "too many codes, try again in 15 minutes")
+
+
+async def _check_password(conn, body) -> str:
+    """The payer_ref for the right password, everything else refused."""
+    try:
+        payer_ref = await _authenticate(conn, body.login, body.password)
+    except ResellerSuspended:
+        # Correct password, suspended account: tell the owner, issue nothing.
+        raise HTTPException(403, "reseller account suspended")
+    except StartPasswordExpired:
+        raise HTTPException(403, "start password expired")
+    except PasswordChangeRequired:
+        # Correct start password: POST /reseller/password is the only way on.
+        raise HTTPException(403, "password change required")
+    if not payer_ref:
+        raise HTTPException(401, "invalid credentials")
+    return payer_ref
+
+
 @router.post("/login")
 async def reseller_login(body: LoginBody, request: Request):
+    """Password and code. Only somebody with the right password learns whether a
+    code is needed or has to be set up first (reseller_totp.require)."""
     _throttle_password(request, body.login)
     async with _pool().acquire() as conn:
-        try:
-            payer_ref = await _authenticate(conn, body.login, body.password)
-        except ResellerSuspended:
-            # Correct password, suspended account: tell the owner, issue nothing.
-            raise HTTPException(403, "reseller account suspended")
-        except StartPasswordExpired:
-            raise HTTPException(403, "start password expired")
-        except PasswordChangeRequired:
-            # Correct start password: POST /reseller/password is the only way on.
-            raise HTTPException(403, "password change required")
-        if not payer_ref:
-            raise HTTPException(401, "invalid credentials")
+        payer_ref = await _check_password(conn, body)
+        _throttle_code(payer_ref, body.code)
+        await reseller_totp.require(conn, payer_ref, body.code)
         token, expires = await _issue_session(conn, payer_ref)
     return {"token": token, "expires_at": expires.isoformat()}
+
+
+@router.post("/2fa/enroll")
+async def reseller_enroll(body: EnrollBody, request: Request, response: Response):
+    """A secret for the authenticator app, with the password. The first login
+    with a code from it confirms it; after that this route answers 409."""
+    _throttle_password(request, body.login)
+    async with _pool().acquire() as conn:
+        payer_ref = await _check_password(conn, body)
+        secret = await reseller_totp.enroll(conn, payer_ref)
+    response.headers["Cache-Control"] = "no-store"
+    return {"secret": secret,
+            "otpauth_uri": totp.otpauth_uri(reseller_totp.ISSUER, _norm_login(body.login), secret)}
 
 
 @router.post("/password")
