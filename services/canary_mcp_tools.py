@@ -18,44 +18,46 @@ try:
 except ImportError:  # mcp 2.x renamed FastMCP; the hosted server runs 1.x (services/mcp_http.py)
     Context = object
 
+from mcp_refusal import KEY_REQUIRED, Refused, next_step
+
 API_URL = os.environ.get("MOLTRUST_API_URL", "http://127.0.0.1:8000")
 TIMEOUT = 15.0
 # Tests route requests into the app in-process; production leaves this None.
 _TRANSPORT: Optional[httpx.AsyncBaseTransport] = None
 
-_KEY_REQUIRED = json.dumps({
-    "error": "api_key_required",
-    "detail": "Send your MolTrust API key as X-API-Key on the MCP connection. "
-              "Free key: POST https://api.moltrust.ch/auth/signup.",
-})
 
-
-def _request_api_key(ctx) -> Optional[str]:
+def _request_api_key(ctx) -> str:
+    """The key of the caller's connection. Refuses the call when there is none."""
     req = getattr(getattr(ctx, "request_context", None), "request", None) if ctx else None
-    if req is None:
-        return None
-    key = req.headers.get("x-api-key")
-    if not key:
+    key = None
+    if req is not None:
+        key = req.headers.get("x-api-key")
         auth = req.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
+        if not key and auth.lower().startswith("bearer "):
             key = auth[7:].strip()
-    return key or None
+    if not key:
+        raise Refused("api_key_required", "This tool needs an API key.", KEY_REQUIRED)
+    return key
 
 
 async def _call(method: str, path: str, key: str, *, params: Optional[dict] = None,
                 body: Optional[dict] = None) -> str:
+    writes = method != "GET"
     async with httpx.AsyncClient(base_url=API_URL, timeout=TIMEOUT, transport=_TRANSPORT) as client:
         try:
             r = await client.request(method, path, params=params, json=body,
                                      headers={"X-API-Key": key})
         except httpx.HTTPError as e:
-            return json.dumps({"error": "api_unreachable", "detail": type(e).__name__})
+            raise Refused("api_unreachable", type(e).__name__,
+                          next_step(503, writes=writes)) from None
     try:
         payload = r.json()
     except ValueError:
         payload = {"detail": r.text[:500]}
     if r.status_code >= 400:
-        return json.dumps({"error": "api_error", "status": r.status_code, "detail": payload})
+        raise Refused("api_error", payload,
+                      next_step(r.status_code, retry_after=r.headers.get("retry-after", ""),
+                                writes=writes), status=r.status_code)
     return json.dumps(payload, indent=2)
 
 
@@ -94,8 +96,6 @@ def register_canary_tools(mcp) -> None:
         credits. Needs your MolTrust API key as the X-API-Key header of the MCP connection.
         """
         key = _request_api_key(ctx)
-        if not key:
-            return _KEY_REQUIRED
         return await _call("POST", "/canary/issue", key, body={
             "counterparty_did": counterparty_did, "mode": mode, "on_leak": on_leak,
             "credential_type": credential_type})
@@ -108,8 +108,6 @@ def register_canary_tools(mcp) -> None:
         Needs your MolTrust API key as X-API-Key on the MCP connection.
         """
         key = _request_api_key(ctx)
-        if not key:
-            return _KEY_REQUIRED
         return await _call("GET", "/canary/list", key, params={"limit": limit, "offset": offset})
 
     @mcp.tool(title="Leak canary: list leak events", annotations=READ_ONLY)
@@ -125,8 +123,6 @@ def register_canary_tools(mcp) -> None:
         connection.
         """
         key = _request_api_key(ctx)
-        if not key:
-            return _KEY_REQUIRED
         params = {"limit": limit, "offset": offset}
         if canary_id:
             params["canary_id"] = canary_id

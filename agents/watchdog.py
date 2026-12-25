@@ -1646,8 +1646,14 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
                        ".well-known/agent-card.json eintragen, neu signieren, deployen.")}
 
 
-# Each tool Glama has actually indexed renders an "<name>Arguments" block on the
-# listing page. Counting those counts Glama's crawl.
+# Each tool Glama has actually indexed has a link to its own page below our
+# listing, and those links are Glama's crawl. Until 2026-12-25 this matched
+# "<name>Arguments" blocks, which Glama stopped rendering in November (ops
+# FIX-GLAMA-LESER-1224). Glama's API carries the same list and answers 401
+# without a key: GET /api/mcp/v1/servers/{namespace}/{slug},
+# https://glama.ai/api/mcp/openapi.json. The full path is part of the pattern
+# because the page also links other servers, and names in our own description,
+# the hosted-only tools among them, have no such link.
 #
 # The earlier check was `live in {every "N tools" on the page}`, which is a much
 # weaker question. The page is 790 KB: it carries the neighbouring servers in
@@ -1657,13 +1663,15 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
 # analysis still read "With 48 tools, the count is excessive" — a listing that
 # had not re-crawled, reported as in sync. A check that can go quiet for the
 # wrong reason is worse than no check.
-_GLAMA_INDEXED_TOOL = re.compile(r"\b([a-z][a-z0-9_]{3,40})Arguments\b")
+_GLAMA_INDEXED_TOOL = re.compile(
+    'href="' + re.escape(GLAMA_LISTING_URL.removeprefix("https://glama.ai"))
+    + r'/tools/([\w.-]+)"')
 
 
-def _package_mcp_tool_count() -> "tuple[int | None, str]":
-    """What the published moltrust-mcp-server package declares, and why not.
+def _package_mcp_tools() -> "tuple[set | None, str]":
+    """The tool names the published moltrust-mcp-server package declares, or why not.
 
-    Not the same number as the running server. `services/mcp_http.py` composes
+    Not the same set as the running server. `services/mcp_http.py` composes
     the hosted endpoint from the package plus `register_molcheck_tools`, which
     lives in this repository and ships to nobody. The package is what a user
     installs and what the GitHub repository declares.
@@ -1673,7 +1681,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     imported, the comparison underneath never runs, and every Monday reports a
     green skip. Run from an interpreter without it installed — which is every
     ad-hoc `python3 -c` on this host — the whole Glama check reads as a quiet
-    success. The reason travels with the number so the alert can name it.
+    success. The reason travels with the names so the alert can name it.
     """
     import asyncio
 
@@ -1682,7 +1690,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
     try:
-        return len(asyncio.run(package_mcp.list_tools())), ""
+        return {t.name for t in asyncio.run(package_mcp.list_tools())}, ""
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
 
@@ -1717,7 +1725,7 @@ def _check_glama(live: int) -> dict:
         return {"surface": "MCP↔Glama", "ok": True, "unverifiable": True,
                 "detail": "no indexed tools found on the listing page, skipped"}
 
-    packaged, why = _package_mcp_tool_count()
+    packaged, why = _package_mcp_tools()
     if packaged is None:
         # Not a skip. Glama being unreachable is their side; the package not
         # importing is ours, and it silences the comparison indefinitely.
@@ -1728,16 +1736,25 @@ def _check_glama(live: int) -> dict:
                           f"Install the package into the watchdog venv: "
                           f"~/moltstack/venv/bin/pip install -U moltrust-mcp-server"}
 
-    hosted_extra = (live - packaged) if live is not None else None
+    hosted_extra = (live - len(packaged)) if live is not None else None
     suffix = ("" if not hosted_extra
               else f"; the hosted endpoint adds {hosted_extra} more, by design")
-    if len(indexed) == packaged:
+    if indexed == packaged:
         return {"surface": "MCP↔Glama", "ok": True,
-                "detail": f"{packaged} tools indexed (package == listing){suffix}"}
+                "detail": f"{len(packaged)} tools indexed (package == listing){suffix}"}
+    parts = []
+    if packaged - indexed:
+        parts.append(f"not on Glama: {', '.join(sorted(packaged - indexed))}")
+    if indexed - packaged:
+        parts.append(f"on Glama only: {', '.join(sorted(indexed - packaged))}")
+    # Glama reads the repository, this reads the installed release. Between a
+    # merge there and the release, Glama can be the newer of the two.
     return {"surface": "MCP↔Glama", "ok": False,
-            "detail": f"the package declares {packaged} tools, Glama has indexed "
-                      f"{len(indexed)} — the listing has not re-crawled since the "
-                      f"package changed{suffix}"}
+            "detail": f"the package declares {len(packaged)} tools, Glama has indexed "
+                      f"{len(indexed)} — {'; '.join(parts)}{suffix}",
+            "advice": ("Glama liest das Repo MoltyCel/moltrust-mcp-server. Steht main dort "
+                       "schon so wie bei Glama, fehlt ein Release oder das Paket-Update im "
+                       "venv. Sonst hat Glama das Repo seit der Aenderung nicht neu gelesen.")}
 
 
 def _version_key(v: str) -> tuple:

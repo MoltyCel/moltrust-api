@@ -109,8 +109,8 @@ def as_nginx(address: str) -> dict[str, str]:
     return {"X-Real-IP": address, "X-Forwarded-For": f"{FORGED}, {address}"}
 
 
-def call_tool(port: int, name: str, arguments: dict, headers: dict[str, str]) -> str:
-    """The text a tools/call at the MCP endpoint on `port` answers with."""
+def ask(port: int, name: str, arguments: dict, headers: dict[str, str]) -> dict:
+    """The result of a tools/call at the MCP endpoint on `port`: content and isError."""
     # urllib, not httpx: in this process httpx is the client under test.
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": name, "arguments": arguments}}).encode()
@@ -121,8 +121,12 @@ def call_tool(port: int, name: str, arguments: dict, headers: dict[str, str]) ->
     with urllib.request.urlopen(request, timeout=30) as r:  # noqa: S310  # nosec B310 - loopback
         raw = r.read().decode()
     data = [line[5:] for line in raw.splitlines() if line.startswith("data:")]
-    answer = json.loads(data[-1] if data else raw)
-    return "\n".join(c.get("text", "") for c in answer["result"]["content"])
+    return json.loads(data[-1] if data else raw)["result"]
+
+
+def call_tool(port: int, name: str, arguments: dict, headers: dict[str, str]) -> str:
+    """The text a tools/call at the MCP endpoint on `port` answers with."""
+    return "\n".join(c.get("text", "") for c in ask(port, name, arguments, headers)["content"])
 
 
 def start_server(upstream: str) -> int:
