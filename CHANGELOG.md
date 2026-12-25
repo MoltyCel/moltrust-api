@@ -49,6 +49,28 @@ deprecated field goes away.
 - An answer that lacks a required field comes back with `isError: true`.
 - The other tools of the endpoint are unchanged.
 
+## Live with the deploy of ops DEFEKT-API-1223 — a delegation is recorded only with the parent's proof
+
+- Live since 25.12.2026.
+- `POST /credentials/issue` with a `delegation_chain` that names a parent (two
+  or more DIDs) now needs `delegation_proof`: a token the parent mints with its
+  own key through `POST /delegation/create`, with `audience_did` = the subject
+  and the capability `{"moltrust:delegation": {"delegation/record": [{}]}}`.
+  Without a valid proof the answer is `403 delegation_not_proven` and nothing
+  is signed, stored or charged. Until now the subject's own key was enough, and
+  where the parent permits delegation, `POST /credentials/verify-chain` then
+  answered `"valid": true` for the link.
+- A chain that does not end at `subject_did`, or a proof without a chain, is
+  `400`. A revoked parent is `403 did_revoked`.
+- If the delegation cannot be written the answer is `503
+  delegation_not_recorded` and no credential is stored; until now the error was
+  not reported.
+- `hop_depth` in `GET /identity/delegations/{did}` counts the proofs, not the
+  length of the chain in the request.
+- Calls without `delegation_chain`, or with the subject alone, keep their
+  answers.
+- Reported externally on 23.12.2026.
+
 ## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
 
 - Live since 25.12.2026, at the hosted MCP endpoint
