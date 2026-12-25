@@ -10,6 +10,8 @@ import contextlib
 import io
 import os
 
+import pytest
+
 from scripts import webroot_write_watch as w
 
 POST = ('<html><head><title>{t} — MolTrust Blog</title>'
@@ -161,3 +163,39 @@ def test_the_staged_feed_item_is_escaped_once(tmp_path, monkeypatch):
     item = selfheal._feed_item("guide.html")
     assert "<title>Link &amp; Read</title>" in item, item
     assert "<description>net P&amp;L</description>" in item, item
+
+
+# ops FIX-BLOG-STUB-KARTE-1224: aip-comparison.html had a card of its own on the
+# live index, with the file name as its title. The page only redirects, but the
+# favicon block had grown it to 948 bytes, past the 500 the generator looked at.
+
+STUB = ('<!DOCTYPE html><html><head>{meta}'
+        '<link rel="canonical" href="https://moltrust.ch/blog/a.html">'
+        + '<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png">\n' * 8
+        + '</head><body><p>Redirecting to <a href="/blog/a.html">A</a></p></body></html>')
+
+
+@pytest.mark.parametrize("meta", [
+    '<meta http-equiv="refresh" content="0;url=/blog/a.html">',
+    "<META content='0;url=/blog/a.html' HTTP-EQUIV='Refresh'>",
+    "<meta http-equiv=refresh content=0;url=/blog/a.html>",
+])
+def test_a_redirect_page_gets_no_card_whatever_its_size(tmp_path, meta):
+    blog, frame = _setup(tmp_path, checkout_text=_index(NAV_NEU))
+    page = STUB.format(meta=meta)
+    assert len(page) > 500
+    (blog / "aip-comparison.html").write_text(page)
+    text, log = _run(blog, frame)
+    assert "/blog/aip-comparison.html" not in text
+    assert "regenerated with 2 posts" in log, log
+
+
+def test_a_post_that_only_mentions_a_redirect_keeps_its_card(tmp_path):
+    blog, frame = _setup(tmp_path, checkout_text=_index(NAV_NEU))
+    post = _post("On redirects", "How a page moves").replace(
+        "<head>", '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">')
+    post = post.replace(
+        "</body>", '<pre>&lt;meta http-equiv="refresh" content="0;url=/x"&gt;</pre>'
+        + "<p>text</p>" * 20 + "</body>")
+    (blog / "redirects.html").write_text(post)
+    assert "<h2>On redirects</h2>" in _card(_run(blog, frame)[0], "redirects.html")
