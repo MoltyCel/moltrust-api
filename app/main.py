@@ -8102,12 +8102,26 @@ async def well_known_agent_registration(request: Request):
 
 class ERC8004RegisterRequest(_ignored_fields.NamesIgnoredFields):
     name: str = Field(max_length=128)
-    description: str = Field(max_length=1024, default="")
+    # Stored like the description of /identity/register. The limit is wider than
+    # the 280 there because this route has always accepted 1024.
+    description: str = Field(
+        max_length=1024, default="",
+        description="What this agent does, in your words. Stored as your own unverified statement")
     # Accepted for compatibility, never stored: this route has no proof of
     # control. A wallet is bound only by POST /identity/bind (signature over a
     # nonce), which writes wallet_address together with wallet_bound_at.
-    wallet_address: str | None = Field(default=None, max_length=64)
+    wallet_address: str | None = Field(
+        default=None, max_length=64,
+        description="Checked for its format, not stored. Bind a wallet with POST /identity/bind")
     platform: str = Field(max_length=64, default="base")
+
+    @field_validator("description")
+    @classmethod
+    def check_description(cls, v):
+        # PostgreSQL text cannot hold it; unchecked, the INSERT would be a 500.
+        if "\x00" in v:
+            raise ValueError("Description must not contain a NUL character")
+        return v
 
     @field_validator("wallet_address")
     @classmethod
@@ -8168,6 +8182,9 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
                 agent_did, body.name, body.platform, datetime.datetime.utcnow(), reg_ip
             )
             await _record_credited_registration(conn, agent_did, reg_domain, reg_ip)
+            # Until 25.12.2026 the text was accepted and dropped without a word
+            # (ops FIX-ERC8004-BESCHREIBUNG-1224). Empty means "not given".
+            await _agent_profile.store_declared(conn, agent_did, description=body.description or None)
 
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
