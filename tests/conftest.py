@@ -249,7 +249,7 @@ async def app_with_lifespan():
     # on the loop it belongs to: the terminate() above comes after pytest has
     # closed that loop, fails at the first connection and leaves the rest to the
     # garbage collector. With 170 more starts in tests/test_paid_calls.py
-    # PostgreSQL ran out of connections in two of four runs (25.12.2026).
+    # PostgreSQL ran out of connections in some runs (25.12.2026).
     # Fixtures that use the pool ask for this one and are torn down before it.
     if pool is not None:
         pool.terminate()
