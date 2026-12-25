@@ -34,6 +34,8 @@ from app import ignored_fields as _ignored_fields
 from app import ip_anon as _ip_anon
 from app import register_hint as _register_hint
 from app import slot_gate as _slot_gate
+from app import accounts as _accounts
+from app import subscriptions as _subs
 from app import usage_register as _usage_register
 from app import api_key_store as _api_key_store
 from app import renewal as _renewal
@@ -93,7 +95,7 @@ from app.enforcement.envelope_store import (
     ensure_ancestors_table, persist_envelope, validate_envelope, EnvelopeValidationError,
 )
 from app.enforcement.evaluator import (
-    ancestor_denial, eval_ancestor_revocation, evaluate_envelope,
+    ancestor_denial, eval_ancestor_revocation, evaluate_envelope, valid_from_denial,
 )
 from app.enforcement.acceptance_gate import verify_aae_jws, AcceptanceError
 from app.enforcement.delegation_chain import MAX_ANCESTORS
@@ -112,6 +114,7 @@ from app.keyless_register import make_challenge, verify_challenge, verify_pop, p
 from app.did_derivation import derive_did
 from app import key_rotation as _key_rotation
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
+from app import paid_calls as _paid_calls
 from app.provenance.anchor import anchor_batch, anchor_single_calldata
 from app.test_harness.routes import router as test_harness_router
 from app.provenance.confidence import (
@@ -147,6 +150,8 @@ from app.moltguard_discovery import (
 )
 
 app = FastAPI(title="MolTrust API", version="2.5", docs_url=None)
+# Before the first route: a priced route records its answer (app/paid_calls.py).
+app.router.route_class = _paid_calls.PaidRoute
 
 def _ratelimit_key(request) -> str:
     # Delegate to the CIDR-gated resolver so the rate-limit key cannot be
@@ -429,6 +434,13 @@ async def startup():
 
         try:
             async with db_pool.acquire() as conn:
+                await _paid_calls.ensure_table(conn)
+            print("Credit calls table ready")
+        except Exception as e:
+            print(f"Credit calls table warning: {e}")
+
+        try:
+            async with db_pool.acquire() as conn:
                 await ensure_first_key_table(conn)
             print("First key table ready")
         except Exception as e:
@@ -539,6 +551,16 @@ async def start_schedulers():
             logger.error("skill anchor run failed: %s", type(e).__name__)
     _settlement_scheduler.add_job(_scheduled_skill_anchor, 'interval',
                                   minutes=_skill_anchor.RUN_INTERVAL_MIN, id='skill_anchor',
+                                  max_instances=1, coalesce=True)
+    # Charges whose call never came to an end, e.g. after a kill, and kept
+    # answers past their 24 hours (ops FIX-API-WIEDERHOLUNG-1225).
+    async def _scheduled_call_sweep():
+        try:
+            await _paid_calls.sweep(db_pool)
+        except Exception as e:
+            logger.error("credit call sweep failed: %s", type(e).__name__)
+    _settlement_scheduler.add_job(_scheduled_call_sweep, 'interval',
+                                  minutes=_paid_calls.SWEEP_MINUTES, id='credit_call_sweep',
                                   max_instances=1, coalesce=True)
     _settlement_scheduler.start()
     print("Settlement scheduler started (every 30min), agent_watch every "
@@ -1088,11 +1110,11 @@ async def credit_middleware(request: Request, call_next):
     if not api_key:
         return await call_next(request)
 
-    # First registration: no DID linked yet — let it through
-    if not caller_did and path == "/identity/register" and method == "POST":
-        return await call_next(request)
+    # First registration: no DID linked yet — let it through, uncharged
+    first_registration = (not caller_did and path == "/identity/register"
+                          and method == "POST")
 
-    if not caller_did:
+    if not caller_did and not first_registration:
         # 401, not 402. A key with no agent behind it is an authentication
         # problem; 402 says "you are out of credits" and sends the caller to
         # look at a balance that has nothing to do with it. The funnel test
@@ -1114,25 +1136,61 @@ async def credit_middleware(request: Request, call_next):
             }, source="401-no-agent"),
         )
 
+    # One outcome per charge and one run per Idempotency-Key (app/paid_calls.py).
+    call = _paid_calls.Call(caller_did)
+    with _paid_calls.current(call):
+        refusal = await _paid_calls.begin(db_pool, request, call, api_key,
+                                          MAX_REQUEST_BODY_BYTES)
+        if refusal is not None:
+            return refusal
+        if call.replay is not None:
+            response = await call_next(request)
+            return (_paid_calls.mark_replayed(call, response)
+                    if response.status_code < 400 else response)
+        # Failed calls stay free: a handler that raises or answers >= 400 gets
+        # the charge back as an api_refund ledger row. A cancelled request
+        # keeps the charge if its handler may have written.
+        try:
+            if first_registration:
+                response = await call_next(request)
+            else:
+                response = await _charge_and_run(request, call_next, call, cost)
+        except Exception:
+            await _paid_calls.fail(db_pool, call, "raised")
+            raise
+        if response.status_code >= 400:
+            await _paid_calls.fail(db_pool, call, f"answered {response.status_code}")
+        else:
+            await _paid_calls.close(db_pool, call)
+        return response
+
+
+async def _charge_and_run(request: Request, call_next, call, cost: int):
+    """Who pays for this call, then the call. Runs the handler at most once: until
+    25.12.2026 a handler that raised on a plan or on the free tier was caught by
+    the check in front of it and run again, the second time against credits."""
+    method, path, caller_did = request.method, request.url.path, call.did
+
     # --- Paid-tier credits bypass (Phase 2) --------------------------------
     # An agent whose account has an ACTIVE paid subscription does not touch the
     # credit rail: no balance check, no deduct. Metering stays for visibility
     # (bounded payer_usage_meter). Free / bestand / keyless fall through to the
     # normal credit path below.
+    _bypass_payer = None
     try:
         from app.accounts import active_payer_for_did, meter_paid_call
         async with db_pool.acquire() as conn:
             _bypass_payer = await active_payer_for_did(conn, caller_did)
-        if _bypass_payer:
-            resp = await call_next(request)
-            try:
-                async with db_pool.acquire() as conn:
-                    await meter_paid_call(conn, _bypass_payer, caller_did, cost)
-            except Exception:
-                pass
-            return resp
     except Exception as e:
         logger.error("payer bypass check failed for %s: %s", caller_did, type(e).__name__)
+    if _bypass_payer:
+        resp = await call_next(request)
+        try:
+            async with db_pool.acquire() as conn:
+                await meter_paid_call(conn, _bypass_payer, caller_did, cost)
+        except Exception:
+            pass
+        return resp
 
     # --- Free tier ---------------------------------------------------------
     # A registered DID gets an hourly call budget before its credits are
@@ -1140,6 +1198,7 @@ async def credit_middleware(request: Request, call_next):
     # reach here (no DID), and paid accounts returned at the bypass above.
     # Both are best-effort: a failure here must not turn a working call into a
     # 402, so the request falls through to the ordinary credit path.
+    free = claimed = covered = False
     try:
         from app.free_tier import (
             consume_free_call, apply_monthly_floor, covered_by_free_tier,
@@ -1152,34 +1211,38 @@ async def credit_middleware(request: Request, call_next):
         if method == "POST" and path == "/credentials/track-record":
             async with db_pool.acquire() as conn:
                 free = await track_record_is_free(conn, caller_did)
-            if free:
-                return await call_next(request)
         # One credential issuance per DID, free. An agent should be able to hold
         # the thing it came for before deciding whether to pay for more of them.
         if method == "POST" and path == "/credentials/issue":
             async with db_pool.acquire() as conn:
                 claimed = await claim_first_credential(conn, caller_did)
-            if claimed:
-                resp = await call_next(request)
-                if resp.status_code >= 400:
-                    async with db_pool.acquire() as conn:
-                        await release_first_credential(conn, caller_did)
-                return resp
         # The connection is released before the request goes downstream. Holding
         # it across call_next pins a pool slot for the whole request, and the
         # handler then blocks acquiring its own — a deadlock the size of the
         # pool, which is exactly how the credit-middleware CI job hung.
-        from app.credits import resolve_endpoint_key
-        eligible = covered_by_free_tier(resolve_endpoint_key(method, path))
-        async with db_pool.acquire() as conn:
-            covered = eligible and await consume_free_call(conn, caller_did)
-            added = None if covered else await apply_monthly_floor(conn, caller_did)
-        if covered:
-            return await call_next(request)
-        if added:
-            logger.info("free tier: monthly floor topped up %s by %s", caller_did, added)
+        if not (free or claimed):
+            from app.credits import resolve_endpoint_key
+            eligible = covered_by_free_tier(resolve_endpoint_key(method, path))
+            async with db_pool.acquire() as conn:
+                covered = eligible and await consume_free_call(conn, caller_did)
+                added = None if covered else await apply_monthly_floor(conn, caller_did)
+            if added:
+                logger.info("free tier: monthly floor topped up %s by %s", caller_did, added)
     except Exception as e:
         logger.error("free tier check failed for %s: %s", caller_did, type(e).__name__)
+    if claimed:
+        try:
+            resp = await call_next(request)
+        except Exception:
+            async with db_pool.acquire() as conn:
+                await release_first_credential(conn, caller_did)
+            raise
+        if resp.status_code >= 400:
+            async with db_pool.acquire() as conn:
+                await release_first_credential(conn, caller_did)
+        return resp
+    if free or covered:
+        return await call_next(request)
 
     # MEDIUM-2: Pre-check balance (non-atomic, for early 402 response)
     async with db_pool.acquire() as conn:
@@ -1214,7 +1277,7 @@ async def credit_middleware(request: Request, call_next):
     from app import credit_charge as _credit_charge
     try:
         ref = _credit_charge.endpoint_ref(method, path)
-        new_balance = await _credit_charge.charge(db_pool, caller_did, cost, ref)
+        new_balance = await _paid_calls.charge(db_pool, call, cost, ref)
     except Exception as e:
         # Log only the exception class — `e` itself can serialise
         # asyncpg connection strings (with the password) and similar
@@ -1245,18 +1308,8 @@ async def credit_middleware(request: Request, call_next):
             }, source="402-credits"),
         )
 
-    # Failed calls stay free: a handler that raises or answers >= 400 gets the
-    # charge back as an api_refund ledger row. A cancelled request keeps the
-    # charge; whether its handler wrote is unknown, and charged is the
-    # stricter side.
-    try:
-        response = await call_next(request)
-    except Exception:
-        await _credit_charge.refund(db_pool, caller_did, cost, ref, "raised")
-        raise
+    response = await call_next(request)
     if response.status_code >= 400:
-        await _credit_charge.refund(db_pool, caller_did, cost, ref,
-                                    f"answered {response.status_code}")
         return response
 
     # Operator-level budget meter — no-op for unmetered agents (no
@@ -1677,7 +1730,7 @@ def check_registration_rate(api_key: str, max_per_hour: int = 2):
 # so it carries its own cost: a per-/24-IP DID cap, a per-email-domain DID cap
 # (non-public providers only), and the per-key backoff above. Tunable ceilings:
 EMAIL_PATH_MAX_DIDS_PER_IP_24H = 2       # per anonymized IPv4 /24 or IPv6 /64 (Option B)
-EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H = 2   # per non-public email domain (Option A)
+EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H = 2   # per confirmed non-public email domain (Option A)
 
 # Major public mailbox providers: one shared domain = millions of unrelated
 # users, so the per-domain cap MUST NOT apply to them (it would block the 3rd
@@ -1713,13 +1766,47 @@ def _normalize_email(email: str) -> str:
     return f"{local}@{domain}"
 
 
+async def _registration_lock(conn, kind: str, value: str) -> None:
+    """Let one registration at a time count and write what `value` limits.
+
+    Without it two calls in flight both read the count from before either of
+    them, and both pass (ops FIX-REGISTER-RENNEN-1225). The lock is held until
+    the transaction of the caller ends, so the lock, the check and the INSERT
+    belong in one transaction; outside of one it is gone at once. Always taken
+    in the order name, network, domain, account slots (app/slot_gate.py), so two
+    calls cannot wait for each other. Guarded by
+    scripts/check_registration_lock.py (c-registration-limits-locked.yaml).
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                       f"register:{kind}:{value}")
+
+
+async def _name_gate(conn, display_name: str, platform: str) -> None:
+    """409 when this name and platform were registered in the last 24 hours."""
+    await _registration_lock(conn, "name", f"{platform}/{display_name}")
+    dup = await conn.fetchval(
+        "SELECT COUNT(*) FROM agents WHERE display_name = $1 AND platform = $2 AND created_at > now() - interval '24 hours'",
+        display_name, platform,
+    )
+    if dup > 0:
+        raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
+
+
+async def _mail_confirmed(conn, api_key: str, email: str) -> bool:
+    """Whether the holder of `email` confirmed it for the account of this key."""
+    payer_ref = await _accounts.payer_ref_for_key(conn, api_key)
+    return bool(payer_ref) and await _subs.is_confirmed(conn, payer_ref, email)
+
+
 async def _credited_registration_gate(conn, api_key: str, reg_ip: str | None) -> str | None:
     """Sybil cost for every route that grants FREE_REGISTRATION_CREDITS to a new DID.
 
     Two independent DID-count gates over the rows `_record_credited_registration`
     and the agents INSERT (with registration_ip) leave behind; the per-key
     backoff check_registration_rate runs before this in the route. Raises 429
-    when a cap is reached. Returns the email domain of the key, for the record.
+    when a cap is reached. Returns the email domain of the key, for the record,
+    or None when it does not count. Call it in the transaction that inserts the
+    agent: each count holds a lock until that transaction ends.
 
     One helper for both credit-granting register routes: POST
     /identity/erc8004/register granted the same 100 credits with none of these
@@ -1730,6 +1817,7 @@ async def _credited_registration_gate(conn, api_key: str, reg_ip: str | None) ->
     """
     #  (B) per anonymized network: IPv4 /24, IPv6 /64 (app/ip_anon.py)
     if reg_ip and reg_ip not in ("unknown", "localhost", "127.0.0.1", "::1"):
+        await _registration_lock(conn, "network", reg_ip)
         ip_count = await conn.fetchval(
             "SELECT COUNT(*) FROM agents WHERE registration_ip = $1 AND created_at > now() - interval '24 hours'",
             reg_ip,
@@ -1746,11 +1834,17 @@ async def _credited_registration_gate(conn, api_key: str, reg_ip: str | None) ->
     #  (A) per email domain, non-public providers only. Domains are
     #  tracked in email_path_registrations (owned by this role) because
     #  the agents table is postgres-owned and can't take a new column.
+    #  Only an address its holder confirmed for this account counts. Signup takes
+    #  any address unchecked, so until 25.12.2026 two registrations under made-up
+    #  addresses of a company kept the company out for a day. An unconfirmed
+    #  domain never slowed a farmer, who names another one per key; the network
+    #  cap above and the per-key backoff do.
     reg_domain = None
     key_email = await conn.fetchval("SELECT email FROM api_keys WHERE key = ANY($1::text[])", _api_key_store.lookup_forms(api_key))
-    if key_email:
+    if key_email and await _mail_confirmed(conn, api_key, key_email):
         reg_domain = _email_domain(key_email)
     if reg_domain and reg_domain not in PUBLIC_EMAIL_PROVIDERS:
+        await _registration_lock(conn, "domain", reg_domain)
         dom_count = await conn.fetchval(
             "SELECT COUNT(*) FROM email_path_registrations WHERE email_domain = $1 AND created_at > now() - interval '24 hours'",
             reg_domain,
@@ -1977,7 +2071,10 @@ class InteractionProofRequest(BaseModel):
 class RegisterRequest(_ignored_fields.NamesIgnoredFields):
     display_name: str = Field(default="anonymous", min_length=1, max_length=64)
     platform: str = Field(default="moltbook", max_length=32)
-    email: str | None = Field(default=None, max_length=256)
+    email: str | None = Field(
+        default=None, max_length=256,
+        description="Where to send a welcome mail. Sent only when the holder of this address has "
+                    "confirmed it for the account of the API key; `welcome_email` in the answer says so")
     erc8004: bool = Field(default=False, description="Also register on ERC-8004 IdentityRegistry on Base")
 
     # The same field as on /identity/register-pop. register_agent has read
@@ -2119,35 +2216,39 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     check_registration_rate(api_key)
     agent_did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     reg_ip = _anonymize_ip(_get_client_ip(request))
+    mail_confirmed = False
     if db_pool:
         async with db_pool.acquire() as conn:
-            # Duplicate detection: same display_name + platform in last 24h
-            dup = await conn.fetchval(
-                "SELECT COUNT(*) FROM agents WHERE display_name = $1 AND platform = $2 AND created_at > now() - interval '24 hours'",
-                body.display_name, body.platform
-            )
-            if dup > 0:
-                raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
-
-            # --- Sybil cost for the credit-granting email/keyed path ---------
-            # This path grants FREE_REGISTRATION_CREDITS, so it must not be a
-            # free DID/credit faucet. Same helper as /identity/erc8004/register.
-            reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
-
-            # A named referrer is checked before the agent row is written, as
-            # on register-pop: a refused referral leaves no registration behind.
-            if body.referrer_did:
-                exists, revoked = await _referral.known_referrer(conn, body.referrer_did)
-                refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
-                if refusal:
-                    raise HTTPException(400, f"invalid referrer_did: {refusal}")
+            # One transaction from the first check to the last row the checks
+            # count: they lock what they count until it ends.
             async with conn.transaction():
+                # Duplicate detection: same display_name + platform in last 24h
+                await _name_gate(conn, body.display_name, body.platform)
+
+                # --- Sybil cost for the credit-granting email/keyed path -----
+                # This path grants FREE_REGISTRATION_CREDITS, so it must not be a
+                # free DID/credit faucet. Same helper as /identity/erc8004/register.
+                reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
+
+                # The welcome mail goes to an address its holder confirmed for this
+                # account, or to nobody. Read before anything is written.
+                mail_confirmed = bool(body.email) and await _mail_confirmed(conn, api_key, body.email)
+
+                # A named referrer is checked before the agent row is written, as
+                # on register-pop: a refused referral leaves no registration behind.
+                if body.referrer_did:
+                    exists, revoked = await _referral.known_referrer(conn, body.referrer_did)
+                    refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
+                    if refusal:
+                        raise HTTPException(400, f"invalid referrer_did: {refusal}")
                 # A paying account registers up to its agent slots, else 402.
                 await _slot_gate.claim(conn, api_key, agent_did)
                 await conn.execute(
                     "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip) VALUES ($1, $2, $3, 'external', $4, $5)",
                     agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip
                 )
+                # Abuse-tracking row for the per-domain / per-IP gates above.
+                await _record_credited_registration(conn, agent_did, reg_domain, reg_ip)
             if body.referrer_did:
                 await _referral.record(conn, agent_did, body.referrer_did)
             # Attribution, in its own role-owned table for the same reason. Written
@@ -2170,8 +2271,6 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                 agent_card_url=body.agent_card_url, framework=body.framework,
             )
             asyncio.create_task(_agent_profile.enrich_in_background(db_pool, agent_did))
-            # Abuse-tracking row for the per-domain / per-IP gates above.
-            await _record_credited_registration(conn, agent_did, reg_domain, reg_ip)
     badge = f"\u2713 Verified by MolTrust | {agent_did} | Register with this agent as referrer: https://api.moltrust.ch/join?ref={agent_did}"
     ts = datetime.datetime.utcnow().isoformat()
     tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
@@ -2225,8 +2324,9 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
     # no wallet field, so an agent cannot arrive at this endpoint with a Base
     # wallet. Binding is where one actually appears.
 
-    # Fire-and-forget welcome email
-    if body.email:
+    # Fire-and-forget welcome email. Until 25.12.2026 it went to any address the
+    # request named, so a stranger could have it sent to somebody else.
+    if mail_confirmed:
         asyncio.create_task(send_welcome_email(body.email, agent_did, body.display_name, tx_hash))
 
     # Same as register-pop: the referrer's ReferralCredential is out of date.
@@ -2252,6 +2352,13 @@ async def register_agent(request: Request, body: RegisterRequest, api_key: str =
                                 "credential": _referral.CREDENTIAL_TYPE}
     if erc8004_result:
         response["erc8004"] = erc8004_result
+    if body.email:
+        response["welcome_email"] = {"status": "queued"} if mail_confirmed else {
+            "status": "not_sent",
+            "reason": "address_not_confirmed",
+            "message": "The welcome mail goes only to an address its holder confirmed "
+                       "for the account of this API key. The registration is complete without it.",
+        }
     return {**response, **_ignored_fields.answer(body)}
 
 
@@ -2416,42 +2523,39 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
     agent_did = derive_did(pub_hex)
     if db_pool:
         async with db_pool.acquire() as conn:
-            dup = await conn.fetchval(
-                "SELECT COUNT(*) FROM agents WHERE display_name = $1 AND platform = $2 AND created_at > now() - interval '24 hours'",
-                body.display_name, body.platform,
-            )
-            if dup > 0:
-                raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
-            # One Ed25519 key -> one DID (data hygiene; also enforced by a partial
-            # unique index on agents.public_key_hex). Not a Sybil defence: a farmer
-            # mints a fresh key per DID for free, so this only blocks key reuse.
-            key_dup = await conn.fetchval(
-                "SELECT COUNT(*) FROM agents WHERE public_key_hex = $1", pub_hex,
-            )
-            if key_dup > 0:
-                raise HTTPException(409, "This public key is already registered to a DID (one key = one agent)")
-            # A derived identifier can only meet an existing row if an opaque
-            # 1.0 identifier happens to equal it (2^-64 per pair). Refuse
-            # rather than hand out an identifier someone else holds.
-            did_taken = await conn.fetchval(
-                "SELECT COUNT(*) FROM agents WHERE did = $1", agent_did,
-            )
-            if did_taken > 0:
-                raise HTTPException(409, "The identifier derived from this public key is already taken")
-            # A named referrer is checked before the agent row is written, so a
-            # refused referral cannot leave a registration standing beside an
-            # error (ops G2). Reasons live in app/referral.py.
-            if body.referrer_did:
-                exists, revoked = await _referral.known_referrer(conn, body.referrer_did)
-                refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
-                if refusal:
-                    raise HTTPException(400, f"invalid referrer_did: {refusal}")
-            reg_ip = _anonymize_ip(_get_client_ip(request))
-            await conn.execute(
-                "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip, public_key_hex) "
-                "VALUES ($1, $2, $3, 'external', $4, $5, $6)",
-                agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip, pub_hex,
-            )
+            # One transaction: _name_gate locks the name until the row is there.
+            async with conn.transaction():
+                await _name_gate(conn, body.display_name, body.platform)
+                # One Ed25519 key -> one DID (data hygiene; also enforced by a partial
+                # unique index on agents.public_key_hex). Not a Sybil defence: a farmer
+                # mints a fresh key per DID for free, so this only blocks key reuse.
+                key_dup = await conn.fetchval(
+                    "SELECT COUNT(*) FROM agents WHERE public_key_hex = $1", pub_hex,
+                )
+                if key_dup > 0:
+                    raise HTTPException(409, "This public key is already registered to a DID (one key = one agent)")
+                # A derived identifier can only meet an existing row if an opaque
+                # 1.0 identifier happens to equal it (2^-64 per pair). Refuse
+                # rather than hand out an identifier someone else holds.
+                did_taken = await conn.fetchval(
+                    "SELECT COUNT(*) FROM agents WHERE did = $1", agent_did,
+                )
+                if did_taken > 0:
+                    raise HTTPException(409, "The identifier derived from this public key is already taken")
+                # A named referrer is checked before the agent row is written, so a
+                # refused referral cannot leave a registration standing beside an
+                # error (ops G2). Reasons live in app/referral.py.
+                if body.referrer_did:
+                    exists, revoked = await _referral.known_referrer(conn, body.referrer_did)
+                    refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
+                    if refusal:
+                        raise HTTPException(400, f"invalid referrer_did: {refusal}")
+                reg_ip = _anonymize_ip(_get_client_ip(request))
+                await conn.execute(
+                    "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip, public_key_hex) "
+                    "VALUES ($1, $2, $3, 'external', $4, $5, $6)",
+                    agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip, pub_hex,
+                )
             # The agent's own claims about itself, in the role-owned side table.
             # Separate from the INSERT above because `agents` is postgres-owned
             # and cannot take new columns, and separate from the nightly
@@ -8175,17 +8279,14 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        dup = await conn.fetchval(
-            "SELECT COUNT(*) FROM agents WHERE display_name = $1 AND platform = $2 AND created_at > now() - interval '24 hours'",
-            body.name, body.platform
-        )
-        if dup > 0:
-            raise HTTPException(409, "Agent with this name and platform was already registered in the last 24 hours")
-        reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
         # wallet_address stays empty: a claimed address without a signature
         # would be resolvable as this agent's wallet (GET /identity/erc8004/
         # {address}) and would block the real owner's /identity/bind (409).
+        # One transaction from the first check to the last row the checks count:
+        # they lock what they count until it ends.
         async with conn.transaction():
+            await _name_gate(conn, body.name, body.platform)
+            reg_domain = await _credited_registration_gate(conn, api_key, reg_ip)
             # The same slot check and record as on /identity/register.
             await _slot_gate.claim(conn, api_key, agent_did)
             await conn.execute(
@@ -10410,9 +10511,7 @@ async def delegation_create(request: Request, body: DelegationCreateRequest, api
         raise HTTPException(503, "Database unavailable")
     async with db_pool.acquire() as conn:
         caller_did = await resolve_did_from_api_key(conn, api_key)
-        admin_key = request.headers.get("x-admin-key", "")
-        is_admin = os.environ.get("ADMIN_KEY", "") and admin_key == os.environ.get("ADMIN_KEY", "")
-        if caller_did != body.delegator_did and not is_admin:
+        if caller_did != body.delegator_did and not _sign_guard.is_admin(request):
             raise HTTPException(403, "caller must be the delegator (or admin)")
         refused = await _revocation_guard.refusal(
             conn, caller_did, {"delegator": body.delegator_did, "audience": body.audience_did})
@@ -11018,7 +11117,9 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
     AAEs of a delegated envelope inline; retrieval over delegator_aae_uri is deferred.
     422 invalid/unverifiable, 409 single_use collision. The revocation_check of every
     ancestor is looked up: 422 with `code` ancestor_revoked or
-    ancestor_revocation_unknown, and the id of that AAE in `ancestor`.
+    ancestor_revocation_unknown, and the id of that AAE in `ancestor`. Before the
+    validFrom of the AAE or of an ancestor: 422 with `code` valid_from_in_future or
+    ancestor_valid_from_in_future.
     """
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
@@ -11057,6 +11158,11 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
                 raise HTTPException(422, f"AAE rejected: {e}")
             except NotImplementedError as e:
                 raise HTTPException(422, str(e))  # did:web = Phase B (egress-proxy)
+        early = valid_from_denial(v["valid_from"], v["ancestors"])
+        if early:
+            return JSONResponse(status_code=422, content={
+                "detail": f"AAE rejected: {early['reason']}", "code": early["code"],
+                **({"ancestor": early["ancestor"]} if "ancestor" in early else {})})
         # Step 8 for the ancestors, with the connection back in the pool: how long the
         # answer takes is up to a host the envelope names.
         denial = ancestor_denial(await eval_ancestor_revocation(v["ancestors"]))

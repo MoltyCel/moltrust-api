@@ -1,4 +1,5 @@
 """Test fixtures — load secrets from .moltrust_secrets, provide DB connection."""
+import asyncio
 import os
 import pytest
 import pytest_asyncio
@@ -242,9 +243,19 @@ async def app_with_lifespan():
             pass
     for handler in getattr(app.router, "on_startup", []):
         await handler()
+    pool = _main.db_pool
     yield app
-    # Note: on_shutdown handlers intentionally NOT run — process exit handles
-    # pool cleanup; running them now would close the pool before later fixtures.
+    # Note: on_shutdown handlers intentionally NOT run. The pool is ended here,
+    # on the loop it belongs to: the terminate() above comes after pytest has
+    # closed that loop, fails at the first connection and leaves the rest to the
+    # garbage collector. With 170 more starts in tests/test_paid_calls.py
+    # PostgreSQL ran out of connections in some runs (25.12.2026).
+    # Fixtures that use the pool ask for this one and are torn down before it.
+    if pool is not None:
+        pool.terminate()
+        await asyncio.sleep(0)
+        if _main.db_pool is pool:
+            _main.db_pool = None
 
 
 @pytest.fixture

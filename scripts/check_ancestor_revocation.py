@@ -23,6 +23,7 @@ import ast
 import asyncio
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +33,7 @@ if str(ROOT) not in sys.path:
 PARENT = "urn:uuid:00000000-0000-4000-8000-000000000001"
 RECORD = [{"aae_id": PARENT, "issuer_did": "did:moltrust:0000000000000001",
            "subject_did": "did:moltrust:0000000000000002",
-           "revocation_check": "https://status.example/{id}"}]
+           "revocation_check": "https://status.example/{id}", "valid_from": None}]
 DELEGATED = {"actions": ["read"], "delegation": {"delegator_aae_id": PARENT}}
 
 
@@ -87,7 +88,8 @@ def behaviour() -> list[str]:
             egress.afetch = afetch
             revoked = [a["issuer_did"] for a in RECORD] if name == ISSUER_REVOKED else []
             verdicts = asyncio.run(evaluator._eval_stored_ancestors(
-                mandate, "sha256:" + "0" * 64, _Row(ancestors, revoked)))
+                mandate, "sha256:" + "0" * 64, _Row(ancestors, revoked),
+                datetime.now(timezone.utc)))
             got = [(v["verdict"], v["code"]) for v in verdicts]
             if got != expected:
                 out.append(f"{name}: {got}, expected {expected}")
@@ -108,15 +110,15 @@ def _calls(node: ast.AST, name: str) -> list[ast.Call]:
                   key=lambda c: c.lineno)
 
 
-def _refuses_before(fn: ast.AST, line: int) -> bool:
-    """`x = ancestor_denial(await eval_ancestor_revocation(...))`, `if x: return ...`."""
+def _refuses_before(fn: ast.AST, line: int, names: tuple[str, ...] = (
+        "ancestor_denial", "eval_ancestor_revocation")) -> bool:
+    """`x = <a call to each of names>`, `if x: return ...`, both above `line`."""
     for block in ast.walk(fn):
         body = getattr(block, "body", None)
         if not isinstance(body, list):
             continue
         for first, second in zip(body, body[1:]):
-            if (isinstance(first, ast.Assign) and _calls(first, "ancestor_denial")
-                    and _calls(first, "eval_ancestor_revocation")
+            if (isinstance(first, ast.Assign) and all(_calls(first, n) for n in names)
                     and isinstance(second, ast.If) and isinstance(second.test, ast.Name)
                     and second.test.id == getattr(first.targets[0], "id", None)
                     and isinstance(second.body[-1], (ast.Return, ast.Raise))
