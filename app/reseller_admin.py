@@ -42,6 +42,7 @@ from fastapi import APIRouter, Request, Response, HTTPException, Depends
 from pydantic import BaseModel
 
 from app.admin_auth import admin_token_from, session_from, session_ref, session_ref_live
+from app import ignored_fields
 from app import password_policy
 from app import reseller as R
 from app.reseller_invoice import create_reseller_invoice
@@ -275,7 +276,7 @@ class CodeBody(BaseModel):
     code: str
 
 
-class CreateBody(BaseModel):
+class CreateBody(ignored_fields.NamesIgnoredFields):
     login: str
     wholesale_price_cents: int
     display_name: str | None = None
@@ -409,7 +410,10 @@ async def reseller_detail(payer_ref: str, actor: str = Depends(require_reseller_
 @router.post("/create")
 async def admin_create_reseller(body: CreateBody, response: Response,
                                 actor: str = Depends(require_reseller_admin)):
-    """The answer is the only place that shows the start password."""
+    """The answer is the only place that shows the start password. A body with a
+    field this route does not know, `password` above all, creates nothing."""
+    ignored_fields.refuse(body, "No reseller was created. The server generates the "
+                                "start password and shows it in the answer.")
     start_password = password_policy.new_start_password()
     async with _pool().acquire() as conn:
         try:

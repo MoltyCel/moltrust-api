@@ -348,13 +348,31 @@ def _shown(response):
     return body["start_password"]
 
 
-async def test_create_ignores_a_typed_password_and_shows_a_generated_one(admin_env):
+async def test_create_refuses_a_typed_password_and_shows_a_generated_one(admin_env):
+    """Until 25.12.2026 the typed password was dropped: 200, and another one was set."""
     elev = await _elevated(admin_env, admin_env.admin_token(LISTED))
     login = f"tcadm_{uuid.uuid4().hex[:8]}"
-    r = await admin_env.req("POST", "/admin/reseller/create", elevated=elev,
-                            json={"login": login, "password": OWN_PW, "wholesale_price_cents": 400})
-    admin_env.made_payers.append(r.json()["payer_ref"])
-    start = _shown(r)
+    known = {"login": login, "wholesale_price_cents": 400}
+
+    async def create(body, **slot):
+        r = await admin_env.req("POST", "/admin/reseller/create", json=body, **slot)
+        if r.status_code == 200:
+            admin_env.made_payers.append(r.json()["payer_ref"])
+        return r
+
+    refused = await create({**known, "password": OWN_PW, "vat": "DE811569869"}, elevated=elev)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert "password, vat" in detail and "wholesale_price_cents" not in detail
+    assert OWN_PW not in refused.text and "DE811569869" not in refused.text
+    listed = await admin_env.req("GET", "/admin/reseller/list", elevated=elev)
+    assert listed.status_code == 200 and login not in listed.text
+
+    # without the second factor the answer stays 401
+    assert (await create({**known, "password": OWN_PW})).status_code == 401
+
+    # nothing was created, so the login is still free
+    start = _shown(await create(known, elevated=elev))
 
     async def answer(password):
         r = await admin_env.req("POST", "/reseller/login", json={"login": login, "password": password})
