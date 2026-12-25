@@ -32,7 +32,7 @@ Counting never changes the answer. The body is replayed to the MCP app
 unchanged, and a failure to write the line is swallowed after the answer has
 gone out (only OSError and ValueError; anything else is a bug and surfaces).
 The file lives in logs/ and is rotated weekly with the other logs
-(config/logrotate.conf, 8 weeks).
+(config/logrotate.conf); app/report_retention.py deletes the copies after 30 days.
 """
 from __future__ import annotations
 

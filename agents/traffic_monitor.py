@@ -18,6 +18,7 @@ import psycopg2.extras
 import os
 import json
 import hashlib
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -114,6 +115,12 @@ def get_external_callers(conn):
             'auth_dids': r['auth_dids'],
         })
     return callers
+
+
+# Some callers write their own address into the user agent. A version with four
+# parts (Chrome/131.0.6778.86) follows a slash and stays.
+_ADDRESS = re.compile(r"(?<![\w./])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])"
+                      r"|(?<=//)\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
 
 
 # Self-identifying crawlers, probers and verifiers. Nearly all of them carry a
@@ -224,6 +231,13 @@ def categorize_callers(callers):
     return new_callers, recurring_callers
 
 
+def network_name(caller):
+    """The owner of the network, never the address: the report is kept, and the
+    request log it comes from is deleted after 30 days (ops
+    FIX-AUSWERTUNG-NETZE-1224)."""
+    return caller["ip_org"] or "network without a name"
+
+
 def format_telegram_message(new_callers, recurring_callers, dids=None):
     """Format Telegram message (Markdown v1: *bold*, no **)"""
     total = len(new_callers) + len(recurring_callers)
@@ -267,11 +281,11 @@ def format_telegram_message(new_callers, recurring_callers, dids=None):
         lines.append(f"🚨 <b>NEW External Callers ({new_count})</b>")
         lines.append("")
         for caller in new_callers:
-            org = f" ({esc(caller['ip_org'])})" if caller['ip_org'] else ""
-            ua_short = caller['user_agent'][:50]
-            if len(caller['user_agent']) > 50:
+            ua = _ADDRESS.sub("[address]", caller['user_agent'])
+            ua_short = ua[:50]
+            if len(ua) > 50:
                 ua_short += "..."
-            lines.append(f"<code>{esc(caller['ip'])}</code>{org}")
+            lines.append(f"<b>{esc(network_name(caller))}</b>")
             lines.append(f"{caller['count']} reqs | UA: {esc(ua_short)}")
             lines.append("")
 
@@ -280,11 +294,10 @@ def format_telegram_message(new_callers, recurring_callers, dids=None):
         lines.append("")
         top_recurring = sorted(recurring_callers, key=lambda x: x['count'], reverse=True)[:5]
         for caller in top_recurring:
-            org = f" ({esc(caller['ip_org'])})" if caller['ip_org'] else ""
             did_note = (f", {caller['auth_dids']} DID"
                         f"{'s' if caller['auth_dids'] != 1 else ''}"
                         if caller["auth_dids"] else "")
-            lines.append(f"<code>{esc(caller['ip'])}</code>{org} — "
+            lines.append(f"<b>{esc(network_name(caller))}</b> — "
                          f"{caller['count']} reqs{did_note}")
 
     return "\n".join(lines)
