@@ -122,10 +122,11 @@ async def _evaluate(client, priv, did, aae_ref, aae_id):
     return r.json()
 
 
-async def _chain(agent, links=1, with_check=True, principal=False):
+async def _chain(agent, links=1, with_check=True, principal=False, patch=None):
     """`links` delegations under one root. Every ancestor names a status endpoint,
     the leaf does not: an outcome can only come from an ancestor. With `principal` the
-    root is issued by an agent of its own instead of by its holder."""
+    root is issued by an agent of its own instead of by its holder. `patch(depth, vc)`
+    may change an envelope before it is signed."""
     chain = Chain()
     priv, did = await agent()
     root_priv, root_did = await agent() if principal else (priv, did)
@@ -142,6 +143,8 @@ async def _chain(agent, links=1, with_check=True, principal=False):
             signer, holder_priv, holder_did = holder_priv, next_priv, next_did
         if depth < links and with_check:
             vc["credentialSubject"]["aae"]["validity"]["revocation_check"] = STATUS + "{id}"
+        if patch:
+            patch(depth, vc)
         chain.vcs.append(vc)
         chain.jws.append(_sign(signer, vc["issuer"], vc))
     chain.priv, chain.did = holder_priv, holder_did
