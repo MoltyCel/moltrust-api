@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """What the hosted MCP endpoint says about its own tools (ops ARCADE-KATALOG-1223).
 
-Reads tools/list of the running server and makes one call that MolCheck refuses.
+Reads tools/list of the running server and makes two read-only calls: one that
+MolCheck answers and one that it refuses.
 Findings:
 
   annotations   a tool without readOnlyHint
   title         a tool from services/ without a title (HOSTED_PREFIXES)
   parameter     a parameter of such a tool without a description
+  output        a tool of STRUCTURED_PREFIXES that announces only a text as its
+                output, or molcheck_registry answering without its fields
   refusal       the refused call is not marked as an error, or its text names an
                 internal address
 
@@ -25,9 +28,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from scripts.gen_mcp_server_card import DEFAULT_URL, _rpc, live_tools  # noqa: E402
 
 HOSTED_PREFIXES = ("molcheck_", "moltproof_", "ads_", "canary_")
+# Tools whose output schema names the fields (ops MCP-SPEC-1224). The others still
+# announce {"result": string}, which is what a tool declared `-> str` gets.
+STRUCTURED_PREFIXES = ("molcheck_", "moltproof_", "canary_")
 INTERNAL = re.compile(r"127\.0\.0\.1|localhost|://10\.|:\d{4}/")
 REFUSED_CALL = {"name": "molcheck_verify", "arguments": {
     "agent": "0x0000000000000000000000000000000000000001", "mandate": {}, "actions": []}}
+
+ANSWERED_CALL = {"name": "molcheck_registry", "arguments": {}}
 
 
 def definition_findings(tools: list[dict]) -> list[str]:
@@ -43,7 +51,20 @@ def definition_findings(tools: list[dict]) -> list[str]:
         out += [f"parameter: {name}.{p}"
                 for p, s in (t.get("inputSchema") or {}).get("properties", {}).items()
                 if not s.get("description")]
+        fields = set((t.get("outputSchema") or {}).get("properties", {}))
+        if name.startswith(STRUCTURED_PREFIXES) and fields <= {"result"}:
+            out.append(f"output: {name}")
     return out
+
+
+def answer_findings(answer: dict | None) -> list[str]:
+    result = (answer or {}).get("result")
+    if not isinstance(result, dict) or result.get("isError") is not False:
+        return ["output: molcheck_registry gave no answer"]
+    fields = result.get("structuredContent")
+    if not isinstance(fields, dict) or not {"count", "agents"} <= set(fields):
+        return ["output: molcheck_registry answers without its fields"]
+    return []
 
 
 def refusal_findings(answer: dict | None) -> list[str]:
@@ -62,13 +83,15 @@ def main(argv: list[str]) -> int:
         tools = live_tools(url)
         answer = _rpc(url, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                             "params": REFUSED_CALL})
+        registry = _rpc(url, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                              "params": ANSWERED_CALL})
     except (OSError, ValueError, RuntimeError) as e:
         print(f"cannot read {url}: {type(e).__name__}")
         return 2
     if not tools:
         print("tools/list is empty")
         return 2
-    found = definition_findings(tools) + refusal_findings(answer)
+    found = definition_findings(tools) + answer_findings(registry) + refusal_findings(answer)
     for line in found:
         print(f"  {line}")
     print(len(found))

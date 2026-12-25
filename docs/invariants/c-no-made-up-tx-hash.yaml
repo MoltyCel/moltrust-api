@@ -1,0 +1,29 @@
+id: c-no-made-up-tx-hash
+titel: No function of the API builds a transaction hash itself; where nothing was sent, the field is null
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Reads app/ of the deployed checkout with the AST; positive and silence cases in the same run.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_no_made_up_tx_hash.py \
+      >/tmp/inv-no-made-up-tx-hash.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-no-made-up-tx-hash.out; echo "no-made-up-tx-hash-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "no-made-up-tx-hash-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Class sweep of 19.12.2026 (ops KLASSEN-SWEEP-1219, K1-09). POST
+  /skill/interaction-proof returned base_tx_hash with 0x and 40 hex digits of
+  sha256("mock_base_" + evidence_hash) and an anchored_at. The call to the
+  anchor passed one argument to a function that takes two, so it failed every
+  time and an except clause returned the substitute. Nothing was ever sent for
+  these proofs. moltguard had the same defect in three services and holds the
+  rule in src/schemas/claim-fields.test.ts since 05.10.2026. Since 25.12.2026
+  the route answers base_tx_hash and anchored_at null with anchor_status
+  not_anchored, as the other routes do when nothing was sent.

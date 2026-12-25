@@ -7,8 +7,9 @@ ancestor. Two halves, neither needs a database or the network:
 
 - Behaviour: the function POST /vc/aae/evaluate runs over a stored chain, with the
   status endpoint and the database row replaced. Revoked, HTTP 503, an answer about
-  another AAE and a chain without recorded ancestors must DENY, each with its code;
-  a live parent must ALLOW, and an envelope without delegation must get no verdict.
+  another AAE, a parent whose issuer is revoked in the registry (ops DEFEKT-API-1224)
+  and a chain without recorded ancestors must DENY, each with its code; a live parent
+  must ALLOW, and an envelope without delegation must get no verdict.
 - Wiring, read from the source (AST): POST /vc/aae/submit asks for the ancestors and
   acts on the denial before persist_envelope, and hands the ancestors to it;
   evaluate_envelope runs the function above.
@@ -39,8 +40,11 @@ def _answer(aae_id: str, revoked: bool) -> bytes:
     return json.dumps({"id": aae_id, "revoked": revoked}).encode()
 
 
+ISSUER_REVOKED = "issuer of the parent revoked"
 # (case, mandate, recorded ancestors, HTTP answer, expected [(verdict, code)])
 CASES = (
+    (ISSUER_REVOKED, DELEGATED, RECORD, (200, _answer(PARENT, False)),
+     [("DENY", "ancestor_issuer_revoked")]),
     ("parent revoked", DELEGATED, RECORD, (200, _answer(PARENT, True)),
      [("DENY", "ancestor_revoked")]),
     ("status endpoint answers 503", DELEGATED, RECORD, (503, b""),
@@ -55,13 +59,18 @@ CASES = (
 
 
 class _Row:
-    """Stands in for the connection: one row of aae_envelope_ancestors, or none."""
+    """Stands in for the connection: one row of aae_envelope_ancestors, or none, and
+    the agents rows of the DIDs in `revoked`."""
 
-    def __init__(self, ancestors):
-        self.ancestors = ancestors
+    def __init__(self, ancestors, revoked=()):
+        self.ancestors, self.revoked = ancestors, revoked
 
     async def fetchval(self, _sql, _aae_ref):
         return None if self.ancestors is None else json.dumps(self.ancestors)
+
+    async def fetch(self, _sql, dids):
+        return [{"did": d, "revoked_at": "2026-12-24T00:00:00+00:00", "revocation_reason": None}
+                for d in dids if d in self.revoked]
 
 
 def behaviour() -> list[str]:
@@ -76,8 +85,9 @@ def behaviour() -> list[str]:
                     raise egress.EgressRefused("no lookup expected")
                 return egress.Response(status=_answer[0], body=_answer[1], url=url)
             egress.afetch = afetch
+            revoked = [a["issuer_did"] for a in RECORD] if name == ISSUER_REVOKED else []
             verdicts = asyncio.run(evaluator._eval_stored_ancestors(
-                mandate, "sha256:" + "0" * 64, _Row(ancestors)))
+                mandate, "sha256:" + "0" * 64, _Row(ancestors, revoked)))
             got = [(v["verdict"], v["code"]) for v in verdicts]
             if got != expected:
                 out.append(f"{name}: {got}, expected {expected}")

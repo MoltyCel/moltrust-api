@@ -4,6 +4,90 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
+  the same three cases as `POST /identity/register`, with the same messages:
+  - a third call with one API key within an hour, whether or not the first two
+    succeeded, and from then on with the escalating backoff;
+  - two new agents already registered from the same anonymized network (IPv4
+    /24, IPv6 /64) in the last 24 hours;
+  - two new agents already registered under the key's non-public email domain
+    in the last 24 hours.
+- Both routes count against one shared limit per network and per domain.
+- A request refused this way creates no agent, grants no credits and sends
+  nothing on-chain. Accepted requests answer as before.
+- Reported externally on 19.12.2026.
+
+## Live with the deploy of ops FIX-AAE-ELTERNWIDERRUF-1224 — a delegated AAE is refused when an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/submit` asks the `revocation_check` of
+  every ancestor on the delegation path that carries one. It answers `422` with
+  `code` `ancestor_revoked` or `ancestor_revocation_unknown` and the id of that
+  AAE in `ancestor`, and stores nothing.
+- `POST /vc/aae/evaluate` asks again on every call. The answer is `DENY` with an
+  evaluation of type `ancestor_revocation` and one of the same codes.
+- A delegated AAE stored before this change has no record of its ancestors and
+  is denied with `ancestors_not_recorded`. Have it issued again under a new id
+  and submit it with `ancestor_jws`.
+- A refusal at submit spends the challenge nonce. Fetch a new one from
+  `POST /vc/aae/challenge` before the next attempt.
+
+## Live with the deploy of ops MCP-SPEC-1224 — MolCheck and canary tools answer with fields
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. Thirteen tools now list their fields in
+  `outputSchema` and return them in `structuredContent`: `molcheck_verdict`,
+  `molcheck_mandate`, `molcheck_evidence`, `molcheck_registry`,
+  `molcheck_verify`, the same five as `moltproof_*`, `canary_issue`,
+  `canary_list` and `canary_events`.
+- For these tools `structuredContent.result`, the answer as one string, is gone.
+  A client that read it reads the fields, or the text block, which carries the
+  same JSON as before.
+- A field the service leaves out and the schema marks as optional is `null` in
+  `structuredContent`. Fields the service adds later pass through.
+- An answer that lacks a required field comes back with `isError: true`.
+- The other tools of the endpoint are unchanged.
+
+## Live with the deploy of ops DEFEKT-API-1223 — a delegation is recorded only with the parent's proof
+
+- Live since 25.12.2026.
+- `POST /credentials/issue` with a `delegation_chain` that names a parent (two
+  or more DIDs) now needs `delegation_proof`: a token the parent mints with its
+  own key through `POST /delegation/create`, with `audience_did` = the subject
+  and the capability `{"moltrust:delegation": {"delegation/record": [{}]}}`.
+  Without a valid proof the answer is `403 delegation_not_proven` and nothing
+  is signed, stored or charged. Until now the subject's own key was enough, and
+  where the parent permits delegation, `POST /credentials/verify-chain` then
+  answered `"valid": true` for the link.
+- A chain that does not end at `subject_did`, or a proof without a chain, is
+  `400`. A revoked parent is `403 did_revoked`.
+- If the delegation cannot be written the answer is `503
+  delegation_not_recorded` and no credential is stored; until now the error was
+  not reported.
+- `hop_depth` in `GET /identity/delegations/{did}` counts the proofs, not the
+  length of the chain in the request.
+- Calls without `delegation_chain`, or with the subject alone, keep their
+  answers.
+- Reported externally on 23.12.2026.
+
+## Live with the deploy of ops FIX-MCP-ISERROR-1223 — a refused MCP call is marked as an error
+
+- Live since 25.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`. A refused call of `canary_*`, `ads_*`,
+  `molcheck_*`, `moltproof_*` or `moltguard_credential_verify` now answers with
+  `isError: true`. Until now the refusal came back as an ordinary result.
+- Refused means: no API key or one the API does not accept, an argument the tool
+  cannot use, a secret or credential in the arguments, or an error status from
+  the service behind the tool. The text names the next step.
+- The text starts with `Error executing tool <name>:`, then the JSON of the
+  refusal. A client that read the text as JSON reads `isError` first.
+- `ads_check` without a verdict, for example with a key the API does not accept,
+  is such an error. The text still says `"disposition": "forbid"`.
+- An answer stays a result, an invalid credential included.
+- The other tools of the endpoint come from the `moltrust-mcp-server` package and
+  change with a later release of it.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first

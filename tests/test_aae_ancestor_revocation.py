@@ -4,7 +4,8 @@ draft-kroehl-agentic-trust-aae-03 §2.4 has a relying party reject an AAE whose
 revocation status cannot be determined, and §5 step 9 verifies the whole chain
 of ancestors. POST /vc/aae/submit walked the chain without asking for the status
 of an ancestor, and POST /vc/aae/evaluate asked only about the presented AAE
-(ops FIX-AAE-ELTERNWIDERRUF-1224).
+(ops FIX-AAE-ELTERNWIDERRUF-1224). An ancestor also stops counting when the DID that
+issued it is revoked in the registry (ops DEFEKT-API-1224).
 
 Everything here goes through the two endpoints with really signed chains; only the
 status endpoint an ancestor names is replaced. Envelope and evaluation rows stay,
@@ -121,14 +122,16 @@ async def _evaluate(client, priv, did, aae_ref, aae_id):
     return r.json()
 
 
-async def _chain(agent, links=1, with_check=True):
+async def _chain(agent, links=1, with_check=True, principal=False):
     """`links` delegations under one root. Every ancestor names a status endpoint,
-    the leaf does not: an outcome can only come from an ancestor."""
+    the leaf does not: an outcome can only come from an ancestor. With `principal` the
+    root is issued by an agent of its own instead of by its holder."""
     chain = Chain()
     priv, did = await agent()
-    vc = _vc(issuer=did, subject=did, actions=["read"], constraints=[],
+    root_priv, root_did = await agent() if principal else (priv, did)
+    vc = _vc(issuer=root_did, subject=did, actions=["read"], constraints=[],
              delegation_policy={"max_depth": links})
-    holder_priv, holder_did, signer = priv, did, priv
+    holder_priv, holder_did, signer = priv, did, root_priv
     for depth in range(links + 1):
         if depth:
             next_priv, next_did = await agent()
@@ -219,6 +222,40 @@ async def test_evaluate_asks_about_every_ancestor(async_client, agent, status, i
     out = await chain.evaluate(async_client, r.json()["aae_ref"])
     assert out["verdict"] == "DENY", out
     assert chain.vcs[index]["id"] in _ancestor_denials(out)[0]["reason"]
+
+
+@pytest.mark.parametrize("links,index", [(1, 0), (2, 0), (2, 1)])
+async def test_evaluate_denies_when_the_issuer_of_an_ancestor_is_revoked(
+        async_client, agent, status, links, index):
+    """Submit refuses a revoked issuer anywhere in the chain; the revocation may come
+    later. The issuer of the leaf is live in every case."""
+    chain = await _chain(agent, links=links, principal=True)
+    status.update({vc["id"]: NOT_REVOKED for vc in chain.vcs[:-1]})
+    r = await chain.submit(async_client)
+    assert r.status_code == 200, r.text
+    ref = r.json()["aae_ref"]
+    assert (await chain.evaluate(async_client, ref))["verdict"] == "ALLOW"
+
+    issuer = chain.vcs[index]["issuer"]
+    assert issuer != chain.leaf["issuer"]
+    await _db("execute", "UPDATE agents SET revoked_at = now() WHERE did = $1", issuer)
+    out = await chain.evaluate(async_client, ref)
+    assert out["verdict"] == "DENY", out
+    denials = _ancestor_denials(out)
+    assert [(d["code"], d["ancestor"]) for d in denials] == [
+        ("ancestor_issuer_revoked", chain.vcs[index]["id"])]
+    assert issuer in denials[0]["reason"]
+    assert denials[0]["class"] == "O"
+
+
+async def test_a_revoked_did_outside_the_chain_does_not_count(async_client, agent, status):
+    chain = await _chain(agent, with_check=False, principal=True)
+    _priv, other = await agent()
+    r = await chain.submit(async_client)
+    assert r.status_code == 200, r.text
+    await _db("execute", "UPDATE agents SET revoked_at = now() WHERE did = $1", other)
+    out = await chain.evaluate(async_client, r.json()["aae_ref"])
+    assert out["verdict"] == "ALLOW", out
 
 
 async def test_evaluate_denies_a_stored_chain_without_recorded_ancestors(async_client, agent,

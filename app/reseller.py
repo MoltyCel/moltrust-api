@@ -853,13 +853,51 @@ async def reseller_agents(payer_ref: str = Depends(require_reseller)):
         return {"agents": await list_agents(conn, payer_ref)}
 
 
+async def require_agent_consent(conn, payer_ref, did, agent_key, actor=None):
+    """Self-service binding of a registered agent needs that agent's own key.
+
+    The reseller session proves who the reseller is, not that the agent agreed
+    to be billed through it. A DID that is already registered (a row in
+    `agents`) is bound only when the request also carries an active API key
+    whose owner_did is exactly that DID (X-API-Key), the same owner check as
+    POST /vc/ipr/{ipr_id}/outcome. A DID already on this reseller's payer_ref
+    (for example registered with one of its own keys) needs nothing more. A
+    DID that is not registered yet stays a pending assignment, as before.
+    The admin path (POST /admin/reseller/tenant/{payer_ref}/agents) does not
+    go through here. 403 is uniform for a missing and for a foreign key.
+    """
+    if not _valid_did(did):
+        return  # onboard_agent answers 400
+    current = await conn.fetchval("SELECT payer_ref FROM agent_payer WHERE did = $1", did)
+    if current is not None:
+        return  # ours: nothing to bind; another payer's: onboard_agent answers 409
+    registered = await conn.fetchval("SELECT 1 FROM agents WHERE did = $1", did)
+    if not registered:
+        return
+    owner = None
+    if agent_key:
+        from app.api_key_store import lookup_forms
+        owner = await conn.fetchval(
+            "SELECT owner_did FROM api_keys WHERE key = ANY($1::text[]) AND active = true",
+            lookup_forms(agent_key))
+    if owner != did:
+        await conn.execute(
+            "INSERT INTO reseller_assignment_audit (payer_ref, did, action, actor) VALUES ($1, $2, 'rejected_no_consent', $3)",
+            payer_ref, did, actor,
+        )
+        raise HTTPException(403, "this DID is a registered agent: send that agent's own "
+                                 "API key in X-API-Key to bind it to your account")
+
+
 @router.post("/agents")
 async def reseller_onboard(body: OnboardBody, request: Request,
                            payer_ref: str = Depends(require_reseller)):
+    did = body.did.strip()
     async with _pool().acquire() as conn:
         actor = await conn.fetchval("SELECT login FROM reseller_accounts WHERE payer_ref = $1", payer_ref)
-        result = await onboard_agent(conn, payer_ref, body.did.strip(), actor=actor)
-    return {"did": body.did.strip(), "status": result}
+        await require_agent_consent(conn, payer_ref, did, request.headers.get("x-api-key"), actor=actor)
+        result = await onboard_agent(conn, payer_ref, did, actor=actor)
+    return {"did": did, "status": result}
 
 
 @router.get("/billing")
