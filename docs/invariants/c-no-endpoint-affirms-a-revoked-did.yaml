@@ -116,3 +116,12 @@ herkunft: >
   (it is the only guard against the six-month defect above) and now sends
   `context=selftest:c-no-endpoint-affirms-a-revoked-did`, which gate_events
   stores; gate figures leave out rows with that context and rows from our /24.
+
+  Extended 2026-12-23 (ops FIX-WIDERRUF-REST-1217). The three offline gates
+  (@moltrust/x402, moltrust_enforce.gate, moltguard) read `withheld` from the
+  signed attestation and no revocation, because the payload has no field for one.
+  They rely on the API issuing none for a revoked DID. /skill/trust-score, the
+  only issuer, returns before it signs; nothing watched that. An answer that
+  carries gate_attestation, registry_jws or registry_signature for a revoked DID
+  is now a finding. An attestation issued before the revocation stays valid until
+  its valid_until, at most one hour (CACHE_TTL_HOURS in app/swarm/trust_score.py).

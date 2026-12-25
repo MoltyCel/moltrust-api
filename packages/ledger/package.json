@@ -1,8 +1,8 @@
 {
   "name": "@moltrust/ledger",
   "version": "0.1.0",
-  "private": true,
   "description": "Agent inbound ledger for Express: one row per inbound call, with or without a MolTrust identity, offline against the MolTrust JWKS",
+  "keywords": ["ai-agents", "audit-log", "express", "api-gateway", "x402", "did"],
   "main": "index.js",
   "bin": {
     "moltrust-ledger": "cli.js"
@@ -13,6 +13,9 @@
     "type": "git",
     "url": "git+https://github.com/MoltyCel/moltrust-api.git",
     "directory": "packages/ledger"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "engines": {
     "node": ">=22.13"
@@ -29,7 +32,7 @@
     "CHANGELOG.md"
   ],
   "dependencies": {
-    "@moltrust/x402": "file:../x402"
+    "@moltrust/x402": "^3.0.1"
   },
   "devDependencies": {
     "express": "^5.1.0"

@@ -1,0 +1,23 @@
+id: c-moltguard-env-without-wallet-key
+titel: MoltGuard's .env holds the wallet key only while skill anchoring is on, and no copy of it ever does
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name the files.
+  wert: |
+    python3 -I /home/moltstack/moltstack/scripts/check_moltguard_env_key.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-MOLTGUARD-ANKERSCHLUESSEL-1224). MoltGuard's .env.example
+  says the signing key never stands in .env, and nothing compared the server with
+  that sentence. secrets_value_scan.py leaves this file out on purpose, because
+  other keys belong there. The key signs one thing in MoltGuard, the anchor of a
+  skill credential, so with the switch off it has no reader. Copies of .env count
+  always. The files live on the host, so only the host can answer.

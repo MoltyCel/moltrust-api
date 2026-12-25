@@ -17,16 +17,13 @@ import json
 import hashlib
 import os
 
+from app.db_login import db_login
+from app.error_log import reference
+
 router = APIRouter(prefix="/test-harness", tags=["test-harness"])
 
 TEST_HARNESS_DID = "did:moltrust:7e57da001e550001"
 SK_PATH = os.path.expanduser("~/.testharness_sk_b58")
-
-DB_CONFIG = {
-    "host": "localhost",
-    "database": "moltstack",
-    "user": "moltstack",
-}
 
 
 def _sign_message(message: str) -> str:
@@ -46,7 +43,7 @@ class InvokeRequest(BaseModel):
     nonce: Optional[str] = Field(None, description="Optional nonce for replay protection")
 
 
-@router.post("/invoke")
+@router.post("/invoke", include_in_schema=False)
 async def invoke(req: InvokeRequest):
     """Execute a test cross-verify interaction.
 
@@ -78,14 +75,15 @@ async def invoke(req: InvokeRequest):
     db_status = "ok"
     try:
         import asyncpg
-        conn = await asyncpg.connect(**DB_CONFIG)
+        conn = await asyncpg.connect(**db_login())
 
         # Caller score lookup
-        cached = await conn.fetchrow(
-            "SELECT score FROM trust_score_cache WHERE did = $1", req.caller_did
+        cached = await conn.fetchval(
+            "SELECT score FROM trust_score_cache "
+            "WHERE did = $1 AND score >= 0 AND cache_valid_until > NOW()", req.caller_did
         )
-        if cached and cached["score"] is not None and cached["score"] >= 0:
-            score_before = float(cached["score"])
+        if cached is not None:
+            score_before = float(cached)
 
         # Record interaction in interaction_proof_records
         import uuid
@@ -134,13 +132,13 @@ async def invoke(req: InvokeRequest):
                     )
                     bridge_status = "auto_bridged"
             except Exception as be:
-                bridge_status = f"bridge_error: {str(be)[:80]}"
+                bridge_status = f"bridge_error. {reference('test harness bridge', be)}"
         else:
             bridge_status = "native_did"
 
         await conn.close()
     except Exception as e:
-        db_status = f"non_fatal_error: {str(e)[:100]}"
+        db_status = f"non_fatal_error. {reference('test harness', e)}"
         bridge_status = "skipped"
 
     return {
@@ -161,7 +159,7 @@ async def invoke(req: InvokeRequest):
     }
 
 
-@router.get("/info")
+@router.get("/info", include_in_schema=False)
 async def info():
     """Public metadata for test harness — for partner discovery."""
     return {

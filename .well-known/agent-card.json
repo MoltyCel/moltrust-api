@@ -34,7 +34,7 @@
       },
       {
         "uri": "https://moltrust.ch/extensions/aae/v1",
-        "description": "Agent Authorization Envelope - Storage-only declarative permission model with MANDATE/CONSTRAINTS/VALIDITY blocks; runtime enforcement is roadmap (Q3 2026).",
+        "description": "Agent Authorization Envelope - declarative permission model with MANDATE/CONSTRAINTS/VALIDITY blocks. POST /enforce/check decides an intended action against it.",
         "required": false,
         "params": {
           "delegation_lookup": "https://api.moltrust.ch/identity/delegations/{did}",
@@ -223,7 +223,7 @@
     {
       "id": "credential-verification",
       "name": "Verifiable Credential Verification",
-      "description": "Verifies W3C Verifiable Credentials including Agent Authorization Envelopes (AAE) with delegation chain validation. Supports issuance via /credentials/issue and chain validation via /credentials/verify-chain. Served over REST, not as an A2A task: POST /credentials/verify and POST /credentials/verify-chain (no key).",
+      "description": "Verifies W3C Verifiable Credentials including Agent Authorization Envelopes (AAE) with delegation chain validation. Supports issuance via /credentials/issue and chain validation via /credentials/verify-chain. Served over REST, not as an A2A task: POST /credentials/verify and POST /credentials/verify-chain (no key). An agent showed you its DID and the id of its skill credential: GET /guard/vc/aae/envelope (free, no key) returns the authorization envelope only if the credential was issued to that DID and neither is revoked or expired; every other case is an error with a reason. It does not prove that the caller controls the DID.",
       "tags": [
         "vc",
         "credential",
@@ -232,7 +232,8 @@
         "w3c"
       ],
       "examples": [
-        "POST https://api.moltrust.ch/credentials/verify with body {\"credential\": <VC>}"
+        "POST https://api.moltrust.ch/credentials/verify with body {\"credential\": <VC>}",
+        "GET https://api.moltrust.ch/guard/vc/aae/envelope?credentialId=<skill hash>&did=<DID>"
       ],
       "inputModes": [
         "text/plain",
@@ -322,6 +323,29 @@
       ],
       "examples": [
         "POST https://api.moltrust.ch/guard/api/molcheck/check"
+      ],
+      "inputModes": [
+        "application/json"
+      ],
+      "outputModes": [
+        "application/json"
+      ]
+    },
+    {
+      "id": "foreign-proof-decision",
+      "name": "Decision on a foreign agent proof (AP2, ACK-ID)",
+      "description": "An agent calls your service and shows a proof from its own ecosystem: an AP2 v0.2 payment mandate or an ACK-ID ControllerCredential with a signed handshake. Checks signature, issuer, validity and the binding to the agent that made the request, and answers allow, deny or step_up with the reasons and a MolCheck record (core, core_digest) you recompute offline with the PyPI package moltrust-enforce. Any other format, and anything that cannot be checked, is deny. step_up: everything else holds and one AP2 limit needs state only you have. An allow on ACK-ID shows who controls the agent; the format states no scope and no limit. Each call draws one receipt from your verifier quota, no separate price. Served over REST, not as an A2A task: POST /molcheck/foreign/check (X-API-Key or X-MolTrust-DID, 60/minute); POST /molcheck/foreign/verify repeats the checks without a decision, free, and also reads x401 and ERC-8004 proofs. Docs: https://github.com/MoltyCel/moltrust-api/blob/main/docs/foreign-proofs.md",
+      "tags": [
+        "ap2",
+        "ack-id",
+        "mandate",
+        "authorization",
+        "verification",
+        "molcheck"
+      ],
+      "examples": [
+        "POST https://api.moltrust.ch/molcheck/foreign/check",
+        "POST https://api.moltrust.ch/molcheck/foreign/verify"
       ],
       "inputModes": [
         "application/json"
@@ -610,13 +634,15 @@
     "public_stats": {
       "api_calls": "https://api.moltrust.ch/stats/usage",
       "registry": "https://api.moltrust.ch/stats",
-      "description": "Public figures, no key needed. /stats/usage: API calls in the last 30 days and since start (requests_30d, requests_total, since, generated_at), sums only, without our own health checks, monitoring and test runs; the rule is in the field excluded. Cached 5 minutes."
+      "x402_checks": "https://api.moltrust.ch/x402/stats",
+      "anchored_records": "https://api.moltrust.ch/vc/ipr/stats",
+      "description": "Public figures, no key needed. /stats/usage: API calls in the last 30 days and since start (requests_30d, requests_total, since, generated_at), sums only, without our own health checks, monitoring and test runs; the rule is in the field excluded. Cached 5 minutes. All four answers carry seven_days_ago: the same figures one week earlier, with as_of (UTC) and basis (stored or rebuilt). null there means not known, never 0."
     }
   },
   "signatures": [
     {
       "protected": "eyJhbGciOiJFZERTQSIsImprdSI6Imh0dHBzOi8vYXBpLm1vbHRydXN0LmNoLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Im1vbHRydXN0LXJlZ2lzdHJ5LTIwMjYtdjEiLCJ0eXAiOiJhMmEtY2FyZCtqd3MifQ",
-      "signature": "mZKapuRIwv4yI5mBtpGhVyZ7XKZN6iVxReyEw_PDtBGGds0q2tgzNWd8h91_NgZ80FU2fGjE6-Lp6K2fwpaeAw"
+      "signature": "T94NFoetdmEMf0AoqPkDqNDItIKWnwOln5NXNICYkJEwKlh14KfPkFumcEZjzfPBfxwjFqxv4AvLOu_DSqXmBQ"
     }
   ]
 }

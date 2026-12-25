@@ -1,0 +1,32 @@
+id: c-invariant-output-is-a-number
+titel: Every invariant that compares numbers printed one in its last run
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_invariant_output_numeric.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-MAIL-WACHEN-ROT-1223). agents/mail_agent.py --pruefe-…
+  ended on "befunde=0", and the runner casts the last line to a number. All
+  eleven c-mail-* invariants were therefore red in every hourly run, with or
+  without a finding: a send without an approval would have changed nothing in
+  the report. c-telegram-jede-nachricht-beantwortet had the same defect since
+  21.11.2026 ("liegengeblieben=0"), and c-telegram-knopf-beantwortet had it for
+  an hour on 20.12.2026. This check reads the run reports of the last 30 hours
+  and names every invariant with operator eq, lte or gte whose newest result
+  holds no number. It reads what the queries printed instead of running them
+  again, because some of them repair or send. It sees the runs before the
+  current one, so it names a broken check one run late and drops a fixed one
+  one run late. No autofix: the check itself has to print its count.
+  Trigger and silence: tests/test_check_invariant_output_numeric.py. The output
+  of the mail checks: tests/test_invariant_output_is_a_number.py.

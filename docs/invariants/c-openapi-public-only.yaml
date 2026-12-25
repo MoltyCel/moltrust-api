@@ -1,0 +1,28 @@
+id: c-openapi-public-only
+titel: /openapi.json and /docs name public routes only, no admin or internal ones
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_openapi_public.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "OPENAPI PUBLIC ONLY"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-7, from the ASVS 5.0 self-assessment of
+  21.12.2026, V13.4.5). The served schema listed 38 paths under /admin with
+  their parameters, five more with /admin/ inside the path, and eight
+  operations under public prefixes that answer the admin key only, such as
+  POST /swarm/seed. The discovery checklist in CLAUDE.md keeps such routes out
+  of the public schema, and nothing checked it. They now carry
+  include_in_schema=False. The check holds a positive list of public path
+  prefixes, so a route under a new prefix is a finding until somebody decides.
+  It reads app/ with the AST, which also finds a handler that refuses every
+  caller without the admin key under a public prefix, and compares the live
+  schema with both. Trigger and silence: tests/test_check_openapi_public.py;
+  the schema of the real app: tests/test_openapi_no_admin_routes.py.

@@ -114,6 +114,8 @@ q -v ON_ERROR_STOP=1 -f app/migrations/011_aae_evaluations.sql
 q -v ON_ERROR_STOP=1 -f app/migrations/012_drop_aae_eval_fk.sql
 # 013: D-1 issuer_trust_tier column on aae_envelopes (additive). Idempotent.
 q -v ON_ERROR_STOP=1 -f app/migrations/013_issuer_trust_tier.sql
+# The ancestors a delegated envelope was stored with. Idempotent.
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-25_aae_envelope_ancestors.sql
 # 2026-06-15: insufficient_credit_events — caller_did-on-402 metric (dashboard_overview reads it; additive, IF NOT EXISTS).
 q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-15_insufficient_credit_events.sql
 # The key columns of agents as production has them. init_db.sql has neither,
@@ -121,6 +123,10 @@ q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-15_insufficient_credit_events.sql
 # binding, AAE endpoints) ended in "column public_key_hex does not exist".
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS public_key_hex VARCHAR, ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP, ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR, ADD COLUMN IF NOT EXISTS key_anchor_tx VARCHAR, ADD COLUMN IF NOT EXISTS key_anchor_block BIGINT;"
 q -v ON_ERROR_STOP=1 -f migrations/2026-10-08_agent_key_history.sql
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-24_agent_first_key.sql
+# One key, one DID: the partial unique index production has on
+# agents.public_key_hex. POST /identity/first-key answers 409 on it.
+q -v ON_ERROR_STOP=1 -f app/migrations/2026-07-02_agents_public_key_hex_unique.sql
 q -v ON_ERROR_STOP=1 -f migrations/2026-09-04_aae_subject_nonces.sql
 # Ops V6: request-signature nonce store and aae_evaluations.request_proof.
 q -v ON_ERROR_STOP=1 -f migrations/2026-10-18_v6_request_signature.sql
@@ -163,6 +169,15 @@ q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_class
 # no migration adds. POST /identity/agent-type/{did} writes them
 # (tests/test_agent_class_ownership.py).
 q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_version TEXT, ADD COLUMN IF NOT EXISTS publisher TEXT, ADD COLUMN IF NOT EXISTS agent_class_updated_at TIMESTAMP;"
+# api_keys.tier / label, which POST /test-harness/endorse reads and no migration
+# adds (tier in live: docs/incidents/2026-05-22_test-key-exposure.md). Without
+# them the route ends in a 500 before it writes anything
+# (tests/test_harness_endorse_request_log.py).
+q -v ON_ERROR_STOP=1 -c "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tier TEXT, ADD COLUMN IF NOT EXISTS label TEXT;"
+# ip_geo_cache, which RequestLoggerMiddleware reads before it writes its row.
+# Without the table every request in CI ended without a request_log entry, and
+# the middleware swallowed the error (ops FIX-HARNESS-PROTOKOLL-1223).
+q -v ON_ERROR_STOP=1 -f app/migrations/2026-06-11_ip_geo_cache.sql
 # usage_daily_dids, the daily summary per DID (ops ADOPT-DATA-90 K4).
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
 # agent_delegation_config, which live has since April 2026 and 016 writes down.
@@ -170,3 +185,58 @@ q -v ON_ERROR_STOP=1 -f migrations/2026-12-06_usage_daily_dids.sql
 # tests (tests/test_verify_chain_full.py, ops CHAIN-VERIFY-1207) could not
 # build a chain at all, and the suites that need it skipped instead of running.
 q -v ON_ERROR_STOP=1 -f app/migrations/016_agent_delegation_config.sql
+# agents.last_active_at, which live has and no migration adds. touch_last_seen
+# (app/credits.py) sets it on every call with a key; without the column that
+# write failed in CI on each request, with a warning only. wallet_signature is
+# written by POST /identity/bind-wallet. tests/test_written_columns.py compares
+# every column the code writes with this schema (ops FIX-CI-SCHEMA-1223).
+q -v ON_ERROR_STOP=1 -c "ALTER TABLE agents ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS wallet_signature TEXT;"
+# music_credentials as production has it. init_db.sql declares an older shape
+# (artist_did, a UUID id) that no route reads or writes, so
+# POST /music/credential/issue could not store anything here. Dropped and
+# rebuilt; columns, defaults and the CHECK are those of the live table
+# (pg_dump --schema-only of the live database, schema.sql in PR #59).
+q -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS music_credentials CASCADE;"
+q -v ON_ERROR_STOP=1 -c "CREATE TABLE music_credentials (
+  id                TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  agent_did         TEXT NOT NULL,
+  human_name        TEXT,
+  tool              TEXT NOT NULL,
+  human_oversight   TEXT NOT NULL CHECK (human_oversight IN ('true', 'false', 'partial')),
+  session           TEXT,
+  genre             TEXT,
+  rights            TEXT NOT NULL,
+  isrc              TEXT,
+  track_title       TEXT NOT NULL,
+  track_description TEXT,
+  track_hash        TEXT NOT NULL,
+  credential        JSONB NOT NULL,
+  issued_at         TIMESTAMPTZ DEFAULT now(),
+  anchor_tx         TEXT,
+  anchor_block      TEXT,
+  revoked           BOOLEAN DEFAULT FALSE,
+  revocation_reason TEXT
+);"
+# fantasy_lineups is created by the app at startup (app/fantasy.py,
+# CREATE_TABLE_SQL), without the credential column that live has and
+# insert_lineup writes. Built here from the same source, then completed; the
+# app's CREATE TABLE IF NOT EXISTS leaves it alone afterwards.
+python3 - <<'PY' | q -v ON_ERROR_STOP=1
+import ast
+tree = ast.parse(open("app/fantasy.py").read())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CREATE_TABLE_SQL" for t in node.targets):
+        print(node.value.value)
+        break
+else:
+    raise SystemExit("CREATE_TABLE_SQL not found in app/fantasy.py")
+PY
+q -v ON_ERROR_STOP=1 -c "ALTER TABLE fantasy_lineups ADD COLUMN IF NOT EXISTS credential JSONB;"
+# Tables whose migration exists and was never run here: the referral of a
+# registration (app/referral.py), the flag and outcome ledger
+# (agents/outcome_tracker.py) and the daily discovery snapshot
+# (app/stats_snapshot.py).
+q -v ON_ERROR_STOP=1 -f migrations/2026-10-16_agent_referrals.sql
+q -v ON_ERROR_STOP=1 -f migrations/add_outcome_tracker.sql
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-24_outcome_settlement_text.sql
+q -v ON_ERROR_STOP=1 -f migrations/2026-05-21_create_discovery_snapshots.sql

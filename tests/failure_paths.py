@@ -1470,27 +1470,15 @@ from app import linkedin_oauth as li
 
 
 class FakeStore:
-    """Stands in for the one row. Same contract: state, state_at, token_enc."""
+    """Stands in for the one row, reached through the module's own SQL."""
 
     def __init__(self):
-        self.state = None
-        self.state_at = None
         self.token_enc = None
 
     def install(self, monkeypatch):
-        monkeypatch.setattr(li, "_row",
-                            lambda: (self.state, self.state_at, self.token_enc))
-
-        def save(payload):
-            self.token_enc = li._fernet().encrypt(
-                json.dumps(payload, sort_keys=True).encode())
-
-        monkeypatch.setattr(li, "save_tokens", save)
+        outer = self
 
         class Cur:
-            def __init__(self, outer):
-                self.outer = outer
-
             def __enter__(self):
                 return self
 
@@ -1498,19 +1486,13 @@ class FakeStore:
                 return False
 
             def execute(self, sql, args=()):
-                if "SET state = NULL" in sql:
-                    self.outer.state = self.outer.state_at = None
-                elif "state, state_at" in sql and args:
-                    self.outer.state, self.outer.state_at = args[0], args[1]
+                if "token_enc = EXCLUDED" in sql:
+                    outer.token_enc = args[0]
 
             def fetchone(self):
-                return (self.outer.state, self.outer.state_at,
-                        self.outer.token_enc)
+                return (outer.token_enc,)
 
         class Conn:
-            def __init__(self, outer):
-                self.outer = outer
-
             def __enter__(self):
                 return self
 
@@ -1518,9 +1500,9 @@ class FakeStore:
                 return False
 
             def cursor(self):
-                return Cur(self.outer)
+                return Cur()
 
-        monkeypatch.setattr(li, "_connect", lambda: Conn(self))
+        monkeypatch.setattr(li, "_connect", Conn)
         return self
 
 
@@ -1528,6 +1510,9 @@ class FakeStore:
 def store(monkeypatch):
     monkeypatch.setenv("LINKEDIN_CLIENT_ID", "cid")
     monkeypatch.setenv("LINKEDIN_CLIENT_SECRET", "s3cret")
+    monkeypatch.setenv("LINKEDIN_EXPECTED_MEMBER_SUB", "ABC123xyz")
+    # The flow asks whether the admin session that started it is still there.
+    monkeypatch.setattr(li.admin_auth, "session_ref_live", lambda ref: ref == "s")
     return FakeStore().install(monkeypatch)
 
 
@@ -1567,28 +1552,29 @@ def test_an_empty_row_means_not_authorised(store):
 
 
 def test_the_state_is_single_use(store):
-    out = li.start()
-    li.check_state(out["state"])
+    flow = li.start("s")["flow"]
+    li.claim(flow.state, flow.cookie)
     with pytest.raises(PermissionError, match="no authorisation in progress"):
-        li.check_state(out["state"])
+        li.claim(flow.state, flow.cookie)
 
 
 def test_a_wrong_or_missing_state_is_refused(store):
-    li.start()
+    flow = li.start("s")["flow"]
     for bad in ("", "guessed", "x" * 32):
         with pytest.raises(PermissionError):
-            li.check_state(bad)
+            li.claim(bad, flow.cookie)
 
 
-def test_a_stale_state_is_refused(store):
-    out = li.start()
-    store.state_at = supervision.now_utc() - datetime.timedelta(hours=2)
+def test_a_stale_state_is_refused(store, monkeypatch):
+    flow = li.start("s")["flow"]
+    monkeypatch.setattr(li.oauth_flow.time, "time",
+                        lambda: flow.started + li.FLOWS.ttl + 1)
     with pytest.raises(PermissionError, match="older than"):
-        li.check_state(out["state"])
+        li.claim(flow.state, flow.cookie)
 
 
 def test_the_requested_scopes_are_the_three_documented_ones(store):
-    out = li.start()
+    out = li.start("s")
     assert set(out["scopes"]) == {"openid", "profile", "w_member_social"}
     assert "response_type=code" in out["url"] and "state=" in out["url"]
     assert out["url"].startswith("https://www.linkedin.com/oauth/v2/authorization?")
@@ -1599,7 +1585,9 @@ def test_the_member_id_becomes_a_person_urn(store, monkeypatch):
     this app, not a global profile id."""
     monkeypatch.setattr(li.httpx, "get", lambda *a, **k: Resp(
         200, {"sub": "ABC123xyz", "name": "MolTrust", "locale": "en_US"}))
-    out = li.fetch_member("token")
+    monkeypatch.setattr(li.httpx, "post", lambda *a, **k: Resp(
+        200, {"access_token": "token", "expires_in": 5184000}))
+    out = li.complete("code")
     assert out["author_urn"] == "urn:li:person:ABC123xyz"
     assert li.load_tokens()["author_urn"] == "urn:li:person:ABC123xyz"
 
@@ -1617,6 +1605,7 @@ def test_the_expiry_states_are_graded(store):
     def put(days, refreshable):
         store.token_enc = li._fernet().encrypt(json.dumps({
             "access_token": "a", "refreshable": refreshable,
+            "member_sub": "ABC123xyz",
             "refresh_token": "r" if refreshable else None,
             "access_expires_at": (now + datetime.timedelta(days=days)).isoformat(),
         }).encode())
@@ -3226,7 +3215,8 @@ def test_the_gate_runs_with_immutable_from_prev_when_it_knows_the_option():
 def test_mcp_restart_only_when_its_code_changed_and_never_fatal():
     src = _DEPLOY_SH.read_text()
     api = src[src.index("deploy_api() {"):src.index("restart_mcp_if_changed() {")]
-    assert api.index("probe_api") < api.index("restart_mcp_if_changed")
+    up = 'bring_api_up "$SHA" || { HEALTH_FAILED=$HEALTH_LAST; return 1; }'
+    assert api.index(up) < api.index("restart_mcp_if_changed")
     fn = src[src.index("restart_mcp_if_changed() {"):]
     fn = fn[:fn.index("\n}\n")]
     assert 'git diff --quiet "$PREV" "$SHA" -- services/ requirements.txt' in fn

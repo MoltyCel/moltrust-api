@@ -144,6 +144,13 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     return vc, signing_did, payload_bytes, issuer_trust_tier
 
 
+def _ancestor_record(vc: dict) -> dict:
+    """What Step 8 needs to ask about an ancestor, now and at every evaluation."""
+    subject = vc["credentialSubject"]
+    return {"aae_id": vc["id"], "issuer_did": vc["issuer"], "subject_did": subject["id"],
+            "revocation_check": subject["aae"]["validity"].get("revocation_check")}
+
+
 async def _core_for_ancestor(aae_jws: str, conn) -> tuple[dict, str]:
     """Adapter the Step 9 walk calls for each inline ancestor."""
     vc, signing_did, _payload, _tier = await _verify_envelope_core(aae_jws, conn)
@@ -158,9 +165,12 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
     issuer_trust_tier) on success; raises AcceptanceError (fail-closed) on any failure.
 
     SCOPE: temporal validity (§5 Step 3), single_use (Step 5), action and constraint
-    evaluation (Step 6+7) are enforced by the Evaluator at evaluate-time. Revocation
-    (Step 8), did:web resolution and ancestor retrieval over delegator_aae_uri are
-    deferred together; see docs/specs/d1-acceptance-gate-design.md.
+    evaluation (Step 6+7) are enforced by the Evaluator at evaluate-time, and so is the
+    revocation status (Step 8) of the presented AAE. The status of the ancestors is not
+    asked here, because this function holds a database connection: `ancestors` lists what
+    to ask, parent first, and the caller asks before it stores anything
+    (evaluator.eval_ancestor_revocation). did:web resolution and ancestor retrieval over
+    delegator_aae_uri are deferred; see docs/specs/d1-acceptance-gate-design.md.
     """
     vc, signing_did, payload_bytes, issuer_trust_tier = await _verify_envelope_core(aae_jws, conn)
     cs = vc["credentialSubject"]
@@ -178,10 +188,17 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
         raise AcceptanceError(f"subject binding failed: {e}")
 
     # --- Step 9: delegation chain, conditional on a delegation member ---
+    parsed: dict[str, dict] = {}
+
+    async def ancestor_core(raw, c):
+        ancestor, did = await _core_for_ancestor(raw, c)
+        parsed[ancestor["id"]] = ancestor
+        return ancestor, did
+
     try:
         chain = await verify_delegation_chain(
             vc, aae_jws=aae_jws, ancestor_jws=ancestor_jws, conn=conn,
-            verify_core=_core_for_ancestor, signing_did=signing_did)
+            verify_core=ancestor_core, signing_did=signing_did)
     except DelegationChainError as e:
         raise AcceptanceError(f"delegation chain rejected: {e}")
 
@@ -199,4 +216,6 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
         "issuer_trust_tier": issuer_trust_tier,
         "subject_binding": binding,
         "delegation_chain": chain,
+        # path[0] is the presented AAE; ancestors supplied off the path do not count.
+        "ancestors": [_ancestor_record(parsed[i]) for i in chain["path"][1:]] if chain else [],
     }

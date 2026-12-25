@@ -21,6 +21,8 @@ unit-test in isolation; the async readers do the DB I/O.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 # --- tunable reference constants (VD5) --------------------------------------
 SEVERITY_ADJUDICATED = {
     "authorization-abuse": 15.0,
@@ -109,12 +111,31 @@ def constraint_breach_penalty(breaches: list) -> float:
 
 
 # --- async DB readers -------------------------------------------------------
+def _confirmed_at(value) -> datetime | None:
+    """violation_records.confirmed_at as a time, None when it is not one.
+
+    The column is TEXT and asyncpg takes only a datetime for a timestamptz
+    parameter. A time without an offset is UTC, as the writers mean it.
+    """
+    if not isinstance(value, datetime):
+        try:
+            value = datetime.fromisoformat(value.strip())
+        except (AttributeError, ValueError):
+            return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 async def _adjudicated_breaches(conn, did: str) -> list:
     """Active adjudicated graded records for `did`, each with its rehab factor.
 
-    rehab counts distinct endorsers that vouched for the agent after confirmedAt
-    (excluding the record's principal). issued_at/confirmed_at casts per schema.
+    rehab counts distinct endorsers that vouched for the agent after confirmedAt,
+    excluding the record's principal and score imports: the agent reports an
+    imported score itself. Without a readable confirmedAt no endorser can be
+    shown to be new, so the penalty stays whole.
     """
+    # Imported here because trust_score imports this module.
+    from app.swarm.trust_score import IMPORT_ENDORSER
+
     rows = await conn.fetch(
         "SELECT violation_type, confirmed_at, principal_did FROM violation_records "
         "WHERE agent_did = $1 AND reversed = false AND adjudicator_type <> 'evaluator' "
@@ -123,12 +144,15 @@ async def _adjudicated_breaches(conn, did: str) -> list:
     )
     out = []
     for r in rows:
-        new_endorsers = await conn.fetchval(
-            "SELECT COUNT(DISTINCT endorser_did) FROM endorsements "
-            "WHERE endorsed_did = $1 AND issued_at > $2::timestamptz "
-            "AND endorser_did <> $3",
-            did, r["confirmed_at"], r["principal_did"],
-        )
+        confirmed_at = _confirmed_at(r["confirmed_at"])
+        new_endorsers = 0
+        if confirmed_at is not None:
+            new_endorsers = await conn.fetchval(
+                "SELECT COUNT(DISTINCT endorser_did) FROM endorsements "
+                "WHERE endorsed_did = $1 AND issued_at > $2::timestamptz "
+                "AND endorser_did <> $3 AND endorser_did <> $4",
+                did, confirmed_at, r["principal_did"], IMPORT_ENDORSER,
+            )
         out.append({"type": r["violation_type"], "rehab": rehab(int(new_endorsers or 0))})
     return out
 
