@@ -13,6 +13,7 @@ import pytest_asyncio
 import app.main as _m
 from app import reseller
 from app.reseller import ensure_reseller_tables, onboard_agent
+from tests.reseller_login import TOTP_KEY, with_code
 
 # Pin the whole module to ONE event loop. The app's startup (run once by the
 # module-scoped `app_module` fixture) allocates the global db_pool and starts
@@ -36,10 +37,11 @@ async def app_module():
 
 
 @pytest_asyncio.fixture(loop_scope="module")
-async def reseller_env(app_module):
+async def reseller_env(app_module, monkeypatch):
     """Factory for resellers + a raw client. Tracks and cleans every row it makes."""
     from httpx import AsyncClient, ASGITransport
 
+    monkeypatch.setenv("RESELLER_ADMIN_TOTP_KEY", TOTP_KEY)
     payers, logins, dids, tokens = [], [], [], []
     agents_created = []
 
@@ -87,7 +89,7 @@ async def reseller_env(app_module):
         # Retry past the transport artifact until a plausible token comes back
         # (a real token is ~43 chars; a corrupted response yields a short one).
         for _ in range(6):
-            r = await req("POST", "/reseller/login", json={"login": login, "password": password})
+            r = await with_code(lambda path, body: req("POST", path, json=body), login, password)
             if r is not None and r.status_code == 200:
                 tok = r.json().get("token")
                 if tok and len(tok) >= 40:

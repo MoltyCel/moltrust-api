@@ -24,6 +24,7 @@ import app.main as _m
 from app import admin_auth
 from app import reseller_admin as RA
 from app import totp
+from tests.reseller_login import with_code
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -411,7 +412,7 @@ async def test_admin_resets_a_forgotten_password(admin_env):
             "login": login, "password": old, "new_password": new})).status_code
 
     async def session(password):
-        return await admin_env.req("POST", "/reseller/login", json={"login": login, "password": password})
+        return await with_code(lambda path, body: admin_env.req("POST", path, json=body), login, password)
 
     async def alive(token):
         return (await admin_env.req("GET", "/reseller/me", admin_tok=token)).status_code == 200
