@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-AAE-ELTERNWIDERRUF-1224 — a delegated AAE is refused when an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/submit` asks the `revocation_check` of
+  every ancestor on the delegation path that carries one. It answers `422` with
+  `code` `ancestor_revoked` or `ancestor_revocation_unknown` and the id of that
+  AAE in `ancestor`, and stores nothing.
+- `POST /vc/aae/evaluate` asks again on every call. The answer is `DENY` with an
+  evaluation of type `ancestor_revocation` and one of the same codes.
+- A delegated AAE stored before this change has no record of its ancestors and
+  is denied with `ancestors_not_recorded`. Have it issued again under a new id
+  and submit it with `ancestor_jws`.
+- A refusal at submit spends the challenge nonce. Fetch a new one from
+  `POST /vc/aae/challenge` before the next attempt.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first
