@@ -24,9 +24,7 @@ from typing import Optional
 from app.swarm.anti_collusion import (
     circular_endorsers, compute_sybil_penalty, seed_scores,
 )
-from app.swarm.violation_penalty import (
-    ViolationsUnreadable, compute_violation_penalty, read_errors,
-)
+from app.swarm.violation_penalty import ViolationsUnreadable, compute_violation_penalty
 
 logger = logging.getLogger("trust_score")
 
@@ -203,19 +201,16 @@ async def compute_phase2_score(
     of `did` or of an endorser cannot be read.
 
     Every number is None then, endorser_count included: the gate opens the
-    cold-start score only for a known count of 0. The cached row goes, so that
-    no route signs or dates a score that was not computed.
+    cold-start score only for a known count of 0. Nothing is cached, so the
+    next call asks again.
     """
     try:
         return await _phase2_score(did, conn, depth)
     except ViolationsUnreadable as exc:
         if depth > 0:
             raise  # the weight of an endorser is unknown, so is the score it feeds
-        logger.error("score of %s withheld: %s", did, exc)
-        try:
-            await conn.execute("DELETE FROM trust_score_cache WHERE did = $1", did)
-        except read_errors() as drop_exc:
-            logger.error("cached score of %s not dropped: %s", did, type(drop_exc).__name__)
+        logger.error("score of %s withheld, violations of %s not readable: %s: %s",
+                     did, exc, type(exc.__cause__).__name__, exc.__cause__)
     return {
         **dict.fromkeys((
             "score", "direct_score", "propagated_score", "cross_vertical_bonus",

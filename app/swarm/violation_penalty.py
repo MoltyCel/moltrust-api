@@ -66,13 +66,7 @@ _OPERATIONAL_REASONS = (
 
 
 class ViolationsUnreadable(Exception):
-    """The violations of a DID could not be read, so its penalty is unknown."""
-
-
-def read_errors() -> tuple:
-    """What a failed read raises. asyncpg is imported here to keep the module import-clean."""
-    import asyncpg
-    return (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError)
+    """The violations of the DID in args[0] could not be read; its penalty is unknown."""
 
 
 def classify_constraint(ctype: str, reason: str = "") -> str:
@@ -226,12 +220,13 @@ async def compute_violation_penalty(conn, did: str) -> tuple[float, dict]:
     FIX-STRAFE-RUECKFALL-1223, which raised the score of whoever had a
     violation and hid from July to December that the query failed for each one.
     """
+    import asyncpg  # here, to keep the module import-clean
+
     try:
         adj = await _adjudicated_breaches(conn, did)
         cb = await _constraint_breaches(conn, did)
-    except read_errors() as exc:
-        raise ViolationsUnreadable(
-            f"violations of {did} not readable: {type(exc).__name__}: {exc}") from exc
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError) as exc:
+        raise ViolationsUnreadable(did) from exc
     ag = adjudicated_graded_penalty(adj)
     cbp = constraint_breach_penalty(cb)
     # Itemize which violation contributes how much, after rehab/decay. The
