@@ -8,6 +8,7 @@ each kind of deviation is reported, and a text that agrees is not.
 """
 import copy
 import pathlib
+import re
 
 import pytest
 import yaml
@@ -23,7 +24,9 @@ client = TestClient(m.app)
 
 
 def _routes() -> set[str]:
-    return {f"{method} {r.path}" for r in m.app.routes for method in getattr(r, "methods", None) or ()}
+    """Method and path as the contract writes it: {did:path} in the code is {did} there."""
+    return {f"{method} {re.sub(r':[a-z]+}', '}', r.path)}"
+            for r in m.app.routes for method in getattr(r, "methods", None) or ()}
 
 
 # --- the answers of this repository ---
