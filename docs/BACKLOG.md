@@ -222,7 +222,7 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Kontext: der Funnel vergibt **null** Credits (`credits_granted = 0`), die 100
   `FREE_REGISTRATION_CREDITS` hängen am keyed Pfad. Reales Volumen im
   `request_log`-Fenster ab 04.08.: kein einziger erfolgreicher `register-pop`.
-  Der Burst am 29.08. (971 Anfragen von `130.49.215.0`) lief vollständig gegen
+  Der Burst am 29.08. (971 Anfragen aus einem /24) lief vollständig gegen
   Input-Validierung und Rate-Limit auf, nicht gegen den PoW.
 
 - **mcp-2.x-Migration** (`moltrust-mcp-server`) · **zurückgestellt, Stand 2026-09-04.**
@@ -366,7 +366,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **spec-fakten/aae.md Body-Drift** · open (NEU 06-25) · #185 setzte den PIN in CLAUDE.md auf `b619d163` (Zitierquelle) / `f99da5f2` (Derivat) und erklärte `2847f4da` für entfernt — aber `docs/spec-fakten/aae.md` Z.5 zitiert weiter `2847f4da` + tote `.txt`-URL. → aae.md-Body angleichen (kleiner docs-Fix, repo-first).
 - **DEPLOY-FAKTEN in moltrust-web/CLAUDE.md** · open (NEU) · Memory hat die Deploy-Fakten (web-root, `deploy_page.sh`, NOPASSWD), die Console-KB (web `CLAUDE.md`) noch nicht. → kurzen Deploy-Abschnitt in `moltrust-web/CLAUDE.md` ergänzen.
 - **aeoess-Ping v1.1.0 (#22, external)** · teil-erledigt · issue #2 wurde beim Close mit Kommentar an @aeoess geschlossen (Naming + Dank). Offen: expliziter Hinweis auf Vokabel-Wechsel `enforced|asserted → runtime|structural` (A2A #1716-Referenzen) + aeoess taggt seinen cross-encoded moltycel-format-Satz gegen das gelandete Feld. → Folge-Ping (External-Post-Hygiene prüfen).
-- **Ownify-Kohorte** · open (Befund 06-25) · 3 vermutete Eigen-Agents (`1641b865…/f1e4a5ef…/622ab607…`) + weiterer `ownify-<hex>`-Cluster, alle aus OVH /24 `57.129.23.0`, lockstep-scripted, als `external/autonomous` klassifiziert. → (a) Registrierungs-Skript tracen, (b) Attribution klären, (c) Metrik-Flag scripted-vs-external (Count-Integrität), (d) Funnel-Hygiene 2026-07-03 mitnehmen.
+- **Ownify-Kohorte** · open (Befund 06-25) · 3 vermutete Eigen-Agents (`1641b865…/f1e4a5ef…/622ab607…`) + weiterer `ownify-<hex>`-Cluster, alle aus einem /24 von OVH, lockstep-scripted, als `external/autonomous` klassifiziert. → (a) Registrierungs-Skript tracen, (b) Attribution klären, (c) Metrik-Flag scripted-vs-external (Count-Integrität), (d) Funnel-Hygiene 2026-07-03 mitnehmen.
 - **agent/ vs agents/ naming-collision rename** · open (Disarm-Sprint) · singular `agent/ambassador.py` → z.B. `agent/onboarding_daemon.py` + systemd ExecStart anpassen (server-infra → §11 Audit). Separater Commit. (Detail: „Ambassador legacy"-Abschnitt.)
 - **moltrust-agent Loop-error (leeres except)** · open · read-only Diagnose der wiederkehrenden leeren `[ERROR] Loop error:`; eigener Commit, nicht mit Security-Diffs mischen.
 - **IPR action_ref Machbarkeits-Check** · **Report DONE 2026-06-25** → 🔴 Derivation / 🟡 Parallel-Emit, **deferred** (Detail-Abschnitt unten). Kein Trigger jetzt.
@@ -399,7 +399,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - OpenClaw **nur** als generisches Agent-Risk-Beispiel (real: Feb 2026, RCE CVE-2026-25253, ClawHavoc, ~30k Instanzen).
 
 **FIX VOR NUTZUNG:**
-- Agent-Count: live DB **82 total / 72 non-test** (NICHT PDF-„68"/„55"). ABER Teil der 72 = ownify-`<hex>` scripted-internal (OVH `57.129.23.0`, als `external/autonomous` klassifiziert) → **NIE als „external adoption" framen** (inflated-counts-Regel). Defensible Phrasing oder Count weglassen.
+- Agent-Count: live DB **82 total / 72 non-test** (NICHT PDF-„68"/„55"). ABER Teil der 72 = ownify-`<hex>` scripted-internal (ein /24 von OVH, als `external/autonomous` klassifiziert) → **NIE als „external adoption" framen** (inflated-counts-Regel). Defensible Phrasing oder Count weglassen.
 - DIF #540 / W3C #696: „submitted PRs, under review" — **NIE „registered/merged"** (beide OPEN).
 
 **DROP / REWRITE (falsch im PDF):**
