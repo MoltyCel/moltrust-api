@@ -18,11 +18,11 @@ deckel: 0
 herkunft: >
   05.10.2026 bis 25.12.2026 (ops DEFEKT-NOTICES-1224): app/notices.py schrieb
   Befunde nach data/notices.jsonl, für den Sammelbericht, und kein Programm las
-  die Datei. Betroffen waren ein gescheiterter Abruf der Schreibregeln
-  (agents/voice_gate.py, workers/content_scout/guardrails.py) und eine
-  abgelehnte Anmeldung von ThreadWatch (scripts/threadwatch.py). Seitdem nimmt
-  app/tagesbericht_eingang.py sie in den Sammelbericht um 08:00 und 20:00 UTC
-  auf. Diese Prüfung vergleicht beide Enden: Sie nennt jeden Befund, der älter
+  die Datei. Ungelesen blieben sechs Zeilen vom 06.10.2026, 17:52Z bis 20:52Z
+  (Abruf der Schreibregeln, HTTP 403, workers/content_scout/guardrails.py), und
+  vier von Hand geschriebene. agents/voice_gate.py und scripts/threadwatch.py
+  nutzen denselben Weg. Seitdem nimmt app/tagesbericht_eingang.py die Befunde in
+  den Sammelbericht um 08:00 und 20:00 UTC auf. Diese Prüfung vergleicht beide Enden: Sie nennt jeden Befund, der älter
   als 26 Stunden ist und in keinem danach geschriebenen Sammelbericht steht.
   Zwölf Stunden Wartezeit sind normal, 24 sind ein ausgefallener Bericht. Die
   Zeilen von agents/supervision.py deckt c-supervise-red-named ab. Auslöser und

@@ -1,6 +1,6 @@
 """ops DEFEKT-NOTICES-1224: what app/notices.py queues is in the next digest.
 
-From 05.10. to 25.12.2026 four callers wrote findings to data/notices.jsonl
+From 05.10. to 25.12.2026 app/notices.py wrote findings to data/notices.jsonl
 "for the collected report", and no report read the file. These tests go
 through the two ends that exist in production: a producer calls
 notices.note(), and scripts/selftest.py reads app/tagesbericht_eingang.
