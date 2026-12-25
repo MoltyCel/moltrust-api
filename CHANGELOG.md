@@ -4,6 +4,18 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-API-1224 — a delegated AAE is refused when the issuer of an ancestor is revoked
+
+- Live since 25.12.2026. `POST /vc/aae/evaluate` asks the registry about the
+  issuer of every ancestor of a delegated AAE. If one of these DIDs is revoked,
+  the answer is `DENY` with an evaluation of type `ancestor_revocation`, `code`
+  `ancestor_issuer_revoked` and the id of that AAE in `ancestor`.
+- Until now only the issuer of the presented AAE was asked about. That case still
+  answers `403 did_revoked`.
+- `POST /vc/aae/submit` is unchanged: it already refused a chain with a revoked
+  issuer.
+- Reported externally on 24.12.2026.
+
 ## Live with the deploy of ops DEFEKT-API-1219-2 — ERC-8004 dual registration has the limits of /identity/register
 
 - Live since 25.12.2026. `POST /identity/erc8004/register` now answers `429` in
