@@ -27,7 +27,8 @@ herkunft: >
   c-score-import-needs-proven-bridge). In the sweep, POST /identity/bridge
   verified the wallet signature over the bind message, which has no external
   DID, and then recorded the external DID from the request body; since the fix
-  the bridge message names the external DID. POST /identity/import-score took
+  the bridge message names the external DID, and a did:pkh or did:ethr is
+  bridged only by the address it names. POST /identity/import-score took
   external_score with no upper bound. docs/verifiers/registry.yaml lists each
   verifier with the fields its signature covers and a binding for every
   trusted field (signed, compared:<where>, leave:<reason>). This check reads

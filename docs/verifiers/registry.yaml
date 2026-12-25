@@ -51,7 +51,8 @@ verifiers:
       wallet_address: signed
       chain: signed
       nonce: "compared:_verify_nonce (HMAC over the MolTrust DID, 300 s)"
-      external_did_control: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      external_did_address: "compared:wallet_address, for did:pkh and did:ethr (names_other_address)"
+      external_did_control: "leave:a DID of another method names no wallet; control_proof says wallet_signature, no more"
   - id: api-identity-import-score
     file: app/main.py
     function: import_external_score
@@ -60,7 +61,7 @@ verifiers:
       moltrust_did: "compared:owner of the API key (resolve_did_from_api_key)"
       external_did: "compared:did_bridges row with a control proof (app/bridge_proof.py)"
       external_system: "compared:ScoreImportRequest allow-list"
-      external_score: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      external_score: "leave:self-reported; bounded to the range of its system and weighed at most 0.3 (notes)"
     notes: >
       external_score is bounded to the range of its system
       (_EXTERNAL_SCORE_RANGE) and weighs at most SELF_REPORTED_IMPORT_WEIGHT;
@@ -75,7 +76,7 @@ verifiers:
       to: "compared:BASE_ADDR (Transfer log recipient)"
       token: "compared:USDC contract address"
       amount: "compared:Transfer log value"
-      purpose: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      purpose: "leave:a transfer carries no purpose; x402_receipts makes it single use across deposit and x402"
   - id: api-credits-deposit
     file: app/main.py
     function: credits_deposit
@@ -189,7 +190,7 @@ verifiers:
       authority: signed
       mandate: "compared:prior_record.core.mandate_digest"
       key: "compared:key named for the authority in the mandate"
-      prior_record: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      prior_record: "leave:a calculation over the record the caller sends; the answer is unsigned and claims no issuer"
 
   # --- credentials, delegation, keys ----------------------------------------
   - id: api-dilithium
@@ -239,7 +240,7 @@ verifiers:
     trusted:
       public_key: "compared:the key the signature verifies under"
       challenge: signed
-      purpose: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      purpose: "leave:one proof serves register-pop and signup-did by design (their docstrings); a challenge lives 300 s"
   - id: api-leak-event
     file: app/leak_canary.py
     function: verify_event
@@ -270,13 +271,13 @@ verifiers:
       output_hash: signed
       produced_at: signed
       confidence: signed
-      source_refs: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      source_refs: "leave:a note beside source_hashes, which are signed"
   - id: api-ipr-verify
     file: app/main.py
     function: ipr_verify
     signed: []
     trusted:
-      anchor: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      anchor: "leave:read from the record; GET /vc/ipr/{id}/status asks the chain"
   - id: api-ipr-tx-on-chain
     file: app/provenance/reconcile.py
     function: _check_tx_on_chain
@@ -384,7 +385,7 @@ verifiers:
       newWallet: signed
       owner: signed
       deadline: signed
-      agentWallet: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      agentWallet: "leave:a fact in the report; the check agent_wallet beside it says whether the signature covers it"
 
   # --- signer self-checks (app/chain_keys.py) -------------------------------
   - id: api-kms-sign-digest
@@ -416,7 +417,7 @@ verifiers:
       authority: signed
       mandate: "compared:prior_record.core.mandate_digest"
       key: "compared:key named for the authority in the mandate"
-      prior_record: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      prior_record: "leave:a calculation over the record the caller holds; verify_record checks the record"
   - id: sdk-gate-attestation
     file: sdk/python/src/moltrust_enforce/gate.py
     function: verify_attestation
@@ -484,7 +485,7 @@ verifiers:
     signed: [record, evidence]
     trusted:
       record: signed
-      transaction: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      transaction: "leave:V1 recomputes the record from the transaction given; which one was executed is the caller's to know"
   - id: sdk-canary-event
     file: sdk/python/src/moltrust_enforce/canary.py
     function: _signature_holds
@@ -514,7 +515,7 @@ verifiers:
     trusted:
       mandate: "compared:accept_mandate"
       resource: "compared:expected_resource when given"
-      payer: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      payer: "leave:admission policy: a mandate that limits payers has a constraint on `from`"
   - id: sdk-x402-hook
     file: sdk/python/src/moltrust_enforce/x402_gate.py
     function: require_moltrust_verdict
@@ -554,7 +555,7 @@ verifiers:
     trusted:
       mandate: "compared:acceptMandate"
       resource: "compared:expectedResource when given"
-      payer: "leave:pending decision (ops KLASSEN-SWEEP-1219)"
+      payer: "leave:admission policy: a mandate that limits payers has a constraint on `from`"
   - id: pkg-x402-hook
     file: packages/x402/x402-gate.js
     function: requireMoltrustVerdict

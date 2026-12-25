@@ -5026,6 +5026,10 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         if not agent["wallet_address"] or agent["wallet_address"] != body.wallet_address:
             raise HTTPException(400, "Wallet not bound to this DID")
 
+        # did:pkh and did:ethr name their account: only that wallet proves them.
+        if _bridge_proof.names_other_address(body.external_did, body.wallet_address):
+            raise HTTPException(403, "This external DID names another address; bind and sign with that wallet")
+
         # Verify nonce
         if not _verify_nonce(body.moltrust_did, body.nonce):
             raise HTTPException(400, "Invalid or expired nonce")
