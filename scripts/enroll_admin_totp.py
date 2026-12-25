@@ -38,7 +38,7 @@ async def enroll(conn, user: str, key: str, replace: bool, ask) -> str:
     _, confirmed = await ra._read_secret(conn, user, key)
     if confirmed and not replace:
         return "this user has a confirmed second factor; --replace makes a new one"
-    secret = ra._b32_secret()
+    secret = totp.new_secret()
     code = ask(secret)
     async with conn.transaction():
         result = await totp.spend(conn, user, secret, code)

@@ -17,7 +17,13 @@ Read from the source with the AST:
              writes anything; the status route, which takes no code, is exempt
   login      create_session is called in admin_login only, after a refusal that
              depends on the second factor and on nothing else
+  portal     _issue_session is called in reseller_login only, after
+             reseller_totp.require at the same level, and require returns for
+             totp.OK alone
   no switch  ADMIN_TOTP_REQUIRED is not read anywhere
+
+The portal rule is from 25.12.2026: until then a password alone opened the
+reseller portal, which shows the invoice amounts (ASVS V6.3.3).
 
 Last line is TOTP SINGLE PATH, or the number of problems. Exit 0, 1, and 2
 when a source cannot be read.
@@ -38,7 +44,9 @@ NO_CODE = {("app/reseller_admin.py", "totp_status")}
 # The functions the rule is about. One that is renamed or gone is a problem,
 # so the check cannot pass by finding nothing.
 EXPECTED = {("app/admin_totp.py", "_check"), ("app/reseller_admin.py", "totp_enroll"),
-            ("app/reseller_admin.py", "totp_confirm"), ("app/reseller_admin.py", "elevate")}
+            ("app/reseller_admin.py", "totp_confirm"), ("app/reseller_admin.py", "elevate"),
+            ("app/reseller_totp.py", "check"), ("app/reseller_totp.py", "require"),
+            ("app/reseller.py", "reseller_login")}
 SWITCH = "ADMIN_TOTP_" + "REQUIRED"
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -110,6 +118,15 @@ def check_file(rel: str, source: str) -> tuple[list[str], set[tuple[str, str]]]:
             raises = sum(isinstance(n, ast.Raise) for n in ast.walk(fn))
             if "spend" not in names or raises < 2:
                 problems.append(f"{rel}: _spend_code does not refuse used and wrong codes")
+        if (rel, fn.name) == ("app/reseller_totp.py", "require"):
+            seen.add((rel, fn.name))
+            problems += check_require(rel, fn)
+        if "_issue_session" in names:
+            if (rel, fn.name) != ("app/reseller.py", "reseller_login"):
+                problems.append(f"{rel}: {fn.name} starts a reseller session")
+            else:
+                seen.add((rel, fn.name))
+                problems += check_portal_login(rel, fn)
         if "create_session" in names and fn.name != "create_session":
             if fn.name != "admin_login":
                 problems.append(f"{rel}: {fn.name} starts an admin session")
@@ -117,6 +134,36 @@ def check_file(rel: str, source: str) -> tuple[list[str], set[tuple[str, str]]]:
                 seen.add((rel, fn.name))
                 problems += check_login(rel, fn)
     return problems, seen
+
+
+def check_portal_login(rel: str, fn) -> list[str]:
+    """`await reseller_totp.require(...)` as a statement of the block that also
+    issues the session, before it: not under an if, not in a try."""
+    def is_require(s):
+        return (isinstance(s, ast.Expr) and isinstance(s.value, ast.Await)
+                and isinstance(s.value.value, ast.Call) and _name(s.value.value) == "require")
+
+    for block in [n.body for n in ast.walk(fn) if isinstance(n, (ast.AsyncWith, *FUNCS))]:
+        issues = [i for i, s in enumerate(block)
+                  if not isinstance(s, (ast.AsyncWith, ast.With))
+                  and any(_name(c) == "_issue_session" for c in _calls(s))]
+        if issues:
+            if any(is_require(s) for s in block[:min(issues)]):
+                return []
+            break
+    return [f"{rel}: reseller_login starts a session without the second factor"]
+
+
+def check_require(rel: str, fn) -> list[str]:
+    """result = await check(...), and the last statement refuses all but totp.OK."""
+    last = fn.body[-1]
+    good = (isinstance(last, ast.If) and isinstance(last.test, ast.Compare)
+            and isinstance(last.test.ops[0], ast.NotEq)
+            and getattr(last.test.comparators[0], "attr", "") == "OK"
+            and isinstance(last.body[-1], ast.Raise))
+    asks = any(_name(c) == "check" for c in _calls(fn))
+    returns = any(isinstance(n, ast.Return) for n in ast.walk(fn))
+    return [] if good and asks and not returns else [f"{rel}: require lets a login pass without a good code"]
 
 
 def check_login(rel: str, fn) -> list[str]:

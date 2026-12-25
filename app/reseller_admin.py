@@ -32,7 +32,6 @@ and verification are impossible → no reseller-admin access at all.
 """
 import os
 import re
-import base64
 import hashlib
 import secrets
 import logging
@@ -45,6 +44,7 @@ from app.admin_auth import admin_token_from, session_from, session_ref, session_
 from app import ignored_fields
 from app import password_policy
 from app import reseller as R
+from app import reseller_totp
 from app.reseller_invoice import create_reseller_invoice
 from app import totp
 from app.totp import totp_at  # noqa: F401 - the test suites reach it through this module
@@ -80,14 +80,8 @@ def _hash_token(token: str) -> str:
 # ---------------------------------------------------------------------------
 # TOTP: codes are computed and accepted in app/totp.py, nowhere else
 # ---------------------------------------------------------------------------
-def _b32_secret() -> str:
-    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-
-
 def otpauth_uri(username: str, secret_b32: str) -> str:
-    from urllib.parse import quote
-    label = quote(f"{_ISSUER}:{username}")
-    return f"otpauth://totp/{label}?secret={secret_b32}&issuer={quote(_ISSUER)}&digits=6&period=30"
+    return totp.otpauth_uri(_ISSUER, username, secret_b32)
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +308,7 @@ async def totp_enroll(request: Request, username: str = Depends(require_listed_a
             code = body.get("code") if isinstance(body, dict) else None
             await _spend_code(conn, username, cur_secret, code,
                               wrong="current TOTP code required to re-enroll")
-        new_secret = _b32_secret()
+        new_secret = totp.new_secret()
         await _store_secret(conn, username, new_secret, key)
         await _audit(conn, username, "2fa_enroll_start")
     return {"secret": new_secret, "otpauth_uri": otpauth_uri(username, new_secret),
@@ -371,6 +365,8 @@ async def list_resellers(actor: str = Depends(require_reseller_admin)):
             """
             SELECT r.payer_ref, r.login, r.display_name, r.wholesale_price_cents, r.currency,
                    r.customer_vat_id, r.active, r.status, r.suspended_at, r.suspend_reason,
+                   EXISTS(SELECT 1 FROM reseller_2fa f WHERE f.payer_ref = r.payer_ref
+                      AND f.confirmed) AS second_factor,
                    (SELECT count(*) FROM agent_payer ap WHERE ap.payer_ref = r.payer_ref
                       AND EXISTS(SELECT 1 FROM agents a WHERE a.did = ap.did)) AS active_count,
                    (SELECT count(*) FROM agent_payer ap WHERE ap.payer_ref = r.payer_ref
@@ -385,6 +381,7 @@ async def list_resellers(actor: str = Depends(require_reseller_admin)):
         "status": x["status"],
         "suspended_at": x["suspended_at"].isoformat() if x["suspended_at"] else None,
         "suspend_reason": x["suspend_reason"],
+        "second_factor": x["second_factor"],
         "active_count": int(x["active_count"]),
         "pending_count": int(x["pending_count"]),
         "month_total_cents": int(x["active_count"]) * int(x["wholesale_price_cents"]),
@@ -442,6 +439,17 @@ async def admin_reset_password(payer_ref: str, response: Response,
             raise HTTPException(503, "password check unavailable")
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+@router.post("/tenant/{payer_ref}/2fa/reset")
+async def admin_reset_second_factor(payer_ref: str, actor: str = Depends(require_reseller_admin)):
+    """For a reseller whose phone is gone: removes the second factor and ends all
+    sessions. The next login with the password sets up a new one."""
+    async with _pool().acquire() as conn:
+        if not await reseller_totp.reset(conn, payer_ref, actor):
+            raise HTTPException(404, "no second factor for this reseller")
+        ended = await R._revoke_sessions(conn, payer_ref)
+    return {"payer_ref": payer_ref, "ended_sessions": ended}
 
 
 @router.post("/tenant/{payer_ref}/agents")
