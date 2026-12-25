@@ -19,6 +19,23 @@ deprecated field goes away.
   "address_not_confirmed"}` with a `message`. A call without `email` gets the
   same answer as before.
 
+## Live with the deploy of ops FIX-STRAFE-RUECKFALL-1223 — a confirmed violation cannot drop out of the score
+
+- Live since 25.12.2026. If the violations of an agent, or of one of its
+  endorsers, cannot be read, `GET /skill/trust-score/{did}` answers
+  `trust_score: null`, `withheld: true`, `endorser_count: null` and
+  `breakdown.violation_penalty: null`. `GET /trust/gate/{did}` answers `DENY`
+  with `score_withheld`, also with `allow_cold_start=true`. Until now the penalty
+  counted as 0, so the score went up.
+- A confirmed and not reversed violation now lowers the score of a seed agent
+  too, both its own score and what it passes on as an endorser. Until now a seed
+  without endorsers kept its base score.
+- `identity-spoofing`, `sybil` and `clone-impersonation` now cost 100 points, so
+  the score is 0. New endorsers do not reduce this. It holds until the record is
+  reversed. The DID is not revoked. Until now these records did not change the
+  score.
+- A score cached before the deploy was served for at most one more hour.
+
 ## Live with the deploy of ops FIX-AAE-VALIDFROM-1225 — an AAE is refused before its validFrom
 
 - Live since 25.12.2026. `POST /vc/aae/submit` refuses an AAE whose `validFrom`

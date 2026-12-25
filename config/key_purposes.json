@@ -18,7 +18,7 @@
       "rotationsweg": "Neue EOA, Gas aus dem Bestand, BASE_ANCHOR_KEY/BASE_ANCHOR_ADDR in ~/.moltrust_secrets tauschen, Dienst neu starten. Die Signeradresse steht in docs/spec-fakten/anchor-commitment.md und braucht dort lars-go; der Commitment ist die Calldata, der Signierer nur ein Hinweis."
     },
     "ipr-anker": {
-      "beschreibung": "Interaction-Proof-, DID-Key- und Music-VC-Anker, Namensraum MolTrust/IPR/v1",
+      "beschreibung": "Interaction-Proof-, DID-Key-, Music-VC- und Skill-VC-Anker, Namensraum MolTrust/IPR/v1; die Skill-VC-Anker (app/skill_anchor.py) MolTrust/SkillVC/1",
       "variablen": ["BASE_WRITE_KEY"],
       "adresse": "0xD63f988201A0Bd184deaB7D4e97b1717B25a5800",
       "zugang": "app/chain_keys.py:ipr_anchor_signer",

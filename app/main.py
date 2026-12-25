@@ -542,6 +542,16 @@ async def start_schedulers():
     _settlement_scheduler.add_job(_scheduled_agent_watch, 'interval',
                                   minutes=_agent_watch.RUN_INTERVAL_MIN, id='agent_watch',
                                   max_instances=1, coalesce=True)
+    # Anchors for the skill credentials MoltGuard stores (app/skill_anchor.py).
+    from app import skill_anchor as _skill_anchor
+    async def _scheduled_skill_anchor():
+        try:
+            await _skill_anchor.run_once(db_pool)
+        except Exception as e:  # noqa: BLE001 - one failed run must not end the job
+            logger.error("skill anchor run failed: %s", type(e).__name__)
+    _settlement_scheduler.add_job(_scheduled_skill_anchor, 'interval',
+                                  minutes=_skill_anchor.RUN_INTERVAL_MIN, id='skill_anchor',
+                                  max_instances=1, coalesce=True)
     # Charges whose call never came to an end, e.g. after a kill, and kept
     # answers past their 24 hours (ops FIX-API-WIEDERHOLUNG-1225).
     async def _scheduled_call_sweep():
@@ -554,7 +564,7 @@ async def start_schedulers():
                                   max_instances=1, coalesce=True)
     _settlement_scheduler.start()
     print("Settlement scheduler started (every 30min), agent_watch every "
-          f"{_agent_watch.RUN_INTERVAL_MIN}min")
+          f"{_agent_watch.RUN_INTERVAL_MIN}min, skill_anchor every {_skill_anchor.RUN_INTERVAL_MIN}min")
 
 @app.on_event("shutdown")
 async def shutdown():
@@ -6764,8 +6774,9 @@ from app import anchor_guard as _anchor_guard
 # whoever calls most. The cap is _claim_anchor_slot below, and it sits in each
 # function that signs with ipr_anchor_signer, before the key is read:
 # anchor_to_base (register and sports routes), anchor_single_calldata in
-# app/provenance/anchor.py (POST /anchors/batch with submit_onchain, and the
-# admin IPR batch /vc/ipr/admin/anchor), _anchor_music_vc and
+# app/provenance/anchor.py (POST /anchors/batch with submit_onchain, the
+# admin IPR batch /vc/ipr/admin/anchor and the skill credentials of
+# app/skill_anchor.py), _anchor_music_vc and
 # reputation_feedback_for_agents (ERC-8004 giveFeedback from POST
 # /reputation/rate and /identity/erc8004/validate, since 19.12.2026, reported
 # by kta1kri the same day). It is not at an
@@ -12019,14 +12030,13 @@ async def admin_login(request: Request, body: AdminLoginRequest):
                        body.username[:32], ip)
         raise HTTPException(401, "Invalid credentials")
     totp_ok, why = await admin_totp.check(body.username, body.code)
-    if not totp_ok and (admin_totp.required() or body.code):
+    if not totp_ok:
         logger.warning("admin login failed: user=%r ip=%s reason=totp-%s",
                        body.username, ip, why)
         raise HTTPException(401, "Invalid credentials" if why in ("invalid", "replayed")
                             else "second factor required")
     token, expires = create_session(body.username)
-    logger.info("admin login ok: user=%s ip=%s totp=%s required=%s",
-                body.username, ip, "yes" if totp_ok else "no", admin_totp.required())
+    logger.info("admin login ok: user=%s ip=%s", body.username, ip)
     out = {
         "token": token,
         "username": body.username,

@@ -122,7 +122,8 @@
     "POST /identity/spiffe/bind": {"class": "A", "auth": ["verify_api_key"]},
     "DELETE /identity/spiffe/bind/{spiffe_uri:path}": {"class": "D", "auth": ["compare_digest", "str:ADMIN_KEY"]},
 
-    "POST /reseller/login": {"class": "C-public", "reason": "reseller login, throttled", "evidence": ["_authenticate"]},
+    "POST /reseller/login": {"class": "C-public", "reason": "reseller login with password and code, throttled", "evidence": ["_authenticate"]},
+    "POST /reseller/2fa/enroll": {"class": "C-public", "reason": "a secret for the authenticator app, with the password; refused once a secret is confirmed, throttled", "evidence": ["_authenticate"]},
     "POST /reseller/logout": {"class": "C-public", "reason": "revokes only the session token it is presented with"},
     "POST /reseller/password": {"class": "C-public", "reason": "password change with the old password, throttled", "evidence": ["change_password"]},
     "POST /reseller/sessions/end": {"class": "A", "auth": ["require_reseller"], "reason": "the reseller's own sessions, with the password"},
@@ -135,6 +136,7 @@
     "POST /admin/reseller/create": {"class": "D", "auth": ["require_reseller_admin"]},
     "POST /admin/reseller/tenant/{payer_ref}/agents": {"class": "D", "auth": ["require_reseller_admin"]},
     "POST /admin/reseller/tenant/{payer_ref}/password": {"class": "D", "auth": ["require_reseller_admin"]},
+    "POST /admin/reseller/tenant/{payer_ref}/2fa/reset": {"class": "D", "auth": ["require_reseller_admin"]},
     "POST /admin/reseller/tenant/{payer_ref}/suspend": {"class": "D", "auth": ["require_reseller_admin"]},
     "POST /admin/reseller/tenant/{payer_ref}/reactivate": {"class": "D", "auth": ["require_reseller_admin"]},
     "POST /admin/reseller/tenant/{payer_ref}/invoice": {"class": "D", "auth": ["require_reseller_admin"]},
