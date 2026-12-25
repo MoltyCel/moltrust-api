@@ -1,0 +1,164 @@
+"""The API started before PostgreSQL connects by itself once the database answers.
+
+ops DEFEKT-API-START-OHNE-DB-1224. The pool, the tables and the API keys were
+read in the startup handlers only. When PostgreSQL came up later, for example
+after a reboot of the server, the API ran without them until somebody restarted
+it: routes with a database answered 503 and every customer key 403.
+
+The API runs as a process of its own here, as in production. Its database port
+leads to the test database, but only once the test opens it.
+"""
+import asyncio
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+import asyncpg
+import httpx
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.api_key_store import stored_form  # noqa: E402
+from app.db_login import db_login  # noqa: E402
+from scripts.check_mcp_caller_address import free_port, wait_for_port  # noqa: E402
+
+DATABASE = (os.getenv("DB_HOST") or "localhost", int(os.getenv("PGPORT") or 5432))
+
+
+class Gate:
+    """A port in front of PostgreSQL. Refuses every connection until open()."""
+
+    def __init__(self):
+        self.port = free_port()
+        self.server = None
+
+    def open(self):
+        self.server = socket.create_server(("127.0.0.1", self.port))
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self):
+        if self.server:
+            self.server.close()
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            database = socket.create_connection(DATABASE)
+            for a, b in ((client, database), (database, client)):
+                threading.Thread(target=self._copy, args=(a, b), daemon=True).start()
+
+    @staticmethod
+    def _copy(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class Api:
+    def __init__(self, port, log):
+        self.url, self.log = f"http://127.0.0.1:{port}", log
+
+    def database(self):
+        r = httpx.get(f"{self.url}/health", timeout=30)
+        assert r.status_code == 200, r.text
+        return r.json()["database"]
+
+    def status(self, key):
+        """GET /agent/me: 403 for a key the API does not know, 200 for one with an agent."""
+        return httpx.get(f"{self.url}/agent/me", headers={"X-API-Key": key}, timeout=30).status_code
+
+    def output(self):
+        return self.log.read_text(errors="replace")
+
+
+def wait_until(read, wanted, seconds):
+    end = time.monotonic() + seconds
+    while (got := read()) != wanted and time.monotonic() < end:
+        time.sleep(1)
+    return got
+
+
+@pytest.fixture
+def gate():
+    g = Gate()
+    yield g
+    g.close()
+
+
+@pytest.fixture
+def start(gate, tmp_path):
+    """Starts the API with the gate as its database."""
+    running = []
+
+    def _start():
+        port, log = free_port(), tmp_path / "api.log"
+        env = {**os.environ, "DB_HOST": "127.0.0.1", "PGPORT": str(gate.port), "PYTHONUNBUFFERED": "1"}
+        with open(log, "w") as out:
+            running.append(subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT))
+        wait_for_port(port)
+        return Api(port, log)
+
+    yield _start
+    for p in running:
+        p.terminate()
+    for p in running:
+        p.wait(timeout=30)
+
+
+async def _execute(sql, *args):
+    conn = await asyncpg.connect(**db_login())
+    try:
+        await conn.execute(sql, *args)
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def customer_key():
+    """A key that is in the database and nowhere else, like every customer key."""
+    key, did = f"mt_{uuid.uuid4().hex}", f"did:moltrust:{uuid.uuid4().hex[:16]}"
+    asyncio.run(_execute("INSERT INTO agents (did, display_name, platform, agent_type) "
+                         "VALUES ($1, 'tc-late-db', 'test', 'external')", did))
+    asyncio.run(_execute("INSERT INTO api_keys (key, owner_did, active) VALUES ($1, $2, TRUE)",
+                         stored_form(key), did))
+    yield key
+    asyncio.run(_execute("UPDATE api_keys SET active = FALSE WHERE owner_did = $1", did))
+
+
+def test_a_database_that_comes_up_later_is_used_without_a_restart(gate, start, customer_key):
+    api = start()
+    assert api.database() == "unavailable"
+    assert api.status(customer_key) != 200
+
+    gate.open()
+
+    assert wait_until(api.database, "connected", 30) == "connected", api.output()[-3000:]
+    # The keys are read last, so a known key means the start is complete.
+    assert wait_until(lambda: api.status(customer_key), 200, 20) == 200, api.output()[-3000:]
+
+
+def test_a_start_with_the_database_there_does_not_try_again(gate, start, customer_key):
+    gate.open()
+    api = start()
+    assert api.database() == "connected"
+    assert api.status(customer_key) == 200
+    assert "trying again" not in api.output()
