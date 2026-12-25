@@ -4,6 +4,18 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-ERC8004-BESCHREIBUNG-1224 — erc8004/register stores the description
+
+- Live since 25.12.2026. `POST /identity/erc8004/register` stores `description`
+  as the agent's own unverified statement, as `POST /identity/register` does.
+  Until then the route accepted the field, dropped it and did not say so.
+  Descriptions sent before this deploy were not kept.
+- The limit stays at 1024 characters. A description with a NUL character is
+  refused with `422`.
+- The OpenAPI document now says what becomes of `description`, and that
+  `wallet_address` is not stored on this route. A wallet is bound with
+  `POST /identity/bind`, as before.
+
 ## Live with the deploy of ops DEFEKT-API-1224 — a delegated AAE is refused when the issuer of an ancestor is revoked
 
 - Live since 25.12.2026. `POST /vc/aae/evaluate` asks the registry about the
