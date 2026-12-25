@@ -7,6 +7,34 @@
 
 ---
 
+## Signup per Wallet-Signatur (EIP-191 / SIWE) (2026-09-20)
+
+- **Status:** Open
+- **Severity:** Low
+- **Aufwand:** M
+- **Added:** 2026-09-20
+- **Source:** Funnel-Klasse K4, Lauf 2026-09-20 (PR #366); Stand am Code geprüft 2026-12-25
+
+Mit einer Wallet allein kommt ein Agent heute in drei Aufrufen herein, ohne eigenes Ed25519-Paar: `POST /identity/register-usage` gibt DID und API-Key, `GET /identity/nonce` und `POST /identity/bind` binden die Wallet über eine EIP-191-Signatur.
+
+Offen ist ein Signup, bei dem die Wallet-Signatur selbst der Nachweis ist. `register-usage` legt keine Schlüsselbindung an, und `/auth/signup-did` verlangt weiter eine Ed25519-Signatur.
+
+**Zu tun:** ein Signup-Pfad, der eine EIP-191-Signatur über einen Server-Challenge annimmt, die Adresse daraus wiederherstellt und den API-Key für die daran gebundene DID ausstellt. Ohne Bindung legt er DID und Bindung an.
+
+## CAEP-Naming: eigener Name für das Event-Protokoll (2026-05-30)
+
+- **Status:** Open
+- **Severity:** Medium
+- **Aufwand:** L
+- **Added:** 2026-05-30
+- **Source:** PR #98; Stand am Code geprüft 2026-12-25
+
+Code und Endpunkte heißen CAEP (`app/caep.py`, `/caep/pending`, `/caep/acknowledge`, seit dem 06.12. auch `/caep/subscriptions` und `/caep/changes`, Tabelle `caep_events`). Dahinter liegt ein eigenes Protokoll mit Polling und signierten Webhooks, ohne SET nach RFC 8417 und ohne SSF-Stream. Die Agent-Card-Extension `https://moltrust.ch/extensions/caep/v1` und der Docstring in `app/caep.py` sagen das.
+
+**Zu tun:** auf einen eigenen Namen umstellen (Vorschlag vom 30.05.: „MolTrust Event Notifications"), also Code, Endpunkte, Tabellen und Docstrings. Eigener Sprint mit mehreren PRs, vor einem breiteren Marketplace-Auftritt. Die `/caep/…`-Pfade stehen im öffentlichen OpenAPI und brauchen eine Übergangszeit unter beiden Namen. Fordert ein Marketplace-Prüfer echtes OpenID-CAEP, wird statt der Umbenennung SET/SSF-Konformität gebaut.
+
+---
+
 ## Kaltsuche: 21 Nonce-Sonden als JSON-RPC-Batch bündeln (2026-09-26)
 
 - **Status:** Deferred — erst umsetzen, wenn die Kaltsuch-Latenz ein Nutzerproblem wird
@@ -1003,6 +1031,7 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
   - **NEXT (eigene Session):** (1) vollständige spätere Thread-Seiten lesen (Fetch griff nur S.1, JS-Pagination — v2-Validation-Stand seit Mainnet-Launch); (2) Beitrag ausformulieren: Praxis-Evidenz (Swarm-Modell-Trade-offs) + These (Adaptierbarkeit schlägt Eleganz im dynamischen Vektorraum); (3) durch Review-Engine §12 (gpt-5+gemini-3.1-pro-preview+sonar-pro) gegen „fachlich wasserdicht + NICHT als Werbung lesbar"; (4) posten mit validem Rückkanal. Forum-Form, MT-Substanz.
 
 ## D3 — MANDATE-Runtime-Enforcement Scope (DESIGN ONLY, HARD GATE aktiv)
+- **Abgleich mit PR #97 (2026-12-25):** Zielbild aus #97 ist ein fortlaufender Nachweis je Agent, ob sein Verhalten im deklarierten MANDATE blieb, auch für unternehmensinterne A2A-Kommunikation; er setzt Komponente 3 voraus. Die in #97 als Voraussetzung genannte JWS-Signatur der Agent-Card ist live. Die Architektur-Guards stehen unten. Die drei Lücken unten sind der Stand vor dem Bau; was seither läuft, steht oben unter „D3 MANDATE-Enforcement — Implementierungsstand".
 - **HARD GATE (aus D1/PR #41):** Kein Production-Code vor formalem Delegation-Enforcement-Modell mit 3-Reviewer-Konsens. "STOP before code." Aktueller Stand = Design-Territorium.
 - **Soll-Struktur:** interne Bewertung, nicht im Repo.
 - **Datenmodell ~70% vorverdrahtet:** agent_delegations.aae_id + IPR.aae_ref (sha256-CHECK) = Hash-Link da; interaction_proof_records (aae_ref, outcome_hash, outcome_correct, confidence, anchor) = Behavioral-Evidence reich + AAE-verknüpft; violation_records (violation_type, interaction_proof_id, principal_did, adjudicator_type, reversible) = Outcome-Sink da; Anchoring (anchor_to_base) wiederverwendbar.
