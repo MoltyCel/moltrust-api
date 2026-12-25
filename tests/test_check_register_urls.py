@@ -16,10 +16,11 @@ GOOD = "https://api.moltrust.ch/identity/register-pop"
 
 
 def test_silence_the_current_tree_passes(capsys):
-    problems, in_app, in_card = check.check_tree(_ROOT)
+    problems, in_app, in_card, in_packages = check.check_tree(_ROOT)
     assert problems == []
     assert in_app >= 6  # five denials of /trust/gate, one of /wallet
     assert in_card >= 2
+    assert in_packages >= 4  # both 403 answers of packages/mpp, both invites
     assert check.main() == 0
     assert capsys.readouterr().out.splitlines()[-1] == "REGISTER URLS LEAD TO A ROUTE"
 
@@ -88,7 +89,66 @@ def test_the_agent_card_is_read_at_any_depth():
     assert seen == 2 and len(problems) == 1 and "register_url" in problems[0]
 
 
-def _tree(tmp_path, source, card):
+GET_ROUTE = "/identity/register-challenge"
+ANY = ROUTES | {GET_ROUTE}
+
+
+@pytest.mark.parametrize("rel, source, count", [
+    ("packages/m/index.js", "res.json({ register: '%s' });\n" % GOOD, 2),
+    ("packages/m/index.js", "const R = '%s';\nres.json({\n  register: R,\n  x: 1 });\n" % GOOD, 2),
+    ("packages/m/index.js", "// register: see below\n * register: the address\nasync function register(a) {}\n", 0),
+    ("packages/m/index.js", "fetch(`${api}%s`);\n" % GET_ROUTE, 1),        # a GET route is an address too
+    ("packages/m/index.d.ts", "export interface I { register_url: string; }\n", 0),
+    ("packages/m/README.md", "`POST /identity/register-pop`. See moltrust.ch/developers.html\n", 1),
+    ("packages/m/src/x.py", 'def f():\n    return {"register_url": "%s"}\n' % GOOD, 2),
+])
+def test_silence_a_package_with_a_route(rel, source, count):
+    assert check.check_package_file(rel, source, ROUTES, ANY) == ([], count)
+
+
+@pytest.mark.parametrize("rel, source", [
+    ("packages/m/index.js", "res.json({ register: url() });\n"),
+    ("packages/m/index.js", "res.json({ register: R });\n"),                # no such constant here
+    ("packages/m/index.js", "res.json({ register: '%s?w=' + w });\n" % GOOD),
+    ("packages/m/index.js", "res.json({ register_url: 'https://api.moltrust.ch' });\n"),
+    ("packages/m/index.js", "res.json({ register: 'https://api.moltrust.ch%s' });\n" % GET_ROUTE),  # takes no POST
+    ("packages/m/README.md", "Register at https://moltrust.ch/register\n"),
+    ("packages/m/README.md", "Register at https://moltrust.ch/identity/register-pop\n"),
+    ("packages/m/README.md", "`POST /identity/register-gone`\n"),
+    ("packages/m/src/x.py", 'def f(s):\n    return {"register_url": s.url}\n'),
+])
+def test_a_package_address_without_a_route_is_found(rel, source):
+    problems, seen = check.check_package_file(rel, source, ROUTES, ANY)
+    assert len(problems) == 1 and seen >= 1
+    assert problems[0].startswith(rel + ":")
+
+
+def test_both_denials_of_mpp_1_0_5_are_found():
+    source = ("res.json({\n  register: 'https://moltrust.ch/register'\n});\n"
+              "res.json({\n  register: 'https://moltrust.ch/register?wallet=' + wallet\n});\n")
+    problems, _ = check.check_package_file("packages/mpp/index.js", source, ROUTES, ANY)
+    assert {p.split(": ")[0] for p in problems} == {"packages/mpp/index.js:2", "packages/mpp/index.js:5"}
+
+
+def test_mpp_names_the_address_of_trust_gate():
+    import ast
+    names = check._constants(ast.parse((_ROOT / "app" / "main.py").read_text(encoding="utf-8")))
+    js = (_ROOT / "packages" / "mpp" / "index.js").read_text(encoding="utf-8")
+    values = [check._js_value(m[2], js) for m in check.JS_FIELD.finditer(js)]
+    assert values == [names["REGISTER_URL"].value] * 2
+
+
+def test_tests_and_changelogs_are_not_read(tmp_path):
+    for rel in ("index.js", "README.md", "CHANGELOG.md", "test/a.test.js", "node_modules/x/index.js"):
+        path = tmp_path / "packages" / "m" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    assert [p.name for p in check.package_files(tmp_path)] == ["README.md", "index.js"]
+
+
+def _tree(tmp_path, source, card, package="fetch('/identity/register-pop')\n"):
+    (tmp_path / "packages" / "m").mkdir(parents=True)
+    (tmp_path / "packages" / "m" / "index.js").write_text(package, encoding="utf-8")
     (tmp_path / "app").mkdir()
     (tmp_path / "app" / "x.py").write_text(source, encoding="utf-8")
     (tmp_path / ".well-known").mkdir()
@@ -108,3 +168,14 @@ def test_what_cannot_be_read_is_not_a_pass(tmp_path, monkeypatch, capsys, source
     monkeypatch.setattr(check, "ROOT", tmp_path)
     assert check.main() == 2
     assert "UNREADABLE" in capsys.readouterr().out
+
+
+def test_packages_without_any_address_are_not_a_pass(tmp_path, monkeypatch, capsys):
+    app = '@app.post("/identity/register-pop")\ndef f():\n    return {"register_url": "%s"}\n' % GOOD
+    card = json.dumps({"register_url": GOOD})
+    _tree(tmp_path, app, card)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    assert check.main() == 0
+    (tmp_path / "packages" / "m" / "index.js").write_text("", encoding="utf-8")
+    assert check.main() == 2
+    assert "0 in packages/" in capsys.readouterr().out
