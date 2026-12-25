@@ -48,7 +48,7 @@ def test_a_service_of_another_account_is_found(monkeypatch, capsys):
     # the account in question.
     foreign = ['ESTAB 0 0 127.0.0.1:40200 127.0.0.1:5432 uid:1001 ino:4 sk:4 <->',
                'ESTAB 0 0 127.0.0.1:40202 127.0.0.1:5432 uid:10010 ino:5 sk:5 <->']
-    pids = {"moltstack": 99, "moltguard": 77}
+    pids = {"moltstack": 99, "moltguard": 77, "moltrust-agent": 5}
     assert _run(monkeypatch, capsys, "peer:moltstack", pids, ss=SS + foreign, uids={77: 1001}) == (
         0, ["moltguard holds 1 TCP connection(s) to PostgreSQL", "1"])
 
