@@ -427,11 +427,12 @@ NONCE_PREFIX = "nonce:"
 AUTHORIZATION_USED = "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5"
 
 # An escrow deposit is two transactions: the wallet pays the market's x402
-# address, and the market's relayer opens the escrow in the same block or a few
+# address, and the market's relayer opens the escrow in the same block or some
 # later. The book holds the second hash, the outflow is the first. Measured on
-# all twelve escrows from 2026-09-20 to 2026-12-22: 0 to 3 blocks. Ten times
-# that is room for a slow relayer; rounds of equal escrows are hours apart.
-RELAY_WINDOW_BLOCKS = 30
+# the thirteen escrows from 2026-09-20 to 2026-12-25: 0 to 3 blocks, and 15 for
+# the last one. Ten times the slowest is five minutes. Of several equal
+# deposits a relay takes the one closest before it, and each only once.
+RELAY_WINDOW_BLOCKS = 150
 
 
 def _receipt(tx: str) -> dict | None:

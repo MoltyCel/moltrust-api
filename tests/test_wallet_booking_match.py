@@ -96,11 +96,20 @@ def test_a_relay_hash_finds_the_deposit_right_before_it():
     assert {p["how"] for p in m["pairs"]} == {"relay"}
 
 
+@pytest.mark.parametrize("blocks", [0, 15, 45, 150])
+def test_a_slow_relay_still_finds_its_deposit(blocks):
+    """15 blocks lay between the two on 2026-12-25 (0x093da24f…, 0x548b8158…),
+    after 0 to 3 for the twelve escrows before."""
+    m = match([flow("0xd", 2.5, ESCROW_WALLET, block=1000)], [booking("0xe", 2.5, "taskmarket")],
+              {"0xe": relay_receipt(1000 + blocks)})
+    assert [p["how"] for p in m["pairs"]] == ["relay"] and m["unbooked"] == []
+
+
 @pytest.mark.parametrize("deposit", [
     flow("0xd", 0.540, ESCROW_WALLET, block=1000),
     flow("0xd", 0.541, TEST_WALLET, block=1000),
     flow("0xd", 0.541, ESCROW_WALLET, block=1002),
-    flow("0xd", 0.541, ESCROW_WALLET, block=901),
+    flow("0xd", 0.541, ESCROW_WALLET, block=850),
 ])
 def test_a_relay_does_not_reach_for_a_deposit_that_is_not_its_own(deposit):
     """Other amount, other wallet, after the relay, or too long before it."""
