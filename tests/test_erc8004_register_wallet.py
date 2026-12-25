@@ -67,6 +67,9 @@ def env(monkeypatch, status_position):
         return None, "not_anchored"
 
     monkeypatch.setattr(m, "db_pool", pool)
+    # The route runs the per-key backoff since ops DEFEKT-API-1219-2; it is
+    # tested in tests/test_erc8004_register_sybil_gate.py, not here.
+    monkeypatch.setattr(m, "check_registration_rate", lambda *a, **k: None)
     monkeypatch.setattr(m, "anchor_registration", anchor)
     async def no_erc8004(platform, did):
         return {}

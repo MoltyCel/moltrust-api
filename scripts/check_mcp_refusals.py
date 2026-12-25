@@ -34,6 +34,9 @@ from scripts import check_mcp_caller_address as hosted  # noqa: E402
 STATUSES = (400, 401, 402, 403, 404, 409, 422, 429, 500, 503)
 REASON = "the reason only the service knows"
 AGENT = "0x" + "11" * 20
+# A 403 is most often a key the API does not know, so its next step says where a
+# valid one comes from.
+WAY_TO_A_KEY = "https://api.moltrust.ch/auth/signup"
 PACKAGE = "moltrust_mcp_server."
 
 # tool -> arguments. ads_check gets its profile from the server first.
@@ -125,7 +128,8 @@ def findings() -> list[str]:
             _Service.seen.clear()
             result = hosted.ask(port, name, arguments, {})
             what = f"{name} on {status}"
-            out += judge(what, result, (str(status), REASON))
+            needles = (str(status), REASON) + ((WAY_TO_A_KEY,) if status == 403 else ())
+            out += judge(what, result, needles)
             if not _Service.seen:
                 out.append(f"{what}: no request arrived, the refusal was not checked")
 
