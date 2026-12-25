@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """An unconfirmed mail address blocks nobody and gets no mail except the link
-(ops FIX-SIGNUP-MAIL-1224).
+(ops FIX-SIGNUP-MAIL-1224, FIX-REGISTER-RENNEN-1225).
 
 POST /auth/signup stores the address a caller names and does not check it. Until
 25.12.2026 it also refused a second key for the same address, so a stranger who
@@ -12,11 +12,17 @@ Read from app/ with the AST:
   lookup  no SQL statement selects rows of api_keys or accounts by a mail address
   mail    every function that sends mail asks is_confirmed, or is listed in SENDERS
           with the reason why its recipient needs no confirmation
+  domain  every function that takes the mail domain of a key (_email_domain) asks
+          is_confirmed; until 25.12.2026 two registrations under made-up addresses
+          of a company used up its daily limit on POST /identity/register
+
+_mail_confirmed of app/main.py asks is_confirmed for the account of a key and
+counts as asking, as long as it does.
 
 An entry of SENDERS that no function needs any more is a problem too.
 
 Not seen: a condition put together from pieces at run time, and a mail sent by a
-helper that is neither deliver_mail nor aiosmtplib.send.
+helper that is not in SEND.
 
 Last line is UNCONFIRMED MAIL HAS NO EFFECT, or the number of problems. Exit 0, 1,
 and 2 when a source cannot be read, or signup or the senders are not found.
@@ -31,6 +37,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
 SIGNUP = ("app/main.py", "signup_for_api_key")
+SEND = {"deliver_mail", "aiosmtplib.send", "send_welcome_email"}
+ASK = {"is_confirmed", "_mail_confirmed"}
 
 SENDERS = {
     ("app/subscriptions.py", "deliver_mail"): "the sender itself, its callers are checked",
@@ -40,8 +48,7 @@ SENDERS = {
         "a trial starts only after is_confirmed for this account and address (checkout)",
     ("app/reviewer_access.py", "request_reviewer_access"):
         "sends a one-time code to a listed catalog domain, the code is the confirmation",
-    ("app/main.py", "send_welcome_email"):
-        "POST /identity/register, address from the request and not from a signup",
+    ("app/main.py", "send_welcome_email"): "the sender itself, its callers are checked",
     ("app/contact.py", "send_contact_notification"): "goes to our own mailbox",
     ("app/reseller.py", "_send_application_mail"): "goes to our own mailbox",
 }
@@ -100,10 +107,14 @@ def check_source(rel: str, source: str, senders=None) -> tuple:
         if not isinstance(f, FUNC):
             continue
         calls = {_called(n) for n in ast.walk(f) if isinstance(n, ast.Call)}
-        if not calls & {"deliver_mail", "aiosmtplib.send"}:
+        if f.name == "_mail_confirmed" and "is_confirmed" not in calls:
+            problems.append(f"{rel}:{f.lineno}: _mail_confirmed does not ask is_confirmed")
+        if "_email_domain" in calls and not calls & ASK:
+            problems.append(f"{rel}:{f.lineno}: {f.name} takes a mail domain and does not ask is_confirmed")
+        if not calls & SEND:
             continue
         seen.add((rel, f.name))
-        if "is_confirmed" not in calls and (rel, f.name) not in senders:
+        if not calls & ASK and (rel, f.name) not in senders:
             problems.append(f"{rel}:{f.lineno}: {f.name} sends mail and does not ask is_confirmed")
     return problems, seen
 

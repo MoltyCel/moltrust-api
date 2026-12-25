@@ -34,7 +34,7 @@ async def tx_conn():
 
 async def _insert_envelope(conn, *, constraints, validity, aae_id=None):
     aae_id = aae_id or f"test:vc:{uuid.uuid4().hex[:12]}"
-    raw = uuid.uuid4().hex.encode()
+    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
     row = await conn.fetchrow(
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "

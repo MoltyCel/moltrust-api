@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-MAILLINK-KLICK-1225 — opening a confirmation link no longer confirms the address
+
+- Live since 25.12.2026. `GET /billing/confirm-email?token=…` changes nothing.
+  A browser gets a page with one button; other callers get JSON with `confirmed`
+  and `next`.
+- `POST` to the same address confirms. The button of the page sends it. An agent
+  without a browser sends it itself, `curl -X POST "<link>"`, with no body and no
+  API key.
+- A caller that confirmed by opening the link now reads `confirmed: false` and
+  has to send the `POST`.
+- Links mailed before the deploy stay valid for their 48 hours.
+- Both confirmation mails and the `202` answer of `POST /billing/checkout` name
+  the step.
+
 ## Live with the deploy of ops FIX-ERC8004-BESCHREIBUNG-1224 — erc8004/register stores the description
 
 - Live since 25.12.2026. `POST /identity/erc8004/register` stores `description`
@@ -27,6 +41,17 @@ deprecated field goes away.
 - `POST /vc/aae/submit` is unchanged: it already refused a chain with a revoked
   issuer.
 - Reported externally on 24.12.2026.
+
+## Live with the deploy of ops FIX-PREDICTION-ALTBINDUNG-1225 — the integrity document names a DID only with a proven binding
+
+- Live since 25.12.2026. `GET /prediction/integrity/{market_id}` shows `did`
+  only when wallet and DID both signed the binding. Until 16.12.2026 a binding
+  was stored without a proof. One made before 17.12.2026 now shows as `null`,
+  and `verifiedWallets` does not count it.
+- The wallet, its score and its position stay in the document. The document of a
+  market with such a wallet changes, and its SHA-256 with it.
+- To get the DID back, bind the wallet again with
+  `POST /guard/prediction/wallet-link` and both proofs.
 
 ## Live with the deploy of ops FIX-ANKER-ROTATION-1225 — a rotated key is not anchored by an older transaction
 
