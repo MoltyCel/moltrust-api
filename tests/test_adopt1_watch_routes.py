@@ -77,6 +77,7 @@ def conn(monkeypatch):
     from app.caep import _caep_limiter
     _caep_limiter.reset()  # the per-route limits are in-process; each test starts fresh
     monkeypatch.setattr(main, "db_pool", Pool(c))
+    monkeypatch.setattr(main, "_api_keys_loaded", True)
     monkeypatch.setattr(main, "API_KEYS", set(main.API_KEYS) | {KEY})
     monkeypatch.setenv("NONCE_SECRET", "route-test-secret")
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [

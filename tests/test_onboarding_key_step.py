@@ -32,9 +32,11 @@ def test_bad_api_key_still_403(monkeypatch):
     startup). In the whole suite the app's pool is one an earlier async suite
     created on its own event loop; a present key makes the middleware use it,
     and from TestClient's loop that ends in "Event loop is closed" and a 500
-    before verify_api_key is reached. The key check itself needs no database.
+    before verify_api_key is reached. The key check itself needs no database, only
+    the word that the keys were read; without it the answer is 503.
     """
     import app.main as main
     monkeypatch.setattr(main, "db_pool", None)
+    monkeypatch.setattr(main, "_api_keys_loaded", True)
     r = client.post("/identity/bind", headers={"X-API-Key": "nope"}, json={})
     assert r.status_code == 403, r.text
