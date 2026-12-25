@@ -43,6 +43,8 @@ def test_the_scan_reads_the_programs_cron_starts():
     (".py", 'psycopg2.connect(host=os.environ.get("DB_HOST", "127.0.0.1"))'),
     (".py", 'run(["psql", "-h", "localhost", "-U", "x"])'),
     (".py", 'run(["pg_dump", "--host=localhost", "x"])'),
+    (".py", 'run(["psql", "-h", os.environ.get("DB_HOST", "localhost"), "-U", "x"])'),
+    (".py", 'host = os.getenv("DB_HOST", "localhost")'),
     (".py", 'run("psql -h localhost -U x -c 1", shell=True)'),
     (".py", 'DSN = "postgresql://x@localhost/x"'),
     (".py", 'DSN = "dbname=x user=x host=localhost"'),
