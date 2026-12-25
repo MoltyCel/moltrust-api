@@ -1,6 +1,7 @@
 {
   "herkunft": "Ops-Job S5, 14.10.2026. BASE_WALLET_KEY und BASE_WRITE_KEY trugen dasselbe Schlüsselmaterial unter zwei Namen, BASE_KEY stand als Rückfall dahinter, und MOLTRUST_REGISTRY_PRIVATE_KEY diente neben der Agent-Card-Signatur zweimal als HMAC-Saat. Wer die Leser eines Schlüssels nicht aufzählen kann, kann ihn für einen Zweck nicht tauschen und für den anderen behalten.",
   "regel": "Je Zweck ein Schlüssel, je Schlüssel eine Lesestelle. Ein Rohzugriff auf eine dieser Variablen gilt nur aus den hier genannten Dateien, jede mit Grund. Die Liste kann kürzer werden, nicht länger: scripts/key_purposes_check.py meldet einen neuen Leser und auch einen Eintrag, der nicht mehr liest.",
+  "fristen": "gesetzt_am is the day the key of a purpose was last replaced, rotation_tage the days until the next replacement; set gesetzt_am when a key is replaced. Without a replacement on record it is the first day the key is known to have been in use. ohne_frist gives, per variable, the reason why no interval applies. A variable with neither is a finding of scripts/key_purposes_check.py, and its --live run reports a purpose from 30 days before the date.",
   "weitere_register": {
     "moltguard": "MoltyCel/moltguard:config/key_purposes.json lists the keys MoltGuard reads (credential signature, JWT_SECRET, CDP key and others). It is kept beside that code, where src/invariants/key-register.test.ts compares the two on every pull request. scripts/key_purposes_check.py --moltguard-register reports its due rotations every day."
   },
@@ -10,6 +11,10 @@
       "variablen": ["BASE_ANCHOR_KEY", "BASE_ANCHOR_ADDR"],
       "adresse": "0xd8f5bB747f7459BF3e1cc1aD041E2cA57B946C38",
       "zugang": "app/chain_keys.py:vc_anchor_signer",
+      "ohne_frist": {
+        "BASE_ANCHOR_KEY": "Wallet key. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224). In use since 2026-07-08.",
+        "BASE_ANCHOR_ADDR": "the public address, replaced with the key"
+      },
       "rotationsweg": "Neue EOA, Gas aus dem Bestand, BASE_ANCHOR_KEY/BASE_ANCHOR_ADDR in ~/.moltrust_secrets tauschen, Dienst neu starten. Die Signeradresse steht in docs/spec-fakten/anchor-commitment.md und braucht dort lars-go; der Commitment ist die Calldata, der Signierer nur ein Hinweis."
     },
     "ipr-anker": {
@@ -17,6 +22,9 @@
       "variablen": ["BASE_WRITE_KEY"],
       "adresse": "0xD63f988201A0Bd184deaB7D4e97b1717B25a5800",
       "zugang": "app/chain_keys.py:ipr_anchor_signer",
+      "ohne_frist": {
+        "BASE_WRITE_KEY": "Wallet key. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224). In use since 2026-10-12."
+      },
       "rotationsweg": "No key of its own yet: this purpose reads the same variable as reputation-feedback. The way there is an own funded address plus an entry in the signer table of docs/spec-fakten/anchor-commitment.md; that is decided outside this repo (ops S5)."
     },
     "registry-write": {
@@ -25,13 +33,22 @@
       "signierer": "kms",
       "adresse": "0x8e4cD1E31B4D4114c811E41Bd4A01002bAEC5eE6",
       "zugang": "app/chain_keys.py:registry_write_signer",
-      "rotationsweg": "Bound to the owner of the eight agent IDs. A new key means a new KMS key, transferFrom for each ID from the current owner and then setAgentWallet: on-chain transactions, human-gated (wallet/keys). The address is derived from the KMS public key; SIGNER_ADDRESS, when set, must match it. No fallback to BASE_WRITE_KEY."
+      "gesetzt_am": "2026-10-14",
+      "rotation_tage": 365,
+      "ohne_frist": {
+        "SIGNER_AWS_REGION": "configuration",
+        "SIGNER_KMS_KEY_ID": "An identifier. The KMS key it names is a wallet key, in use since 2026-10-14. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224)."
+      },
+      "rotationsweg": "The date is that of the access key (SIGNER_AWS_*): create a second one for the IAM user, replace both variables, restart, delete the old one; the address stays. The KMS key itself is bound to the owner of the eight agent IDs. A new key means a new KMS key, transferFrom for each ID from the current owner and then setAgentWallet: on-chain transactions, human-gated (wallet/keys). The address is derived from the KMS public key; SIGNER_ADDRESS, when set, must match it. No fallback to BASE_WRITE_KEY."
     },
     "reputation-feedback": {
       "beschreibung": "ERC-8004 giveFeedback on the ReputationRegistry. The feedback client address is msg.sender; it needs no ownership of an agent ID.",
       "variablen": ["BASE_WRITE_KEY"],
       "adresse": "0xD63f988201A0Bd184deaB7D4e97b1717B25a5800",
       "zugang": "app/chain_keys.py:reputation_feedback_signer",
+      "ohne_frist": {
+        "BASE_WRITE_KEY": "The key of ipr-anker; its interval is kept there."
+      },
       "rotationsweg": "Kept on this address when the identity writes moved to KMS (ops S5, 2026-10-23): it is reached from routes any authenticated agent can call, so it stays off the registry owner's gas. Same variable as ipr-anker; separating the two is the open half of S5."
     },
     "agent-card-jws": {
@@ -39,13 +56,17 @@
       "variablen": ["MOLTRUST_REGISTRY_PRIVATE_KEY"],
       "adresse": "kid moltrust-registry-2026-v1",
       "zugang": "app/registry_keys.py:get_private_key",
-      "rotationsweg": "Jährlich, fällig Januar 2027: neuer kid additiv in das JWKS, Karte neu signieren (scripts/resign_agent_card.py), alten kid stehen lassen, bis keine Signatur darauf mehr verifiziert wird."
+      "gesetzt_am": "2026-05-09",
+      "rotation_tage": 267,
+      "rotationsweg": "Every January: publish the new kid beside the old one in the JWKS, sign the card again (scripts/resign_agent_card.py), keep the old kid until no signature under it is verified any more. The first interval is 267 days because app/registry_keys.py has announced January 2027 since the key came into use; it ends on 2027-01-31. From the next key on it is 365."
     },
     "aer-receipt": {
       "beschreibung": "Ed25519 issuer signature over AER receipts from POST /enforce/check-with-evidence (moltrust_receipt.signature). Its own key: never the registry key, no fallback to it.",
       "variablen": ["MOLTRUST_RECEIPT_PRIVATE_KEY"],
       "adresse": "kid moltrust-receipt-2026-v1",
       "zugang": "app/enforcement/receipt.py:get_signer",
+      "gesetzt_am": "2026-12-02",
+      "rotation_tage": 365,
       "status": "vorbereitet",
       "rotationsweg": "New key (32 bytes hex) in ~/.moltrust_secrets under a new kid (moltrust-receipt-YYYY-vN in app/enforcement/receipt.py), restart the API. GET /enforce/trust-list then names the new key; keep publishing the old one beside it for receipts issued under it. Without the variable the endpoint answers 503. Creating the production key is human-gated (wallet/keys). MOLTRUST_RECEIPT_KEY_ALG selects the algorithm (Ed25519 enabled, ES256 prepared)."
     },
@@ -54,6 +75,11 @@
       "variablen": ["DID_PRIVATE_KEY_ENCRYPTED", "KMS_KEY_ID"],
       "adresse": "JWKS key-1",
       "zugang": "app/crypto/kms_signer.py:get_decrypted_signing_key_hex",
+      "gesetzt_am": "2026-03-10",
+      "rotation_tage": 365,
+      "ohne_frist": {
+        "KMS_KEY_ID": "an identifier"
+      },
       "rotationsweg": "Neues Schlüsselpaar, mit KMS_KEY_ID verschlüsselt in DID_PRIVATE_KEY_ENCRYPTED, key-2 additiv ins JWKS, key-1 bleibt zum Prüfen alter Credentials. Kein Passwort nötig, der Zugang hängt am IAM-Recht."
     },
     "pop-challenge": {
@@ -61,6 +87,8 @@
       "variablen": ["POP_CHALLENGE_SECRET"],
       "adresse": null,
       "zugang": "app/keyless_register.py:_secret",
+      "gesetzt_am": "2026-10-14",
+      "rotation_tage": 365,
       "rotationsweg": "Wert in ~/.moltrust_secrets tauschen, Dienst neu starten. Challenges leben 300 s, ein Tausch verwirft also höchstens die der letzten fünf Minuten."
     },
     "aae-challenge": {
@@ -68,6 +96,8 @@
       "variablen": ["AAE_CHALLENGE_SECRET"],
       "adresse": null,
       "zugang": "app/enforcement/subject_binding.py:_secret",
+      "gesetzt_am": "2026-10-14",
+      "rotation_tage": 365,
       "rotationsweg": "Wie pop-challenge, eigener Wert. Die Domänentrennung der beiden Nonces hängt am Label, nicht am Wert — zwei Werte machen sie unabhängig voneinander tauschbar."
     },
     "internal-quota-token": {
