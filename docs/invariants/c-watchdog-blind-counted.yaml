@@ -1,0 +1,30 @@
+id: c-watchdog-blind-counted
+titel: Jede Pruefung, die der Watchdog nicht messen kann, wird gezaehlt und nach zwei Tagen gemeldet
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    python3 scripts/check_watchdog_blind.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops WATCHDOG-BLIND-DAUER-1223). registry.smithery.ai loeste nicht
+  mehr auf, unser Eintrag war entfernt, und die Pruefungen darauf schrieben in
+  jedem Lauf ein ❔ ins Log. agents/watchdog.py verwarf jedes davon, ohne die
+  Dauer zu zaehlen; gemeldet hat es niemand, gefunden wurde es bei einer
+  anderen Arbeit. Gemessen im Log am 24.12.2026: Discovery/MCP↔Smithery seit
+  16.12. in jedem Lauf nicht lesbar, Discovery/MCP↔Glama an allen sechs
+  Montagen vom 16.11. bis 21.12. Seitdem traegt data/watchdog_alert_state.json je Schluessel,
+  seit wann eine Pruefung nicht messen kann, und nach BLIND_HOURS geht eine
+  Meldung raus. Bricht das Zaehlen wieder, ist die Folge Stille. Deshalb haelt
+  diese Pruefung zwei Dinge gegeneinander, die der Watchdog getrennt schreibt:
+  die ❔ im Log und die Dauer im Alarmzustand. Befund ist ein ❔ ohne Dauer,
+  eine Dauer, die spaeter beginnt als die Reihe der ❔ im Log, und eine
+  ueberfaellige Meldung. Pausierte Pruefungen zaehlen nicht. Gelesen werden nur
+  Laeufe, die juenger sind als agents/watchdog.py auf der Platte.

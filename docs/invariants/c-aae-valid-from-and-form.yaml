@@ -1,0 +1,43 @@
+id: c-aae-valid-from-and-form
+titel: Ein AAE vor seinem validFrom oder mit falsch geformten Feldern wird beim Einreichen und Auswerten abgelehnt
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest app/main.py und app/enforcement/evaluator.py im Checkout (= deployter
+  # Stand) und schickt selbst signierte AAE durch die Annahmepruefung, Registry
+  # und Inhabernachweis ersetzt. Kein Netz, keine Datenbank, schreibt nichts.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_aae_valid_from_and_form.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026, eigener Fund (AAE-SCHRITT9-WIDERRUF-1224), behoben mit
+  FIX-AAE-VALIDFROM-1225. POST /vc/aae/submit und POST /vc/aae/evaluate werteten
+  nur validity.not_before aus. Lag das validFrom des Credentials in der Zukunft,
+  nahm submit den AAE an und evaluate antwortete ALLOW, auch wenn es bei einem
+  Vorgaenger stand. draft-kroehl-agentic-trust-aae-03 §2.4 verbietet die Annahme
+  vor dem spaeteren der beiden Zeitpunkte. /enforce/check pruefte beides schon.
+
+  Seitdem: submit antwortet 422 mit code valid_from_in_future oder
+  ancestor_valid_from_in_future und speichert nichts. evaluate antwortet DENY mit
+  denselben Codes. Es gilt dieselbe Uhrentoleranz wie fuer not_before (30 s).
+
+  Bestand: Das validFrom eines gespeicherten AAE steht in den signierten Bytes,
+  evaluate liest es dort; das gilt fuer alle Zeilen. Vom Vorgaenger speicherte
+  submit bis dahin kein validFrom, und der gespeicherte Umschlag nennt nur die
+  Kennung. Ob der Zeitpunkt erreicht ist, laesst sich fuer diese Ketten nicht
+  sagen: DENY mit ancestor_valid_from_not_recorded. Der Inhaber laesst den AAE
+  unter neuer Kennung ausstellen und reicht ihn mit ancestor_jws ein.
+
+  Im selben PR FIX-AAE-SUBMIT-FORMEN-1225: submit prueft, ob mandate, constraints
+  und validity vorhanden sind, aber nicht ihre Form. Ein mandate als Text endete
+  in einer unbehandelten Ausnahme (500), eine delegation als Text galt als nicht
+  weitergegeben und wurde gespeichert. Beides ist jetzt 422 mit Grund.
+  Verhalten an den Endpunkten: tests/test_aae_valid_from.py, beide Proben fuer
+  diesen Pruefer: tests/test_check_aae_valid_from_and_form.py.

@@ -66,9 +66,13 @@ Rules:
   use. If the thread is too thin to name a concrete point, say so in one sentence."""
 
 
+# pull.pull_discovery builds a thread to this length and drops older comments first.
+POINT_CONTENT_CHARS = 8000
+
+
 def point_user(source: str, ref: str, title: str, content: str, target: str) -> str:
     return (f"THREAD: {target}\nURL: {ref}\nTITLE: {title}\n\n"
-            f"CONTENT:\n{content[:8000] if content else '(no content pulled)'}")
+            f"CONTENT:\n{content[:POINT_CONTENT_CHARS] if content else '(no content pulled)'}")
 
 
 def drafter_system(docs: dict, draft_type: str) -> str:

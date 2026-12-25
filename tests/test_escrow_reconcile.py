@@ -158,10 +158,14 @@ def test_ohne_award_bleibt_die_zeile_stehen_und_wird_benannt():
     assert "11.8" in text
 
 
-def test_abgebrochen_ohne_award_ist_erstattet():
-    neu, text = er.befund(ZEILE, task(status="cancelled", awards=0), {})
+def test_abgebrochen_ohne_award_ist_erstattet_wenn_die_kette_es_belegt():
+    neu, text = er.befund(ZEILE, task(status="cancelled", awards=0), {}, SETTLE)
     assert neu == "refunded"
-    assert "zurueck" in text
+    assert "zurueck" in text and SETTLE[:12] in text
+    # Der Status allein reicht nicht (23.12.2026, test_escrow_rueckzahlung.py).
+    neu, text = er.befund(ZEILE, task(status="cancelled", awards=0), {})
+    assert neu is None
+    assert "keine volle Rueckzahlung" in text
 
 
 def test_abgebrochen_mit_award_wird_nicht_als_erstattet_verbucht():

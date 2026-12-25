@@ -145,7 +145,8 @@ class PublicStats(BaseModel):
 class X402TopQueried(BaseModel):
     did: str
     total_calls: int
-    unique_callers: int
+    unique_callers: int = Field(
+        description="Distinct callers. New calls are counted by network (IPv4 /24, IPv6 /64).")
     last_call: Optional[str]
 
 

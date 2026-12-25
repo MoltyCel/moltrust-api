@@ -22,7 +22,9 @@ herkunft: >
   GitHub double: after a move comments and defect jobs went into the archive,
   at GitHub's limit of 2500 comments a defect job was not posted at all, the
   30-day search did not see the new issue, and with no or two labelled issues
-  the agent still posted. The number now comes from the label before every
+  the agent still posted. The move came the same evening; until the fix was
+  deployed the agent posted into #31, where the coordinator had to carry
+  each comment over. The number now comes from the label before every
   post. This check runs the deployed posting and search code against a double
   with a made-up issue number, reads live that exactly one open issue carries
   the label, and compares the stored comment links with it. A missing token or

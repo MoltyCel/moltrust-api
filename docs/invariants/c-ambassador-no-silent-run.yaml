@@ -1,5 +1,5 @@
 id: c-ambassador-no-silent-run
-titel: Kein Ambassador-Lauf findet Beitraege, antwortet auf keinen und nennt keinen Grund
+titel: Jeder Ambassador-Lauf endet mit einer Schlusszeile, die sagt, warum er nicht geantwortet hat
 kategorie: "C"
 tempo: hourly
 abfrage:
@@ -27,3 +27,10 @@ herkunft: >
   nicht jeden Beitrag mit einem Ausgang belegen, auch einen Lauf ohne
   Schlusszeile. Ohne Lauf im Fenster endet sie mit UNREADABLE und Exit 2,
   damit ein stehender Ambassador nicht als gesund gilt.
+  Seit 25.12.2026 (ops DEFEKT-MOLTBOOK-BOTSCHAFTER-1224) zaehlt auch ein Lauf
+  ohne Schlusszeile, der gar keine Beitraege gelesen hat. Am 24.12. war um
+  13:00 UTC der Tagesdeckel von sechs Kommentaren erreicht, jeder Lauf danach
+  endete nach "Comment gate: daily cap reached (6/6)" ohne "Run done".
+  ThreadWatch zaehlt nur diese Zeile und meldete Lars im Lauf um 18:00 UTC
+  einen Botschafter, der seit 13:00 stehe. Ausgenommen ist "No posts found": die
+  Zeile nennt ihren Grund, und dauert es an, meldet es ThreadWatch.

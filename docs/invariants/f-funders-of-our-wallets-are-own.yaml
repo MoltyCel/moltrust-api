@@ -1,0 +1,34 @@
+id: f-funders-of-our-wallets-are-own
+titel: Whoever tops up our test or escrow wallet is in the list of our own wallets
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # The last line is the number of findings, the lines before name them. The
+  # transfer index can lag behind the balance for a minute, so a history that
+  # could not be read is asked again.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    for i in 1 2 3; do
+      out=$(timeout 80 venv/bin/python -m scripts.check_own_wallet_funders 2>/dev/null)
+      case "$out" in UNREADABLE*|"") sleep 15 ;; *) break ;; esac
+    done
+    printf '%s\n' "${out:-UNREADABLE no answer}"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-EIGENE-WALLET-1223). Lars' wallet 0x825c had topped up the
+  test wallet since 14.09.2026 and was missing in app/own_addresses.py. Its 5
+  USDC of 23.10.2026 were booked as a customer's payment and removed by hand
+  (migrations/2026-10-23_s4_remove_own_transfer.sql); the next payment would have
+  counted in the daily stats and in the public Weekly Proof. The other checks on
+  own payments (e-zahlungen-eigene-wallets-intern, e-weekly-proof-own-payments)
+  read the same list and cannot see what it lacks. This one takes the answer
+  from the chain. A finding is settled in the repo: the sender goes into
+  app/own_addresses.py, or into KNOWN_FOREIGN with a reason.

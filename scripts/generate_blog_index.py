@@ -4,7 +4,7 @@ Generate blog/index.html by scanning all blog post HTML files.
 Reads title, date, category, description from meta/og tags.
 Idempotent — can be run any number of times.
 """
-import os, re, glob, stat
+import glob, html, os, re, stat
 from pathlib import Path
 from datetime import datetime
 
@@ -87,8 +87,36 @@ def is_listed(html_path):
     return lang in ("", "en") or lang.startswith("en-")
 
 
+# A real <meta http-equiv="refresh"> tag, in any case, quoting and attribute order.
+REFRESH_RE = re.compile(r"""<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh\b""", re.I)
+
+
+def is_redirect(content):
+    """True for a page that only redirects: a refresh tag in its head.
+
+    The size says nothing. aip-comparison.html had grown to 948 bytes through
+    the favicon block and got a card with its file name as the title (ops
+    FIX-BLOG-STUB-KARTE-1224). The body is left out, so a post may show the tag."""
+    head = re.split(r"</head\s*>|<body\b", content, maxsplit=1, flags=re.I)[0]
+    return bool(REFRESH_RE.search(head))
+
+
+DESC_MAX = 180
+
+
+def esc(text):
+    """Plain text -> HTML, for element content and double-quoted attributes."""
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace('"', "&quot;"))
+
+
 def extract_meta(html_path):
-    """Extract metadata from a blog post HTML file."""
+    """Extract metadata from a blog post HTML file.
+
+    Title, description and category come back as plain text: the source is HTML,
+    so its character references are resolved here, and generate_posts_html()
+    escapes once on output. Escaping the raw attribute value again put
+    "net P&amp;amp;L" on the live index (ops FIX-BLOG-UEBERSICHT-1223)."""
     try:
         content = open(html_path, encoding='utf-8', errors='replace').read()
     except Exception:
@@ -98,8 +126,8 @@ def extract_meta(html_path):
     if filename == "index.html":
         return None
 
-    # Skip redirect stubs (meta-refresh or tiny files)
-    if len(content) < 500 and ("http-equiv" in content or "301 Moved" in content):
+    # Skip redirect pages, and tiny files holding a saved 301 answer
+    if is_redirect(content) or (len(content) < 500 and "301 Moved" in content):
         return None
 
     def find_meta(name):
@@ -175,11 +203,10 @@ def extract_meta(html_path):
         words = len(text.split())
         read_time = f"{max(2, words // 200)} min"
 
-    # Clean description for HTML
-    desc = desc.replace("&", "&amp;").replace('"', "&quot;")
-    # Truncate description
-    if len(desc) > 180:
-        desc = desc[:177] + "..."
+    title, desc, category = (html.unescape(s) for s in (title, desc, category))
+    # Truncate the text, not its escaped form: a cut never splits a reference.
+    if len(desc) > DESC_MAX:
+        desc = desc[:DESC_MAX - 3] + "..."
 
     return {
         "filename": filename,
@@ -201,12 +228,12 @@ def generate_posts_html(posts):
     <a href="/blog/{slug}">
       <article class="post-card">
         <div class="post-meta">
-          <span class="post-tag">{p['category']}</span>
+          <span class="post-tag">{esc(p['category'])}</span>
           <time>{p['date']}</time>
           <span class="read-time">{p['read_time']}</span>
         </div>
-        <h2>{p['title']}</h2>
-        <p>{p['description']}</p>
+        <h2>{esc(p['title'])}</h2>
+        <p>{esc(p['description'])}</p>
       </article>
     </a>""")
     return "\n".join(lines)

@@ -17,7 +17,7 @@ LINK = f"https://github.com/{MA.SICHERHEIT_REPO}/issues/%d#issuecomment-1"
 class GH:
     token = "t"
 
-    def __init__(self, nummern=(4711,), status=200, created="2026-12-26T00:00:00Z"):
+    def __init__(self, nummern=(4711,), status=200, created="2026-12-29T00:00:00Z"):
         self.nummern, self.status, self.created = nummern, status, created
 
     def anfrage(self, methode, pfad, *, json_body=None, params=None, roh=False):
@@ -42,27 +42,27 @@ def job(issue: int, ts: str) -> None:
 
 
 def test_quiet_with_one_labelled_issue_and_links_into_it():
-    job(4711, "2026-12-26T10:00:00+00:00")
+    job(4711, "2026-12-29T10:00:00+00:00")
     MA._schreiben_json(MA.VORSCHLAEGE, {
-        "a" * 32: {"chat_kommentar": LINK % 4711, "chat_at": "2026-12-26T11:00:00+00:00"},
-        "b" * 32: {"chat_kommentar": LINK % 31, "chat_at": "2026-12-25T11:00:00+00:00"},   # before the move
-        "c" * 32: {"chat_kommentar": LINK % 31, "chat_at": "2026-12-26T00:03:00+00:00"},   # in its seconds
+        "a" * 32: {"chat_kommentar": LINK % 4711, "chat_at": "2026-12-29T11:00:00+00:00"},
+        "b" * 32: {"chat_kommentar": LINK % 31, "chat_at": "2026-12-28T11:00:00+00:00"},   # before the move
+        "c" * 32: {"chat_kommentar": LINK % 31, "chat_at": "2026-12-29T00:03:00+00:00"},   # in its seconds
         "d" * 32: {"status": "offen"}})
     assert C.befunde(GH()) == []
 
 
 def test_finds_links_into_the_old_issue_after_a_move():
-    job(31, "2026-12-26T10:00:00+00:00")
+    job(31, "2026-12-29T10:00:00+00:00")
     MA._schreiben_json(MA.VORSCHLAEGE, {"a" * 32: {"chat_kommentar": LINK % 31,
-                                                   "chat_at": "2026-12-26T11:00:00+00:00"}})
+                                                   "chat_at": "2026-12-29T11:00:00+00:00"}})
     b = C.befunde(GH())
     assert len(b) == 2 and all("in #31" in x and "aktiv ist #4711" in x for x in b)
 
 
 def test_links_from_before_the_fix_are_no_finding():
-    job(31, "2026-12-24T23:00:00+00:00")
+    job(31, "2026-12-27T23:00:00+00:00")
     assert C.befunde(GH(created="2026-12-23T20:00:00Z")) == []
-    job(31, "2026-12-25T00:00:00+00:00")
+    job(31, "2026-12-28T00:00:00+00:00")
     assert len(C.befunde(GH(created="2026-12-23T20:00:00Z"))) == 1
 
 

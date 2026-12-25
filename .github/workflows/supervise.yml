@@ -87,6 +87,14 @@ jobs:
             2) light=red ;;
             *) light=broken ;;
           esac
+          # The exit code alone is not a verdict: 1 is yellow, and 1 is also
+          # what a failed call returns. On 16.12. and 17.12.2026 two runs ended
+          # as success that way, and the server's history has no row for them.
+          said=$(python3 ops/supervise_summary.py --light out/selftest.json)
+          if [ "$said" != "$light" ]; then
+            echo "::error::exit $code from the server, but the answer states: $said"
+            light=broken
+          fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "light=$light" >> "$GITHUB_OUTPUT"
 
@@ -127,7 +135,9 @@ jobs:
       - name: Fail on red
         if: steps.check.outputs.light == 'red' || steps.check.outputs.light == 'broken'
         run: |
-          echo "::error::selftest reported ${{ steps.check.outputs.light }} — unknown deviation, no correction attempted; the server has alerted"
+          # Which checks, in the log: the job summary cannot be read through the API.
+          names=$(python3 ops/supervise_summary.py --red out/selftest.json)
+          echo "::error::selftest reported ${{ steps.check.outputs.light }}: ${names}. No correction attempted; details are in the job summary"
           # A failed run in the history on purpose. A red that only ever
           # existed in a chat message is a red nobody can find next week.
           exit 1
