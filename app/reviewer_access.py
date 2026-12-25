@@ -50,6 +50,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter
 
+from app import ignored_fields
 from app.api_key_store import stored_form
 
 logger = logging.getLogger("moltrust.reviewer_access")
@@ -101,7 +102,7 @@ class ReviewerRequest(BaseModel):
         return v
 
 
-class ReviewerClaim(BaseModel):
+class ReviewerClaim(ignored_fields.NamesIgnoredFields):
     code: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$",
                       description="The one-time code from the mail.")
 
@@ -340,4 +341,5 @@ async def claim_reviewer_access(request: Request, body: ReviewerClaim):
                    "accounts_per_domain": ACCOUNTS_PER_DOMAIN},
         "guide": GUIDE_URL,
         "note": "Save this key. It is shown once.",
+        **ignored_fields.answer(body),
     }

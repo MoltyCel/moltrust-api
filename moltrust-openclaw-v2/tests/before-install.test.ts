@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeBeforeInstallHandler } from "../src/hooks/before-install.js";
-import { DEFAULT_CONFIG } from "../src/openclaw-types.js";
+import { type BeforeInstallEvent, DEFAULT_CONFIG } from "../src/openclaw-types.js";
 
 const stubLogger = () => ({
   debug: vi.fn(),
@@ -88,5 +88,56 @@ describe("before_install", () => {
       logger: stubLogger(),
     });
     expect(h({}, {})).toMatchObject({ block: true });
+  });
+
+  // Ops DEFEKT-OPENCLAW-1224, external report 24.12.2026. Events as OpenClaw
+  // 2026.4.24 and 2026.12.21 build them.
+  const install = (blocklist: string[], event: BeforeInstallEvent) =>
+    makeBeforeInstallHandler({
+      cfg: { ...DEFAULT_CONFIG, installBlocklist: blocklist },
+      logger: stubLogger(),
+    })(event, {});
+  const fromNpm = (plugin: BeforeInstallEvent["plugin"], requestedSpecifier: string) => ({
+    targetType: "plugin",
+    targetName: plugin?.pluginId,
+    request: { mode: "install" as const, requestedSpecifier },
+    plugin,
+  });
+
+  it("matches the blocklist against the plugin id of a package that has a name", () => {
+    const event = fromNpm({ pluginId: "evil-plugin", packageName: "@evil/pkg" }, "@evil/pkg@1.0.0");
+    expect(install(["evil-plugin"], event)).toMatchObject({ block: true });
+    expect(install(["@evil/pkg"], event)).toMatchObject({ block: true });
+    expect(install(["@other/pkg", "other"], event)).toBeUndefined();
+  });
+
+  it.each(["@evil/pkg@1.0.0", "@evil/pkg@latest", "@evil/pkg", "npm:@evil/pkg@1.0.0"])(
+    "matches the blocklist against the requested package %s",
+    (spec) => {
+      const event = fromNpm({ pluginId: "evil-plugin" }, spec);
+      expect(install(["@evil/pkg"], event)).toMatchObject({ block: true });
+      expect(install(["@evil/pk", "evil"], event)).toBeUndefined();
+    },
+  );
+
+  it("names the blocklist entry that matched", () => {
+    const event = fromNpm({ pluginId: "evil-plugin", packageName: "@evil/pkg" }, "@evil/pkg@1.0.0");
+    expect(install(["evil-plugin"], event)).toMatchObject({
+      blockReason: "[moltrust] install blocked: evil-plugin is on the install blocklist",
+    });
+  });
+
+  it("does not let a plugin id stand in for the package name on the allowlist", () => {
+    const h = makeBeforeInstallHandler({
+      cfg: { ...DEFAULT_CONFIG, installAllowlist: ["good-plugin"] },
+      logger: stubLogger(),
+    });
+    const event = fromNpm({ pluginId: "good-plugin", packageName: "@evil/pkg" }, "@evil/pkg@1.0.0");
+    expect(h(event, {})).toMatchObject({ block: true });
+  });
+
+  it("blocks an install without any name when a blocklist is set", () => {
+    expect(install(["@evil/pkg"], {})).toMatchObject({ block: true });
+    expect(install([], {})).toBeUndefined();
   });
 });

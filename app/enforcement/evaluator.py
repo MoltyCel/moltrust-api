@@ -28,6 +28,7 @@ from typing import Any, Optional
 from app import egress
 from app.enforcement.envelope_store import stored_ancestors
 from app.enforcement.verdict_sign import sign_verdict
+from app.revocation import revoked_among
 
 ALLOW = "ALLOW"
 DENY = "DENY"
@@ -284,6 +285,7 @@ async def _eval_revocation_check(validity: dict, vc_id: str = "",
 ANCESTOR_REVOKED = "ancestor_revoked"
 ANCESTOR_REVOCATION_UNKNOWN = "ancestor_revocation_unknown"
 ANCESTORS_NOT_RECORDED = "ancestors_not_recorded"
+ANCESTOR_ISSUER_REVOKED = "ancestor_issuer_revoked"
 # All lookups of one chain together. Each one also has REVOCATION_TIMEOUT_SECONDS,
 # which does not cover name resolution.
 ANCESTOR_LOOKUP_TOTAL_SECONDS = 5.0
@@ -336,6 +338,21 @@ def ancestor_denial(verdicts: list[dict]) -> dict | None:
     return min(denials, key=lambda v: v["code"] != ANCESTOR_REVOKED, default=None)
 
 
+async def _eval_ancestor_issuers(ancestors: list[dict], conn) -> list[dict]:
+    """One DENY per ancestor whose issuer is revoked in the registry.
+
+    Submit resolves the key in force of every issuer in the chain and so refuses a
+    revoked one; the revocation may come later. The issuer of the presented AAE is asked
+    about in POST /vc/aae/evaluate.
+    """
+    revoked = await revoked_among(conn, [a["issuer_did"] for a in ancestors])
+    return [{**_verdict("ancestor_revocation", DENY,
+                        f"ancestor {a['aae_id']}: its issuer {a['issuer_did']} is revoked",
+                        a["issuer_did"], revoked[a["issuer_did"]]["at"],
+                        code=ANCESTOR_ISSUER_REVOKED), "ancestor": a["aae_id"]}
+            for a in ancestors if a["issuer_did"] in revoked]
+
+
 async def _eval_stored_ancestors(mandate: Any, aae_ref: str, conn) -> list[dict]:
     """The ancestors of a stored envelope; [] for one that is not delegated.
 
@@ -353,7 +370,8 @@ async def _eval_stored_ancestors(mandate: Any, aae_ref: str, conn) -> list[dict]
                          "revocation status cannot be determined -> fail-closed; have the AAE "
                          "issued again under a new id and submit it with ancestor_jws",
                          code=ANCESTORS_NOT_RECORDED)]
-    return await eval_ancestor_revocation(ancestors)
+    return (await _eval_ancestor_issuers(ancestors, conn)
+            or await eval_ancestor_revocation(ancestors))
 
 
 def _subject_did(raw_canonical) -> str | None:

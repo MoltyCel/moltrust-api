@@ -102,7 +102,7 @@ def _edit_entry(package: Path, old: str, new: str) -> None:
 
 def test_host_contract_holds_for_this_checkout(package):
     version = json.loads((PKG / "package.json").read_text())["version"]
-    assert _verdict(package) == f"openclaw-host=gates; 3 tools, calls and messages, {version}"
+    assert _verdict(package) == f"openclaw-host=gates; 3 tools, calls, messages and installs, {version}"
 
 
 def test_host_contract_without_startup_is_open(package):
@@ -145,6 +145,50 @@ def test_host_contract_ungated_mcp_payment_tool_is_open(package):
     out = _verdict(package)
     assert out.startswith("openclaw-host=OPEN wallet__pay_send passes at score 10; "
                           "wallet__pay_send passes at a withheld score;"), out
+
+
+def _edit_install_hook(package: Path, old: str, new: str) -> None:
+    hook = package / "dist" / "hooks" / "before-install.js"
+    text = hook.read_text()
+    assert old in text, old
+    hook.write_text(text.replace(old, new))
+
+
+def test_host_contract_install_lists_of_alpha_3_are_open(package):
+    """2.0.0-alpha.3 read `plugin.id` and `requestedSpecifier`, fields no host
+    fills in (external report 24.12.2026, ops DEFEKT-OPENCLAW-1224)."""
+    hook = package / "dist" / "hooks" / "before-install.js"
+    hook.write_text("""
+export function makeBeforeInstallHandler({ cfg }) {
+  return (event) => {
+    const name = event.plugin?.packageName ?? event.plugin?.id ?? event.requestedSpecifier;
+    if (!name) return undefined;
+    if (cfg.installBlocklist.includes(name)) return { block: true };
+    if (cfg.installAllowlist.length > 0 && !cfg.installAllowlist.includes(name)) return { block: true };
+    return undefined;
+  };
+}
+""")
+    out = _verdict(package)
+    assert out.startswith("openclaw-host=OPEN a package passes the blocklist by probe-plugin; "), out
+    for what in ("a bundle or a package without a name", "a bundle from npm", "a skill"):
+        assert f"{what} passes the allowlist" in out, out
+    assert "a skill passes the blocklist by probe-skill" in out, out
+
+
+def test_host_contract_blocklist_without_the_plugin_id_is_open(package):
+    _edit_install_hook(package, "event.plugin?.pluginId", "undefined")
+    _edit_install_hook(package, "event.targetName", "undefined")
+    assert "a package passes the blocklist by probe-plugin" in _verdict(package)
+
+
+def test_host_contract_blocking_every_install_is_open(package):
+    """A gate that blocks everything must not count as a working one."""
+    _edit_entry(package, 'api.on("before_install", makeBeforeInstallHandler({ cfg, logger })',
+                'api.on("before_install", () => ({ block: true })')
+    out = _verdict(package)
+    assert "a package is blocked while on the allowlist" in out, out
+    assert "a skill is blocked without lists" in out, out
 
 
 def test_host_contract_missing_package_is_unreadable(tmp_path):
