@@ -5018,10 +5018,8 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         # Check for existing bridge. A row without a control proof (bridge-simple,
         # wallet_address '') never blocks this proven bridge: it is replaced.
         # A proven row of another DID stays (docs/invariants/c-bridge-proof-precedence.yaml).
-        existing = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1",
-            body.external_did
-        )
+        # One row per external DID in every spelling (app/external_did.py).
+        existing = await _bridge_row(conn, body.external_did)
         if existing and existing["moltrust_did"] == body.moltrust_did \
                 and _bridge_proof.has_control_proof(existing):
             return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": body.moltrust_did}
@@ -5035,7 +5033,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
                 "UPDATE did_bridges SET moltrust_did = $2, chain = $3, wallet_address = $4 "
                 "WHERE external_did = $1 AND coalesce(btrim(wallet_address), '') = '' "
                 "RETURNING moltrust_did",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                existing["external_did"], body.moltrust_did, body.chain, body.wallet_address
             )
             if replaced is None:
                 raise HTTPException(409, "External DID already bridged to another MolTrust DID")
@@ -5043,7 +5041,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
             # Create bridge
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                canonical_external_did(body.external_did), body.moltrust_did, body.chain, body.wallet_address
             )
 
     return {
@@ -5055,6 +5053,20 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
 
 
 from app import bridge_proof as _bridge_proof  # noqa: E402 - next to the bridge routes that use it
+from app.external_did import canonical_external_did, stored_spellings  # noqa: E402
+
+
+async def _bridge_row(conn, external_did: str):
+    """The bridge of an external DID, a proven one first. Rows are written in the
+    canonical form; one from before 25.12.2026 is found under the DID as sent."""
+    return await conn.fetchrow(
+        "SELECT external_did, moltrust_did, chain, wallet_address, created_at FROM did_bridges "
+        "WHERE external_did = ANY($1::text[]) "
+        "ORDER BY coalesce(btrim(wallet_address), '') = '', external_did LIMIT 1",
+        stored_spellings(external_did)
+    )
+
+
 from app import text_fields as _text_fields  # noqa: E402 - used by the request models below
 
 
@@ -5100,18 +5112,16 @@ async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key
             raise HTTPException(403, "No agent linked to this API key")
 
         # Check for existing bridge
-        existing = await conn.fetchval(
-            "SELECT moltrust_did FROM did_bridges WHERE external_did = $1", body.external_did
-        )
+        existing = await _bridge_row(conn, body.external_did)
         if existing:
-            if existing == caller_did:
+            if existing["moltrust_did"] == caller_did:
                 return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": caller_did}
             raise HTTPException(409, "External DID already bridged to another MolTrust DID")
 
         # Create bridge
         await conn.execute(
             "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-            body.external_did, caller_did, body.platform, "",
+            canonical_external_did(body.external_did), caller_did, body.platform, "",
         )
 
         # Update agent label if provided
@@ -5140,10 +5150,7 @@ async def resolve_external_did(request: Request, external_did: str):
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, chain, wallet_address, created_at FROM did_bridges WHERE external_did = $1",
-            external_did
-        )
+        bridge = await _bridge_row(conn, external_did)
     if not bridge:
         raise HTTPException(404, "No bridge found for this external DID")
 
@@ -5191,11 +5198,8 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
 
         # Verify bridge exists and carries a control proof (app/bridge_proof.py).
         # A bridge from /identity/bridge-simple is a label, not a proof.
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1 AND moltrust_did = $2",
-            body.external_did, body.moltrust_did
-        )
-        if not bridge:
+        bridge = await _bridge_row(conn, body.external_did)
+        if not bridge or bridge["moltrust_did"] != body.moltrust_did:
             raise HTTPException(400, "No valid bridge between these DIDs")
         if not _bridge_proof.has_control_proof(bridge):
             raise HTTPException(
@@ -5218,7 +5222,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
                     evidence_timestamp, vertical, weight, issued_at, expires_at)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW() + interval '90 days')""",
                 "did:moltrust:external_import", body.moltrust_did,
-                "general", hashlib.sha256(f"{body.external_did}:{body.external_system}".encode()).hexdigest(),
+                "general", hashlib.sha256(f"{canonical_external_did(body.external_did)}:{body.external_system}".encode()).hexdigest(),
                 datetime.datetime.utcnow(), "core", min(mapped_score / 100.0, 1.0),
             )
         except Exception as e:
@@ -5469,10 +5473,8 @@ async def register_batch(request: Request):
     async with db_pool.acquire() as conn:
         for entry in body.agents:
             # Check if external DID already bridged
-            existing = await conn.fetchval(
-                "SELECT moltrust_did FROM did_bridges WHERE external_did = $1",
-                entry.external_did
-            )
+            row = await _bridge_row(conn, entry.external_did)
+            existing = row["moltrust_did"] if row else None
             if existing:
                 results.append({
                     "label": entry.label,
@@ -5502,13 +5504,13 @@ async def register_batch(request: Request):
             # 3. Bridge external DID
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                entry.external_did, agent_did, body.external_system, ""
+                canonical_external_did(entry.external_did), agent_did, body.external_system, ""
             )
 
             # 4. Score import (default mapping: generic 50+score*50, capped 100)
             mapped_score = round(50 + (min(1.0, 1.0) * 50), 1)  # default grade 1 = 100.0
             try:
-                evidence_hash = hashlib.sha256(f"{entry.external_did}:{body.external_system}".encode()).hexdigest()
+                evidence_hash = hashlib.sha256(f"{canonical_external_did(entry.external_did)}:{body.external_system}".encode()).hexdigest()
                 await conn.execute(
                     """INSERT INTO endorsements
                        (endorser_did, endorsed_did, skill, evidence_hash,
@@ -14172,9 +14174,7 @@ async def _resolve_to_moltrust_did(did: str, conn) -> str | None:
         return row["did"] if row else None
     # External DID — look up bridge. Only a proven bridge or the harness shadow
     # DID resolves here (app/bridge_proof.py); a bridge-simple label does not.
-    bridge = await conn.fetchrow(
-        "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1", did
-    )
+    bridge = await _bridge_row(conn, did)
     return _bridge_proof.resolves_for_endorsement(did, bridge)
 
 

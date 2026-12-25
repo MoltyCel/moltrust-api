@@ -65,7 +65,6 @@ def test_the_pending_items_are_the_only_ones():
         reg = yaml.safe_load(fh)
     pending = sorted(col for e in reg["columns"] if "pending" in e for col in e["columns"])
     assert pending == [
-        "did_bridges.external_did",
         "leak_canary_holds.counterparty_did",
         "leak_canary_holds.issuer_did",
         "payment_events.tx_hash",

@@ -40,6 +40,17 @@ columns:
         - {file: app/wallet_address.py, function: canonical_wallet_address}
       writers: [app/main.py]
 
+  - columns: [did_bridges.external_did]
+    reason: >-
+      One bridge per external DID. The routes store and look up the canonical
+      form (did:ethr, did:pkh, did:web); other methods compare exactly. The
+      partner test harness stores the DID as sent, bound to a shadow DID
+      nobody holds a key for, and is not mounted in production.
+    canonical:
+      canonicalisers:
+        - {file: app/external_did.py, function: canonical_external_did}
+      writers: [app/main.py]
+
   - columns: [wallet_first_tx.wallet]
     reason: >-
       Cache of the first chain transaction of a bound wallet, keyed by
@@ -147,10 +158,6 @@ columns:
   # ops KLASSEN-SWEEP-1219 and in tests/test_check_identifier_canonical.py.
   - columns: [payment_events.tx_hash]
     reason: Open item K5-08.
-    pending: pending decision (ops KLASSEN-SWEEP-1219)
-
-  - columns: [did_bridges.external_did]
-    reason: Open item K5-06.
     pending: pending decision (ops KLASSEN-SWEEP-1219)
 
   - columns:
