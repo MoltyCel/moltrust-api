@@ -162,3 +162,46 @@ def test_a_start_with_the_database_there_does_not_try_again(gate, start, custome
     assert api.database() == "connected"
     assert api.status(customer_key) == 200
     assert "trying again" not in api.output()
+
+
+class PoolThatFailsOnce:
+    """Stands in for the pool; the first read of the keys loses the connection."""
+
+    def __init__(self, row):
+        self.row, self.reads = row, 0
+
+    def acquire(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def fetch(self, sql):
+        self.reads += 1
+        if self.reads == 1:
+            raise ConnectionResetError
+        return [dict(key=self.row)]
+
+
+async def test_keys_the_start_could_not_read_are_read_later(monkeypatch):
+    """The database went away between the pool and the keys."""
+    import app.main as m
+    from app import reviewer_access
+
+    async def nothing():
+        pass
+
+    pool = PoolThatFailsOnce(stored_form("mt_late"))
+    monkeypatch.setattr(m, "db_pool", pool)
+    monkeypatch.setattr(m, "DB_RETRY_SECONDS", 0)
+    monkeypatch.setattr(m, "_db_start_task", None)
+    monkeypatch.setattr(m, "API_KEY_DIGESTS", set())
+    monkeypatch.setattr(m, "_ensure_tables", nothing)
+    monkeypatch.setattr(reviewer_access, "_start", nothing)
+
+    assert await m.load_api_keys() is False
+    await asyncio.wait_for(m._db_start_task, 10)
+    assert m.API_KEY_DIGESTS == set([pool.row]) and pool.reads == 2
