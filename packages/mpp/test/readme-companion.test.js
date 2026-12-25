@@ -3,8 +3,8 @@
 // endpoints", while @moltrust/x402 has had no requireScore since 2.0.0:
 // calling it there throws a TypeError.
 //
-// The exports are read from the source, because loading @moltrust/x402 may
-// register an operator DID in the background.
+// The exports are read from the source, so the check runs none of that
+// package's code.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
