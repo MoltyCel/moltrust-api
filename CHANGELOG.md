@@ -4,6 +4,24 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
+
+- Live since 25.12.2026. New: `POST /identity/first-key` enters the first
+  Ed25519 key of a DID that was registered without one. It needs the API key of
+  that DID and a signature by the new key: body `did`, `public_key` (64 hex),
+  `challenge` from `GET /identity/register-challenge` and `signature`
+  (base64url) over `moltrust-first-key/v1`, the DID, the public key in lowercase
+  hex and the challenge, joined by newlines.
+- It works once. A later call answers `409`; from then on the key is replaced
+  only with `POST /identity/rotate-key`. Another DID's API key gets `403`, a
+  wrong signature `401`, a challenge that does not verify `400`, and a revoked
+  DID or a key that is or was in use `409`.
+- `POST /identity/rotate-key` on a DID without a key still answers `409`; the
+  message now names the new route, and so does `upgrade` in the answer of
+  `POST /identity/register-usage`.
+- `GET /identity/key/{did}` does not report the anchor of the registration for a
+  key entered this way, because that anchor is older than the key.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
