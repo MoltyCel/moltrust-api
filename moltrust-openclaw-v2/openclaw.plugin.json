@@ -52,13 +52,13 @@
         "type": "array",
         "items": { "type": "string" },
         "default": [],
-        "description": "Plugin/skill packageNames allowed to install. Empty = no allowlist gate."
+        "description": "Package names (plugin id if there is no package name) and skill names allowed to install. Empty = no allowlist gate."
       },
       "installBlocklist": {
         "type": "array",
         "items": { "type": "string" },
         "default": [],
-        "description": "Plugin/skill packageNames blocked from install."
+        "description": "Package names, plugin ids and skill names blocked from install."
       },
       "cacheTtlMs": {
         "type": "integer",

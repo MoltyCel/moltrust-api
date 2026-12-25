@@ -33,7 +33,10 @@ herkunft: >
   manifest repaired, a payment tool of an MCP server (wallet__pay_send) still
   passed, because the prefixes were compared with the whole name.
   e-openclaw-gate-blocks-withheld was green throughout, because it calls the
-  hook functions itself. Fixed in 2.0.0-alpha.4. This check is warn until that
+  hook functions itself. Fixed in 2.0.0-alpha.4. The install cases come from an
+  external report of 24.12.2026 (ops DEFEKT-OPENCLAW-1224): skills, bundles
+  and packages without a name passed installAllowlist and installBlocklist in
+  2.0.0-alpha.3, because the hook read fields the host does not fill in. This check is warn until that
   version is `latest` on npm and becomes fail with it, as its sibling did
   after 2.0.0-alpha.3. A rule the host adds later is caught by
   .github/workflows/openclaw-host.yml, which runs the plugin in a real gateway
