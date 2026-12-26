@@ -16,6 +16,10 @@ in the transaction that inserts the agent. Every path that signs asks here:
 
 docs/invariants/c-basic-version-never-anchored.yaml checks the tables every day.
 
+**As little personal data as possible.** No mail address and no real name is
+asked for. The agent row holds no network address, and app/agent_profile.py
+derives no network or country.
+
 **No free detour.** The protection is what the version contains, because a check
 of the caller's country falls to any VPN:
 

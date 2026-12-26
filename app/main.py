@@ -2606,7 +2606,11 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
                     refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
                     if refusal:
                         raise HTTPException(400, f"invalid referrer_did: {refusal}")
-                reg_ip = _anonymize_ip(_get_client_ip(request))
+                # The basic version keeps no network address with the agent. The
+                # row has no end date, and the cap that reads the address
+                # (_credited_registration_gate) protects credits this DID does
+                # not get.
+                reg_ip = None if basic else _anonymize_ip(_get_client_ip(request))
                 await conn.execute(
                     "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip, public_key_hex) "
                     "VALUES ($1, $2, $3, 'external', $4, $5, $6)",

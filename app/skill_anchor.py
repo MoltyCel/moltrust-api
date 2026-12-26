@@ -75,11 +75,9 @@ async def run_once(pool) -> int:
     global _failures, _not_before
     if pool is None:
         return 0
-    from app import basic_version
     from app import main as m
 
     async with pool.acquire() as conn:
-        await basic_version.ensure_table(conn)
         rows = await conn.fetch(PENDING_SQL, TEST_PLATFORM, PER_RUN)
     recorded = 0
     for row in rows:

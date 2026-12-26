@@ -344,6 +344,21 @@ async def test_a_renewed_credential_is_not_pending(lab):
     assert r.json()["anchor"]["status"] == "not_anchored"
 
 
+async def test_the_agent_row_holds_no_network(lab):
+    """As little personal data as possible: no address, no network, no country."""
+    from app import agent_profile
+    basic, standard = await lab.register(), await lab.register("base")
+    async with m.db_pool.acquire() as conn:
+        rows = {r["did"]: r["registration_ip"] for r in await conn.fetch(
+            "SELECT did, registration_ip FROM agents WHERE did = ANY($1::text[])",
+            [basic.did, standard.did])}
+        assert rows[basic.did] is None and rows[standard.did]
+        assert await agent_profile.enrich_agent(conn, basic.did) is None
+        assert await agent_profile.enrich_agent(conn, standard.did)
+        assert not await conn.fetchval("SELECT 1 FROM agent_profile WHERE did = $1", basic.did)
+        await conn.execute("DELETE FROM agent_profile WHERE did = $1", standard.did)
+
+
 # --- 3. no free detour: one test per line of the comparison -------------------------
 
 async def test_registrations_share_one_limit(lab, monkeypatch):

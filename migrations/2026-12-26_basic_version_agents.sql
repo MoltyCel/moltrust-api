@@ -6,8 +6,8 @@
 -- removes a row. `agents` belongs to postgres and takes no columns, so the
 -- choice has its own table.
 --
--- app/basic_version.py ensure_table runs this file at startup and before each
--- anchor batch, so nobody has to apply it by hand.
+-- app/basic_version.py ensure_table runs this file at startup, so nobody has to
+-- apply it by hand. Without the table the anchor batches fail and sign nothing.
 
 CREATE TABLE IF NOT EXISTS basic_version_agents (
     did        text        PRIMARY KEY,

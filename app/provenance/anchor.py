@@ -143,8 +143,6 @@ async def anchor_batch(conn, anchor_fn) -> dict:
     version (app/basic_version.py) are left out in the same way.
     """
     from app.anchor_guard import TEST_PLATFORM
-    from app.basic_version import ensure_table as ensure_basic_version_table
-    await ensure_basic_version_table(conn)
     rows = await conn.fetch(
         """SELECT r.id, r.agent_did, r.output_hash, r.produced_at, r.confidence
            FROM interaction_proof_records r
@@ -348,8 +346,6 @@ async def anchor_credentials_batch(conn, anchor_fn, limit: int = 200) -> dict:
     Credentials of agents in the basic version stay out: for those DIDs nothing
     is ever written to a blockchain (app/basic_version.py).
     """
-    from app.basic_version import ensure_table as ensure_basic_version_table
-    await ensure_basic_version_table(conn)
     rows = await conn.fetch(
         """SELECT c.id, c.subject_did, c.credential_type, c.issued_at, c.proof_value
              FROM credentials c
