@@ -1,0 +1,22 @@
+id: c-events-feed-fresh
+titel: GET /guard/events/feed answers and its scan is at most 13 hours old
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_events_feed.py
+erwartung:
+  operator: contains
+  wert: "EVENTS FRESH"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-MOLTGUARD-KONTO-1223). MoltGuard moved to an account of its
+  own at 21:17 UTC and no longer sees the directory of moltrust-api. The scan kept
+  writing its result there, and the feed answered 404 "Events scan has not run
+  yet". /guard/health stayed green, because it asks only for the database. The
+  scan now writes into MoltGuard's data/; this check asks the feed itself.

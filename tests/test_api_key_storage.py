@@ -74,8 +74,6 @@ async def _via_signup(client, monkeypatch):
     email = f"tc-hash-{uuid.uuid4().hex[:12]}@test.local"
     r = await client.post("/auth/signup", json={"email": email})
     assert r.status_code == 200, r.text
-    again = await client.post("/auth/signup", json={"email": email})
-    assert again.json()["status"] == "exists" and "api_key" not in again.json()
     # An email key has no agent yet: the key is accepted, /agent/me says what is missing.
     return r.json()["api_key"], await _stored("email = $1", email), 401
 

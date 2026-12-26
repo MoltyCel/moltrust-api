@@ -235,7 +235,7 @@ def activation() -> dict:
     out = {}
     for key, q in (("dids", sql), ("loops", loops)):
         r = subprocess.run(
-            ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+            ["psql", "-U", "moltstack", "-d", "moltstack",
              "-X", "-A", "-t", "-c", q],
             capture_output=True, text=True, timeout=120)
         if r.returncode or not r.stdout.strip().isdigit():
@@ -282,7 +282,7 @@ def gate_usage(days: int) -> dict:
     # Über stdin, nicht über -c: psql ersetzt Variablen in Dateien und auf
     # stdin, bei -c bleibt der Doppelpunkt stehen.
     r = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-F", "\x1f", "-v", f"tage={int(days)}"],
         input=sql, capture_output=True, text=True, timeout=120)
     parts = (r.stdout or "").strip().split("\x1f")

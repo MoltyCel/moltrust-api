@@ -144,7 +144,7 @@ async def test_genuine_submission_is_stored_and_mailed(async_client, inbox, no_r
 
     assert len(no_real_mail) == 1
     msg = no_real_mail[0]
-    assert msg["To"] == "kersten.kroehl@cryptokri.ch"
+    assert msg["To"] == "info@moltrust.ch"
     assert msg["Reply-To"] == body["email"]
 
 

@@ -648,6 +648,55 @@ def _transport(text: str, *, token: str, chat: str, channel: str, parse_mode: st
     return ok, message_id, erster_status
 
 
+def send_telegram_photo(png: bytes, *, channel: str, caption: str, art: str,
+                        timeout: int = 30) -> int | None:
+    """Send one image, return its message_id or None. Never raises.
+
+    Bot API sendPhoto (core.telegram.org/bots/api#sendphoto, read 26.12.2026):
+    multipart upload in `photo`, at most 10 MB, caption 0-1024 characters.
+
+    For the image of a social draft (ops SOCIAL-FREIGABE-1226): Lars releases a
+    draft only after he has seen what would be posted, image included. Same
+    gate, token, chat, throttle and send log as the text senders. The quiet
+    hours of ops VORSCHLAG-BREMSE-1224 do not hold an image back, on purpose:
+    it belongs to a draft that waits for him anyway, and a draft without its
+    image could not be released.
+    """
+    ma = _meldungsarten()
+    ein = ma.einordnen(art, caption)
+    text = f"{caption} sha256 {hashlib.sha256(png).hexdigest()}"
+    fp = fingerprint(text)
+    if ein.klasse != ma.HANDELN:
+        _logger.error("notify.send_telegram_photo: art %s is filed, not sent; an image "
+                      "has no filing", art)
+        _record_sent(channel, False, None, fp, text, grund="ablage", ein=ein)
+        return None
+    if not telegram_allowed(f"notify.send_telegram_photo[{channel}]"):
+        _record_sent(channel, False, None, fp, text, grund="gate", ein=ein)
+        return None
+    token, chat = _resolve("TELEGRAM_BOT_TOKEN"), chat_id_for(channel)
+    if not token or not chat:
+        _record_sent(channel, False, None, fp, text, grund="kein token/chat", ein=ein)
+        _vermerke_stumm(channel)
+        return None
+    senden, fp, _zusatz = throttle(text)
+    if not senden:
+        _record_sent(channel, False, None, fp, text, grund="gedrosselt", ein=ein)
+        return None
+    status = message_id = None
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
+                          data={"chat_id": chat, "caption": caption[:1024]},
+                          files={"photo": ("bild.png", png, "image/png")}, timeout=timeout)
+        status = r.status_code
+        if status == 200:
+            message_id = (r.json().get("result") or {}).get("message_id")
+    except Exception as e:
+        _logger.warning("notify.send_telegram_photo[%s] failed: %s", channel, type(e).__name__)
+    _record_sent(channel, message_id is not None, status, fp, text, ein=ein)
+    return message_id
+
+
 
 # ── Sendeprotokoll und Drosselung ──────────────────────────────────────────
 #

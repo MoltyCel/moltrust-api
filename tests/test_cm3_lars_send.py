@@ -15,6 +15,7 @@ import datetime
 import pytest
 
 from agents import reply_radar as rr
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 APP = {"X_CONSUMER_KEY": "app-key", "X_CONSUMER_SECRET": "app-secret"}
 MOLTRUST = {"X_ACCESS_TOKEN": "moltrust-token", "X_ACCESS_SECRET": "moltrust-secret"}

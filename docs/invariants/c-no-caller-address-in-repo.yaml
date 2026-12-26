@@ -1,0 +1,24 @@
+id: c-no-caller-address-in-repo
+titel: No tracked file of this public repository names a caller's network address
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Reads the tracked files of the deployed checkout. Prints file and line, never an address.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m scripts.check_no_caller_addresses
+erwartung:
+  operator: contains
+  wert: "NO CALLER ADDRESS IN THE REPO"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-AUSWERTUNG-NETZE-1224). The privacy policy says that request log
+  entries are deleted after 30 days. Eleven files here still named networks copied from the
+  log, the oldest since May: five full addresses of SSH logins in an audit, callers in the
+  backlog, in two decisions, in comments, in the dashboard labels and in three tests. Lars
+  decided on 25.12.2026 to remove them and to leave the history. Examples use the networks
+  reserved for documentation (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).

@@ -155,7 +155,8 @@ async def record_to_db(tx_hash, from_addr, usdc_amount, block_num, timestamp):
     """Record payment in payment_events + usdc_deposits tables."""
     try:
         import asyncpg
-        # Same selection the app makes (app/main.py:228): DB_HOST / DB_NAME with
+        from app.db_login import db_login
+        # Same selection the app makes (app/db_login.py): DB_HOST / DB_NAME with
         # a DATABASE_URL override. The previous version read DATABASE_URL from
         # the secrets file and otherwise hardcoded the live database, so it
         # ignored the DB_NAME the test suite sets — a test run wrote into
@@ -164,11 +165,7 @@ async def record_to_db(tx_hash, from_addr, usdc_amount, block_num, timestamp):
         if db_url:
             conn = await asyncpg.connect(db_url)
         else:
-            conn = await asyncpg.connect(
-                host=os.environ.get("DB_HOST", "localhost"),
-                database=os.environ.get("DB_NAME", "moltstack"),
-                user=os.environ.get("DB_USER", "moltstack"),
-            )
+            conn = await asyncpg.connect(**db_login())
         try:
             credits = int(usdc_amount * CREDITS_PER_USDC)
 

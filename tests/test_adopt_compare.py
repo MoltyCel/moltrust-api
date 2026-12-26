@@ -4,6 +4,7 @@ No database: the cursor is a stand-in that answers per query key.
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import sys
@@ -15,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import adopt_compare as ac  # noqa: E402
-
+from app.own_addresses import OWN_ADDRESSES  # noqa: E402
 
 
 def test_windows_are_two_adjacent_30_day_spans():
@@ -82,6 +83,69 @@ def test_page_lists_every_figure_of_the_analysis(monkeypatch):
                   "Fremde Zahler", "Gate-Rabattquote", "Discovery-404"):
         assert label in text
     assert "| Aktivierte Schlüssel | 77 | 77 | +0 |" in text
+
+
+# --- FIX-ADOPT-EIGENE-1224: our own wallets are not foreign payers --------------
+
+LARS_WALLET = "0x825c87f39ec42cfd717a1ed47764ad2a2c7d56a6"  # tops up our test wallet
+STRANGER = "0x" + "a1" * 20
+NAMESAKE = "0xd8f5" + "b2" * 18  # a stranger who shares four digits with our test wallet
+
+
+@pytest.fixture
+def payments(monkeypatch):
+    """pay(sender, usdc), then foreign() -> (payers, payments, usdc) from measure().
+
+    payment_events is a temporary table that shadows the real one for this
+    connection; the other tables of measure() are read as they are.
+    """
+    psycopg2 = pytest.importorskip("psycopg2")
+    try:
+        conn = psycopg2.connect(host=os.environ.get("DB_HOST", "localhost"), user="moltstack",
+                                dbname=os.environ.get("DB_NAME", "moltstack_sandbox"),
+                                connect_timeout=5)
+    except psycopg2.OperationalError:
+        pytest.skip("no Postgres reachable")
+    # measure() rolls back after a query that fails; the table has to survive that.
+    conn.autocommit = True
+    monkeypatch.setattr(ac, "_discovery", lambda: (["self"], ["/llms.txt"]))
+    cur = conn.cursor()
+    cur.execute("CREATE TEMP TABLE payment_events (from_address text, amount_usdc numeric(18,6), "
+                "received_at timestamp)")
+
+    def pay(sender, usdc):
+        cur.execute("INSERT INTO payment_events VALUES (%s, %s, '2026-12-20 12:00')", (sender, usdc))
+
+    def foreign():
+        out = ac.measure(cur, datetime.date(2026, 12, 9), datetime.date(2027, 1, 7))
+        return out["foreign_payers"], out["foreign_payments"], out["foreign_usdc"]
+    yield pay, foreign
+    conn.close()
+
+
+def test_a_payment_from_lars_wallet_is_not_foreign(payments):
+    pay, foreign = payments
+    pay(LARS_WALLET, "5")
+    assert foreign() == (0, 0, 0.0)
+    pay(STRANGER, "0.01")
+    assert foreign() == (1, 1, 0.01)
+
+
+def test_no_own_address_is_a_foreign_payer(payments):
+    pay, foreign = payments
+    for addr in OWN_ADDRESSES:
+        pay(addr, "1")
+        pay("0x" + addr[2:].upper(), "1")  # payment_events holds checksummed spellings too
+    assert foreign() == (0, 0, 0.0)
+
+
+def test_every_payment_of_a_stranger_counts(payments):
+    """Silence probe: excluding ours takes nothing from anyone else."""
+    pay, foreign = payments
+    pay(STRANGER, "0.01")
+    pay(STRANGER, "0.02")
+    pay(NAMESAKE, "0.40")
+    assert foreign() == (2, 3, 0.43)
 
 
 def test_scheduled_skips_on_any_other_day(capsys):

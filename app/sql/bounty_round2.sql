@@ -5,7 +5,7 @@
 -- this database can answer, so the winner list is a query rather than a
 -- judgement, and a worker can predict the outcome before submitting.
 --
---   psql -h localhost -U moltstack -d moltstack \
+--   psql -U moltstack -d moltstack \
 --        -v include_a2a=true -f app/sql/bounty_round2.sql
 --
 -- Three knobs, all deliberate, none of them a default anyone should change
@@ -36,8 +36,8 @@
 --                  operator behind two wallets — that needs the funding source,
 --                  which is still not measurable.
 --
---                  NOT one /24. 104.30.180.0 carries 32 of these DIDs and is
---                  Cloudflare WARP, a shared exit; capping on it would refuse
+--                  NOT one /24. One of Cloudflare WARP carries 32 of these DIDs.
+--                  It is a shared exit; capping on it would refuse
 --                  thirty submissions because of a VPN.
 
 \set ON_ERROR_STOP on

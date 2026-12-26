@@ -9,7 +9,7 @@
 -- shown as their own row rather than folded into a channel. A channel's yield
 -- is a floor, never a total.
 --
---   psql -h localhost -U moltstack -d moltstack -X -f app/sql/channel_yield.sql
+--   psql -U moltstack -d moltstack -X -f app/sql/channel_yield.sql
 
 \set ON_ERROR_STOP on
 

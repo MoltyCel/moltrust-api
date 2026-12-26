@@ -149,31 +149,31 @@ def _login_wired(monkeypatch, result):
     monkeypatch.setattr(admin_totp, "check", fake_check)
 
 
-async def test_login_without_code_works_while_the_switch_is_off(async_client, monkeypatch):
-    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
-    _login_wired(monkeypatch, (False, "missing"))
-    r = await async_client.post("/admin/login", json={"username": "t-admin", "password": "p"})
-    assert r.status_code == 200 and r.json()["totp"] is False
-
-
-async def test_login_without_code_is_refused_when_the_switch_is_on(async_client, monkeypatch):
-    monkeypatch.setenv("ADMIN_TOTP_REQUIRED", "1")
-    _login_wired(monkeypatch, (False, "missing"))
-    r = await async_client.post("/admin/login", json={"username": "t-admin", "password": "p"})
-    assert r.status_code == 401 and "token" not in r.text
-
-
-async def test_a_wrong_or_reused_code_is_refused_even_with_the_switch_off(async_client, monkeypatch):
-    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
-    for why in ("invalid", "replayed"):
+@pytest.mark.parametrize("switch", [None, "", "0", "1", "off"])
+async def test_no_login_without_an_accepted_code(async_client, monkeypatch, switch):
+    """ADMIN_TOTP_REQUIRED was the switch until 23.12.2026, and its default let
+    a password in alone (ops FIX-ASVS-3). Whatever it says now, a session needs
+    an accepted code: refused are a code that is missing, wrong or used, a user
+    without a confirmed secret, and a check that could not run."""
+    if switch is None:
+        monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
+    else:
+        monkeypatch.setenv("ADMIN_TOTP_REQUIRED", switch)
+    from app.admin_auth import SESSIONS
+    before = set(SESSIONS)
+    for why, code in (("missing", None), ("not-enrolled", None), ("no-key", None),
+                      ("error-OSError", "123456"), ("invalid", "123456"),
+                      ("replayed", "123456")):
         _login_wired(monkeypatch, (False, why))
+        body = {"username": "t-admin", "password": "p"}
         r = await async_client.post("/admin/login",
-                                    json={"username": "t-admin", "password": "p", "code": "123456"})
-        assert r.status_code == 401, why
+                                    json={**body, "code": code} if code else body)
+        assert r.status_code == 401 and "token" not in r.json(), (why, r.text)
+    assert set(SESSIONS) == before
 
 
 async def test_a_valid_code_logs_in_and_says_so(async_client, monkeypatch):
-    monkeypatch.setenv("ADMIN_TOTP_REQUIRED", "1")
+    monkeypatch.delenv("ADMIN_TOTP_REQUIRED", raising=False)
     _login_wired(monkeypatch, (True, "ok"))
     r = await async_client.post("/admin/login",
                                 json={"username": "t-admin", "password": "p", "code": "123456"})
