@@ -239,7 +239,10 @@ verglichen.
   eine Zahlung, die der Index noch nicht kennt. Sie steht als Zeile in der
   Ausgabe und löst keinen Alarm aus.
 - **Umbuchungen zwischen eigenen Wallets sind keine Ausgabe**, zählen aber gegen
-  den Deckel der abgebenden Wallet.
+  den Deckel der abgebenden Wallet. Ausgenommen sind die zwei in
+  `CAP_EXEMPT_TRANSFERS`: 11,00 USDC vom 23.09. und 3,00 USDC vom 05.10.2026,
+  beide an `0xa175` (Lars 26.12.2026). Jede weitere Ausnahme braucht seine
+  Freigabe.
 - **`tx_hash` darf ein Relay-Hash sein**, wenn die Auszahlung über einen Vertrag
   lief, oder `nonce:0x…` bei einer x402-Zahlung ohne Hash in der Antwort. Eine
   Zeile je Transfer: eine Sammelbuchung ohne Hash lässt sich nicht zuordnen.

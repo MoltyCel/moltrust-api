@@ -163,6 +163,18 @@ TASKMARKET_EARMARK = {
 # his decision to pay the approved finds anyway, not that the page is live.
 DEFECT_BOUNTY_RELEASED_ON = "2026-09-21"
 
+# Transfers to our own escrow wallet that do not use up a cap. Lars on
+# 2026-12-26, "Deckel ohne Umbuchungen", on the question about these two; the
+# pot then stands at 20.60 of 21.10 instead of 34.60. The 11.00 arrived on the
+# test wallet for bounty round 2 and moved on 24 minutes later, the 3.00 is the
+# top-up he approved on 2026-10-05. By hash and not as a rule: any other own
+# transfer counts as before, because the cap limits what the console moves out
+# of this wallet without asking.
+CAP_EXEMPT_TRANSFERS = {
+    "0x8b221e00ccdfa909802d52f769df9b18b82328e034bd24074fedc6ce1bc3f2af": "2026-09-23, 11.00, bounty round 2",
+    "0x55f7fe1a900bbafc9dce6ac927b75ec07ebcd39067334b8392f509548d254fa2": "2026-10-05, 3.00, escrow top-up",
+}
+
 # Kept for callers that still read the old name.
 TEST_WALLET_CAP_USDC = BUDGETS["test/bounty-r1"]["cap"]
 
@@ -369,11 +381,15 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
     transaction hash. An outflow with no booking is attributed to
     test/bounty-r1 and counted in `unattributed` so the reader can see the
     total is carrying a guess.
+
+    An own transfer named in CAP_EXEMPT_TRANSFERS is in no pot's `spent`; it is
+    reported as `exempt`, so the money that left stays visible.
     """
     purpose_by_tx = {r["tx"]: r["purpose"] for r in book if r.get("tx")}
     totals = {name: 0.0 for name in BUDGETS}
     this_month = {name: 0.0 for name in BUDGETS}
     internal = {name: 0.0 for name in BUDGETS}
+    exempt = {name: 0.0 for name in BUDGETS}
     unattributed = 0.0
 
     for row in outflows:
@@ -384,6 +400,9 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
             name = "test/bounty-r1"
         else:
             name = budget_of(purpose, row.get("ts"))
+        if row.get("internal") and (row["tx"] or "").lower() in CAP_EXEMPT_TRANSFERS:
+            exempt[name] += row["usdc"]
+            continue
         totals[name] += row["usdc"]
         if row.get("internal"):
             internal[name] += row["usdc"]
@@ -396,6 +415,7 @@ def split_by_budget(outflows: list[dict], book: list[dict], month: str) -> dict:
         entry = {
             "spent": spent,
             "internal": round(internal[name], 6),
+            "exempt": round(exempt[name], 6),
             "cap": spec["cap"],
             "remaining": round(spec["cap"] - spent, 6),
             "note": spec["note"],
@@ -621,13 +641,11 @@ def main() -> int:
         result["wallets"].append({
             "wallet": wallet, "pool": pool, "outflows": len(external), "usdc": spent,
             "internal_transfers": len(internal), "internal_usdc": moved,
-            # The cap counts internal transfers too: the money really did
-            # leave the test wallet, and the exception is about that wallet's
-            # balance, not about where the money went next.
             "balance": usdc_balance(wallet),
             # Two budgets share this wallet. The cap counts internal transfers
-            # too: the money really did leave, and the exception is about this
-            # wallet's balance, not about where the money went next.
+            # too, except the two in CAP_EXEMPT_TRANSFERS: the money really did
+            # leave, and the exception is about this wallet's balance, not
+            # about where the money went next.
             **({"budgets": split_by_budget(external + internal, purposes, month)}
                if pool == "test-wallet" else {}),
         })
@@ -669,6 +687,9 @@ def main() -> int:
                 if b["internal"] > 0.0001:
                     print(f"             {'':<18} davon {b['internal']:.4f} an eigene Wallets umgebucht, "
                           f"{b['spent'] - b['internal']:.4f} an andere gezahlt")
+                if b["exempt"] > 0.0001:
+                    print(f"             {'':<18} dazu {b['exempt']:.4f} umgebucht, zaehlt nicht gegen den Deckel "
+                          f"(Lars 26.12.2026)")
             # Escrow that was deposited and never claimed sits here and is easy
             # to forget: 0xa175 held 0.048 USDC after the first bounty round.
             if w["pool"] == "taskmarket" and w["balance"]:
