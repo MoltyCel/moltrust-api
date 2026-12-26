@@ -23,7 +23,7 @@ class FakeMCP:
     def __init__(self):
         self.tools = {}
 
-    def tool(self):
+    def tool(self, title=None, annotations=None):
         def deco(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -41,11 +41,22 @@ def run(coro):
     return json.loads(asyncio.run(coro))
 
 
-def template(registered, **over):
+def refused(coro):
+    """The JSON of a refusal. The tool has to raise it, a returned one fails the test."""
+    with pytest.raises(ads.Refused) as e:
+        asyncio.run(coro)
+    return json.loads(str(e.value))
+
+
+def template_args(**over):
     args = dict(account_ids=["ENTITY1ABC"], brands=["Acme"],
                 valid_from="2026-01-01T00:00:00Z", valid_until="2099-12-31T23:59:59Z")
     args.update(over)
-    return run(registered["ads_mandate_template"](**args))
+    return args
+
+
+def template(registered, **over):
+    return run(registered["ads_mandate_template"](**template_args(**over)))
 
 
 def kernel_client():
@@ -89,12 +100,14 @@ def test_template_builds_a_mandate_in_cents(tools):
 
 
 def test_template_refuses_undocumented_tool(tools):
-    d = template(tools, tools=["user_permissions-update_user_permissions"])
+    d = refused(tools["ads_mandate_template"](
+        **template_args(tools=["user_permissions-update_user_permissions"])))
     assert d["error"] == "invalid_profile"
 
 
 def test_template_refuses_hold_above_cap(tools):
-    assert template(tools, hold_threshold_usd=900)["error"] == "invalid_profile"
+    d = refused(tools["ads_mandate_template"](**template_args(hold_threshold_usd=900)))
+    assert d["error"] == "invalid_profile"
 
 
 @pytest.mark.parametrize("arguments", [
@@ -105,15 +118,16 @@ def test_template_refuses_hold_above_cap(tools):
 ])
 def test_check_refuses_credentials_and_never_echoes_them(tools, arguments):
     profile = template(tools)["profile"]
-    out = asyncio.run(tools["ads_check"](profile=profile, tool="x", arguments=arguments))
-    assert json.loads(out)["error"] == "credential_shaped_input_rejected"
+    d = refused(tools["ads_check"](profile=profile, tool="x", arguments=arguments))
+    out = json.dumps(d)
+    assert d["error"] == "credential_shaped_input_rejected"
     assert "Atza|" not in out and "mt_live_whatever" not in out
 
 
 def test_check_without_key_asks_for_one(tools):
     profile = template(tools)["profile"]
-    d = run(tools["ads_check"](profile=profile, tool="campaign_management-query_campaign",
-                               arguments={}))
+    d = refused(tools["ads_check"](profile=profile, tool="campaign_management-query_campaign",
+                                   arguments={}))
     assert d["error"] == "api_key_required"
 
 

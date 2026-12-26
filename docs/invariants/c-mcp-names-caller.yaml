@@ -1,0 +1,27 @@
+id: c-mcp-names-caller
+titel: The hosted MCP server tells our services the address of the caller
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Starts services/mcp_http.py on a free port with the installed packages and one
+  # stand-in for the API, MoltGuard and MolCheck. Nothing is written and no
+  # running service is called.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_caller_address.py 2>/dev/null | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-MCP-RATELIMIT-1223), found by reading the code during
+  ARCADE-KATALOG-1223. services/mcp_http.py calls the API on 127.0.0.1 and named
+  no caller, so everyone who came through /mcp shared one limit per address.
+  services/caller_address.py hooks into httpx, reads the request from the mcp
+  library and relies on uvicorn's handling of X-Forwarded-For. An update of any
+  of the three, or a tool with another HTTP client, can end that without an
+  error, so the check calls one tool per client of the assembled server from two
+  addresses. Trigger and silence: tests/test_mcp_caller_address.py.

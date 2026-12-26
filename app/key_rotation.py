@@ -14,6 +14,15 @@ signed with the CURRENT key, Ed25519, base64url without padding. Naming the
 current key binds the signature to one step of the history: once the key has
 moved on, a captured request no longer verifies, so it cannot be replayed.
 
+The first key of a DID registered without one (ops ERSTSCHLUESSEL-1224) has no
+key in force that could sign, so the new key signs for itself:
+
+    moltrust-first-key/v1 LF <did> LF <public key hex> LF <challenge>
+
+The challenge comes from GET /identity/register-challenge. The DID is in the
+payload, so a signature made for /identity/register-pop, which covers the bare
+challenge, or for another DID does not verify here.
+
 Pure helpers with no app or db imports, so they test in isolation.
 """
 
@@ -26,6 +35,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 PAYLOAD_TAG = "moltrust-rotate-key/v1"
+FIRST_KEY_TAG = "moltrust-first-key/v1"
 
 
 def decode_public_key(value: str) -> str:
@@ -66,6 +76,15 @@ def verify_rotation(current_hex: str, payload: bytes, signature_b64url: str) -> 
     except (InvalidSignature, ValueError, binascii.Error):
         return False
     return True
+
+
+def first_key_payload(did: str, public_key_hex: str, challenge: str) -> bytes:
+    return "\n".join([FIRST_KEY_TAG, did, public_key_hex.lower(), challenge]).encode("ascii")
+
+
+def verify_first_key(public_key_hex: str, payload: bytes, signature_b64url: str) -> bool:
+    """Proof of possession: the check of a rotation, with the new key itself."""
+    return verify_rotation(public_key_hex, payload, signature_b64url)
 
 
 def verification_methods(did: str, current_hex: str | None, history: list) -> tuple[list, str | None]:

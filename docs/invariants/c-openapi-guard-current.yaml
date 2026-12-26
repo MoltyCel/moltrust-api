@@ -1,0 +1,27 @@
+id: c-openapi-guard-current
+titel: /openapi.json lists the paid guard routes as MoltGuard serves them, at most an hour behind
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    # Two public GETs and the start time of moltguard.service; nothing is written.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_openapi_guard_current.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops DEFEKT-OPENAPI-GUARD-CACHE-1224). The API read the MoltGuard
+  spec at startup and kept it. The module promised one hour, but only a request
+  to /extendedAgentCard looked at the age; /openapi.json did not. Without that
+  request a change in MoltGuard stayed out of the document until the next
+  restart of the API, which on most days came with a deploy and hid the fault.
+  x402scan and x402apis take prices and routes from that document. The API now
+  reads the spec every 30 minutes by itself. Trigger and silence:
+  tests/test_check_openapi_guard_current.py; the refresh itself:
+  tests/test_openapi_guard_refresh.py.

@@ -45,10 +45,6 @@ async def counts_schema(app_with_lifespan, monkeypatch):
     await admin.execute(f"CREATE SCHEMA {schema}")
     await admin.execute(
         f"CREATE TABLE {schema}.agents (LIKE public.agents INCLUDING DEFAULTS)")
-    # Production has last_active_at; the CI schema does not, and the dashboard
-    # reads it. Added to the shadow table only.
-    await admin.execute(
-        f"ALTER TABLE {schema}.agents ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMP")
     # /swarm/stats reads MAX(propagation_depth) from swarm_graph, a live table
     # no migration in this repository creates (2026-10-08_sandbox_schema_parity
     # names it as left out). The one column read, in the shadow schema only.

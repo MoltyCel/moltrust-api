@@ -156,6 +156,8 @@ async def test_a_counted_zero_stays_zero_next_to_an_unknown_value(conn):
 
 async def test_missing_table_is_unknown_not_an_error(conn):
     await conn.execute("DROP TABLE discovery_snapshots")
+    # public has the table as well; only the schema of this test may answer.
+    await conn.execute("SELECT set_config('search_path', current_schema(), false)")
     assert await H.seven_days_ago(conn, H.IPR_FIELDS) == H.empty(H.IPR_FIELDS)
 
 

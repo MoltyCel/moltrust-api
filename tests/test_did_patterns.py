@@ -56,6 +56,10 @@ class _Conn:
     async def fetchrow(self, query, did):
         return self.rows.get(did)
 
+    async def fetchval(self, query, *a):
+        assert "FROM basic_version_agents" in query, query
+        return None
+
     async def fetch(self, *a):
         return []
 

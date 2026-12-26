@@ -1,0 +1,38 @@
+id: c-web-deploy-only-reviewed
+titel: The website runs a moltrust-web commit that came through a merged pull request with green checks
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    grep -q '^web_reviewed()' /home/moltstack/bin/deploy.sh 2>/dev/null || { echo "UNREADABLE web_reviewed not in deploy.sh"; exit 0; }
+    DEPLOY_SH_FUNCTIONS_ONLY=1 bash -c '
+      source /home/moltstack/bin/deploy.sh
+      sha=$(cut -f1 "$STATE/moltrust-web" 2>/dev/null)
+      [ -n "$sha" ] || { echo "UNREADABLE no deployed moltrust-web commit"; exit 0; }
+      # A direct push of 15.06.2026. A check that accepts it accepts anything.
+      direct=9b789bdc57b9ad6b37422e61519598228af70a91
+      web_reviewed "$direct" "$direct" 0; rc=$?
+      [ "$rc" -ne 0 ] || { echo "BLIND a direct push passes"; exit 0; }
+      [ "$rc" -eq 3 ] || { echo "UNREADABLE $WEB_REVIEW_WHY"; exit 0; }
+      web_reviewed "$sha" "$sha" 0; rc=$?
+      case $rc in
+        0) echo "OK reviewed ${sha:0:8}" ;;
+        3) echo "NOT REVIEWED $WEB_REVIEW_WHY" ;;
+        *) echo "UNREADABLE $WEB_REVIEW_WHY" ;;
+      esac'
+erwartung:
+  operator: contains
+  wert: "OK reviewed "
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026, ops FIX-WEB-MAINSCHUTZ-1224. moltrust-web is private and its plan
+  has no rulesets, so GitHub does not refuse a direct push to main there, and
+  every push to main deploys. deploy.sh now asks GitHub which pull request
+  brought a commit and whether its checks were green. This check asks the
+  installed deploy.sh the same about the commit the website runs on, and first
+  about 9b789bdc, one of four direct pushes in the history of moltrust-web,
+  which it has to refuse. Trigger and silence:
+  tests/test_web_deploy_only_reviewed.py.

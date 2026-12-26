@@ -1,4 +1,5 @@
 """Test fixtures — load secrets from .moltrust_secrets, provide DB connection."""
+import asyncio
 import os
 import pytest
 import pytest_asyncio
@@ -74,6 +75,10 @@ os.environ.setdefault("CREDITS_ENABLED", "true")
 # fixed path and are not redirected by this; see the PR.
 os.environ.setdefault("MOLTRUST_SECRETS_FILE", os.devnull)
 os.environ.setdefault("MOLTRUST_NOTIFY", "off")
+
+# Quiet hours (app/nachtruhe.py): a fixed noon, or every test that sends would
+# fail between 22:00 and 07:00. tests/test_nachtruhe.py sets its own times.
+os.environ["MOLTRUST_NACHTRUHE_JETZT"] = "2026-12-24T11:00:00Z"
 
 # --- Test database isolation -------------------------------------------------
 # Route ALL tests at the sandbox DB, never the live `moltstack` DB. Both the app
@@ -242,9 +247,19 @@ async def app_with_lifespan():
             pass
     for handler in getattr(app.router, "on_startup", []):
         await handler()
+    pool = _main.db_pool
     yield app
-    # Note: on_shutdown handlers intentionally NOT run — process exit handles
-    # pool cleanup; running them now would close the pool before later fixtures.
+    # Note: on_shutdown handlers intentionally NOT run. The pool is ended here,
+    # on the loop it belongs to: the terminate() above comes after pytest has
+    # closed that loop, fails at the first connection and leaves the rest to the
+    # garbage collector. With 170 more starts in tests/test_paid_calls.py
+    # PostgreSQL ran out of connections in some runs (25.12.2026).
+    # Fixtures that use the pool ask for this one and are torn down before it.
+    if pool is not None:
+        pool.terminate()
+        await asyncio.sleep(0)
+        if _main.db_pool is pool:
+            _main.db_pool = None
 
 
 @pytest.fixture

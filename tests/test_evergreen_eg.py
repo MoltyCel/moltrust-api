@@ -10,6 +10,7 @@ import json
 import pytest
 
 from agents import syndicate as sy
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 # The real gate, on the fixture copy of its rules (conftest).
 pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")
@@ -58,8 +59,6 @@ FEED = [item(C), item(B), item(A)]          # newest first; A is the oldest
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
-    monkeypatch.setattr(sy, "SECRETS_FILE", str(tmp_path / "no-secrets"))
-    monkeypatch.setenv("SYNDICATE_ARMED", "1")
     state = tmp_path / "syndicate_state.json"
     state.write_text(json.dumps({"seen": [i["guid"] for i in FEED]}))
     monkeypatch.setattr(sy, "STATE_FILE", str(state))
@@ -71,10 +70,9 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(sy.x_meter, "reads_paused", lambda now=None: None)
     monkeypatch.setattr(sy, "_RUN_POSTS", 0)
     monkeypatch.setattr(sy, "fetch_feed", lambda: [dict(i) for i in FEED])
-    monkeypatch.setattr(sy, "bluesky_mirror", lambda parts: [])
+    monkeypatch.setattr(sy.x_meter, "posting_paused", lambda: None)
     monkeypatch.setattr(sy, "deliver_linkedin", lambda *a, **k: True)
     monkeypatch.setattr(sy, "record_linkedin_draft", lambda *a, **k: None)
-    monkeypatch.setattr(sy.tagesbericht_eingang, "ablegen", lambda *a, **k: None)
 
 
 @pytest.fixture
@@ -92,8 +90,8 @@ def world(monkeypatch):
     monkeypatch.setattr(sy, "fetch_article_text",
                         lambda u, limit=6000: w["text"].get(u, WITH_FIGURES))
     monkeypatch.setattr(sy, "draft_teaser", draft)
-    monkeypatch.setattr(sy.x_post, "post_thread", lambda parts, kind=None:
-                        w["posted"].append(parts) or ["11"])
+    monkeypatch.setattr(sy.social_drafts, "offer", lambda source, channels, parts, **k:
+                        w["posted"].append(parts) or "3F9A0C71DE")
     monkeypatch.setattr(sy, "send_telegram", lambda m, **k: w["sent"].append(m) or True)
     return w
 

@@ -16,6 +16,10 @@ Geleert wird nach Kennung, nicht der ganze Eingang. Was ein Messbericht
 ablegt, waehrend die Sammelmeldung unterwegs ist, war nicht in ihr und bleibt
 fuer die naechste liegen.
 
+Dazu kommen die Befunde, die app/notices.py in data/notices.jsonl sammelt
+(seit 25.12.2026, ops DEFEKT-NOTICES-1224). Bis dahin las sie niemand. Fuer
+sie gilt dasselbe: weitergerueckt wird erst nach der Zustellung.
+
 Die Datei liegt neben dem Sendeprotokoll (MOLTRUST_NOTIFY_STATE_DIR, sonst
 ~/selftest). Tests lenken das Verzeichnis um und fassen den echten Eingang
 nie an.
@@ -40,6 +44,8 @@ import logging
 import os
 import tempfile
 import uuid
+
+from app import notices
 
 _logger = logging.getLogger("moltrust.tagesbericht_eingang")
 
@@ -112,25 +118,40 @@ def _eintrag(roh: str) -> dict:
 
 
 def lesen(*, path: str | None = None) -> list[dict]:
-    """Alle wartenden Eintraege, aelteste zuerst. Fehlt die Datei: keine."""
+    """Alle wartenden Eintraege, aelteste zuerst. Fehlt die Datei: keine.
+
+    Ohne `path` stehen dahinter die Befunde aus app/notices.py.
+    """
+    befunde = _befunde() if path is None else []
     path = pfad() if path is None else path
     if not os.path.exists(path):
-        return []
+        return befunde
     with open(path, encoding="utf-8") as fh:
-        return [_eintrag(z.rstrip("\n")) for z in fh if z.strip()]
+        return [_eintrag(z.rstrip("\n")) for z in fh if z.strip()] + befunde
+
+
+def _befunde() -> list[dict]:
+    try:
+        return notices.pending()
+    except OSError as e:
+        # Eine Zeile im Bericht; die Messberichte haengen nicht daran.
+        return [{"id": "befunde-nicht-lesbar", "ts": "", "quelle": f"data/{notices.FILENAME}",
+                 "text": f"nicht lesbar: {type(e).__name__}"}]
 
 
 def leeren(ids, *, path: str | None = None) -> int:
     """Die zugestellten Eintraege entfernen, alle anderen behalten.
 
-    Gibt die Zahl der entfernten Eintraege zurueck. Die Datei wird ueber eine
+    Gibt die Zahl der entfernten Eintraege zurueck; die Befunde aus
+    app/notices.py zaehlen zusammen als einer. Die Datei wird ueber eine
     temporaere Datei ersetzt, damit ein Abbruch mitten im Schreiben keinen
     halben Eingang hinterlaesst.
     """
     ids = set(ids)
+    befunde = int(notices.reported(ids)) if path is None else 0
     path = pfad() if path is None else path
     if not ids or not os.path.exists(path):
-        return 0
+        return befunde
     with _schloss(path):
         with open(path, encoding="utf-8") as fh:
             zeilen = [z for z in fh if z.strip()]
@@ -147,7 +168,7 @@ def leeren(ids, *, path: str | None = None) -> int:
             except OSError:
                 pass
             raise
-    return len(zeilen) - len(bleibt)
+    return len(zeilen) - len(bleibt) + befunde
 
 
 def zeilen(eintraege: list[dict]) -> list[str]:

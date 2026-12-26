@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 OLD = "0x380238347e58435f40b4da1f1a045a271d5838f5"
 NEW = "0xd63f988201a0bd184deab7d4e97b1717b25a5800"
+LARS_WALLET = "0x825c87f39ec42cfd717a1ed47764ad2a2c7d56a6"
 FOREIGN = "0x1111111111111111111111111111111111111111"
 PLACEHOLDERS = {"0x" + "0" * 40, "0x" + "0" * 39 + "1"}
 LISTS = ("scripts/gate_measure.py", "scripts/runden_auswertung.py",
@@ -55,20 +56,18 @@ def _entry(sender, tx):
     }
 
 
-def test_a_run_books_the_foreign_transfer_and_skips_the_own_one(pp, monkeypatch):
+def _run(pp, monkeypatch, *senders):
+    """One poller run over one transfer per sender: (booked senders, messages)."""
     cursor = 1_000_000
     eth = types.SimpleNamespace(block_number=cursor + 200,
                                 get_block=lambda n: {"timestamp": 1_760_000_000})
     monkeypatch.setattr(pp, "w3_client", lambda: types.SimpleNamespace(eth=eth))
-    saved = {}
+    saved, booked, messages = {}, [], []
     monkeypatch.setattr(pp, "load_state", lambda: {"last_block": cursor})
     monkeypatch.setattr(pp, "save_state", lambda s: saved.update(s))
-    monkeypatch.setattr(pp, "send_telegram", lambda text, **kw: True)
+    monkeypatch.setattr(pp, "send_telegram", lambda text, **kw: messages.append(text))
     monkeypatch.setattr(pp, "get_usdc_transfers", lambda a, b: [
-        _entry(OLD, "0x" + "01" * 32),
-        _entry(FOREIGN, "0x" + "02" * 32),
-    ])
-    booked = []
+        _entry(sender, "0x" + f"{n:02x}" * 32) for n, sender in enumerate(senders, 1)])
 
     async def record(tx_hash, from_addr, usdc_amount, block_num, timestamp):
         booked.append(from_addr)
@@ -76,5 +75,20 @@ def test_a_run_books_the_foreign_transfer_and_skips_the_own_one(pp, monkeypatch)
 
     monkeypatch.setattr(pp, "record_to_db", record)
     assert pp.main() == 0
-    assert booked == [FOREIGN]
     assert saved["last_block"] == cursor + 200, "an own transfer must not hold the cursor"
+    return booked, messages
+
+
+def test_a_run_books_the_foreign_transfer_and_skips_the_own_one(pp, monkeypatch):
+    booked, messages = _run(pp, monkeypatch, OLD, FOREIGN)
+    assert booked == [FOREIGN]
+    assert len(messages) == 1
+
+
+def test_a_transfer_from_lars_wallet_is_no_payment_and_no_deposit(pp, monkeypatch):
+    """record_to_db() writes the payment, the deposit and the credits. A transfer
+    of ours never gets there, so it is announced to nobody and credits nobody.
+    To buy credits with it, claim it at /credits/deposit, which asks no list."""
+    booked, messages = _run(pp, monkeypatch, LARS_WALLET, FOREIGN)
+    assert booked == [FOREIGN]
+    assert len(messages) == 1 and LARS_WALLET not in messages[0]

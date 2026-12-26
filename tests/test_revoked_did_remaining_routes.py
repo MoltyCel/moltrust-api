@@ -155,7 +155,7 @@ EVALUATIONS = "SELECT count(*) FROM aae_evaluations WHERE aae_ref = $1"
 
 
 async def _stored_envelope(issuer):
-    raw = uuid.uuid4().hex.encode()
+    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
     return await _db(
         "fetchrow",
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
@@ -279,8 +279,7 @@ async def test_incident_silence_probe(async_client, agents):
 # ── GET /music/verify/{credential_id} ───────────────────────────────────────
 
 class _MusicConn:
-    """The real connection, except that a music_credentials lookup returns
-    `row`: init_db.sql declares that table in a shape the route does not read."""
+    """The real connection, except that a music_credentials lookup returns `row`."""
 
     def __init__(self, conn, row):
         self._conn, self._row = conn, row

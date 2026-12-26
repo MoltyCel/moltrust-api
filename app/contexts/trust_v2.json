@@ -1,0 +1,161 @@
+{
+  "@context": {
+    "@version": 1.1,
+    "@protected": true,
+    "@vocab": "https://api.moltrust.ch/contexts/trust/v1#",
+    "AI system": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#AISystem"
+    },
+    "Ed25519": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#Ed25519"
+    },
+    "TrackRecordCredential": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#TrackRecordCredential"
+    },
+    "actions_denied": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#actions_denied"
+    },
+    "address": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#address"
+    },
+    "age_source": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#age_source"
+    },
+    "aiSystem": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#aiSystem"
+    },
+    "annexVComplete": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#annexVComplete"
+    },
+    "conformityStatement": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#conformityStatement"
+    },
+    "constraints": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#constraints"
+    },
+    "dataProtectionStatement": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#dataProtectionStatement"
+    },
+    "date": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#date"
+    },
+    "declarationStandard": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#declarationStandard"
+    },
+    "domains": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#domains"
+    },
+    "function": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#function"
+    },
+    "harmonisedStandards": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#harmonisedStandards"
+    },
+    "issuance": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#issuance"
+    },
+    "keyBinding": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#keyBinding"
+    },
+    "mandate": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#mandate"
+    },
+    "measured_at": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#measured_at"
+    },
+    "min_age_days": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#min_age_days"
+    },
+    "min_nonce": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#min_nonce"
+    },
+    "nonce": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#nonce",
+      "@protected": false
+    },
+    "not_after": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#not_after"
+    },
+    "not_before": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#not_before"
+    },
+    "note": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#note"
+    },
+    "notifiedBody": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#notifiedBody"
+    },
+    "onBehalfOf": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#onBehalfOf"
+    },
+    "place": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#place"
+    },
+    "provider": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#provider"
+    },
+    "publicKeyHex": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#publicKeyHex"
+    },
+    "reference": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#reference"
+    },
+    "reputation": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#reputation"
+    },
+    "reversibility": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#reversibility"
+    },
+    "role": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#role"
+    },
+    "scope": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#scope"
+    },
+    "score": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#score"
+    },
+    "signatory": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#signatory"
+    },
+    "soleResponsibilityStatement": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#soleResponsibilityStatement"
+    },
+    "source": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#source"
+    },
+    "spend_limit_usdc": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#spend_limit_usdc"
+    },
+    "thresholds": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#thresholds"
+    },
+    "total_ratings": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#total_ratings"
+    },
+    "trustProvider": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#trustProvider"
+    },
+    "usdc_volume": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#usdc_volume"
+    },
+    "validity": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#validity"
+    },
+    "verified": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#verified"
+    },
+    "wallet_address": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#wallet_address"
+    },
+    "wallet_age_days": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#wallet_age_days"
+    },
+    "wallet_chain": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#wallet_chain"
+    },
+    "wallet_tx_count": {
+      "@id": "https://api.moltrust.ch/contexts/trust/v1#wallet_tx_count"
+    }
+  }
+}

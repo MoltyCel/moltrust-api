@@ -1,0 +1,47 @@
+id: c-server-signers-budgeted
+titel: Every function that reaches a server signer claims a budget slot first or stands in a registry table with its reason
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_server_signers.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Class K1 (signing with a server key), ops KLASSEN-SWEEP-1219, 19.12.2026.
+  Earlier incidents of the class: POST /anchors/batch signed through
+  anchor_single_calldata without a slot from ANCHOR_DAILY_BUDGET (reported by
+  kta1kri, 01.12.2026, fixed 12.12.2026), and POST /reputation/rate signed
+  ERC-8004 giveFeedback through post_reputation_feedback / _WRITE_KEY without
+  one (reported by kta1kri, 19.12.2026, fixed in #1223). Both times
+  scripts/check_anchor_slot_before_signer.py stayed at 0 because it knew the
+  wallet only under the names it had been told. The class sweep of the same
+  day found a third path of the same kind: POST /identity/erc8004/register and
+  POST /identity/register with erc8004 true minted through
+  erc8004_register_for_platform -> register_onchain_agent with the KMS
+  registry signer and no slot; since this invariant it takes one from the same
+  counter, and a refused slot leaves the DID registered without the mint.
+  This check reads app/, scripts/, agents/, agent/, services/ and the
+  top-level Python files with the AST. Gas: a function that refers to a key
+  accessor or signing wrapper of BASE_WRITE_KEY, BASE_ANCHOR_KEY or the KMS
+  registry signer, to sign_transaction / send_raw_transaction /
+  sign_typed_data, reads one of those keys from the environment, hands a key
+  to a subprocess as ETH_PRIVATE_KEY or runs `cast send`, must call
+  _claim_anchor_slot or claim_budget above the first reference, and the
+  result must decide an `if` that returns or raises. Otherwise the function
+  stands in GAS_EXCEPTIONS with a kind (accessor, callers-checked,
+  admin-only, cli-only, flag-gated, import-time) and a reason. Signatures
+  with a server key (registry Ed25519, did:web VC key, receipt key) carry no
+  gas; every function that uses one stands in SIG_INVENTORY with whose
+  statement it signs. A table entry whose function no longer signs is a
+  finding too. scripts/check_anchor_slot_before_signer.py and its invariant
+  stay as they are. Positive and negative cases:
+  tests/test_check_server_signers.py; behaviour of the register paths (budget
+  used up, counter down, budget left, platform=test):
+  tests/test_erc8004_register_anchor_slot.py.

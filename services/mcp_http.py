@@ -35,13 +35,6 @@ from moltguard_mcp_tools import MOLTGUARD_URL, register_moltguard_tools  # noqa:
 # httpx ignore the base and go where nginx would send the call.
 _package.GUARD_PREFIX = MOLTGUARD_URL
 
-# The one tool where the local version has to win (ops FIX-MCP-VERIFY-GRUND-1223):
-# the package (1.3.3) calls every refused credential a failed signature, an
-# expired one and one of a revoked DID too. This line can go once the pinned
-# package names the reason itself; scripts/check_mcp_verify_reason.py asks the
-# assembled server and shows whether it does.
-mcp.remove_tool("moltguard_credential_verify")
-
 register_moltguard_tools(mcp)
 
 # Register MolCheck tools (read-only agent mandate verification), as molcheck_*
@@ -60,6 +53,11 @@ register_ads_tools(mcp)
 # /canary/* on the local API with the caller's own key.
 from canary_mcp_tools import register_canary_tools  # noqa: E402
 register_canary_tools(mcp)
+
+# Our services count limits per address: tell them who is calling, not that it
+# was this process (ops FIX-MCP-RATELIMIT-1223).
+from caller_address import install as _name_the_caller  # noqa: E402
+_name_the_caller(mcp)
 
 # Override settings for HTTP deployment behind nginx
 # serverInfo.version in the initialize answer (ops REGISTRY-MCP, 01.12.2026).

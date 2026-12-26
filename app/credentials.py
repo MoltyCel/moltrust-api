@@ -105,6 +105,11 @@ def credential_type_refusal(credential_type: str, *, admin: bool) -> str | None:
 ISSUE_ANSWER_FIELDS = ("renew_at", "ipfs_cid", "ipfs_url")
 
 
+def signed_part(answer: dict) -> dict:
+    """The credential as signed, without the fields the issue answer adds."""
+    return {k: v for k, v in answer.items() if k not in ISSUE_ANSWER_FIELDS}
+
+
 def verify_credential(credential: dict) -> dict:
     """Verify a credential as presented, or as the issue answer handed it out.
 

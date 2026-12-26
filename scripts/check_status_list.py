@@ -57,8 +57,8 @@ ISSUING_CALLS = {"issue_credential", "issue_fantasy_lineup_credential"}
 #: directories too, among them the virtual environment.
 SOURCE_DIRS = ("app", "agent", "agents", "monitor", "moltbook", "operator", "scripts",
                "services", "workers")
-#: Their issue_credential is a helper that calls POST /credentials/issue.
-OVER_HTTP = {"mcp_server.py", "seed_ecosystem.py"}
+#: Its issue_credential is a helper that calls POST /credentials/issue.
+OVER_HTTP = {"mcp_server.py"}
 
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 

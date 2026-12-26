@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Do the API and MoltGuard log in to PostgreSQL without a password?
+"""Do the API, MoltGuard and the ambassador log in to PostgreSQL without a password?
 
-Runs on the server, as the account both services run under (ops
-FIX-ASVS-DB-ZUGANG-1223). Two questions:
+Runs on the server, as the account the services run under (ops
+FIX-ASVS-DB-ZUGANG-1223, FIX-DB-PASSWORT-SKRIPTE-1223). Two questions:
 
 1. Does PostgreSQL recognise that account on the local socket? Asked with every
    password source switched off. PostgreSQL 16 names the method it applied in
    `system_user`.
-2. Does either service hold a TCP connection to port 5432? Over TCP the server
+2. Does one of the services hold a TCP connection to port 5432? Over TCP the server
    asks for a password, so such a connection was opened with one.
 
 Prints one line per finding and the number of findings last. UNREADABLE and
@@ -19,12 +19,20 @@ import sys
 
 SOCKET_DIR = "/var/run/postgresql"
 EXPECTED = "peer:moltstack"
-UNITS = ("moltstack", "moltguard")
+UNITS = ("moltstack", "moltguard", "moltrust-agent")
 
 
 def tcp_sessions(ss_lines, pid: int) -> int:
-    """Connections in `ss -tnpH` output that belong to process `pid`."""
-    return sum(f"pid={pid}," in line for line in ss_lines)
+    """Connections in `ss -tnpeH` output that belong to process `pid`.
+
+    `ss` names the process only when it runs under our own account. For a service
+    with another account (ops FIX-MOLTGUARD-KONTO-1223) the account is compared,
+    which `ss -e` prints for every connection.
+    """
+    uid = process_uid(pid)
+    if uid == os.getuid():
+        return sum(f"pid={pid}," in line for line in ss_lines)
+    return sum(f"uid:{uid}" in line.split() for line in ss_lines)
 
 
 def findings(method: str, sessions: dict[str, int]) -> list[str]:
@@ -48,6 +56,10 @@ def socket_method() -> str:
     return (text.strip().splitlines() or ["no answer"])[-1]
 
 
+def process_uid(pid: int) -> int:
+    return os.stat(f"/proc/{pid}").st_uid
+
+
 def main_pid(unit: str) -> int:
     r = subprocess.run(["systemctl", "show", unit, "-p", "MainPID", "--value"],
                        capture_output=True, text=True, timeout=30)
@@ -60,7 +72,7 @@ def main() -> int:
     if silent:
         print("UNREADABLE: no process for " + ", ".join(silent))
         return 2
-    ss = subprocess.run(["ss", "-tnpH", "dport = :5432"],
+    ss = subprocess.run(["ss", "-tnpeH", "dport = :5432"],
                         capture_output=True, text=True, timeout=30, check=True)
     lines = ss.stdout.splitlines()
     found = findings(socket_method(), {u: tcp_sessions(lines, p) for u, p in pids.items()})

@@ -11,6 +11,7 @@ import datetime
 import pytest
 
 from agents import watchdog as wd
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 10, 21, 12, 0, tzinfo=UTC)

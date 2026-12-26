@@ -1,0 +1,55 @@
+id: c-challenge-non-ascii-refused
+titel: A challenge with a non-ASCII character is refused on register-pop and signup-did, never answered with a 500
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Four refused challenges against the served routes. Nothing is written: the
+  # challenge is checked before the database. The other fields are valid, and an
+  # answer counts only if it names the challenge, so a refusal over another
+  # field is a finding. A 429 or no answer is UNREADABLE, not green.
+  # /identity/first-key needs an API key; tests/test_challenge_non_ascii.py
+  # covers it, together with every later caller of verify_challenge.
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I -c '
+    import json, sys, urllib.error, urllib.request
+    bad = 0
+    for route in ("/identity/register-pop", "/auth/signup-did"):
+        for challenge in ("ä.1.a", "a.1.ä"):
+            body = {"public_key": "00" * 32, "challenge": challenge, "signature": "AA",
+                    "pow_nonce": "0", "display_name": "selftest", "platform": "test"}
+            req = urllib.request.Request("https://api.moltrust.ch" + route,
+                                         json.dumps(body).encode(),
+                                         {"Content-Type": "application/json",
+                                          "User-Agent": "moltrust-selftest/1.0"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    status, text = r.status, ""
+            except urllib.error.HTTPError as e:
+                status, text = e.code, e.read().decode("utf-8", "replace")
+            except OSError as e:
+                print("UNREADABLE %s: %s" % (route, type(e).__name__))
+                sys.exit(2)
+            if status == 429:
+                print("UNREADABLE %s: 429" % route)
+                sys.exit(2)
+            refused = (status == 400 and "invalid challenge: " in text.lower()
+                       or status == 422 and "\"challenge\"]" in text)
+            if not refused:
+                bad += 1
+                print("%s %s answered %d" % (route, ascii(challenge), status))
+    print(bad)
+    '
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-CHALLENGE-ASCII-1225, found in ERSTSCHLUESSEL-1224). Both
+  routes answered 500 internal_error to such a challenge, live on 24.12. and
+  again on 25.12. at 14:36:55 UTC. verify_challenge encoded the body as ASCII,
+  and hmac.compare_digest takes ASCII strings only. Nothing was let through,
+  but an input error of the caller was counted as an error of ours and stood
+  in the error log.

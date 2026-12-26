@@ -1,0 +1,27 @@
+id: c-form-input-not-on-telegram
+titel: Nothing a visitor types into the contact or reseller form reaches Telegram or the message files on the server
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_form_input_not_on_telegram.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026, ops FIX-FORMULAR-KOPIEN-1223, found by reading the code during
+  FIX-RESELLER-ANTRAG-FRIST-1223. A reseller application reached Telegram twice.
+  The notice of POST /reseller/apply carried company, name, e-mail address and
+  product description and left them in the decision register and the daily
+  filing. The mail agent read the mail copy and sent subject, summary and a
+  draft. The retention job deletes database rows only. Since the fix both ways
+  name the number of the application and nothing else. The check reads the two
+  forms and the subjects of their mails from the source, so a new form or a
+  changed subject is found before its first mail, and then the entries the
+  server wrote since 28.12.2026. Behaviour: tests/test_form_input_not_on_telegram.py;
+  negative cases: tests/test_check_form_input_not_on_telegram.py.

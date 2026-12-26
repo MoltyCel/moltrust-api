@@ -1,0 +1,15 @@
+{
+  "_comment": "Mail domains of catalogs, registries and gateways that review MCP servers. Their reviewers may ask for a test account (app/reviewer_access.py). An entry says who may ask. It does not say that the catalog lists, reviews or works with MolTrust. Adding a domain is a pull request on this file.",
+  "domains": [
+    {"domain": "amazon.com", "catalog": "AWS Marketplace"},
+    {"domain": "anthropic.com", "catalog": "Anthropic Connectors Directory"},
+    {"domain": "arcade.dev", "catalog": "Arcade"},
+    {"domain": "composio.dev", "catalog": "Composio"},
+    {"domain": "databricks.com", "catalog": "Databricks Marketplace"},
+    {"domain": "github.com", "catalog": "GitHub MCP Registry"},
+    {"domain": "ibm.com", "catalog": "IBM watsonx Orchestrate"},
+    {"domain": "microsoft.com", "catalog": "Microsoft MCP catalog"},
+    {"domain": "openai.com", "catalog": "OpenAI plugin directory"},
+    {"domain": "stacklok.com", "catalog": "Stacklok ToolHive"}
+  ]
+}

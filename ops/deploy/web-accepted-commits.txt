@@ -1,0 +1,3 @@
+# moltrust-web commits that reached main without a pull request and may deploy.
+# One per line: <40 hex commit> <who read it, when, why it may go live>
+# Read by scripts/web_commit_reviewed.py. A commit is added by pull request.

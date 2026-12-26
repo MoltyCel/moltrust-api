@@ -61,7 +61,7 @@ Q_ERC8004_NEWEST = "SELECT COALESCE(to_char(max(first_seen), 'YYYY-MM-DD'), '') 
 
 def psql_rows(sql: str) -> list[list[str]]:
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", os.environ.get("DB_USER", "moltstack"),
+        ["psql", "-U", os.environ.get("DB_USER", "moltstack"),
          "-d", os.environ.get("DB_NAME", "moltstack"), "-X", "-q", "-t", "-A",
          "-v", "ON_ERROR_STOP=1", "-c", sql],
         check=True, capture_output=True, text=True).stdout

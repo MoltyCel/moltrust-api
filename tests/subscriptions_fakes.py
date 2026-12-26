@@ -76,6 +76,12 @@ class _Conn:
             if "confirmed_at IS NOT NULL" in sql:
                 return 1 if row["confirmed_at"] else None
             return row["sent_at"]
+        if "UPDATE billing_email_confirmations SET confirmed_at" in sql:
+            row = d.confirmations[(a[0], a[1])]
+            if row["confirmed_at"]:
+                return None
+            row["confirmed_at"] = a[2]
+            return 1
         if "FROM billing_trial_claims WHERE payer_ref = $1" in sql and "LIKE 'used:%'" in sql \
                 and "SELECT 1" in sql:
             return 1 if any(c["payer_ref"] == a[0] and c["released_at"] is None
@@ -123,7 +129,8 @@ class _Conn:
         if "FROM billing_email_confirmations" in sql and "WHERE token_hash = $1" in sql:
             for (p, e), row in d.confirmations.items():
                 if row["token_hash"] == a[0]:
-                    return {"payer_ref": p, "email_norm": e, "sent_at": row["sent_at"]}
+                    return {"payer_ref": p, "email_norm": e, "sent_at": row["sent_at"],
+                            "confirmed_at": row["confirmed_at"]}
             return None
         if "SELECT stripe_subscription_id, tier FROM billing_subscriptions" in sql:
             for r in d.subs.values():
@@ -170,9 +177,6 @@ class _Conn:
                                              "confirmed_at": (d.confirmations.get((a[0], a[1])) or {}).get("confirmed_at")}
         elif "UPDATE billing_email_confirmations SET sent_at = to_timestamp(0)" in sql:
             d.confirmations[(a[0], a[1])]["sent_at"] = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
-        elif "UPDATE billing_email_confirmations SET confirmed_at" in sql:
-            row = d.confirmations[(a[0], a[1])]
-            row["confirmed_at"] = row["confirmed_at"] or a[2]
         elif "INSERT INTO billing_trial_claims" in sql:
             if not d.held(a[0], a[1]):
                 d.claims.append({"kind": a[0], "value": a[1], "payer_ref": a[2],

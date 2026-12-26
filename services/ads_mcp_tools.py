@@ -16,11 +16,12 @@ else runs, and the value is never echoed.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import re
 import sys
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SDK = os.path.join(os.path.dirname(_HERE), "sdk", "python", "src")
@@ -29,11 +30,14 @@ if _SDK not in sys.path:
 
 from moltrust_enforce import EnforceClient  # noqa: E402
 from moltrust_enforce.adapters.amazon_ads import (  # noqa: E402
-    DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, build_mandate,
+    DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, GuardOutcome, build_mandate,
 )
 
 from mcp.server.fastmcp import Context  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
+from pydantic import Field  # noqa: E402
 
+from mcp_refusal import KEY_REQUIRED, Refused, next_step  # noqa: E402
 from molcheck_mcp_tools import _scan, SecretShapedInput  # noqa: E402
 
 API_URL = os.environ.get("MOLTRUST_API_URL", "http://127.0.0.1:8000")
@@ -122,14 +126,13 @@ def _reject_secrets(**inputs: Any) -> Optional[str]:
     return None
 
 
-def _refusal(field: str) -> str:
-    return json.dumps({
-        "error": "credential_shaped_input_rejected",
-        "detail": "MolTrust Ads tools take the tool name, its arguments and your account "
-                  "state, never Amazon or MolTrust credentials. Send your MolTrust key as "
-                  "the X-API-Key header of the MCP connection.",
-        "field": field,
-    })
+def _refusal(field: str) -> Refused:
+    return Refused(
+        "credential_shaped_input_rejected",
+        "MolTrust Ads tools take the tool name, its arguments and your account "
+        "state, never Amazon or MolTrust credentials. Send your MolTrust key as "
+        "the X-API-Key header of the MCP connection.",
+        "Take the value out of the field and call again.", field=field)
 
 
 def _usd_to_cents(value: Any, label: str) -> int:
@@ -203,11 +206,40 @@ def _request_api_key(ctx) -> Optional[str]:
     return key or None
 
 
-def run_check(api_key: str, profile: dict, tool: str, arguments: dict,
-              context: Optional[dict], client: Any = None) -> dict:
+def _decide(api_key: str, profile: dict, tool: str, arguments: dict,
+            context: Optional[dict], client: Any = None) -> GuardOutcome:
     p = _profile_from_dict(profile)
     enforce = client or EnforceClient(API_URL, api_key=api_key)
-    outcome = AmazonAdsGuard(enforce, p).decide(tool, arguments or {}, context or {})
+    return AmazonAdsGuard(enforce, p).decide(tool, arguments or {}, context or {})
+
+
+def _no_verdict(outcome: GuardOutcome) -> Optional[Refused]:
+    """The refusal when the API gave no verdict: plan used up, key refused, outage.
+
+    The SDK turns that into a DENY of its own, so the call to Amazon stays blocked.
+    It is still no finding about the call, and the client has to see that. A forbid
+    the server did give for another part of the call stands as the answer, and so
+    does its 403 for a tool no mandate can grant (`_ads_boundary` in app/main.py).
+    """
+    forbidding = [c for c in outcome.checks if c.disposition == "forbid"]
+    if not forbidding or any(c.verdict.from_server or "tool_never_grantable" in c.verdict.reason
+                             for c in forbidding):
+        return None
+    reason = forbidding[0].verdict.reason
+    http = re.match(r"server returned HTTP (\d{3})", reason)
+    status = int(http.group(1)) if http else 503
+    step = ("The plan may be used up: GET https://api.moltrust.ch/ads/plan shows it, "
+            "ads_onboard names the plans." if status == 402 else next_step(status))
+    return Refused("no_verdict", reason, f"Do not send the call to Amazon. {step}",
+                   disposition="forbid", tool=outcome.tool)
+
+
+def run_check(api_key: str, profile: dict, tool: str, arguments: dict,
+              context: Optional[dict], client: Any = None) -> dict:
+    return _as_dict(_decide(api_key, profile, tool, arguments, context, client))
+
+
+def _as_dict(outcome: GuardOutcome) -> dict:
     return {
         "disposition": outcome.disposition,
         "reason": outcome.reason,
@@ -223,10 +255,29 @@ def run_check(api_key: str, profile: dict, tool: str, arguments: dict,
     }
 
 
+READ_ONLY = ToolAnnotations(readOnlyHint=True)
+# Counts one check against the plan of the key. It moves no money and changes
+# nothing at Amazon.
+COUNTS_A_CHECK = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
+
+# How long a mandate template without a date is valid. A fixed end date stood
+# here until 23.12.2026 and would have made every template expired from January.
+TEMPLATE_DAYS = 90
+
+
+def _template_dates(valid_from: Optional[str], valid_until: Optional[str]) -> tuple[str, str]:
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    start = valid_from or datetime.datetime.now(datetime.timezone.utc).strftime(fmt)
+    if valid_until:
+        return start, valid_until
+    begin = datetime.datetime.strptime(start, fmt)
+    return start, (begin + datetime.timedelta(days=TEMPLATE_DAYS)).strftime(fmt)
+
+
 def register_ads_tools(mcp) -> None:
     """Register ads_onboard, ads_mandate_template and ads_check on the shared server."""
 
-    @mcp.tool()
+    @mcp.tool(title="Amazon Ads: how to start", annotations=READ_ONLY)
     async def ads_onboard() -> str:
         """How an agent starts with MolTrust Ads: verdicts (allow / hold / forbid) on Amazon
         Ads MCP tool calls before they run. Plans, key sign-up, SDK, endpoints. No input,
@@ -234,47 +285,58 @@ def register_ads_tools(mcp) -> None:
         """
         return json.dumps(ONBOARDING, indent=2)
 
-    @mcp.tool()
-    async def ads_mandate_template(account_ids: list, brands: list,
-                                   daily_budget_cap_usd: float = 500,
-                                   hold_threshold_usd: float = 200,
-                                   total_daily_budget_cap_usd: float = 2000,
-                                   period_budget_cap_usd: float = 15000,
-                                   max_bid_usd: float = 5,
-                                   max_bid_change_percent: float = 25,
-                                   valid_from: str = "2026-10-01T00:00:00Z",
-                                   valid_until: str = "2026-12-31T23:59:59Z",
-                                   tools: Optional[list] = None,
-                                   mandate_id: str = "ads-mandate-1",
-                                   principal_did: str = "did:moltrust:<your agency DID>",
-                                   principal_public_key: str = "<ed25519 public key, hex>",
-                                   approvers: Optional[list] = None) -> str:
+    @mcp.tool(title="Amazon Ads: build a mandate", annotations=READ_ONLY)
+    async def ads_mandate_template(
+            account_ids: Annotated[list, Field(
+                description="advertiserAccountId or profileId values the agent may act on, "
+                            "as strings.")],
+            brands: Annotated[list, Field(
+                description="Brand names the agent may touch, as your account state spells them.")],
+            daily_budget_cap_usd: Annotated[float, Field(
+                description="Largest daily budget of one campaign, in USD. Above it: forbid.")] = 500,
+            hold_threshold_usd: Annotated[float, Field(
+                description="Daily budget in USD above which a person named in `approvers` "
+                            "has to approve. At most the daily cap.")] = 200,
+            total_daily_budget_cap_usd: Annotated[float, Field(
+                description="Largest sum of all daily budgets on the account after a change, "
+                            "in USD.")] = 2000,
+            period_budget_cap_usd: Annotated[float, Field(
+                description="Largest lifetime or monthly budget of one campaign, in USD.")] = 15000,
+            max_bid_usd: Annotated[float, Field(
+                description="Largest bid on one target, in USD.")] = 5,
+            max_bid_change_percent: Annotated[float, Field(
+                description="Largest change of a bid in one step, in percent.")] = 25,
+            valid_from: Annotated[Optional[str], Field(
+                description="Start as RFC 3339 UTC second, e.g. 2027-01-01T00:00:00Z. "
+                            "Default: now.")] = None,
+            valid_until: Annotated[Optional[str], Field(
+                description="End as RFC 3339 UTC second; after it every call is forbidden. "
+                            "Default: 90 days after the start.")] = None,
+            tools: Annotated[Optional[list], Field(
+                description="Amazon Ads MCP tool names the agent may call. Default: all that "
+                            "ads_onboard lists under documented_tools.")] = None,
+            mandate_id: Annotated[str, Field(
+                description="Your own identifier for this mandate, free text.")] = "ads-mandate-1",
+            principal_did: Annotated[str, Field(
+                description="DID of the agency that gives the mandate, "
+                            "e.g. did:moltrust:a1b2c3d4e5f60718.")] = "did:moltrust:<your agency DID>",
+            principal_public_key: Annotated[str, Field(
+                description="The agency's Ed25519 public key, 64 hex characters. "
+                            "Never the private key.")] = "<ed25519 public key, hex>",
+            approvers: Annotated[Optional[list], Field(
+                description="Who may approve a hold: objects with did, public_key and "
+                            "role.")] = None) -> str:
         """Build an ads profile and its AAE mandate for one or more Amazon Ads accounts.
 
-        Pure: nothing is stored. Returns `profile` (pass it to ads_check) and `mandate`
-        (what /enforce/check evaluates).
-
-        Args:
-            account_ids: advertiserAccountId / profileId values the agent may act on
-            brands: brands the agent may touch
-            daily_budget_cap_usd: largest daily campaign budget; above it: forbid
-            hold_threshold_usd: above it a person named in `approvers` must approve
-            total_daily_budget_cap_usd: sum of daily budgets on the account after a change
-            period_budget_cap_usd: largest lifetime or monthly budget
-            max_bid_usd: largest bid
-            max_bid_change_percent: largest bid change per step, in percent
-            valid_from: RFC 3339 UTC second
-            valid_until: RFC 3339 UTC second; after it every call is forbidden
-            tools: allowed tool names (default: all documented in ads_onboard)
-            mandate_id: your identifier for this mandate
-            principal_did: the agency's DID
-            principal_public_key: the agency's Ed25519 public key, hex
-            approvers: [{"did", "public_key", "role"}] who may approve a hold
+        Nothing is stored. Returns JSON with `profile` (pass it to ads_check) and `mandate`
+        (what POST /enforce/check evaluates). Money in the profile is in cents. Free, no
+        API key.
         """
         err = _reject_secrets(account_ids=account_ids, brands=brands, approvers=approvers)
         if err:
-            return _refusal(err)
+            raise _refusal(err)
         try:
+            valid_from, valid_until = _template_dates(valid_from, valid_until)
             p = profile_from_args(
                 mandate_id=mandate_id, account_ids=account_ids, brands=brands,
                 daily_budget_cap_usd=daily_budget_cap_usd, hold_threshold_usd=hold_threshold_usd,
@@ -285,41 +347,49 @@ def register_ads_tools(mcp) -> None:
                 principal_public_key=principal_public_key, approvers=approvers)
             mandate = build_mandate(p)
         except (ValueError, TypeError) as e:
-            return json.dumps({"error": "invalid_profile", "detail": str(e)})
+            raise Refused("invalid_profile", str(e),
+                          "Correct what the detail names and call again.") from None
         return json.dumps({"profile": profile_to_dict(p), "mandate": mandate,
                            "grants": len(mandate["grants"]),
                            "note": "Money values in the profile are cents; percent values "
                                    "basis points."}, indent=2)
 
-    @mcp.tool()
-    async def ads_check(profile: dict, tool: str, arguments: dict,
-                        context: Optional[dict] = None,
-                        ctx: Optional[Context] = None) -> str:
+    @mcp.tool(title="Amazon Ads: check a call before it runs", annotations=COUNTS_A_CHECK)
+    async def ads_check(
+            profile: Annotated[dict, Field(
+                description="The `profile` object from ads_mandate_template, unchanged.")],
+            tool: Annotated[str, Field(
+                description="Name of the Amazon Ads MCP tool the agent wants to call, "
+                            "e.g. campaign_management-update_campaign_budget.")],
+            arguments: Annotated[dict, Field(
+                description="The arguments of that call as the agent would send them. "
+                            "Amazon credentials are refused.")],
+            context: Annotated[Optional[dict], Field(
+                description="Your view of the account: campaigns {id: {brand, daily_budget}}, "
+                            "targets {id: {brand, bid}}, ad_groups, account_daily_total, money "
+                            "in cents. What the check cannot derive counts as unknown and ends "
+                            "in forbid.")] = None,
+            ctx: Optional[Context] = None) -> str:
         """Allow / hold / forbid for one intended Amazon Ads MCP tool call, before it runs.
 
-        Needs your MolTrust API key as the X-API-Key header of the MCP connection (free key:
-        POST https://api.moltrust.ch/auth/signup). Counts against your plan like any check.
-        Never send Amazon credentials: they are refused.
-
-        Args:
-            profile: the `profile` object from ads_mandate_template
-            tool: the Amazon Ads MCP tool name, e.g. campaign_management-update_campaign_budget
-            arguments: the tool arguments exactly as your agent would send them
-            context: your view of the account — campaigns {id: {brand, daily_budget(cents)}},
-                     targets {id: {brand, bid(cents)}}, ad_groups, account_daily_total(cents).
-                     Values the check cannot derive count as unknown and end in forbid.
+        Returns JSON with `disposition`, `reason`, one entry per single check and `next`, the
+        step that follows. Needs your MolTrust API key as the X-API-Key header of the MCP
+        connection (free key: POST https://api.moltrust.ch/auth/signup). Counts against your
+        plan like any check. Never send Amazon credentials: they are refused.
         """
         err = _reject_secrets(tool=tool, arguments=arguments, context=context, profile=profile)
         if err:
-            return _refusal(err)
+            raise _refusal(err)
         key = _request_api_key(ctx)
         if not key:
-            return json.dumps({"error": "api_key_required",
-                               "detail": "Send your MolTrust API key as X-API-Key on the MCP "
-                                         "connection. Free key: POST "
-                                         "https://api.moltrust.ch/auth/signup."})
+            raise Refused("api_key_required", "This tool needs an API key.", KEY_REQUIRED)
         try:
-            result = await asyncio.to_thread(run_check, key, profile, tool, arguments, context)
-            return json.dumps(result, indent=2)
+            outcome = await asyncio.to_thread(_decide, key, profile, tool, arguments, context)
         except (KeyError, TypeError, ValueError) as e:
-            return json.dumps({"error": "invalid_input", "detail": f"{type(e).__name__}: {e}"})
+            raise Refused("invalid_input", f"{type(e).__name__}: {e}",
+                          "Pass the profile from ads_mandate_template unchanged and the "
+                          "arguments as the agent would send them.") from None
+        refused = _no_verdict(outcome)
+        if refused:
+            raise refused
+        return json.dumps(_as_dict(outcome), indent=2)

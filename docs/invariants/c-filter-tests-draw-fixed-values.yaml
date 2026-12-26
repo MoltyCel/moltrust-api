@@ -22,5 +22,8 @@ herkunft: >
   or digits for an API key, and a random tag starts like that in 38 of
   20,000,000 cases, so about 1 % of the runs were red without an error. It came
   with #1326 the same day, which turned the assertion around. The filter is
-  right and stays; the test has a fixed seed now. Trigger and silence:
+  right and stays; the test has a fixed seed now. Two more tests with the same
+  defect were listed as open until 24.12.2026 (ops
+  FIX-TEST-ZUFALL-FILTER-1223, red run 51434231673); the list is gone, so a new
+  one is a problem at once. Trigger and silence:
   tests/test_check_filter_test_draws.py.

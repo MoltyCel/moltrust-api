@@ -28,6 +28,7 @@ setInterval(() => { if (active) loadOverview(); }, 30000);
 def test_the_current_tree_and_policy_pass():
     assert check.check_tree(_ROOT) == []
     assert check.check_policy() == []
+    assert check.check_long_password() == []
 
 
 @pytest.mark.parametrize("sql", [
@@ -58,6 +59,48 @@ def test_a_typed_start_password_is_found():
     generated = typed.replace("body.password", "password_policy.new_start_password()")
     assert check.typed_start_password("x.py", generated) == []
     assert check.typed_start_password("x.py", "from app.reseller import create_reseller\n") == []
+
+
+def test_a_route_that_drops_unknown_fields_is_found():
+    refuse = '    ignored_fields.refuse(body, "hint")\n'
+    create = "    await R.create_reseller(conn, body.login, start, 1)\n"
+    head = '@router.post("/create")\nasync def f(conn, body):\n'
+    assert check.drops_unknown_fields("x.py", head + refuse + create) == []
+    for body in (create, create + refuse, create + "    # ignored_fields.refuse(body)\n"):
+        assert "f creates a reseller without" in check.drops_unknown_fields("x.py", head + body)[0]
+    # a script has no request body, and another route creates no reseller
+    assert check.drops_unknown_fields("x.py", "async def f(conn, body):\n" + create) == []
+    assert check.drops_unknown_fields("x.py", head + "    return 1\n") == []
+
+
+def test_a_compare_that_lets_the_error_out_is_found():
+    call = "return bcrypt.checkpw(pw.encode(), h)\n"
+    def tried(error, body=call):
+        return f"def f(pw, h):\n    try:\n        {body}    except {error}:\n        return False\n"
+    assert check.uncaught_compares("x.py", tried("ValueError")) == ([], 1)
+    assert check.uncaught_compares("x.py", tried("(TypeError, ValueError)")) == ([], 1)
+    for source in ("def f(pw, h):\n    " + call, tried("KeyError"),
+                   # in the handler, not in the body it covers
+                   "def f(pw, h):\n    try:\n        g()\n    except ValueError:\n        " + call):
+        problems, seen = check.uncaught_compares("x.py", source)
+        assert seen == 1 and "without a ValueError handler" in problems[0]
+    # a fixed password that only spends the time cannot be too long
+    assert check.uncaught_compares("x.py", 'bcrypt.checkpw(b"timing", h)\n') == ([], 0)
+
+
+def test_a_password_check_that_raises_or_cuts_is_found(monkeypatch):
+    from app import admin_auth, reseller
+
+    def raises(user, password):
+        if len(password) > 72:
+            raise ValueError("password cannot be longer than 72 bytes")
+        return True
+    monkeypatch.setattr(admin_auth, "verify_password", raises)
+    monkeypatch.setattr(reseller, "_password_matches", lambda pw, h: pw[:72] == "x" * 72)
+    assert check.check_long_password() == [
+        "admin: a password of 73 bytes gives ValueError, not False",
+        "reseller: a password of 73 bytes gives True, not False"]
+    assert "invariant-probe" not in admin_auth.ADMIN_USERS
 
 
 def test_reading_or_comparing_the_hash_is_not_a_writer():

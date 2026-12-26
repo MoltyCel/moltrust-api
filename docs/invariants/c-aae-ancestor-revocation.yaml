@@ -1,0 +1,50 @@
+id: c-aae-ancestor-revocation
+titel: Eine Delegationskette mit widerrufenem oder unklarem Vorgaenger wird beim Einreichen und bei jeder Auswertung abgelehnt
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Liest app/main.py und app/enforcement/evaluator.py im Checkout (= deployter
+  # Stand) und ruft die Pruefung der Vorgaenger mit ersetzter Statusabfrage auf.
+  # Kein Netz, keine Datenbank, schreibt nichts.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_ancestor_revocation.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026, eigener Fund (VEKTOR-ELTERNSTATUS-1223), behoben mit
+  FIX-AAE-ELTERNWIDERRUF-1224. POST /vc/aae/submit pruefte die Kette, uebersprang
+  aber das revocation_check der Vorgaenger, und POST /vc/aae/evaluate fragte nur
+  den Status des vorgelegten AAE ab. Ein Kind bekam weiter ALLOW, wenn der
+  Eltern-AAE widerrufen war oder die Statusstelle 503 antwortete.
+  draft-kroehl-agentic-trust-aae-03 §2.4 verlangt die Ablehnung, §5 Schritt 9
+  prueft die ganze Kette. /enforce/check lehnte beides schon ab.
+
+  Seitdem: submit antwortet 422 mit code ancestor_revoked oder
+  ancestor_revocation_unknown und speichert nichts. evaluate fragt jeden
+  Vorgaenger bei jedem Aufruf neu und antwortet DENY mit denselben Codes, weil
+  der Widerruf nach dem Einreichen kommen kann. Die Stelle zum Nachfragen steht im
+  Eltern-AAE; submit legt sie in aae_envelope_ancestors ab.
+
+  Bestand: Zu Ketten, die vorher gespeichert wurden, gibt es diese Angabe nicht.
+  Der gespeicherte Umschlag nennt vom Eltern-AAE nur die Kennung, sein Status
+  laesst sich also nicht ermitteln. evaluate antwortet DENY mit
+  ancestors_not_recorded; der Inhaber laesst den AAE unter neuer Kennung neu
+  ausstellen und reicht ihn mit ancestor_jws ein. Umschlaege ohne Delegation sind
+  nicht betroffen.
+
+  Ein Vorgaenger ohne revocation_check nennt keine Stelle zum Nachfragen und
+  bekommt kein Urteil; so liest es auch /enforce/check.
+
+  Ergaenzt 25.12.2026 (ops DEFEKT-API-1224, externe Meldung vom 24.12.2026):
+  evaluate fragte die Registry nur nach dem Aussteller des vorgelegten AAE. War
+  die DID widerrufen, die einen Vorgaenger ausgestellt hatte, blieb es bei ALLOW,
+  waehrend /enforce/check die Kette ablehnte. Seitdem antwortet evaluate DENY mit
+  ancestor_issuer_revoked. submit lehnte den Fall schon vorher ab.
+  Verhalten an den Endpunkten: tests/test_aae_ancestor_revocation.py, beide Proben
+  fuer diesen Pruefer: tests/test_check_ancestor_revocation.py.

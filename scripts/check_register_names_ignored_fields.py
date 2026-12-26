@@ -42,8 +42,6 @@ EXEMPT = {
         "admin-only (ADMIN_KEY), no public caller",
     ("app/main.py", "github_auth_callback"):
         "GitHub login redirect, there is no request body",
-    ("app/main.py", "erc8004_dual_register"):
-        "still silent: outside ops FIX-FELDER-STILL-1223, proposed as its own job",
     ("app/test_harness/routes.py", "invoke"):
         "harness call, the shadow agent is a side effect and no registration",
 }

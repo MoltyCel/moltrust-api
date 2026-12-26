@@ -38,5 +38,6 @@ herkunft: >
   installierten deploy.sh zwei Antworten ohne Datenbank vor, die sie abweisen
   muss, und fragt danach beide laufenden Dienste mit derselben Probe. Meldet
   sie OHNE DATENBANK mit Code 200, laeuft der Dienst und erreicht PostgreSQL
-  nicht. War die Datenbank beim Start der API weg, verbindet sie sich erst nach
-  einem Neustart wieder.
+  nicht. War die Datenbank beim Start der API weg, versucht die API es seit ops
+  DEFEKT-API-START-OHNE-DB-1224 alle fuenf Sekunden selbst wieder; bleibt der
+  Befund, ist PostgreSQL weiter weg.

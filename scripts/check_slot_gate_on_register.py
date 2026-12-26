@@ -43,6 +43,8 @@ EXEMPT = {
         "admin-only (ADMIN_KEY), each agent gets its own new key without an account",
     ("app/main.py", "github_auth_callback"):
         "GitHub login: the request carries no API key, so there is no account",
+    ("app/reviewer_access.py", "claim_reviewer_access"):
+        "test account for a catalog reviewer: no API key in the request, the route issues it",
     ("app/test_harness/routes.py", "invoke"):
         "shadow agent for a bridged foreign DID, no API key",
 }

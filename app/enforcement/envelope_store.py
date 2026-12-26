@@ -111,6 +111,31 @@ _INSERT_SQL = """
 """
 
 
+# The ancestors a delegated envelope was accepted with, one row per envelope. The
+# signed bytes name only the id of the parent; the place to ask for its revocation is
+# in the parent, which the caller hands over once, at submit. A table beside
+# aae_envelopes, because that one is append-only.
+# Same table as migrations/2026-12-25_aae_envelope_ancestors.sql.
+ENSURE_ANCESTORS_SQL = """
+    CREATE TABLE IF NOT EXISTS aae_envelope_ancestors (
+        aae_ref     varchar(100) PRIMARY KEY,
+        ancestors   jsonb        NOT NULL CHECK (jsonb_typeof(ancestors) = 'array'),
+        recorded_at timestamptz  NOT NULL DEFAULT now()
+    )
+"""
+
+
+async def ensure_ancestors_table(conn: asyncpg.Connection) -> None:
+    await conn.execute(ENSURE_ANCESTORS_SQL)
+
+
+async def stored_ancestors(conn: asyncpg.Connection, aae_ref: str) -> Optional[list]:
+    """The recorded ancestors, parent first, or None when there is no record."""
+    raw = await conn.fetchval(
+        "SELECT ancestors FROM aae_envelope_ancestors WHERE aae_ref = $1", aae_ref)
+    return json.loads(raw) if isinstance(raw, str) else raw
+
+
 async def persist_envelope(
     conn: asyncpg.Connection,
     *,
@@ -125,6 +150,7 @@ async def persist_envelope(
     raw_canonical: bytes,
     issuer_trust_tier: str,
     evaluator_version: Optional[str] = None,
+    ancestors: Optional[list] = None,
 ) -> str:
     """Persistiert einen AAE-Envelope; gibt den vom Trigger gesetzten aae_ref zurück.
 
@@ -132,19 +158,28 @@ async def persist_envelope(
     raw_canonical = die EXAKTEN signierten JWS-payload-Bytes (D-1 Acceptance-Gate) —
     NICHT app-seitig re-serialisiert (sonst Signatur-Bypass). scope_canonical bleibt
     JCS(scope) für den single_use-Unique-Index.
+
+    `ancestors` are the records verify_aae_jws returns for a delegated AAE. They are
+    written in the same transaction; a delegated envelope without them is denied at
+    evaluate.
     """
     validate_envelope(mandate, constraints, validity)
     if not isinstance(raw_canonical, (bytes, bytearray)):
         raise EnvelopeValidationError("raw_canonical must be bytes (the exact signed JWS payload)")
     scope = mandate.get("scope", mandate)
     scope_canonical = canonical_scope(scope)
-    row = await conn.fetchrow(
-        _INSERT_SQL,
-        aae_id, issuer_did, envelope_signature,
-        json.dumps(mandate), json.dumps(constraints), json.dumps(validity),
-        scope_canonical, aae_version, taxonomy_version, evaluator_version,
-        bytes(raw_canonical), issuer_trust_tier,
-    )
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            _INSERT_SQL,
+            aae_id, issuer_did, envelope_signature,
+            json.dumps(mandate), json.dumps(constraints), json.dumps(validity),
+            scope_canonical, aae_version, taxonomy_version, evaluator_version,
+            bytes(raw_canonical), issuer_trust_tier,
+        )
+        if ancestors:
+            await conn.execute(
+                "INSERT INTO aae_envelope_ancestors (aae_ref, ancestors) VALUES ($1, $2::jsonb)",
+                row["aae_ref"], json.dumps(ancestors))
     return row["aae_ref"]
 
 

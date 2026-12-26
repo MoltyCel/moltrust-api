@@ -16,9 +16,8 @@ When that description reached the page the check went green on a coincidence.
 And the comparison underneath it was wrong in the first place. Glama indexes the
 GitHub repository, which declares the package's 48 tools — name for name the 48
 Glama shows. The origin exposes 53 because `services/mcp_http.py` adds five
-moltproof_* tools that live in this repository and ship to nobody. Smithery
-lists the remote at origin and says 53; Glama lists the package and says 48;
-both are right about different questions. Comparing them raised a drift alarm
+moltproof_* tools that live in this repository and ship to nobody. Glama
+lists the package and says 48, which is right. Comparing the two raised a drift alarm
 for an architecture decision and advised a re-index that would have changed
 nothing.
 """
@@ -81,11 +80,20 @@ def test_the_proof_and_card_checks_run_on_sunday():
 
 def _page(indexed_tools: int, stray_counts=()) -> str:
     """A listing page carrying `indexed_tools` indexed tools, plus any number of
-    unrelated "N tools" strings of the kind the real page is full of."""
-    blocks = "".join(f"<div>tool_{i}Arguments</div><div>tool_{i}Output</div>"
-                     for i in range(indexed_tools))
+    unrelated "N tools" strings of the kind the real page is full of. The check
+    against a saved real page is tests/test_watchdog_glama_listing.py."""
+    links = "".join(f'<a href="/mcp/servers/MoltyCel/moltrust-mcp-server/tools/{n}">{n}</a>'
+                    for n in sorted(_names(indexed_tools)))
     strays = "".join(f"<span>{n} tools</span>" for n in stray_counts)
-    return f"<html><body>{blocks}{strays}</body></html>"
+    return f"<html><body>{links}{strays}</body></html>"
+
+
+def _names(count: int) -> set:
+    return {f"tool_{i}" for i in range(count)}
+
+
+def _packaged(count: int):
+    return lambda: (_names(count), "")
 
 
 def _serving(page: str):
@@ -98,7 +106,7 @@ def test_the_listing_matching_the_package_is_quiet(monkeypatch):
     exposing 53 is not drift, it is mcp_http adding five moltproof_* tools that
     ship to nobody."""
     monkeypatch.setattr("agents.watchdog.httpx.get", _serving(_page(PACKAGED)))
-    monkeypatch.setattr("agents.watchdog._package_mcp_tool_count", lambda: (PACKAGED, ""))
+    monkeypatch.setattr("agents.watchdog._package_mcp_tools", _packaged(PACKAGED))
     result = _check_glama(HOSTED)
     assert result["ok"] is True
     assert "package == listing" in result["detail"]
@@ -110,7 +118,7 @@ def test_the_hosted_count_alone_never_decides(monkeypatch):
     architecture decision, and advised a re-index that would have changed
     nothing. The origin count may appear in the message; it may not decide it."""
     monkeypatch.setattr("agents.watchdog.httpx.get", _serving(_page(PACKAGED)))
-    monkeypatch.setattr("agents.watchdog._package_mcp_tool_count", lambda: (PACKAGED, ""))
+    monkeypatch.setattr("agents.watchdog._package_mcp_tools", _packaged(PACKAGED))
     for hosted in (PACKAGED, HOSTED, HOSTED + 20):
         assert _check_glama(hosted)["ok"] is True, hosted
 
@@ -119,10 +127,10 @@ def test_drift_is_reported_when_the_listing_lags_the_package(monkeypatch):
     """The real staleness case: the package gained a tool, Glama has not
     re-crawled the repository yet."""
     monkeypatch.setattr("agents.watchdog.httpx.get", _serving(_page(PACKAGED)))
-    monkeypatch.setattr("agents.watchdog._package_mcp_tool_count", lambda: (PACKAGED + 1, ""))
+    monkeypatch.setattr("agents.watchdog._package_mcp_tools", _packaged(PACKAGED + 1))
     result = _check_glama(HOSTED)
     assert result["ok"] is False
-    assert "has not re-crawled" in result["detail"]
+    assert "not on Glama: tool_48" in result["detail"]
 
 
 def test_our_own_description_text_does_not_make_the_check_green(monkeypatch):
@@ -131,7 +139,7 @@ def test_our_own_description_text_does_not_make_the_check_green(monkeypatch):
     number appeared anywhere on the page."""
     monkeypatch.setattr("agents.watchdog.httpx.get",
                         _serving(_page(PACKAGED, stray_counts=(53, 3, 7, 11, 19))))
-    monkeypatch.setattr("agents.watchdog._package_mcp_tool_count", lambda: (PACKAGED + 1, ""))
+    monkeypatch.setattr("agents.watchdog._package_mcp_tools", _packaged(PACKAGED + 1))
     result = _check_glama(HOSTED)
     assert result["ok"] is False, "a count from our own description went green"
 
@@ -142,7 +150,7 @@ def test_an_unimportable_package_is_reported_not_skipped(monkeypatch):
     not importing is ours and silences the comparison for good. Run from an
     interpreter without it installed, the whole check read as a success."""
     monkeypatch.setattr("agents.watchdog.httpx.get", _serving(_page(PACKAGED)))
-    monkeypatch.setattr("agents.watchdog._package_mcp_tool_count",
+    monkeypatch.setattr("agents.watchdog._package_mcp_tools",
                         lambda: (None, "ModuleNotFoundError: no module named ..."))
     result = _check_glama(HOSTED)
     assert result["ok"] is False
@@ -151,13 +159,13 @@ def test_an_unimportable_package_is_reported_not_skipped(monkeypatch):
     assert "pip install" in result["detail"], "and say what fixes it"
 
 
-def test_the_real_counter_hands_back_a_reason_with_the_number():
+def test_the_real_reader_hands_back_a_reason_with_the_names():
     """The signature is a pair on purpose — a bare None told the alert nothing
     about why, and an alert that cannot name its cause gets ignored."""
-    from agents.watchdog import _package_mcp_tool_count
+    from agents.watchdog import _package_mcp_tools
 
-    count, why = _package_mcp_tool_count()
-    assert (count is None) == bool(why), (count, why)
+    names, why = _package_mcp_tools()
+    assert (names is None) == bool(why), (names, why)
 
 
 def test_an_unparseable_page_is_a_skip_not_drift(monkeypatch):
@@ -165,7 +173,7 @@ def test_an_unparseable_page_is_a_skip_not_drift(monkeypatch):
     monkeypatch.setattr("agents.watchdog.httpx.get",
                         lambda *a, **k: type("R", (), {"text": "<html></html>"})())
     result = _check_glama(HOSTED)
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "skipped" in result["detail"]
 
 
@@ -174,7 +182,7 @@ def test_glama_being_down_is_a_skip_not_drift(monkeypatch):
         raise TimeoutError("nope")
     monkeypatch.setattr("agents.watchdog.httpx.get", boom)
     result = _check_glama(HOSTED)
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "unreachable" in result["detail"]
 
 
@@ -236,7 +244,7 @@ def test_an_index_being_down_is_a_skip(monkeypatch):
         raise TimeoutError("nope")
     monkeypatch.setattr("agents.watchdog.httpx.get", boom)
     result = check_registry_matches_pypi()
-    assert result["ok"] is True
+    assert result["ok"] is None and result["unverifiable"] is True
     assert "skipped" in result["detail"]
 
 
@@ -334,7 +342,7 @@ def test_an_unreachable_origin_is_a_skip(monkeypatch):
     monkeypatch.setattr("agents.watchdog._mcp_session", boom)
     results = check_withheld_rendering()
     assert len(results) == 1
-    assert results[0]["ok"] is True
+    assert results[0]["ok"] is None and results[0]["unverifiable"] is True
     assert "skipped" in results[0]["detail"]
 
 
@@ -372,7 +380,7 @@ def test_a_route_that_did_not_answer_is_not_a_rendering_alarm(monkeypatch):
             "Agent ID 21351 not found on ERC-8004 IdentityRegistry.")
     results = {r["surface"]: r for r in check_withheld_rendering()}
     erc = results["Withheld/moltrust_erc8004"]
-    assert erc["ok"] is True
+    assert erc["ok"] is None and erc["unverifiable"] is True
     assert "did not answer" in erc["detail"]
     # The other three carry no such marker, so the same text is still an alarm
     # for them — the exemption is per probe, not a blanket amnesty.

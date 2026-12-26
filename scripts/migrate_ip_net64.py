@@ -63,8 +63,7 @@ def main(argv=None) -> int:
 
     import psycopg2
 
-    conn = psycopg2.connect(host="localhost", dbname=os.environ.get("DB_NAME", "moltstack"),
-                            user="moltstack", password=os.environ.get("MOLTSTACK_DB_PW", ""))
+    conn = psycopg2.connect(dbname=os.environ.get("DB_NAME", "moltstack"), user="moltstack")
     conn.set_session(readonly=not args.apply)
     cur = conn.cursor()
     total = 0

@@ -14,6 +14,7 @@ signatures), until ops OPENAPI-FILTER-1209 tightened its borders. Third case of 
   detached signature (now exempt by name, like `signature`).
 """
 import base64
+import random
 import re
 import secrets
 from pathlib import Path
@@ -37,9 +38,30 @@ def test_negative_control_forty_characters_on_their_own_are_redacted():
 
 
 def test_random_base64url_is_never_redacted():
+    """The seed is fixed: about two draws in a million look like an API key and are redacted,
+    so fresh ones made this red in 1 % of the runs (ops FIX-TEST-ZUFALL-FILTER-1223)."""
+    rng = random.Random(1209)
     for _ in range(N):
-        tag = _b64u(secrets.token_bytes(32))
+        tag = _b64u(rng.getrandbits(256).to_bytes(32, "big"))
         assert scrub_secrets({"x": tag}) == {"x": tag}
+
+
+# The draw that made CI run 51434231673 (23.12.2026) red: "sk-" and 30 letters or digits, the
+# form of an API key.
+UNLUCKY = ("sk-" + "YlR1fK2f4VfwlGzEEjw1BlZyklxT7I", "-bPW-XM7D0")
+
+
+def test_an_unlucky_draw_does_not_fail_the_test_above(monkeypatch):
+    raw = base64.urlsafe_b64decode("".join(UNLUCKY) + "=")
+    monkeypatch.setattr(secrets, "token_bytes", lambda n=None: raw)
+    test_random_base64url_is_never_redacted()
+
+
+def test_a_value_in_the_form_of_an_api_key_is_still_redacted():
+    """The filter cannot tell such a draw from a key and keeps the key safe."""
+    key, rest = UNLUCKY
+    assert scrub_secrets({"x": key + rest}) == {"x": "[REDACTED]" + rest}
+    assert scrub_secrets({"x": key}) == {"x": "[REDACTED]"}
 
 
 def test_the_challenge_nonce_is_never_redacted():

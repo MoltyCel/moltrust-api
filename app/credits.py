@@ -36,6 +36,9 @@ ENDPOINT_COSTS = {
     "GET /join": 0,
     "POST /auth/signup": 0,
     "POST /auth/signup-did": 0,
+    # Test accounts for catalog reviewers (ops ARCADE-KATALOG-1223).
+    "POST /auth/reviewer-access": 0,
+    "POST /auth/reviewer-access/claim": 0,
     "GET /auth/github": 0,
     "GET /auth/github/callback": 0,
     "GET /skills": 0,
@@ -208,6 +211,10 @@ async def deduct_credits(conn, did: str, amount: int, reference: str):
 
 async def transfer_credits(conn, from_did: str, to_did: str, amount: int, reference: str):
     """Atomic agent-to-agent transfer. Locks rows in sorted order to prevent deadlocks."""
+    # The credits of a reviewer account are for the review (app/reviewer_access.py).
+    from app.reviewer_access import is_reviewer_did
+    if await is_reviewer_did(conn, from_did):
+        raise ValueError("Credits of a reviewer test account cannot be transferred")
     dids = sorted([from_did, to_did])
     # Lock both rows in deterministic order
     for d in dids:

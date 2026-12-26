@@ -46,7 +46,7 @@ inspect `decision` and `reason`, never the HTTP status.
   "trust_score": 34.0,
   "min_score_required": 60,
   "score_source": "behavioral",
-  "register_url": "https://moltrust.ch/register"
+  "register_url": "https://api.moltrust.ch/identity/register-pop"
 }
 ```
 
@@ -59,7 +59,7 @@ inspect `decision` and `reason`, never the HTTP status.
   "reason": "score_withheld",
   "trust_score": null,
   "min_score_required": 50,
-  "register_url": "https://moltrust.ch/register"
+  "register_url": "https://api.moltrust.ch/identity/register-pop"
 }
 ```
 
@@ -77,7 +77,7 @@ for a softer policy.
   "reason": "agent_not_found",
   "trust_score": null,
   "min_score_required": 50,
-  "register_url": "https://moltrust.ch/register"
+  "register_url": "https://api.moltrust.ch/identity/register-pop"
 }
 ```
 

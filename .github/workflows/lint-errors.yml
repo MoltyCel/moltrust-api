@@ -11,6 +11,10 @@
 # line) and agents/voice_gate.py:854 (F821 on a string annotation that names a
 # function-local import, a false positive marked in the source).
 #
+# It reads the whole repository since 24.12.2026 (ops FIX-SEED-SKRIPT-1224).
+# Until then it named four directories, and seed_ecosystem.py in the root used
+# `os` without importing it: it had failed on every start since March.
+#
 # Separate file, not a job in fork-ci.yml, so it can be made a required check
 # without renaming anything there. Guarded by
 # docs/invariants/c-lint-error-class-gated.yaml.
@@ -42,4 +46,4 @@ jobs:
           python-version: '3.12'
       - run: pip install ruff==0.17.8
       - name: ruff check --select E9,F63,F7,F82
-        run: ruff check --select E9,F63,F7,F82 --output-format=concise app/ agents/ scripts/ monitor/
+        run: ruff check --select E9,F63,F7,F82 --output-format=concise .

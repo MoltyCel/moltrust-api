@@ -1,0 +1,30 @@
+id: c-blog-text-matches-pages
+titel: Every blog card shows the title and description of its page, no card leads to a redirect page, and no feed text is escaped twice
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_blog_index_text.py
+erwartung:
+  operator: contains
+  wert: "BLOG TEXT MATCHES ITS PAGES"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-BLOG-UEBERSICHT-1223, found while closing ops
+  FIX-PREDICTION-DOKU-1223). generate_blog_index.py escaped the description a
+  second time, and the card of the prediction guide showed "net P&amp;L" as
+  visible text on https://moltrust.ch/blog/. The generator now resolves the
+  references of the page and escapes once on output. The check reads the served
+  files with a parser of its own. A fix of the generator reaches the page only
+  after root has installed the copy under /usr/local/lib/moltrust
+  (c-blog-index-root-copy), so a red result right after a deploy can mean that
+  the copy is still the old one. Since 25.12.2026 (ops
+  FIX-BLOG-STUB-KARTE-1224) a card for a page that only redirects is a problem
+  too; until then the check only counted it, and aip-comparison.html stood on
+  the index with its file name as the title. Trigger and silence:
+  tests/test_check_blog_index_text.py; the generator itself:
+  tests/test_generate_blog_index.py.

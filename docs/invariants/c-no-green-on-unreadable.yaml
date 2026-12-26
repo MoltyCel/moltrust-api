@@ -28,6 +28,10 @@ herkunft: >
   auch kein Beleg, und der Lauf nennt am Ende, wie viele Oberflaechen nicht
   gelesen wurden. Diese Deklaration ist der einzige Ausweg, den das
   Pruefskript gelten laesst.
+  Seit 23.12.2026 (ops SMITHERY-WATCHDOG-1223) nur noch mit "ok": None.
+  "ok": True neben "unverifiable": True ist ein eigener Befund (DECLARED).
+  Anlass: registry.smithery.ai loeste nicht mehr auf, unser Eintrag war
+  entfernt, und die Pruefungen antworteten weiter ok.
   Die Wächterliste in scripts/check_green_on_unreadable.py ist Teil der
   Pruefung: eine dort deklarierte Datei, die es nicht mehr gibt, ist ein
   Befund und keine Notiz.

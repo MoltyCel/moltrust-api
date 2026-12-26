@@ -4,8 +4,9 @@ Origin: price decision by Lars on 2026-12-16, corrected the same day (variant A)
 Two lines: agent plans (Base, Scale, unchanged) and verifier plans priced per
 receipt. Verifier Free: 10,000 receipts a month without a card, above that
 USD 1 per 10,000 with a card on file (verifier_usage). Verifier Pro: USD 399 for
-1,000,000, USD 1 per 10,000 above, SLA 99.9 %, 12 months retention, several
-users. 4-week trial on Base, Scale and Pro, without a card, cancel monthly.
+1,000,000, USD 1 per 10,000 above, SLA 99.9 %, several users. 4-week trial on
+Base, Scale and Pro, without a card, cancel monthly. The customer stores the
+receipts and MolTrust keeps no copy, so no plan names a retention period.
 moltrust.ch/pricing.html states the same numbers; moltrust-web
 tests/test_pricing_consistency.py checks the web side.
 """
@@ -76,8 +77,20 @@ def test_card_rules():
 def test_pro_terms():
     pro = VERIFIER_PLANS["plans"]["verifier_pro"]
     assert pro["sla"] == "99.9%"
-    assert pro["receipt_retention_months"] == 12
     assert pro["multiple_users"] is True
+
+
+def test_no_plan_promises_to_keep_receipts():
+    """ops PLANS-FELDER-1223: retention_months and receipt_retention_months said 12,
+    while MolTrust stores no receipt and pricing.html says so."""
+    def retention_keys(node):
+        if isinstance(node, dict):
+            return [k for k in node if "retention" in k] + [
+                hit for v in node.values() for hit in retention_keys(v)]
+        return []
+
+    assert retention_keys({"plans": {"base": {"retention_months": 12}}}) == ["retention_months"]
+    assert retention_keys(_plans()) == []
 
 
 def test_verifier_plans_are_not_checkout_tiers():

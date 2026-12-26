@@ -1463,9 +1463,10 @@ def collected_class(check: str) -> str | None:
 def queue_notice(findings: list[dict], now: datetime.datetime) -> dict:
     """Route red findings: three kinds ring, the rest go in the report.
 
-    The queue is a file, deliberately. The collected report is the consumer and
-    lives outside this module; a producer that called Telegram itself would be a
-    second sender, which is the thing the volume rule is for.
+    The queue is a file, deliberately: a producer that called Telegram itself
+    would be a second sender, which is the thing the volume rule is for. A red
+    that stays is reported by c-supervise-red-named, from the run history; these
+    rows hold the detail. The digest reads only what app/notices.py wrote here.
     """
     reds = [f for f in findings if f["light"] == RED]
     immediate = [(f, exception_for(f["check"])) for f in reds]

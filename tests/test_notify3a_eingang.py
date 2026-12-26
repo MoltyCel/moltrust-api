@@ -23,6 +23,8 @@ T0 = dt.datetime(2026, 10, 27, 20, 0, tzinfo=dt.timezone.utc)
 @pytest.fixture(autouse=True)
 def _own_state_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("MOLTRUST_NOTIFY_STATE_DIR", str(tmp_path / "selftest"))
+    # The inbox also hands out data/notices.jsonl, and other tests write to it.
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
 
 
 # --- the inbox itself -------------------------------------------------------

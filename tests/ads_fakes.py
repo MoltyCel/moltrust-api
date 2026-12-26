@@ -23,13 +23,16 @@ class FakeDB:
         self.ev_ops: dict = {}        # (account_ref, month_key, op_id) -> kind
         self.ev_meter: dict = {}      # (account_ref, month_key, kind) -> {used, overage, warned_80_at}
         self.ev_overage: list = []    # (account_ref, month_key, op_id)
+        self.confirmed: set = set()   # account_ref with a confirmed mail address
 
     # -- helpers for tests
     def add_key(self, key, payer_ref=None, email="buyer@example.com", customer=None,
-                owner_did=None):
+                owner_did=None, confirmed=True):
         self.api_keys[key] = {"payer_ref": payer_ref, "email": email, "owner_did": owner_did}
         if payer_ref:
             self.accounts.setdefault(payer_ref, {"stripe_customer_id": customer, "email": email})
+            if confirmed:
+                self.confirmed.add(payer_ref)
 
     def key_row(self, forms):
         """The row for `key = ANY(forms)` (app/api_key_store.py). Rows are seeded
@@ -92,6 +95,8 @@ class FakeConn:
             return d.agent_payer.get(a[0])
         if "SELECT email FROM accounts WHERE payer_ref" in sql:
             return (d.accounts.get(a[0]) or {}).get("email")
+        if "FROM billing_email_confirmations" in sql and "confirmed_at IS NOT NULL" in sql:
+            return 1 if a[0] in d.confirmed else None
         if "SELECT kind FROM evidence_ops" in sql:
             return d.ev_ops.get((a[0], a[1], a[2]))
         if "SELECT used FROM evidence_meter" in sql:

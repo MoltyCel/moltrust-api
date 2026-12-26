@@ -19,9 +19,11 @@ import pytest
 psycopg2 = pytest.importorskip("psycopg2")
 
 from agents import proof_post as pp  # noqa: E402
+from app import zahlungen_split  # noqa: E402
 
 OWN_TEST_WALLET = "0xd8f5bB747f7459BF3e1cc1aD041E2cA57B946C38"  # as the poller may spell it
 OWN_OLD_SIGNER = "0x380238347e58435f40b4da1f1a045a271d5838f5"
+LARS_WALLET = "0x825c87f39ec42cfd717a1ed47764ad2a2c7d56a6"  # tops up our test wallet
 STRANGER = "0x" + "a1" * 20
 PAY_TO = "0xd63f988201a0bd184deab7d4e97b1717b25a5800"
 
@@ -105,6 +107,25 @@ def test_a_week_of_our_own_payments_is_zero(ledger):
     ledger.pay(OWN_OLD_SIGNER, "0.39", path="/api/credential/issue")
     m = pp.measure()
     assert (m["x402_count"], m["x402_usdc"]) == (0, 0.0)
+
+
+def test_a_payment_from_lars_wallet_is_ours(ledger):
+    """23.10.2026: 5 USDC from this wallet were booked as revenue and removed by
+    hand (migrations/2026-10-23_s4_remove_own_transfer.sql)."""
+    ledger.pay(LARS_WALLET, "5", path="/vc/skill/issue")
+    ledger.pay(STRANGER, "0.01")
+    m = pp.measure()
+    assert (m["x402_count"], m["x402_usdc"]) == (1, 0.01)
+    assert (m["x402_own_count"], m["x402_own_usdc"]) == (1, 5.0)
+
+
+def test_the_daily_stats_list_a_payment_from_lars_wallet_as_internal(ledger):
+    ledger.pay(LARS_WALLET, "5", path="/vc/skill/issue")
+    ledger.pay(STRANGER, "0.01")
+    with ledger.conn.cursor() as cur:
+        cur.execute(zahlungen_split.SQL_ZEILE, {"eigen": zahlungen_split.eigene_adressen()})
+        values = [float(v) for v in cur.fetchone()]
+    assert values == [1, 0.01, 0.01, 1, 5.0, 5.0], "external n/usdc/total, internal n/usdc/total"
 
 
 def test_foreign_payments_all_count(ledger):
