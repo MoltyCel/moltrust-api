@@ -12,7 +12,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from typing import Annotated, Literal
+from typing import Annotated
 import uuid, datetime; import datetime as _dt; import httpx, os, re, asyncpg, json, asyncio, logging, time, hashlib, secrets, urllib.parse
 
 
@@ -2431,7 +2431,7 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
         return _referral.referrer_did_shape(v)
 
     # The basic version (ops CHINA-BASIC-1226, app/basic_version.py).
-    anchor: Literal["base", "none"] = Field(
+    anchor: _basic_version.Anchor = Field(
         default="base",
         description="base (default): MolTrust records the registration and the credentials on the "
                     "Base blockchain. none: the basic version. Nothing is ever written to a "
@@ -2513,7 +2513,7 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
 @limiter.limit("60/minute")
 async def register_challenge(
         request: Request,
-        anchor: Literal["base", "none"] = Query(
+        anchor: _basic_version.Anchor = Query(
             default="base", description="none: the next steps for the basic version")):
     """Issue a stateless PoP challenge for keyless registration (no API key).
 

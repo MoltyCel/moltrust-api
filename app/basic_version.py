@@ -38,13 +38,15 @@ tests/test_basic_version.py tries each detour.
 from __future__ import annotations
 
 import pathlib
+from typing import Literal
 
 import asyncpg
 from fastapi.responses import JSONResponse
 
 from app.credits import resolve_endpoint_key
 
-ANCHOR_BASE = "base"
+# The field `anchor` of the registration.
+Anchor = Literal["base", "none"]
 ANCHOR_NONE = "none"
 
 # The state of an anchor that will never be made. "pending" would promise one.
