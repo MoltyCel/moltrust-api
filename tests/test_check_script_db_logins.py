@@ -5,6 +5,7 @@ scan's own cases, and a few real programs run up to their connect call.
 """
 import asyncio
 import importlib.util
+import os
 import pathlib
 import subprocess
 import sys
@@ -112,7 +113,23 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(scan.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(
         stdout=answers[cmd[0]], returncode=0))
+    (home / "cron.d").mkdir()
+    monkeypatch.setattr(scan, "SYSTEM_CRON", (home / "crontab", home / "cron.d"), raising=False)
     return answers
+
+
+@pytest.fixture
+def closed(tmp_path):
+    """A directory that another account keeps to itself."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads every directory")
+    d = tmp_path / "closed"
+    d.mkdir()
+    for name in ("service.conf", "run.sh"):
+        (d / name).write_text("x\n")
+    d.chmod(0)
+    yield d
+    d.chmod(0o700)
 
 
 def test_a_finding_outside_the_repo_is_named(server, capsys):
@@ -134,6 +151,58 @@ def test_an_unreadable_crontab_is_not_zero_findings(monkeypatch, capsys):
     monkeypatch.setattr(scan.subprocess, "run", refused)
     assert scan.main([]) == 2
     assert capsys.readouterr().out.startswith("UNREADABLE")
+
+
+def test_a_path_of_another_account_does_not_end_the_check(server, closed, capsys):
+    """The daily run of 26.12.2026 04:12Z ended UNREADABLE and named nothing."""
+    server["systemctl"] = f"{{ path=/usr/sbin/x ; argv[]=/usr/sbin/x -f {closed}/service.conf }}\n"
+    server["crontab"] = "0 3 * * * ~/scripts/backup.sh\n"
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "~/scripts/backup.sh:1 names a network host for the database", "1"]
+
+
+def test_a_program_that_cannot_be_read_is_a_finding(server, closed, capsys):
+    server["crontab"] = "0 3 * * * ~/closed/run.sh\n0 4 * * * ~/bin/run\n"
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "~/closed/run.sh: not readable (PermissionError)", "1"]
+
+
+def test_unreadable_names_what_could_not_be_read(monkeypatch, capsys):
+    def refused(cmd, **k):
+        raise subprocess.CalledProcessError(1, cmd)
+    monkeypatch.setattr(scan.subprocess, "run", refused)
+    assert scan.main([]) == 2
+    assert capsys.readouterr().out.startswith("UNREADABLE: crontab -l: CalledProcessError")
+
+
+def test_a_login_in_the_cron_line_itself_is_named(server, tmp_path, capsys):
+    """/etc/cron.d/moltrust-probe-gc until 26.12.2026: psql itself, no program to open."""
+    server["crontab"] = "0 1 * * * psql -h 127.0.0.1 -U moltstack -c 'select 1'\n"
+    (tmp_path / "cron.d" / "probe-gc").write_text(
+        "# psql -h localhost\n"
+        '0 4 * * * moltstack /usr/bin/psql -h localhost -U moltstack -d moltstack -c "DELETE FROM t"\n')
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "crontab:1 names a network host for the database",
+        "~/cron.d/probe-gc:2 names a network host for the database", "2"]
+
+
+def test_a_cron_line_over_the_socket_is_silent(server, tmp_path, capsys):
+    (tmp_path / "cron.d" / "probe-gc").write_text(
+        '0 4 * * * moltstack /usr/bin/psql -U moltstack -d moltstack -c "DELETE FROM t"\n')
+    # cron skips names with a dot
+    (tmp_path / "cron.d" / "probe-gc.bak").write_text("0 4 * * * moltstack psql -h localhost\n")
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == ["0"]
+
+
+def test_programs_the_system_cron_starts_are_read(server, tmp_path, capsys):
+    (tmp_path / "crontab").write_text("0 4 * * * moltstack /home/moltstack/scripts/backup.sh\n")
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "~/scripts/backup.sh:1 names a network host for the database", "1"]
 
 
 # ── real programs up to the connect call ──
