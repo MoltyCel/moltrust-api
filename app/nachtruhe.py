@@ -9,8 +9,9 @@ app/notify.py asks grund() for every message it is about to post. Without a
 reason the message goes into a queue on disk (halten()) and the sender is told
 it was handled, so it neither retries nor logs a failure. scripts/endpoint_probe.py
 runs every five minutes and calls zustellen(): from 08:00 on the queue goes out,
-plain messages together as one, a draft with buttons on its own, because its
-buttons act on that one message. An entry leaves the queue only after Telegram
+plain messages together as one, a draft on its own: its buttons act on that one
+message, and the line Lars copies to release a social draft has to stay
+copyable. An entry leaves the queue only after Telegram
 took it.
 
 Which kinds pass at night is a column of the table in app/meldungsarten.py. Two
@@ -38,6 +39,9 @@ _logger = logging.getLogger("moltrust.nachtruhe")
 
 ZONE = ZoneInfo("Europe/Zurich")
 NACHT_AB, NACHT_BIS, ZUSTELLEN_AB = 22, 7, 8
+# Drafts without buttons (app/social_drafts.py). Joined with others they can run
+# over one Telegram message, and a cut inside <pre> shows Lars the tags as text.
+EINZELN = ("social-entwurf",)
 DRINGEND = re.compile(r"^[ \t]*(?:[-!] ?)?DRINGEND (Ausfall|Geld|Sicherheitsvorfall)\b *[:,]", re.M)
 
 
@@ -194,8 +198,12 @@ def _uhr(d: dict) -> str:
         return "ohne Zeit"
 
 
+def _einzeln(d: dict) -> bool:
+    return bool(d.get("reply_markup")) or d.get("art") in EINZELN
+
+
 def uebersicht(eintraege: list[dict]) -> str:
-    """One HTML message for everything without buttons."""
+    """One HTML message for everything that is not a draft."""
     teile = [f"<b>Tagesübersicht Server</b>, über Nacht zurückgehalten ({len(eintraege)}):"]
     for d in eintraege:
         text = d["text"] if d.get("parse_mode") == "HTML" else html.escape(d["text"])
@@ -220,16 +228,16 @@ def zustellen(now: dt.datetime | None = None) -> int:
     # One overview per chat: the four channels may share one chat or not.
     je_chat: dict[str, list[dict]] = {}
     for d in offen:
-        if not d.get("reply_markup"):
+        if not _einzeln(d):
             je_chat.setdefault(notify.chat_id_for(d["kanal"]), []).append(d)
     for gruppe in je_chat.values():
         if notify.nachtpost_senden(uebersicht(gruppe), channel=gruppe[0]["kanal"], art="nachtpost",
                                    parse_mode="HTML")[0]:
             weg += gruppe
     for d in offen:
-        if d.get("reply_markup"):
+        if _einzeln(d):
             ok, mid = notify.nachtpost_senden(d["text"], channel=d["kanal"], art="nachtpost",
-                                              parse_mode=d.get("parse_mode"), reply_markup=d["reply_markup"])
+                                              parse_mode=d.get("parse_mode"), reply_markup=d.get("reply_markup"))
             if ok:
                 weg.append(d)
                 _nummer_nachtragen(d, mid)

@@ -157,6 +157,23 @@ def test_a_draft_keeps_its_buttons(tg):
     assert json.loads(tg[0]["reply_markup"]) == markup and tg[0]["text"] == "Entwurf"
 
 
+def test_a_social_draft_arrives_on_its_own_and_stays_releasable(tg, monkeypatch, tmp_path):
+    """ops SOCIAL-FREIGABE-1226: Lars copies the line out of the message. Joined
+    with the overview, a long draft was cut inside <pre>."""
+    from app import social_drafts
+    monkeypatch.setattr(social_drafts, "folder", lambda: str(tmp_path / "drafts"))
+    tg.um(NACHT)
+    notify.send_telegram("Treffer", channel=notify.STATS, art="listwatch-treffer")
+    nummer = social_drafts.offer("moltguard", ["moltbook"], ["Satz. " * 480], headline="Beitrag", title="Titel")
+    assert nummer and social_drafts.load(nummer)["status"] == social_drafts.OPEN and tg == []
+    assert nachtruhe.zustellen(z(ACHT)) == 2
+    assert len(tg) == 2 and "Treffer" in tg[0]["text"] and "BEITRAG-" not in tg[0]["text"]
+    text = tg[1]["text"]
+    assert f"<code>BEITRAG-{nummer} FREI</code>" in text
+    assert text.count("<pre>") == text.count("</pre>") == 1
+    assert tg[1]["parse_mode"] == "HTML" and "reply_markup" not in tg[1]
+
+
 def test_linkedin_draft_gets_its_real_id(tg, monkeypatch):
     from agents import linkedin_post
     notiert = []
