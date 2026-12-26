@@ -3680,6 +3680,7 @@ async def trust_gate(
              cold_start_score >= min_score                              → ALLOW (cold_start)
              cold_start_score <  min_score                              → DENY  insufficient_trust_score (cold_start)
     """
+    from app.basic_version import is_basic, with_notice
     from app.swarm.trust_score import compute_phase2_score
 
     # Validated before the lookup: _log_gate_event writes a row per call, so an
@@ -3726,7 +3727,7 @@ async def trust_gate(
                 "verified_at": verified_at,
             }
 
-        basic = await _basic_version.is_basic(conn, did)
+        basic = await is_basic(conn, did)
         result = await compute_phase2_score(did, conn)
         score = result.get("score")
         withheld = result.get("withheld", False)
@@ -3738,7 +3739,7 @@ async def trust_gate(
                     conn, did, "ALLOW", None, "behavioral", float(score),
                     min_score, allow_cold_start, context, caller_ip,
                 )
-                return _basic_version.with_notice(basic, {
+                return with_notice(basic, {
                     "did": did,
                     "decision": "ALLOW",
                     "trust_score": float(score),
@@ -3750,7 +3751,7 @@ async def trust_gate(
                 conn, did, "DENY", "insufficient_trust_score", "behavioral",
                 float(score), min_score, allow_cold_start, context, caller_ip,
             )
-            return _basic_version.with_notice(basic, {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "insufficient_trust_score",
@@ -3768,7 +3769,7 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", None, None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return _basic_version.with_notice(basic, {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "score_withheld",
@@ -3786,7 +3787,7 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", "cold_start", None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return _basic_version.with_notice(basic, {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "score_withheld",
@@ -3802,7 +3803,7 @@ async def trust_gate(
                 conn, did, "ALLOW", None, "cold_start", float(cs_score),
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return _basic_version.with_notice(basic, {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "ALLOW",
                 "trust_score": float(cs_score),
@@ -3816,7 +3817,7 @@ async def trust_gate(
             conn, did, "DENY", "insufficient_trust_score", "cold_start",
             float(cs_score), min_score, allow_cold_start, context, caller_ip,
         )
-        return _basic_version.with_notice(basic, {
+        return with_notice(basic, {
             "did": did,
             "decision": "DENY",
             "reason": "insufficient_trust_score",
