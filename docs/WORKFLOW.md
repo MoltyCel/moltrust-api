@@ -842,10 +842,13 @@ genannten Typ scheitert daran, prüfen konnte nur `verify_credential`.
   dem Signieren in das gespeicherte Credential. Ein so gespeichertes Credential
   besteht keinen Prüfer, auch `verify_credential` nicht.
 - **Korrektur:** Kontext in moltrust-web `contexts/trust/v1` (#308),
-  `eddsa-jcs-2022` für neue Credentials (moltrust-api #691, Spec
-  `docs/specs/2026-10-09_eddsa-jcs-2022-proof-SPEC.md`), Neuausstellung der
-  bestehenden danach (AQ3). Eine fremde Implementierung (Digital Bazaar) ist die
-  Gegenprobe, nicht `verify_credential` allein.
+  `eddsa-jcs-2022` für neue Credentials (ops FIX-NACHWEIS-FORMAT-1223, vorher
+  moltrust-api #691, Spec `docs/specs/2026-10-09_eddsa-jcs-2022-proof-SPEC.md`).
+  Sie nennen `contexts/trust/v2`, weil `trust/v1` neben dem neuen Proof nicht
+  als JSON-LD lesbar ist. Ältere und hybride Credentials bleiben gültig. Eine
+  fremde Implementierung (Digital Bazaar) ist die Gegenprobe, nicht
+  `verify_credential` allein; stündlich prüft
+  `docs/invariants/c-credential-proof-is-standard.yaml`.
 
 **Regel:** Ein Proof trägt den Typ des Verfahrens, mit dem er tatsächlich
 gerechnet wurde. Eine Änderung am Signierpfad gilt erst als fertig, wenn ein
@@ -905,6 +908,7 @@ Importieren oder Testen, darf damit nichts auslösen.
 - **2026-07-06 — V1.7**: **§15 defers an das kanonische Deploy-Runbook `moltrust-web/docs/website-deploy.md`** (neu adoptiert; Single Source of Truth). Dorthin gefaltet: §15.1 Host-Pinning-per-IP, exakter NOPASSWD-`install`-Scope, `deploy_page.sh --prebuilt`, §15.4 Content-Diff-Gate gegen `origin/main`, Per-Repo-PR-Mechanik (moltrust-web via gh; moltrust-api via GH_TOKEN/SSH). Neu dokumentiert: der **generierte-Index-Self-Heal-Contract** (Cron `/etc/cron.d/moltrust-blog-index` → `generate_blog_index.py`, */15 als root, regeneriert `blog/index.html` aus Post-Tags — `index.html` nie deployen, repo↔live-Index-Divergenz ist erwartet, kein Drift). GSC-Sitemap-Re-Submit = nicht-blockierender Report-Eintrag, kein Green-Path-Schritt. §15-Adoptionsnotiz korrigierte Ref §6.2→§15. Rein additiv/Pointer; keine bestehende §15-Regel entfernt.
 
 - **2026-06-30 — V1.6**: **§15 Web-Deploy (moltrust.ch / Blog)** — kanonisches Deploy-Runbook für die servierte Website. §15.1 Host-Mapping-Drift-Falle (`api.moltrust.ch` = `46.225.175.218` = `moltrust.ch`, EIN Server; `vcone` `178.104.48.73` ist eine andere VM mit **gleichem geklonten Hostname** `ubuntu-4gb-nbg1-1` — Host an IP/`sudo -n -l` festmachen, nie am Hostnamen; „Permission denied" → erst User prüfen). §15.2 Webroot `/var/www/html` (+ `/blog`) + **aktiver** NOPASSWD-`install`-Scope (bestätigt 30.06.26 — korrigiert die stale „nur vorgeschlagen"-Notiz). §15.3 4-Schritt-Ablauf (PR-Merge §11.1 → scp-Stage → install → Live-curl-Probe). §15.4 Diff-Gate gegen `origin/main` (nicht stale local). 30.06.26-Lehre: gemeldeter transparency.html-„Drift" war ein stale-local-main-Vergleichsartefakt, kein Server-Drift. Rein additiv; keine bestehende Regel geändert.
+- **2026-12-24 — V1.13**: **§16** Korrektur nachgetragen: neue Credentials mit `eddsa-jcs-2022` und `contexts/trust/v2`, Wächter c-credential-proof-is-standard.
 - **2026-10-10 — V1.12**: **§11.7** Nur `deploy.sh` fetcht im Checkout-Repository (auch nicht aus Arbeitsbäumen, sie teilen das `.git`); Reflog-Kennzeichen, 08:00-Zeile, eine Wiederholung bei „cannot lock ref“.
 - **2026-10-09 — V1.11**: **§18** Ein Modulrumpf definiert, er wirkt nicht; Prüfung `scripts/module_effects.py` in CI und 08:00-Meldung.
 - **2026-10-09 — V1.10**: **§17** Submit-Links: Titel ≤ 80 Zeichen (hart, mit Log-Vermerk), `%20` statt `+`, eine Meldung je Beitrag.

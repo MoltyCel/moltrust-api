@@ -4,8 +4,10 @@ Hybrid (dual) signature module for MolTrust.
 Issues credentials Ed25519-only by default. A credential carries a second,
 ML-DSA-65 (Dilithium3) proof only when the caller asks for it with
 `hybrid=True` (ops PQC-LIVE-W2, decision "Weg 2", Lars 06.12.2026). Without
-that request the output is byte-identical to the Ed25519-only credential this
-module produced before, whether or not ML-DSA keys are configured. With the
+that request it carries one W3C `eddsa-jcs-2022` proof, whether or not ML-DSA
+keys are configured (ops FIX-NACHWEIS-FORMAT-1223; app/crypto/data_integrity.py).
+Until then the single proof was labelled `Ed25519Signature2020`, and no
+standard verifier accepted it; those credentials keep verifying here. With the
 request and no way to sign the ML-DSA leg, dual_sign raises HybridUnavailable
 and the route answers 503; it never hands out an Ed25519-only credential
 instead.
@@ -15,8 +17,10 @@ Verifiers take the ML-DSA public key from the issuer's DID document
 from their own environment. A process that holds no ML-DSA private key can
 therefore verify a hybrid credential (audit K2, configuration B).
 
-Verification enforces the composite-signature contract the review required
-(IETF composite-sigs, BSI TR-02102-1):
+A hybrid credential keeps the older format, because no W3C cryptosuite binds an
+ML-DSA signature to an Ed25519 one. For it, and for every credential issued in
+that format, verification enforces the composite-signature contract the review
+required (IETF composite-sigs, BSI TR-02102-1):
 
   * The signed payload is the credential body PLUS the proof skeleton —
     i.e. every proof dict with its `proofValue` stripped. Binding the proof
@@ -59,7 +63,7 @@ import json
 import logging
 import os
 
-from app.crypto import dilithium
+from app.crypto import data_integrity, dilithium
 from app.crypto.proof_utils import (
     ED25519_PROOF_TYPE,
     DILITHIUM_PROOF_TYPE,
@@ -262,16 +266,18 @@ def _signed_payload(credential: dict, proof: dict, all_proofs: list[dict]) -> by
 def dual_sign(credential: dict, ed25519_key, *, hybrid: bool = False) -> dict:
     """Sign a credential with Ed25519 and, only if asked, also ML-DSA-65.
 
-    Both legs sign the credential body PLUS the proof skeleton (the proofs
-    with proofValue blanked), so the proof structure is bound into every
+    Without `hybrid` the credential gets one W3C eddsa-jcs-2022 proof.
+
+    With it, both legs sign the credential body PLUS the proof skeleton (the
+    proofs with proofValue blanked), so the proof structure is bound into every
     signature. Stripping a leg after issuance breaks the remaining signatures.
 
     Args:
         credential: the VC dict without a `proof` field.
         ed25519_key: a nacl.signing.SigningKey.
         hybrid: True only when the caller explicitly requested a hybrid
-            proof. False (default) gives the Ed25519-only credential, byte for
-            byte as before, regardless of any configured ML-DSA key.
+            proof. False (default) gives the Ed25519-only credential,
+            regardless of any configured ML-DSA key.
 
     Returns:
         The credential with `proof` set to a single proof dict (Ed25519-only)
@@ -286,6 +292,14 @@ def dual_sign(credential: dict, ed25519_key, *, hybrid: bool = False) -> dict:
         or credential.get("issuanceDate")
         or ""
     )
+
+    if not hybrid:
+        # `created` is validFrom, not the signing time: the leaf of the Base
+        # anchor is taken over it (scripts/verify_anchor.py, confirm-anchor.js).
+        credential["proof"] = data_integrity.eddsa_jcs_2022_proof(
+            credential, ed25519_key, created=now_str,
+            verification_method=f"{ISSUER_DID}#key-ed25519")
+        return credential
 
     # Build the proof metadata first (no proofValue yet).
     ed_meta = {
@@ -303,22 +317,15 @@ def dual_sign(credential: dict, ed25519_key, *, hybrid: bool = False) -> dict:
         "canonicalizationAlgorithm": "JCS",
     }
 
-    if hybrid:
-        require_hybrid_available()
+    require_hybrid_available()
 
     # The skeleton both legs will sign: all intended proofs, proofValue blank.
-    intended_proofs = [ed_meta, dil_meta] if hybrid else [ed_meta]
-    skeleton = _build_skeleton(credential, intended_proofs)
+    skeleton = _build_skeleton(credential, [ed_meta, dil_meta])
     payload = _canonicalize(skeleton, "JCS")
 
     # Ed25519 leg.
     ed_signed = ed25519_key.sign(payload)
     ed_meta["proofValue"] = ed_signed.signature.hex()
-
-    if not hybrid:
-        credential["proof"] = ed_meta
-        logger.debug("Credential signed Ed25519-only (no hybrid proof requested)")
-        return credential
 
     # Dilithium leg — signs the SAME payload (same skeleton) as Ed25519.
     dil_sig_bytes = dilithium.sign(payload)
@@ -336,7 +343,10 @@ def dual_sign(credential: dict, ed25519_key, *, hybrid: bool = False) -> dict:
 def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict | None = None) -> dict:
     """Verify a credential's proof(s) with composite-signature semantics.
 
-    Contract (fixes the review's downgrade/stripping blocker):
+    An eddsa-jcs-2022 proof is checked by the W3C standard and has to be the
+    only proof: this issuer never puts another one beside it.
+
+    Contract for the older format (fixes the review's downgrade/stripping blocker):
 
       * For JCS (new) credentials, each proof signs the credential body PLUS
         the proof skeleton (all proofs present, proofValue blanked). If a
@@ -378,7 +388,8 @@ def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict
     # ML-DSA key, so an Ed25519-only credential is not flagged. A stripped
     # hybrid credential fails anyway: its Ed25519 leg was signed over a
     # two-proof skeleton. PQC_ENFORCE remains as an explicit operator choice.
-    if _has_skeleton(proofs) and issuer_publishes_ml_dsa_key(issuer_did_document):
+    standard = any(p.get("type") == data_integrity.PROOF_TYPE for p in proofs)
+    if (standard or _has_skeleton(proofs)) and issuer_publishes_ml_dsa_key(issuer_did_document):
         if has_dual_signature(credential):
             results["pqc_policy"] = "satisfied"
         elif _pqc_enforce():
@@ -390,6 +401,25 @@ def verify_proof(credential: dict, ed25519_verify_key, issuer_did_document: dict
                          "proof is present",
                 "pqc_policy": "rejected",
             }
+
+    if standard:
+        presented = credential["proof"]
+        if isinstance(presented, list) and len(presented) != 1:
+            error = "a DataIntegrityProof has to be the only proof"
+        elif not data_integrity.is_eddsa_jcs_2022(proofs[0]):
+            error = f"Unknown cryptosuite: {proofs[0].get('cryptosuite')!r}"
+        else:
+            try:
+                error = data_integrity.problem(credential, proofs[0], ed25519_verify_key,
+                                               ED25519_KEY_IDS)
+            except Exception as e:
+                error = f"signed payload could not be rebuilt. {reference('proof verification', e)}"
+        check = {"type": "Ed25519", "cryptosuite": data_integrity.CRYPTOSUITE, "valid": error is None}
+        if error is not None:
+            check["error"] = results["error"] = error
+            results["valid"] = False
+        results["checks"].append(check)
+        return results
 
     for p in proofs:
         if not isinstance(p, dict):

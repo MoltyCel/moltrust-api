@@ -211,7 +211,8 @@ def test_credential_signed_before_the_guard_no_longer_verifies(ed25519_key, monk
     signature over that credential equally vouched for 2**53 and for 2**53+1.
     Verification now refuses the payload and reports the proof invalid.
     """
-    monkeypatch.setattr(hybrid, "require_safe_integers", lambda _v: None)
+    from app.crypto import data_integrity
+    monkeypatch.setattr(data_integrity, "require_safe_integers", lambda _v: None)
     vc = hybrid.dual_sign(_credential(2**53 + 1), ed25519_key)
     assert hybrid.verify_proof(vc, ed25519_key.verify_key)["valid"] is True
     monkeypatch.undo()

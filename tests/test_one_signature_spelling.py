@@ -6,6 +6,9 @@ valid, for a credential (hex) or a delegation token (base64url). The spelling
 that was issued keeps its answers.
 
 Signing keys are made for this process; the database is the sandbox.
+
+Since ops FIX-NACHWEIS-FORMAT-1223 a credential is signed in base58; hex is the
+spelling of the ones issued before and of hybrid ones.
 """
 import copy
 import os
@@ -16,8 +19,10 @@ import uuid
 import pytest
 import pytest_asyncio
 
-from scripts.check_one_signature_spelling import (b64url_respellings, check_credential,
-                                                  check_token, hex_respellings)
+from scripts.check_one_signature_spelling import (STORED_FORM, b64url_respellings,
+                                                  base58_respellings, check_credential,
+                                                  check_token, credential_respellings,
+                                                  hex_respellings)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MIGRATIONS = (ROOT / "migrations" / "2026-10-20_leak_canary.sql",
@@ -25,6 +30,7 @@ MIGRATIONS = (ROOT / "migrations" / "2026-10-20_leak_canary.sql",
 UNSIGNED = ("renew_at", "ipfs_cid", "ipfs_url")
 CAP = {"moltrust://agent/task/": {"exec/run": [{}]}}
 HEX_CASES = ("upper", "mixed", "space", "newline", "leading-tab")
+B58_CASES = ("space", "newline", "leading-tab", "no-prefix", "leading-zero", "hex", "base64url")
 B64_CASES = ("spare-bits", "padding", "foreign-character", "newline")
 
 
@@ -91,7 +97,7 @@ async def _event_count(issuer):
 
 # ------------------------------------------------------------- credentials
 
-@pytest.mark.parametrize("case", HEX_CASES)
+@pytest.mark.parametrize("case", B58_CASES)
 async def test_a_revoked_credential_is_valid_in_no_spelling(async_client, parties, case):
     from app.main import db_pool
     vc = await _issue(async_client, parties.counterparty, parties.counterparty_key)
@@ -104,11 +110,11 @@ async def test_a_revoked_credential_is_valid_in_no_spelling(async_client, partie
 
     as_issued = await _verify(async_client, vc)
     assert as_issued["valid"] is False and as_issued["revoked"] is True
-    respelled = await _verify(async_client, _spelled(vc, hex_respellings(pv)[case]))
+    respelled = await _verify(async_client, _spelled(vc, base58_respellings(pv)[case]))
     assert respelled["valid"] is False, respelled
 
 
-@pytest.mark.parametrize("case", HEX_CASES)
+@pytest.mark.parametrize("case", B58_CASES)
 async def test_a_canary_credential_is_valid_in_no_other_spelling(async_client, parties, case):
     issued = await _ok(await async_client.post(
         "/canary/issue", json={"counterparty_did": parties.counterparty, "on_leak": "hold"},
@@ -116,7 +122,7 @@ async def test_a_canary_credential_is_valid_in_no_other_spelling(async_client, p
     vc = {k: v for k, v in issued["credential"].items() if k not in UNSIGNED}
 
     respelled = await _verify(
-        async_client, _spelled(vc, hex_respellings(vc["proof"]["proofValue"])[case]))
+        async_client, _spelled(vc, base58_respellings(vc["proof"]["proofValue"])[case]))
     assert respelled["valid"] is False, "valid, and no lookup finds it"
 
     assert (await _verify(async_client, vc))["valid"] is True
@@ -125,9 +131,48 @@ async def test_a_canary_credential_is_valid_in_no_other_spelling(async_client, p
 
 async def test_the_refusal_names_the_spelling(async_client, parties):
     vc = await _issue(async_client, parties.counterparty, parties.counterparty_key)
-    result = await _verify(async_client, _spelled(vc, vc["proof"]["proofValue"].upper()))
+    # base64url, always 87 characters. Base58 of 64 bytes has 87 or 88, so a
+    # text derived from it is sometimes over the limit and gets another reason.
+    other = base58_respellings(vc["proof"]["proofValue"])["base64url"]
+    result = await _verify(async_client, _spelled(vc, other))
     assert result["valid"] is False
-    assert "lower-case hex" in result["error"]
+    assert "base58btc" in result["error"]
+
+
+# ------------------------------------ credentials issued in the older format
+
+def _older_format():
+    """What dual_sign made until ops FIX-NACHWEIS-FORMAT-1223."""
+    import jcs
+    from app.credentials import get_signing_key, issue_credential
+    vc = issue_credential("did:moltrust:0123456789abcdef", "AgentTrustCredential", {})
+    vc["proof"] = {"type": "Ed25519Signature2020", "created": vc["validFrom"],
+                   "verificationMethod": "did:web:api.moltrust.ch#key-ed25519",
+                   "proofPurpose": "assertionMethod", "canonicalizationAlgorithm": "JCS",
+                   "proofValue": ""}
+    vc["proof"]["proofValue"] = get_signing_key().sign(jcs.canonicalize(vc)).signature.hex()
+    return vc
+
+
+def test_the_older_format_is_valid_in_its_own_spelling_only():
+    from app.credentials import verify_credential
+    vc = _older_format()
+    assert verify_credential(vc)["valid"] is True
+    assert check_credential(vc, verify_credential) == []
+    refused = verify_credential(_spelled(vc, vc["proof"]["proofValue"].upper()))
+    assert "lower-case hex" in refused["error"]
+
+
+def test_the_stored_form_is_what_we_issue():
+    import re
+    from app.credentials import issue_credential
+    new = issue_credential("did:moltrust:0123456789abcdef", "AgentTrustCredential", {})
+    for vc in (new, _older_format()):
+        pv = vc["proof"]["proofValue"]
+        assert re.fullmatch(STORED_FORM, pv)
+        spelled = credential_respellings(pv)
+        for name in ("space", "newline", "leading-tab"):
+            assert not re.fullmatch(STORED_FORM, spelled[name]), name
 
 
 # ------------------------------------------------------------------ tokens
@@ -171,7 +216,9 @@ def test_a_respelled_proof_inside_a_chain_is_refused(case):
 
 def test_the_respellings_are_the_same_bytes_under_another_text():
     from app.delegation import _b64url_decode, _b64url_encode
+    from app.foreign_proof.common import b58encode
     raw = bytes(range(64))
+    assert set(base58_respellings("z" + b58encode(raw))) == set(B58_CASES)
     pv, seg = raw.hex(), _b64url_encode(raw)
     assert set(hex_respellings(pv)) == set(HEX_CASES)
     assert all(v != pv and bytes.fromhex(v) == raw for v in hex_respellings(pv).values())
