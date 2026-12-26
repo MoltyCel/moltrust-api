@@ -2189,6 +2189,12 @@ def generate_post_content(topic: str, previous_titles: list[str]) -> tuple[str, 
     return None
 
 
+def after_release(record: dict) -> None:
+    """A released topic is out: the Ambassador was active (FIX 1, un-ghost on post)."""
+    from activity import mark_active
+    mark_active(AMBASSADOR_DID)
+
+
 def cmd_post(state: dict):
     """Generate and post a new discussion topic to m/agenttrust."""
     log.info("=== POST: generating new m/agenttrust topic ===")

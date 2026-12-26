@@ -435,7 +435,7 @@ def publish(record: dict, now: datetime.datetime | None = None) -> str:
 
 
 # Programs that book something once their post is out.
-AFTER = {"digest": "agents.herald_v3"}
+AFTER = {"digest": "agents.herald_v3", "ambassador_post": "agents.ambassador"}
 
 
 def _after(record: dict) -> None:

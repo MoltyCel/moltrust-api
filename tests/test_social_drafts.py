@@ -457,6 +457,16 @@ def test_the_digest_books_its_flags_once_it_is_out(monkeypatch):
     assert flags == [("m1", "77")] and states[0]["last_tweet_id"] == "77"
 
 
+def test_a_released_topic_marks_the_ambassador_active(monkeypatch):
+    sd._agents_on_path()
+    import activity
+    from agents import ambassador
+    marked = []
+    monkeypatch.setattr(activity, "mark_active", marked.append)
+    sd._after({"id": "0000000000", "source": "ambassador_post"})
+    assert marked == [ambassador.AMBASSADOR_DID]
+
+
 # ── the photo sender ──
 
 @pytest.fixture
