@@ -27,6 +27,8 @@ BESTELLT = {
     "workers/content_scout/pipeline.py": "Content-Scout",
 }
 # What shared the kind until 12.11.2026 and stays filed.
+# agents/watchdog.py left the list on 23.12.2026: its one report under this kind
+# was about the Smithery rescan and went with the check.
 ABGELEGT = (
     "scripts/threadwatch.py",
     "scripts/w3c_listwatch.py",
@@ -34,7 +36,6 @@ ABGELEGT = (
     "agents/ai_review.py",
     "agents/ai_review_v2.py",
     "scripts/concept_review.py",
-    "agents/watchdog.py",
 )
 
 
@@ -263,8 +264,10 @@ def test_catch_up_sends_once(tmp_path, monkeypatch, posted):
 
 
 def test_only_ordered_reports_and_the_bundle_go_out_uncut():
+    # "nachtpost" since VORSCHLAG-BREMSE-1224: its messages were cut one by one
+    # when they were held back; cutting the collection would lose the rest.
     assert sorted(n for n, a in MA.ARTEN.items() if a.ungekuerzt) == \
-        ["entscheidungs-buendel", "scout-bericht"]
+        ["entscheidungs-buendel", "nachtpost", "scout-bericht"]
     assert all(MA.ARTEN[n].klasse == MA.HANDELN for n in ("entscheidungs-buendel", "scout-bericht"))
 
 

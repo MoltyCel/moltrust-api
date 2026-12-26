@@ -4,8 +4,10 @@ Reproduced 23.12.2026 on POST /identity/register-usage: `chain_mode` and
 `region` were sent, the answer was 200 and said nothing about either. A caller
 that sends `chain_mode: none` believes it registered without a chain, and
 /identity/register and /identity/register-pop anchor it all the same.
+POST /identity/erc8004/register was left out then and did the same, with an
+ERC-8004 identity minted on top (ops FIX-FELDER-ERC8004-1224).
 
-What is pinned, on all three routes:
+What is pinned, on all four routes:
 
 - the answer names the unknown fields in `ignored_fields`, names only;
 - a call with known fields only gets the same keys as before;
@@ -28,12 +30,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import app.main as m
-from app import keyless_register
+from app import erc8004, keyless_register
 from tests.test_register_referral import env  # noqa: F401  (fixture)
 from tests.test_register_usage import env as usage_env  # noqa: F401  (fixture)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ROUTES = ("register", "register-pop", "register-usage")
+ERC8004 = "erc8004/register"
+ROUTES = ("register", "register-pop", "register-usage", ERC8004)
 
 # The keys of each answer before the change, for a call without a referrer.
 OLD_KEYS = {
@@ -44,7 +47,13 @@ OLD_KEYS = {
     "register-usage": {"status", "did", "api_key", "key", "auth", "credits",
                        "free_calls_per_hour", "monthly_credit_floor", "idempotency",
                        "headers", "upgrade", "note"},
+    ERC8004: {"moltrust_did", "erc8004_agent_id", "base_tx", "base_anchor_status",
+              "credential", "erc8004", "credits", "wallet"},
 }
+
+# The field that carries the agent's name. The other spelling is an unknown
+# field there, and the likeliest one to be sent by mistake.
+NAME_FIELD = {"register": "display_name", "register-pop": "display_name", ERC8004: "name"}
 
 
 def _proof(client):
@@ -61,14 +70,15 @@ def _proof(client):
 
 
 class Route:
-    def __init__(self, name, client, anchored):
-        self.name, self.client, self.anchored = name, client, anchored
+    def __init__(self, name, client, anchored, minted):
+        self.name, self.client = name, client
+        self.anchored, self.minted = anchored, minted
         self.agent = f"ff-{uuid.uuid4().hex[:8]}/1.0"
 
     def send(self, fields):
         body = dict(fields)
-        if self.name != "register-usage":
-            body.setdefault("display_name", f"ff-{uuid.uuid4().hex[:6]}")
+        if self.name in NAME_FIELD:
+            body.setdefault(NAME_FIELD[self.name], f"ff-{uuid.uuid4().hex[:6]}")
         if self.name == "register-pop":
             body.update(_proof(self.client))
         # json.dumps, not json=: it escapes a lone surrogate instead of failing.
@@ -81,7 +91,7 @@ class Route:
 def route(request, monkeypatch):
     client = request.getfixturevalue(
         "usage_env" if request.param == "register-usage" else "env")[-1]
-    anchored = []
+    anchored, minted = [], []
 
     async def archive(*a, **k):
         return None
@@ -90,9 +100,14 @@ def route(request, monkeypatch):
         anchored.append(a)
         return "0x" + "ab" * 32
 
+    def mint(did):
+        minted.append(did)
+        return {"agent_id": None, "tx_hash": None, "status": "recorded"}
+
     monkeypatch.setattr(m._vc_archive, "archive", archive)
     monkeypatch.setattr(m, "anchor_to_base", anchor)
-    return Route(request.param, client, anchored)
+    monkeypatch.setattr(erc8004, "register_onchain_agent", mint)
+    return Route(request.param, client, anchored, minted)
 
 
 # --- the finding -------------------------------------------------------------
@@ -108,6 +123,7 @@ def test_an_agent_that_asked_for_no_chain_is_anchored_and_told_so(route):
     r = route.send({"chain_mode": "none"})
     assert r.status_code == 200, r.text
     assert len(route.anchored) == (0 if route.name == "register-usage" else 1)
+    assert len(route.minted) == (1 if route.name == ERC8004 else 0)
     assert r.json().get("ignored_fields") == ["chain_mode"]
 
 
@@ -129,15 +145,18 @@ def test_names_only_never_the_value(route):
 # --- callers from before the change ------------------------------------------
 
 def test_a_call_with_known_fields_only_gets_the_same_keys(route):
-    r = route.send({"source": "mcp"})
+    r = route.send({"platform": "base", "description": "d", "wallet_address": "0x" + "1" * 40}
+                   if route.name == ERC8004 else {"source": "mcp"})
     assert r.status_code == 200, r.text
     assert set(r.json()) == OLD_KEYS[route.name]
 
 
 def test_a_caller_that_always_sent_an_unknown_field_keeps_every_key(route):
-    """seed_ecosystem.py sends `name` to /identity/register, which has no such
-    field. It is still 200, and the new key is the only difference."""
-    r = route.send({"name": "Scout"})
+    """A caller may have sent `name` to /identity/register for months, a field
+    the route does not have. It is still 200, and the new key is the only
+    difference."""
+    unknown = "display_name" if route.name == ERC8004 else "name"
+    r = route.send({unknown: "Scout"})
     assert r.status_code == 200, r.text
     assert set(r.json()) - {"ignored_fields"} == OLD_KEYS[route.name]
 
@@ -183,7 +202,8 @@ def test_the_published_sdk_client_still_registers(route, extra):
 
 
 def test_a_wrong_known_field_is_still_a_422(route):
-    r = route.send({"source": "x" * 65, "region": "CN"})
+    known = "platform" if route.name == ERC8004 else "source"
+    r = route.send({known: "x" * 65, "region": "CN"})
     assert r.status_code == 422, r.text
 
 

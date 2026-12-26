@@ -24,6 +24,7 @@ import sys
 import asyncpg
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.db_login import db_login  # noqa: E402
 from app.reseller import (  # noqa: E402
     ResellerNotFound, ResellerStateConflict, set_reseller_status,
 )
@@ -45,12 +46,7 @@ def _show(label, row):
 
 
 async def _run(args):
-    conn = await asyncpg.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        database=os.getenv("DB_NAME", "moltstack"),
-        user="moltstack",
-        password=os.getenv("MOLTSTACK_DB_PW"),
-    )
+    conn = await asyncpg.connect(**db_login())
     try:
         has_col = await conn.fetchval(
             "SELECT 1 FROM information_schema.columns "

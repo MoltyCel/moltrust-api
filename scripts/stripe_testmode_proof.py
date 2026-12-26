@@ -54,7 +54,7 @@ def _env_for_app(key: str, whsec: str) -> None:
     os.environ["STRIPE_SECRET_KEY"] = key
     os.environ["STRIPE_WEBHOOK_SECRET"] = whsec
     for k, v in {"MOLTRUST_API_KEYS": "mt_proof_placeholder_key", "NONCE_SECRET": "proof-nonce",
-                 "MOLTSTACK_DB_PW": "proof", "BASESCAN_WEBHOOK_SECRET": "proof",
+                 "BASESCAN_WEBHOOK_SECRET": "proof",
                  "MOLTRUST_ADMIN_USERS": "proof:admin:$2b$12$proofplaceholderhashthatnevermatchesanything.proofhash",
                  "MOLTRUST_ENV": "ci", "MOLTRUST_NOTIFY": "off", "SMTP_PASS": "proof"}.items():
         os.environ.setdefault(k, v)
@@ -173,14 +173,14 @@ def part_checkout(stripe, h: Harness) -> dict:
         r = h.client.post("/billing/checkout", json={"tier": "verifier_pro"}, headers={"X-API-Key": k1})
         out["first_call"] = {"http": r.status_code, "status": r.json().get("status")}
         token = re.search(r"token=([A-Za-z0-9_\-]+)", h.mails[-1]["text"]).group(1)
-        out["confirm"] = h.client.get("/billing/confirm-email", params={"token": token}).status_code
+        out["confirm"] = h.client.post("/billing/confirm-email", params={"token": token}).status_code
         sessions = []
         for label, key, tier in (("verifier_pro, confirmed address", k1, "verifier_pro"),):
             sessions.append((label, key, tier))
         k2 = h.key("pyr_proof_2", "dev")
         h.client.post("/billing/checkout", json={"tier": "verifier_pro"}, headers={"X-API-Key": k2})
         t2 = re.search(r"token=([A-Za-z0-9_\-]+)", h.mails[-1]["text"]).group(1)
-        h.client.get("/billing/confirm-email", params={"token": t2})
+        h.client.post("/billing/confirm-email", params={"token": t2})
         sessions.append(("verifier_pro, second address of the same domain", k2, "verifier_pro"))
         k3 = h.key("pyr_proof_3", "usage")
         sessions.append(("verifier_usage", k3, "verifier_usage"))

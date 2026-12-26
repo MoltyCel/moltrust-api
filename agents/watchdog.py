@@ -9,7 +9,7 @@ import os, sys, json, datetime, glob, hashlib, httpx, logging, re
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify, rotated_logs
+from app import notify, rotated_logs, social_drafts
 from app.base_rpc import base_rpc_url
 
 from agents import x_budget, x_meter
@@ -19,26 +19,11 @@ LOG_DIR = os.path.expanduser("~/moltstack/logs")
 
 
 # --- Discovery-surface reconciliation ---------------------------------------
-# Two surfaces agents discover us through: the MCP tool catalog (Smithery
-# listing) and the A2A Agent-Card. Smithery is winding down self-service
-# updates: since 2026-10-19 its API refuses new servers ("Updating servers has
-# been removed"), and an existing listing can be re-published until 2026-10-31,
-# after which it stays as it is (ops SMITHERY-EXIT, Lars 20.10.2026). The count
-# on Smithery therefore stops tracking the origin, and a difference says nothing
-# we could act on. The one finding left is the entry disappearing.
+# Surfaces agents discover us through, compared with what we serve. The
+# Smithery listing was one of them until 2026-12-23: the entry is gone (404),
+# registry.smithery.ai no longer resolves, and the checks on it answered ok
+# every hour without having read anything (ops SMITHERY-WATCHDOG-1223).
 MCP_LOCAL_URL = "http://127.0.0.1:8002/mcp"
-SMITHERY_REGISTRY_URL = "https://registry.smithery.ai/servers/@moltrust/moltrust-mcp-server"
-SMITHERY_FROZEN_FROM = datetime.date(2026, 10, 31)
-# Lars asked Smithery support on 2026-10-20 for a rescan (56 -> 61 tools) and
-# for the listing to point at our endpoint instead of their run.tools proxy. If
-# either lands, that is news worth one message, not an hourly one: the file
-# remembers what has been announced.
-SMITHERY_DIRECT_HOST = "api.moltrust.ch"
-# The count Smithery has shown since before the request. Any higher count is the
-# rescan, whatever the origin serves by then: 61 when the mail went out, 64 the
-# same day after the canary tools (#860).
-SMITHERY_LISTED_BEFORE_RESCAN = 56
-SMITHERY_NOTICE_FILE = os.path.expanduser("~/moltstack/data/smithery_rescan_notice.json")
 GLAMA_LISTING_URL = "https://glama.ai/mcp/servers/MoltyCel/moltrust-mcp-server"
 # Glama re-crawls on its own schedule and has no API we can read without a key,
 # so the listing is scraped and checked weekly rather than hourly: a fresh
@@ -538,6 +523,7 @@ MOLTBOOK_WRITERS = [
         # A day is the limit set in ops W9; six days went unnoticed before.
         "max_hours": 24,
         "cron": "agents/ambassador.py run",
+        "source": "ambassador",
     },
     {
         "surface": "Moltbook/Poster",
@@ -545,6 +531,7 @@ MOLTBOOK_WRITERS = [
         "writes": "post",
         "max_hours": 36,  # once a day at 09:00, so 24 h x 1.5
         "cron": "agents/moltbook_poster.py",
+        "source": "moltbook_poster",
     },
     {
         "surface": "Moltbook/MoltGuard",
@@ -552,6 +539,7 @@ MOLTBOOK_WRITERS = [
         "writes": "post",
         "max_hours": 36,  # post-deep once a day at 13:00, so 24 h x 1.5
         "cron": "agents/moltguard.py post-deep",
+        "source": "moltguard",
         # Where the run writes the id Moltbook gave it (ops MB-1107). Read only
         # when the listing looks silent, see logged_post_verdict().
         "log": "moltguard.log",
@@ -710,6 +698,14 @@ def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> l
     out = []
     for w in MOLTBOOK_WRITERS:
         what = "Kommentar" if w["writes"] == "comment" else "neuer Post"
+        # Since ops SOCIAL-FREIGABE-1226 the writer puts a draft before Lars.
+        # Whether it appears is his decision, so the draft is the sign of life.
+        offered = social_drafts.last_offer(w["source"])
+        if offered and 0 <= (now - offered).total_seconds() / 3600 < w["max_hours"]:
+            out.append({"surface": w["surface"], "ok": True, "detail": (
+                f"letzter Entwurf an Lars vor {(now - offered).total_seconds() / 3600:.1f} h "
+                f"({offered:%Y-%m-%d %H:%MZ})")})
+            continue
         try:
             last = last_moltbook_write(w, get)
             hours = (now - last).total_seconds() / 3600 if last else None
@@ -861,7 +857,8 @@ def unanswered_moltbook_comments(now: datetime.datetime, get) -> list:
     # yet visible in the listing. Without this one Verwerfen keeps W9 red for
     # as long as the post stays in the window.
     from agents import moltbook_drafts
-    decided = moltbook_drafts.decided_ids()
+    # A reply that is before Lars, or that he dropped, is not owed either.
+    decided = moltbook_drafts.decided_ids() | social_drafts.offered_comments()
     found = []
     for post in posts:
         when = _moltbook_stamp(post.get("created_at"))
@@ -1037,6 +1034,9 @@ def check_moltbook_unanswered(now: datetime.datetime, get=None) -> dict:
 # do about it, and after it the key is silent until it recovers.
 ALERT_STATE = os.path.join(DATA_DIR, "watchdog_alert_state.json")
 ESCALATE_HOURS = 24
+# Keys of checks that were removed. The state file still carries them, some of
+# them red, and no later run would clear them.
+RETIRED_KEYS = ("Smithery/", "Discovery/MCP↔Smithery")
 DEFAULT_ADVICE = ("Ursache im Log logs/watchdog.log nachlesen. Ist der Zustand gewollt, "
                   "die Pruefung anpassen; sonst den Dienst reparieren. Die Entwarnung "
                   "kommt von selbst.")
@@ -1046,7 +1046,9 @@ def load_alert_state(path: "str | None" = None) -> dict:
     try:
         with open(path or ALERT_STATE) as f:
             state = json.load(f)
-        return state if isinstance(state, dict) else {}
+        if not isinstance(state, dict):
+            return {}
+        return {k: v for k, v in state.items() if not k.startswith(RETIRED_KEYS)}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
@@ -1278,7 +1280,6 @@ NO_CADENCE = (
     ("PlatformId/", "liest die Agent-Kennung von den Flaechen"),
     ("AnchorProof", "rechnet den veroeffentlichten Beweis nach"),
     ("x402Validator/", "fragt den fremden Validator"),
-    ("Smithery/", "liest das Smithery-Listing"),
     ("Registry↔PyPI", "vergleicht zwei Indizes"),
     ("Withheld/", "prueft die Antwortform des Origin"),
     ("CardSignature/", "prueft die Signatur der Agentenkarte"),
@@ -1324,7 +1325,7 @@ def cadence_findings(keys) -> list:
 def _state_keys() -> list:
     try:
         with open(ALERT_STATE) as f:
-            return list(json.load(f))
+            return [k for k in json.load(f) if not k.startswith(RETIRED_KEYS)]
     except (OSError, ValueError):
         return []
 
@@ -1481,106 +1482,19 @@ def _live_mcp_tool_count() -> "int | None":
         return None
 
 
-def _smithery_frozen_verdict(r, live: int, today: datetime.date) -> dict:
-    """The Smithery entry no longer tracks the origin; only its loss is a finding."""
-    if r.status_code in (404, 410):
-        return {"surface": "MCP↔Smithery", "ok": False,
-                "detail": f"Smithery entry gone (HTTP {r.status_code}) — the listing "
-                          "was removed and Smithery no longer accepts new servers"}
-    try:
-        r.raise_for_status()
-        listed = len(r.json().get("tools") or [])
-    except Exception as e:
-        return {"surface": "MCP↔Smithery", "ok": True, "unverifiable": True,
-                "detail": f"Smithery registry answered {r.status_code} "
-                          f"({type(e).__name__}), skipped"}
-    if listed == 0:
-        return {"surface": "MCP↔Smithery", "ok": False,
-                "detail": "Smithery entry lists no tools — the record was emptied"}
-    seen = {"listed": listed, "live": live, "deployment_url": _smithery_deployment_url(r)}
-    if today < SMITHERY_FROZEN_FROM:
-        return {"surface": "MCP↔Smithery", "ok": True, "frozen": False, "seen": seen,
-                "detail": f"Smithery lists {listed} tools, origin {live}; re-publish "
-                          f"possible until {SMITHERY_FROZEN_FROM.isoformat()}, frozen after"}
-    return {"surface": "MCP↔Smithery", "ok": True, "frozen": True, "seen": seen,
-            "detail": f"Smithery frozen at {listed} tools since "
-                      f"{SMITHERY_FROZEN_FROM.isoformat()} (updates disabled by Smithery), "
-                      f"origin {live}"}
-
-
-def _smithery_deployment_url(r) -> str:
-    try:
-        d = r.json()
-        urls = [d.get("deploymentUrl")] + [c.get("deploymentUrl") for c in d.get("connections") or []]
-        return next((u for u in urls if u and SMITHERY_DIRECT_HOST in u), d.get("deploymentUrl") or "")
-    except Exception:
-        return ""
-
-
-def _smithery_news(seen: dict) -> list:
-    """What the support request asked for and Smithery now shows, as notice keys."""
-    news = []
-    if seen["listed"] > SMITHERY_LISTED_BEFORE_RESCAN:
-        news.append("tools")
-    if SMITHERY_DIRECT_HOST in (seen["deployment_url"] or ""):
-        news.append("direct_url")
-    return news
-
-
-def _announce_smithery_news(seen: dict, path: str | None = None) -> list:
-    """Send one WORKLOG message per newly seen change; returns the keys sent."""
-    path = path or SMITHERY_NOTICE_FILE
-    try:
-        with open(path) as fh:
-            done = json.load(fh)
-    except Exception:
-        done = {}
-    fresh = [k for k in _smithery_news(seen) if k not in done]
-    if not fresh:
-        return []
-    parts = {"tools": f"lists {seen['listed']} tools (origin {seen['live']})",
-             "direct_url": f"points at {seen['deployment_url']}"}
-    text = ("Smithery took the rescan: @moltrust/moltrust-mcp-server now "
-            + " and ".join(parts[k] for k in fresh) + ".")
-    if not notify.send_telegram(text, channel=notify.WORKLOG, art="pipeline-bericht"):
-        return []  # not recorded, so the next run tries again
-    stamp = datetime.datetime.now(datetime.UTC).isoformat()
-    done.update({k: stamp for k in fresh})
-    try:
-        with open(path, "w") as fh:
-            json.dump(done, fh)
-    except Exception:
-        pass
-    return fresh
-
-
 def check_discovery_drift(now: datetime.datetime) -> list:
     """Reconcile the two discovery surfaces against what we actually serve.
     Returns a list of {surface, ok, detail}."""
     out = []
-    # 1) MCP tool catalog: running server vs Smithery listing.
+    # 1) MCP tool catalog: does the running server answer tools/list?
     live = _live_mcp_tool_count()
     if live is None:
         out.append({"surface": "MCP", "ok": False,
                     "detail": "tools/list unreachable (mcp_http :8002 down?)"})
     else:
-        try:
-            # cache-bust: registry.smithery.ai sits behind Cloudflare (max-age 4h,
-            # stale-while-revalidate 24h); a fresh read keeps "gone" from lagging.
-            r = httpx.get(SMITHERY_REGISTRY_URL, params={"_cb": int(now.timestamp())},
-                          headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
-                          timeout=12.0)
-        except Exception as e:
-            r = None
-            # A Smithery registry outage must not masquerade as a lost entry.
-            out.append({"surface": "MCP↔Smithery", "ok": True, "unverifiable": True,
-                        "detail": f"Smithery registry unreachable ({type(e).__name__}), skipped"})
-        if r is not None:
-            verdict = _smithery_frozen_verdict(r, live, now.date())
-            out.append(verdict)
-            if "seen" in verdict:
-                _announce_smithery_news(verdict["seen"])
-    # 1b) Glama listing vs the same origin count, once on Mondays.
+        out.append({"surface": "MCP", "ok": True,
+                    "detail": f"tools/list answers with {live} tools"})
+    # 1b) Glama listing vs the package, once on Mondays.
     if _is_weekly_slot(now, GLAMA_CHECK_WEEKDAY) and live is not None:
         out.append(_check_glama(live))
 
@@ -1646,8 +1560,14 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
                        ".well-known/agent-card.json eintragen, neu signieren, deployen.")}
 
 
-# Each tool Glama has actually indexed renders an "<name>Arguments" block on the
-# listing page. Counting those counts Glama's crawl.
+# Each tool Glama has actually indexed has a link to its own page below our
+# listing, and those links are Glama's crawl. Until 2026-12-25 this matched
+# "<name>Arguments" blocks, which Glama stopped rendering in November (ops
+# FIX-GLAMA-LESER-1224). Glama's API carries the same list and answers 401
+# without a key: GET /api/mcp/v1/servers/{namespace}/{slug},
+# https://glama.ai/api/mcp/openapi.json. The full path is part of the pattern
+# because the page also links other servers, and names in our own description,
+# the hosted-only tools among them, have no such link.
 #
 # The earlier check was `live in {every "N tools" on the page}`, which is a much
 # weaker question. The page is 790 KB: it carries the neighbouring servers in
@@ -1657,13 +1577,15 @@ def agent_card_skill_verdict(live_card, source_card) -> dict:
 # analysis still read "With 48 tools, the count is excessive" — a listing that
 # had not re-crawled, reported as in sync. A check that can go quiet for the
 # wrong reason is worse than no check.
-_GLAMA_INDEXED_TOOL = re.compile(r"\b([a-z][a-z0-9_]{3,40})Arguments\b")
+_GLAMA_INDEXED_TOOL = re.compile(
+    'href="' + re.escape(GLAMA_LISTING_URL.removeprefix("https://glama.ai"))
+    + r'/tools/([\w.-]+)"')
 
 
-def _package_mcp_tool_count() -> "tuple[int | None, str]":
-    """What the published moltrust-mcp-server package declares, and why not.
+def _package_mcp_tools() -> "tuple[set | None, str]":
+    """The tool names the published moltrust-mcp-server package declares, or why not.
 
-    Not the same number as the running server. `services/mcp_http.py` composes
+    Not the same set as the running server. `services/mcp_http.py` composes
     the hosted endpoint from the package plus `register_molcheck_tools`, which
     lives in this repository and ships to nobody. The package is what a user
     installs and what the GitHub repository declares.
@@ -1673,7 +1595,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     imported, the comparison underneath never runs, and every Monday reports a
     green skip. Run from an interpreter without it installed — which is every
     ad-hoc `python3 -c` on this host — the whole Glama check reads as a quiet
-    success. The reason travels with the number so the alert can name it.
+    success. The reason travels with the names so the alert can name it.
     """
     import asyncio
 
@@ -1682,7 +1604,7 @@ def _package_mcp_tool_count() -> "tuple[int | None, str]":
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
     try:
-        return len(asyncio.run(package_mcp.list_tools())), ""
+        return {t.name for t in asyncio.run(package_mcp.list_tools())}, ""
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
 
@@ -1696,10 +1618,9 @@ def _check_glama(live: int) -> dict:
     name for name. The origin exposes 53 because the hosted endpoint adds five
     moltproof_* tools that exist only in this repository.
 
-    Two surfaces, two correct answers to two different questions: Smithery
-    lists the remote at origin and says 53, Glama lists the package and says 48.
-    Comparing one against the other produced a drift alarm for an architecture
-    decision, and advised a re-index that would have changed nothing.
+    Comparing the package listing against the origin produced a drift alarm for
+    an architecture decision, and advised a re-index that would have changed
+    nothing.
 
     Glama has no unauthenticated API, so this reads the public page. A parse
     that finds nothing is reported as a skip, not as drift — a layout change on
@@ -1709,15 +1630,15 @@ def _check_glama(live: int) -> dict:
         html = httpx.get(GLAMA_LISTING_URL, timeout=15.0,
                          headers={"User-Agent": "MolTrust-Watchdog/1.0"}).text
     except Exception as e:
-        return {"surface": "MCP↔Glama", "ok": True, "unverifiable": True,
+        return {"surface": "MCP↔Glama", "ok": None, "unverifiable": True,
                 "detail": f"Glama unreachable ({type(e).__name__}), skipped"}
 
     indexed = {m.group(1) for m in _GLAMA_INDEXED_TOOL.finditer(html)}
     if not indexed:
-        return {"surface": "MCP↔Glama", "ok": True, "unverifiable": True,
+        return {"surface": "MCP↔Glama", "ok": None, "unverifiable": True,
                 "detail": "no indexed tools found on the listing page, skipped"}
 
-    packaged, why = _package_mcp_tool_count()
+    packaged, why = _package_mcp_tools()
     if packaged is None:
         # Not a skip. Glama being unreachable is their side; the package not
         # importing is ours, and it silences the comparison indefinitely.
@@ -1728,16 +1649,25 @@ def _check_glama(live: int) -> dict:
                           f"Install the package into the watchdog venv: "
                           f"~/moltstack/venv/bin/pip install -U moltrust-mcp-server"}
 
-    hosted_extra = (live - packaged) if live is not None else None
+    hosted_extra = (live - len(packaged)) if live is not None else None
     suffix = ("" if not hosted_extra
               else f"; the hosted endpoint adds {hosted_extra} more, by design")
-    if len(indexed) == packaged:
+    if indexed == packaged:
         return {"surface": "MCP↔Glama", "ok": True,
-                "detail": f"{packaged} tools indexed (package == listing){suffix}"}
+                "detail": f"{len(packaged)} tools indexed (package == listing){suffix}"}
+    parts = []
+    if packaged - indexed:
+        parts.append(f"not on Glama: {', '.join(sorted(packaged - indexed))}")
+    if indexed - packaged:
+        parts.append(f"on Glama only: {', '.join(sorted(indexed - packaged))}")
+    # Glama reads the repository, this reads the installed release. Between a
+    # merge there and the release, Glama can be the newer of the two.
     return {"surface": "MCP↔Glama", "ok": False,
-            "detail": f"the package declares {packaged} tools, Glama has indexed "
-                      f"{len(indexed)} — the listing has not re-crawled since the "
-                      f"package changed{suffix}"}
+            "detail": f"the package declares {len(packaged)} tools, Glama has indexed "
+                      f"{len(indexed)} — {'; '.join(parts)}{suffix}",
+            "advice": ("Glama liest das Repo MoltyCel/moltrust-mcp-server. Steht main dort "
+                       "schon so wie bei Glama, fehlt ein Release oder das Paket-Update im "
+                       "venv. Sonst hat Glama das Repo seit der Aenderung nicht neu gelesen.")}
 
 
 def _version_key(v: str) -> tuple:
@@ -1766,12 +1696,12 @@ def check_registry_matches_pypi() -> dict:
     try:
         pypi = httpx.get(PYPI_PACKAGE_URL, timeout=15.0).json()["info"]["version"]
     except Exception as e:
-        return {"surface": "Registry↔PyPI", "ok": True, "unverifiable": True,
+        return {"surface": "Registry↔PyPI", "ok": None, "unverifiable": True,
                 "detail": f"PyPI unreachable ({type(e).__name__}), skipped"}
     try:
         servers = httpx.get(MCP_REGISTRY_SEARCH_URL, timeout=15.0).json()["servers"]
     except Exception as e:
-        return {"surface": "Registry↔PyPI", "ok": True, "unverifiable": True,
+        return {"surface": "Registry↔PyPI", "ok": None, "unverifiable": True,
                 "detail": f"MCP registry unreachable ({type(e).__name__}), skipped"}
 
     # The search endpoint matches on a substring, so someone else's fork would
@@ -1861,7 +1791,7 @@ def check_withheld_rendering() -> list:
     try:
         client, sid = _mcp_session(MCP_LOCAL_URL)
     except Exception as e:
-        return [{"surface": "Withheld/origin", "ok": True, "unverifiable": True,
+        return [{"surface": "Withheld/origin", "ok": None, "unverifiable": True,
                  "detail": f"MCP origin unreachable ({type(e).__name__}), skipped"}]
 
     try:
@@ -1869,7 +1799,7 @@ def check_withheld_rendering() -> list:
             try:
                 body = httpx.get(API_BASE + route, timeout=15.0).json()
             except Exception as e:
-                out.append({"surface": f"Withheld/{tool}", "ok": True, "unverifiable": True,
+                out.append({"surface": f"Withheld/{tool}", "ok": None, "unverifiable": True,
                             "detail": f"API unreachable ({type(e).__name__}), skipped"})
                 continue
             payload = body
@@ -1891,7 +1821,7 @@ def check_withheld_rendering() -> list:
 
             miss = next((m for m in upstream_miss if m.lower() in text.lower()), None)
             if miss:
-                out.append({"surface": f"Withheld/{tool}", "ok": True,
+                out.append({"surface": f"Withheld/{tool}", "ok": None, "unverifiable": True,
                             "detail": f"the route behind {tool} did not answer this "
                                       f"call ({miss!r}); nothing to compare"})
                 continue
@@ -1932,7 +1862,7 @@ def _check_x402_discovery() -> dict:
         doc = httpx.get(X402_DISCOVERY_URL, timeout=10.0).json()
         challenge = httpx.get(X402_PRICED_SAMPLE, timeout=12.0).json()
     except Exception as e:
-        return {"surface": "x402-discovery", "ok": True, "unverifiable": True,
+        return {"surface": "x402-discovery", "ok": None, "unverifiable": True,
                 "detail": f"could not read both surfaces ({type(e).__name__}), skipped"}
 
     accepts = (challenge.get("x402") or {}).get("accepts") or [{}]
@@ -2161,211 +2091,6 @@ CARD_SURFACES = (
 REGISTRY_KEY_URL = "https://api.moltrust.ch/.well-known/registry-key.json"
 
 
-# ---------------------------------------------------------------------------
-# Weekly: do the three things Smithery verification rests on still hold?
-#
-# There is no flag to read. The registry record at
-# registry.smithery.ai/servers/moltrust/moltrust-mcp-server carries
-# qualifiedName, tools, connections and deployment, and nothing about
-# verification — checked 2026-09-21, and the "verified" that greps out of it is
-# our own tool description ("Verified by MolTrust badge status").
-#
-# So this checks the preconditions instead, which are the parts that can quietly
-# stop being true:
-#
-#   the TXT record   smithery-verification=… on moltrust.ch. A DNS edit at the
-#                    registrar, by anyone, removes it silently.
-#   the backlinks    developers.html and the moltrust-mcp-server README. A page
-#                    rewrite drops a link without anyone noticing it was load
-#                    bearing.
-#   the listing      still reachable at all.
-#
-# Not their badge endpoint: it answers 500 for every server, ours and
-# @smithery-ai/github alike, so alerting on it would alert on their outage.
-SMITHERY_CHECK_WEEKDAY = 0  # Monday, with the Glama check
-SMITHERY_TXT_PREFIX = "smithery-verification="
-SMITHERY_LISTING_URL = "https://smithery.ai/servers/moltrust/moltrust-mcp-server"
-SMITHERY_BACKLINKS = (
-    ("developers.html", "https://moltrust.ch/developers.html"),
-    ("mcp-server README",
-     "https://raw.githubusercontent.com/MoltyCel/moltrust-mcp-server/main/README.md"),
-)
-
-
-def _txt_records(name: str) -> "list[str] | None":
-    """TXT records for `name`, or None when DNS itself could not be asked."""
-    import subprocess  # nosec B404 - dig with a constant argv, no shell
-
-    try:
-        out = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
-            ["/usr/bin/dig", "+short", "TXT", name, "@1.1.1.1"],
-            capture_output=True, text=True, timeout=20, check=False,
-        )
-    except Exception:
-        return None
-    if out.returncode != 0:
-        return None
-    return [line.strip().strip('"') for line in out.stdout.splitlines() if line.strip()]
-
-
-def check_smithery_verification() -> list:
-    """The TXT record, the two backlinks, and that the listing still answers."""
-    out = []
-
-    txt = _txt_records("moltrust.ch")
-    if txt is None:
-        out.append({"surface": "Smithery/TXT", "ok": True, "unverifiable": True,
-                    "detail": "DNS not answerable from here, skipped"})
-    elif any(r.startswith(SMITHERY_TXT_PREFIX) for r in txt):
-        out.append({"surface": "Smithery/TXT", "ok": True,
-                    "detail": "verification TXT record present on moltrust.ch"})
-    else:
-        out.append({"surface": "Smithery/TXT", "ok": False,
-                    "detail": f"no {SMITHERY_TXT_PREFIX}… record on moltrust.ch — "
-                              "verification lapses without it"})
-
-    for label, url in SMITHERY_BACKLINKS:
-        try:
-            body = httpx.get(url, timeout=20.0, follow_redirects=True,
-                             headers={"User-Agent": "MolTrust-Watchdog/1.0"}).text
-        except Exception as e:
-            out.append({"surface": f"Smithery/{label}", "ok": True, "unverifiable": True,
-                        "detail": f"unreachable ({type(e).__name__}), skipped"})
-            continue
-        if "smithery.ai/servers/moltrust/moltrust-mcp-server" in body:
-            out.append({"surface": f"Smithery/{label}", "ok": True,
-                        "detail": "backlink present"})
-        else:
-            out.append({"surface": f"Smithery/{label}", "ok": False,
-                        "detail": "backlink gone — verification asks for it, and a "
-                                  "page rewrite drops it without anyone noticing"})
-
-    try:
-        r = httpx.get(SMITHERY_LISTING_URL, timeout=20.0, follow_redirects=True,
-                      headers={"User-Agent": "MolTrust-Watchdog/1.0"})
-        detail = f"listing answers {r.status_code}"
-        # A redirect off smithery.ai is the shape the Arcade migration would
-        # take, and it would otherwise read as a healthy 200 after following.
-        final = str(r.url)
-        if "smithery.ai" not in final:
-            out.append({"surface": "Smithery/listing", "ok": False,
-                        "detail": f"listing now redirects to {final[:80]} — "
-                                  "the migration moved it"})
-        else:
-            out.append({"surface": "Smithery/listing",
-                        "ok": r.status_code == 200, "detail": detail})
-    except Exception as e:
-        out.append({"surface": "Smithery/listing", "ok": True, "unverifiable": True,
-                    "detail": f"listing unreachable ({type(e).__name__}), skipped"})
-
-    out.extend(_check_smithery_record())
-    out.extend(_check_arcade_migration())
-    return out
-
-
-# The registry's *search* endpoint carries what the detail record does not:
-# verified, useCount, unlisted, inactive. Found 2026-09-21 — the detail record
-# at /servers/<ns>/<slug> has none of them, which is why an earlier reading of
-# this API concluded there was no verification flag at all.
-SMITHERY_SEARCH_URL = "https://registry.smithery.ai/servers?q=moltrust"
-SMITHERY_QUALIFIED_NAME = "moltrust/moltrust-mcp-server"
-SMITHERY_USE_COUNT_FILE = os.path.join(DATA_DIR, "smithery_use_count.json")
-
-
-def _check_smithery_record() -> list:
-    """verified, useCount and the two flags that mean we have been delisted."""
-    try:
-        r = httpx.get(SMITHERY_SEARCH_URL, timeout=20.0,
-                      headers={"User-Agent": "MolTrust-Watchdog/1.0"})
-        r.raise_for_status()
-        servers = r.json().get("servers") or []
-    except Exception as e:
-        return [{"surface": "Smithery/record", "ok": True, "unverifiable": True,
-                 "detail": f"registry unreachable ({type(e).__name__}), skipped"}]
-
-    ours = next((s for s in servers
-                 if (s.get("qualifiedName") or "").lower() == SMITHERY_QUALIFIED_NAME), None)
-    if ours is None:
-        return [{"surface": "Smithery/record", "ok": False,
-                 "detail": f"{SMITHERY_QUALIFIED_NAME} no longer in the registry search "
-                           "— delisted, renamed, or the search changed shape"}]
-
-    out = []
-    # Delisting is the alarm. `verified` is reported but is not one: it has been
-    # False since the beginning and the fifth requirement (a paid plan) cannot
-    # be met — the subscribe button does nothing, checked 2026-09-21.
-    if ours.get("unlisted") or ours.get("inactive"):
-        out.append({"surface": "Smithery/record", "ok": False,
-                    "detail": f"unlisted={ours.get('unlisted')} "
-                              f"inactive={ours.get('inactive')} — the entry is no "
-                              "longer being served to users"})
-    else:
-        out.append({"surface": "Smithery/record", "ok": True,
-                    "detail": f"listed and active, verified={ours.get('verified')}, "
-                              f"deployed={ours.get('isDeployed')}"})
-
-    # Usage is a trend, not a threshold. Reported with the delta so a flat line
-    # or a fall is visible without anyone having to remember last week's number.
-    count = ours.get("useCount")
-    if isinstance(count, int):
-        previous = None
-        try:
-            with open(SMITHERY_USE_COUNT_FILE) as fh:
-                previous = json.load(fh).get("useCount")
-        except Exception:
-            previous = None
-        if previous is None:
-            trend = "first reading"
-        else:
-            delta = count - previous
-            trend = f"{delta:+d} since the last check"
-        out.append({"surface": "Smithery/usage", "ok": True,
-                    "detail": f"useCount {count} ({trend})"})
-        try:
-            with open(SMITHERY_USE_COUNT_FILE, "w") as fh:
-                json.dump({"useCount": count,
-                           "read_at": datetime.datetime.now(datetime.UTC).isoformat()}, fh)
-        except Exception:
-            pass
-    return out
-
-
-# Smithery was acquired by Arcade.dev; the pricing page carries the banner and
-# the subscribe button does nothing. Nobody has said what happens to the
-# listings, so these are the shapes a migration would arrive in.
-ARCADE_BANNER_MARKERS = ("arcade.dev", "part of arcade", "arcade")
-SMITHERY_HOME = "https://smithery.ai/"
-
-
-def _check_arcade_migration() -> list:
-    """Has smithery.ai started moving, redirecting or renaming itself?"""
-    try:
-        r = httpx.get(SMITHERY_HOME, timeout=20.0, follow_redirects=True,
-                      headers={"User-Agent": "MolTrust-Watchdog/1.0"})
-    except Exception as e:
-        return [{"surface": "Smithery/migration", "ok": True, "unverifiable": True,
-                 "detail": f"home unreachable ({type(e).__name__}), skipped"}]
-
-    final = str(r.url)
-    if "smithery.ai" not in final:
-        return [{"surface": "Smithery/migration", "ok": False,
-                 "detail": f"smithery.ai now redirects to {final[:80]} — the "
-                           "migration has started; the listing and its backlinks "
-                           "need re-pointing"}]
-
-    body = r.text.lower()
-    hits = [m for m in ARCADE_BANNER_MARKERS if m in body]
-    if not hits:
-        # The banner going away is as informative as it arriving: either the
-        # acquisition note was dropped, or the page changed enough that this
-        # check stopped meaning anything.
-        return [{"surface": "Smithery/migration", "ok": True,
-                 "detail": "no Arcade banner on smithery.ai any more — either "
-                           "resolved or the page changed; worth a look"}]
-    return [{"surface": "Smithery/migration", "ok": True,
-             "detail": f"still smithery.ai, Arcade banner present ({hits[0]})"}]
-
-
 def check_agent_card_signature() -> list:
     """Verify every served agent card against the published key."""
     from lib.agent_card_verify import CardVerificationError, verify_agent_card
@@ -2432,9 +2157,8 @@ def check_erc8004_owners(recheck=None) -> dict:
     if recheck is None:
         async def recheck():
             import asyncpg
-            conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"), user="moltstack",
-                                         database=os.getenv("DB_NAME", "moltstack"),
-                                         password=os.getenv("MOLTSTACK_DB_PW"))
+            from app.db_login import db_login
+            conn = await asyncpg.connect(**db_login())
             try:
                 return await erc8004_binding.recheck(conn)
             finally:
@@ -2444,7 +2168,7 @@ def check_erc8004_owners(recheck=None) -> dict:
     out = {"surface": "ERC8004/Besitzer", "ok": r["deviations"] == 0, "detail": detail,
            "checked": r["checked"], "deviations": r["deviations"]}
     if r["linked"] and r["checked"] == 0:
-        out["unverifiable"] = True
+        out.update(ok=None, unverifiable=True)
     if r["deviations"]:
         out["advice"] = ("Verknuepfung gilt als nicht bestaetigt (DID-Dokument ohne alsoKnownAs); "
                          "Token-Uebertragung pruefen, Spalte nicht von Hand aendern")
@@ -2459,12 +2183,12 @@ def _blind(label: str, exc: BaseException) -> None:
 def _mark(r: dict) -> str:
     """One glyph per verdict, and a third one for "I could not look".
 
-    A check that could not reach its source answers ok, because it has nothing
-    else to answer with — and then reads as a pass in the log. Those verdicts
-    carry "unverifiable" since 2026-10-03 and show as ❔. They raise no alert,
-    which is the point: unreachable third-party indices are not our outage. But
-    they no longer count as evidence either, and the run says how many there
-    were. scripts/check_green_on_unreadable.py keeps them declared.
+    A check that could not reach its source answers ok None and carries
+    "unverifiable"; it shows as ❔. It raises no alert, which is the point:
+    unreachable third-party indices are not our outage. It is no evidence
+    either, and the run says how many there were. Until 2026-12-23 these
+    verdicts said ok True beside the flag (ops SMITHERY-WATCHDOG-1223);
+    scripts/check_green_on_unreadable.py now refuses that pair.
     """
     if r.get("unverifiable"):
         _BLIND.append(str(r.get("surface") or r.get("check") or "?"))
@@ -2545,7 +2269,7 @@ def run():
     log.info(f"  {status} CONFORMANCE Drift: {drift['detail']}")
     observe("CONFORMANCE Drift", drift, f"❌ <b>CONFORMANCE Drift</b>: {drift['detail']}")
 
-    # Discovery-surface reconciliation (MCP↔Smithery, Agent-Card)
+    # Discovery-surface reconciliation (MCP, Glama, x402, Agent-Card)
     for r in check_discovery_drift(now):
         status = _mark(r)
         log.info(f"  {status} Discovery/{r['surface']}: {r['detail']}")
@@ -2596,13 +2320,6 @@ def run():
         log.warning(f"  ❔ x402Validator: check did not run ({type(e).__name__})")
         _blind("x402Validator", e)
 
-    # Weekly: the three things Smithery verification rests on.
-    if _is_weekly_slot(now, SMITHERY_CHECK_WEEKDAY):
-        for sr in check_smithery_verification():
-            status = _mark(sr)
-            log.info(f"  {status} {sr['surface']}: {sr['detail']}")
-            observe(sr["surface"], sr, f"❌ <b>{sr['surface']}</b>: {sr['detail']}")
-
     # Weekly: does the MCP registry carry the version PyPI carries?
     if _is_weekly_slot(now, REGISTRY_CHECK_WEEKDAY):
         rr = check_registry_matches_pypi()
@@ -2639,7 +2356,7 @@ def run():
         # Paused by Lars (ops X-PAUSE): no budget probe, which is an X read,
         # and no alarm for a budget nobody is meant to spend.
         x_off = x_meter.posting_paused()
-        xb = ({"ok": True, "surface": "XBudget", "depleted": False,
+        xb = ({"ok": None, "unverifiable": True, "surface": "XBudget", "depleted": False,
                "detail": f"nicht geprüft, pausiert: {x_off}"} if x_off
               else x_budget.check(x_post.get_auth(), now))
         status = _mark(xb)

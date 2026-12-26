@@ -257,13 +257,16 @@ def run_k2() -> ClassResult:
     res = ClassResult("K2", "MCP client")
     try:
         t0 = time.monotonic()
-        code, body, dt = _req("GET", "https://registry.smithery.ai/servers?q=moltrust")
+        code, body, dt = _req(
+            "GET", "https://registry.modelcontextprotocol.io/v0/servers?search=moltrust-mcp-server")
         found = code == 200 and any(
-            s.get("qualifiedName") == "moltrust/moltrust-mcp-server" for s in body.get("servers", [])
+            (s.get("server") or {}).get("name") == "io.github.MoltyCel/moltrust-mcp-server"
+            for s in body.get("servers", [])
         )
         res.discovery_ok = found
         res.discovery_seconds = round(dt, 3)
-        res.add("smithery listing", found, dt, "moltrust/moltrust-mcp-server" if found else str(code))
+        res.add("mcp registry listing", found, dt,
+                "io.github.MoltyCel/moltrust-mcp-server" if found else str(code))
 
         email = _fresh_email("k2")
         code, body, dt = _req("POST", "/auth/signup", json={"email": email})

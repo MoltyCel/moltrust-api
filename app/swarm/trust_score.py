@@ -11,7 +11,12 @@ Phase 2 formula:
 Clamped to [0, 100].
 
 Seed agents get base_score directly when no endorsements exist.
+
+The penalty for confirmed violations is taken off in every branch, seeds
+included (app/swarm/violation_penalty.py). When it cannot be read, the score
+is withheld.
 """
+import logging
 import math
 import asyncpg
 from datetime import datetime, timezone, timedelta
@@ -19,7 +24,9 @@ from typing import Optional
 from app.swarm.anti_collusion import (
     circular_endorsers, compute_sybil_penalty, seed_scores,
 )
-from app.swarm.violation_penalty import compute_violation_penalty
+from app.swarm.violation_penalty import ViolationsUnreadable, compute_violation_penalty
+
+logger = logging.getLogger("trust_score")
 
 MAX_SCORE = 100.0
 DECAY_HALF_LIFE_DAYS = 90
@@ -167,14 +174,57 @@ async def compute_trust_score(
 ) -> Optional[float]:
     """
     Phase 2 Trust Score — on-demand computation.
-    Returns None only if < 3 endorsers AND not a seed agent.
+    Returns None if < 3 endorsers AND not a seed agent, or if the violations
+    cannot be read.
     Writes to trust_score_cache at depth=0.
     """
     result = await compute_phase2_score(did, conn, depth)
     return result["score"]
 
 
+async def _penalized_seeds(conn, dids: set) -> dict:
+    """base_score of every seed among `dids`, less the penalty for its violations."""
+    seeds = await seed_scores(conn, dids)
+    for did, base in seeds.items():
+        penalty, _ = await compute_violation_penalty(conn, did)
+        seeds[did] = max(0.0, base - penalty)
+    return seeds
+
+
 async def compute_phase2_score(
+    did: str,
+    conn: asyncpg.Connection,
+    depth: int = 0
+) -> dict:
+    """
+    Phase 2 score with breakdown (_phase2_score), withheld when the violations
+    of `did` or of an endorser cannot be read.
+
+    Every number is None then, endorser_count included: the gate opens the
+    cold-start score only for a known count of 0. Nothing is cached, so the
+    next call asks again.
+    """
+    try:
+        return await _phase2_score(did, conn, depth)
+    except ViolationsUnreadable as exc:
+        if depth > 0:
+            raise  # the weight of an endorser is unknown, so is the score it feeds
+        logger.error("score of %s withheld, violations of %s not readable: %s: %s",
+                     did, exc, type(exc.__cause__).__name__, exc.__cause__)
+    return {
+        **dict.fromkeys((
+            "score", "direct_score", "propagated_score", "cross_vertical_bonus",
+            "interaction_bonus", "sybil_penalty", "violation_penalty",
+            "prediction_bonus", "wallet_bonus", "inactivity_penalty",
+            "agent_class_modifier", "endorser_count")),
+        "violation_breakdown": {"error": True},
+        "computation_method": "phase2",
+        "withheld": True,
+        "withheld_reason": "violations_unreadable",
+    }
+
+
+async def _phase2_score(
     did: str,
     conn: asyncpg.Connection,
     depth: int = 0
@@ -251,16 +301,22 @@ async def compute_phase2_score(
 
     unique_endorsers = {e["endorser_did"] for e in endorsements}
 
+    # Violation penalty (v0.10): adjudicated + auto constraint-breach. Read
+    # before the branches below, each of them needs it.
+    violation_penalty, vp_breakdown = await compute_violation_penalty(conn, did)
+
     # Seed agent with no endorsements gets base score directly
     if seed_row and not endorsements:
-        score = seed_row["base_score"]
+        score = round(max(0.0, seed_row["base_score"] - violation_penalty), 1)
         result = {
-            "score": round(score, 1),
+            "score": score,
             "direct_score": 0.0,
             "propagated_score": 0.0,
             "cross_vertical_bonus": 0,
             "interaction_bonus": 0,
             "sybil_penalty": 0.0,
+            "violation_penalty": round(violation_penalty, 2),
+            "violation_breakdown": vp_breakdown,
             "endorser_count": 0,
             "computation_method": "seed",
             "withheld": False,
@@ -270,8 +326,10 @@ async def compute_phase2_score(
                                0.0, 0, "seed")
         return result
 
-    # Non-seed with < 3 endorsers: withheld
-    if len(unique_endorsers) < MIN_ENDORSERS and not seed_row:
+    # Non-seed with < 3 endorsers: withheld. Not with a penalty that leaves no
+    # score above 0: withheld, the cold-start score could take its place.
+    if (len(unique_endorsers) < MIN_ENDORSERS and not seed_row
+            and violation_penalty < MAX_SCORE):
         result = {
             "score": None,
             "direct_score": 0.0,
@@ -279,6 +337,8 @@ async def compute_phase2_score(
             "cross_vertical_bonus": 0,
             "interaction_bonus": 0,
             "sybil_penalty": 0.0,
+            "violation_penalty": round(violation_penalty, 2),
+            "violation_breakdown": vp_breakdown,
             "endorser_count": len(unique_endorsers),
             "computation_method": "phase2",
             "withheld": True,
@@ -296,12 +356,12 @@ async def compute_phase2_score(
     # Circular endorsers (anti_collusion.circular_endorsers): their score
     # depends on this DID, at any distance, because they sit in its strongly
     # connected component. They get the bootstrap weight, or a seed's
-    # base_score, and stay out of the propagated score: neither the weight nor
-    # propagated_score reads a value the component produced for itself. Every
-    # endorser outside the component has a score that does not depend on this
-    # DID (if this DID reached it, it would be inside).
+    # base_score less its violation penalty, and stay out of the propagated
+    # score: neither the weight nor propagated_score reads a value the component
+    # produced for itself. Every endorser outside the component has a score that
+    # does not depend on this DID (if this DID reached it, it would be inside).
     circular = await circular_endorsers(did, unique_endorsers, conn)
-    endorser_seeds = await seed_scores(conn, unique_endorsers)
+    endorser_seeds = await _penalized_seeds(conn, unique_endorsers)
 
     direct_score = 0.0
     for e in endorsements:
@@ -338,16 +398,10 @@ async def compute_phase2_score(
                 "WHERE did = $1 AND cache_valid_until > $2",
                 endorser_did, now
             )
-            # Check if seed
-            seed_e = await conn.fetchrow(
-                "SELECT base_score FROM swarm_seeds WHERE did = $1",
-                endorser_did
-            )
-
             if cached_e and cached_e["score"] is not None and cached_e["score"] >= 0:
                 endorser_scores.append(cached_e["score"])
-            elif seed_e:
-                endorser_scores.append(seed_e["base_score"])
+            elif endorser_did in endorser_seeds:
+                endorser_scores.append(endorser_seeds[endorser_did])
 
         if endorser_scores:
             propagated_score = sum(endorser_scores) / len(endorser_scores)
@@ -433,9 +487,6 @@ async def compute_phase2_score(
            + agent_class_modifier)
     # sybil_penalty is now bounded [0,6] (v0.10, VD1) — no legacy `* 20` here.
     comp = min(100, max(0, raw - sybil_penalty + inactivity_penalty))
-
-    # Violation penalty (v0.10): adjudicated graded + auto constraint-breach.
-    violation_penalty, vp_breakdown = await compute_violation_penalty(conn, did)
 
     # CRITICAL: Seed floor guard — DO NOT REMOVE
     # Seed agents must never fall below their base_score.
@@ -561,5 +612,4 @@ async def _write_cache(
                 )
             except Exception:
                 # Never let CAEP emission break score recompute
-                import logging
-                logging.getLogger("trust_score").exception("CAEP emit failed for %s", did)
+                logger.exception("CAEP emit failed for %s", did)

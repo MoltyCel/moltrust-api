@@ -112,6 +112,7 @@ ARTEN: dict[str, Art] = {
     "root-einzeiler": _h("Ein Befehl braucht sudo oder root; ausfuehren kann nur Lars.", ausnahme="root"),
     "handlauf": _h("Eine Console meldet aus einem Handlauf einen Schritt fuer Lars."),
     "zustellprobe": _h("Die Wache c-notify-kann-melden geht den Sendeweg bis vor den Transport; gesendet wird nichts."),
+    "nachtpost": _h("Was ueber Nacht zurueckgehalten wurde, um 08:00 Ortszeit in einer Nachricht (app/nachtruhe.py).", ungekuerzt=True),
     "entscheidungs-buendel": _h("Die eine Entscheidungsnachricht des Tages; je Punkt eine Zeile (app/entscheidungen.py).", ungekuerzt=True),
     "scout-bericht": _h("Ein Bericht, den Lars bestellt hat (Market Watch, News Scout, Content-Scout); er liest ihn bei jedem Lauf und entscheidet, ob er etwas aufgreift. Geht ungekuerzt raus (ops MELD-BERICHT, 12.11.2026). Listenwachen, ThreadWatch und Review-Laeufe melden als pipeline-bericht.", ungekuerzt=True),
     # -- HANDELN, bundled once a day --------------------------------------------
@@ -138,6 +139,36 @@ ARTEN: dict[str, Art] = {
     "dsgvo-retention": _a("Retention-Laeufe stehen im Tagesbericht."),
     "beobachtung": _a("Eine Wache hat etwas gesehen, das niemand ausloesen muss (Web-Root-Schreibvorgang, abgewiesene Anfragen, Escrow-Lage)."),
 }
+
+
+# -- Quiet hours (ops VORSCHLAG-BREMSE-1224, Lars 24.12.2026) ----------------------
+#
+# Between 22:00 and 07:00 only an outage, money or a security incident reaches
+# Lars (app/nachtruhe.py). The exceptions of the table above carry over, except
+# "root": a one-liner to run can wait until 08:00. Everything else waits, a kind
+# nobody classified included.
+NACHTS_AUSNAHMEN = {"ausfall": "Ausfall", "geld": "Geld", "sicherheit": "Sicherheitsvorfall"}
+
+# Kinds that differ from their exception, each with its reason.
+NACHTS_WARTET = {
+    "fehlerpfad-wache": "Ein Alarmweg ist defekt, ausgefallen ist noch nichts.",
+}
+NACHTS_DIREKT = {
+    "selftest-ausnahme": "Nur Befunde unter Geld, Sicherheitsvorfall oder Ausfall (agents/supervision.py).",
+    "befehl-antwort": "Lars hat eben selbst etwas geschickt oder gedrueckt.",
+    "reply-rueckfrage": "Rueckfrage zu einem Knopf, den Lars eben gedrueckt hat.",
+    "zustellprobe": "Die Wache prueft den Sendeweg stuendlich; gesendet wird nichts.",
+}
+
+
+def nachts(art: str) -> str:
+    """The reason why this kind may go out at night; empty when it has to wait."""
+    if art in NACHTS_WARTET:
+        return ""
+    if art in NACHTS_DIREKT:
+        return NACHTS_DIREKT[art]
+    a = ARTEN.get(art)
+    return NACHTS_AUSNAHMEN.get(a.ausnahme, "") if a is not None else ""
 
 
 # First line of a message without art= -> art. Only for senders outside the
@@ -194,6 +225,7 @@ def tabelle() -> list[tuple[str, str, str, str]]:
     for name, a in ARTEN.items():
         wie = a.zustellung + (f", Ausnahme {a.ausnahme}" if a.ausnahme else "")
         wie += ", ungekuerzt" if a.ungekuerzt else ""
+        wie += ", auch nachts" if a.klasse == HANDELN and nachts(name) else ""
         rows.append((name, a.klasse, wie, a.grund))
     return sorted(rows, key=lambda r: (r[1] != HANDELN, r[0]))
 
@@ -214,6 +246,9 @@ def markdown() -> str:
         "the one decision message of the day (08:00 UTC). ABLAGE is not sent and is",
         "written to `~/reports/<date>.md`. A first line `Lars muss: nichts` makes",
         "any message ABLAGE.",
+        "",
+        "Between 22:00 and 07:00 local time (Zurich) only kinds marked `auch nachts`",
+        "go out. The rest waits for 08:00 (app/nachtruhe.py).",
         "",
         "| Art | Klasse | Zustellung | Grund |",
         "|---|---|---|---|",

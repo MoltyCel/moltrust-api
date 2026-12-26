@@ -20,6 +20,7 @@ import pytest
 from agents import reply_decisions as rd
 from agents import reply_radar as rr
 from app import telegram_inbox
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 T0 = datetime.datetime(2026, 10, 27, 6, 5, tzinfo=datetime.timezone.utc)
 TWEET = {"id": "1983000000000000001", "_author": "owasp", "_source": "list",

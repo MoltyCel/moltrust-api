@@ -8,11 +8,11 @@ source and write + post the comment yourself. There is no compose / approve / po
 import argparse
 import asyncio
 
-from . import config, db
+from . import db
 
 
 async def _list(dropped: bool = False):
-    conn = await db.connect(config.load_secrets())
+    conn = await db.connect()
     if dropped:
         rows = await db.list_dropped(conn)
         if not rows:
@@ -36,7 +36,7 @@ async def _list(dropped: bool = False):
 
 
 async def _show(rid: int):
-    conn = await db.connect(config.load_secrets())
+    conn = await db.connect()
     r = await db.get_row(conn, rid)
     if not r:
         print(f"no row #{rid}"); await conn.close(); return
@@ -51,7 +51,7 @@ async def _show(rid: int):
 
 
 async def _set(rid: int, state: str):
-    conn = await db.connect(config.load_secrets())
+    conn = await db.connect()
     ok = await db.set_state(conn, rid, state)
     print(f"#{rid} -> {state}" if ok else f"no row #{rid}")
     await conn.close()

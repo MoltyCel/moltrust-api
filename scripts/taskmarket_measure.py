@@ -51,7 +51,7 @@ async def main() -> int:
     total = sum(c for c in counts.values() if isinstance(c, int))
     unreadable = [n for n, c in counts.items() if c is None]
 
-    conn = await asyncpg.connect(host="localhost", user="moltstack", database="moltstack")
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     rows = await conn.fetch(
         """SELECT did, display_name, created_at
              FROM agents

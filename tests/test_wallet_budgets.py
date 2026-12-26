@@ -138,7 +138,8 @@ def test_the_caps_are_what_lars_set():
 
 
 # ---------------------------------------------------------------------------
-# The 2027 pot (Freigabe Lars 2026-12-10: 20 a month, Jan-Mar, cap 60)
+# The 2027 pot (Jan-Mar; Freigabe Lars 2026-12-10: 20 a month, raised to 50 on
+# 2026-12-16; cap 150 = 3 x 50, derived)
 # ---------------------------------------------------------------------------
 
 def test_a_january_booking_lands_in_the_2027_pot():
@@ -177,9 +178,9 @@ def test_january_and_december_split_into_two_pots():
     )
     new, old = out[wr.DEFECT_BOUNTY_2027], out[wr.DEFECT_BOUNTY_PREFIX]
     assert new["spent"] == 4.0
-    assert new["remaining"] == 56.0
+    assert new["remaining"] == 146.0
     assert new["month_spent"] == 4.0
-    assert new["month_remaining"] == 16.0
+    assert new["month_remaining"] == 46.0
     assert old["spent"] == 8.0
     assert out["test/bounty-r1"]["spent"] == 0.0
 
@@ -193,14 +194,24 @@ def test_each_pot_has_an_allowance_only_in_its_own_period():
     assert not december[wr.DEFECT_BOUNTY_2027]["expired"]
     assert january[wr.DEFECT_BOUNTY_PREFIX]["monthly"] == 0.0
     assert january[wr.DEFECT_BOUNTY_PREFIX]["expired"]
-    assert january[wr.DEFECT_BOUNTY_2027]["monthly"] == 20.0
+    assert january[wr.DEFECT_BOUNTY_2027]["monthly"] == 50.0
     assert april[wr.DEFECT_BOUNTY_2027]["monthly"] == 0.0
     assert april[wr.DEFECT_BOUNTY_2027]["expired"]
 
 
 def test_the_2027_pot_is_what_lars_set():
     b = wr.BUDGETS[wr.DEFECT_BOUNTY_2027]
-    assert (b["cap"], b["monthly"], b["period"]) == (60.0, 20.0, ("2027-01", "2027-03"))
+    assert (b["cap"], b["monthly"], b["period"]) == (150.0, 50.0, ("2027-01", "2027-03"))
+
+
+def test_january_carries_what_is_approved_for_it():
+    """The January payout scripts refuse when the month in the code is below
+    their total: "Monatsbudget im Code 20.0 < 35.0" (ops FIX-TOPF-50-1225)."""
+    out = wr.split_by_budget([flow("0xjan", 35.0, "2027-01-01T09:00:00")],
+                             [booking("0xjan", "defect-bounty 2027-01")], "2027-01")
+    pot = out[wr.DEFECT_BOUNTY_2027]
+    assert pot["month_remaining"] == 15.0
+    assert pot["remaining"] == 115.0
 
 
 def test_the_defect_pot_is_released_on_the_day_lars_named():
@@ -250,6 +261,56 @@ def test_pot_and_extra_split_without_touching_the_closed_budget():
 def test_the_extra_cap_is_the_sum_of_the_approvals():
     b = wr.BUDGETS[wr.BOUNTY_EXTRA_PREFIX]
     assert (b["cap"], b["monthly"]) == (3.0, None)
+
+
+# ---------------------------------------------------------------------------
+# Two transfers to the escrow wallet do not count (Lars 2026-12-26: "Deckel
+# ohne Umbuchungen", on a question about these two, with 20.60 of 21.10 as the
+# figure after it)
+# ---------------------------------------------------------------------------
+
+ROUND_2 = "0x8b221e00ccdfa909802d52f769df9b18b82328e034bd24074fedc6ce1bc3f2af"
+TOP_UP = "0x55f7fe1a900bbafc9dce6ac927b75ec07ebcd39067334b8392f509548d254fa2"
+
+
+def own(tx, usdc):
+    row = flow(tx, usdc)
+    row["internal"] = True
+    return row
+
+
+def test_the_two_named_transfers_do_not_count_against_the_cap():
+    """The figures of 2026-12-26: 10.55 paid to others, 24.05 moved to 0xa175,
+    14.00 of it exempt. The hash is compared whatever its case."""
+    out = wr.split_by_budget(
+        [flow("0xpaid", 10.55), own("0xfirst", 10.0), own("0xsmall", 0.05),
+         own(ROUND_2, 11.0), own("0x" + TOP_UP[2:].upper(), 3.0)],
+        [booking("0xpaid", "Anerkennung Bounty-Runde 1"), booking("0xsmall", "Umbuchung"),
+         booking(ROUND_2, "Umbuchung")],
+        MONTH,
+    )
+    pot = out["test/bounty-r1"]
+    assert pot["spent"] == 20.6
+    assert pot["remaining"] == 0.5
+    assert pot["internal"] == 10.05
+    assert pot["exempt"] == 14.0
+
+
+def test_any_other_own_transfer_still_counts():
+    """No rule for own transfers in general: a new one uses up the cap until
+    Lars names it."""
+    pot = wr.split_by_budget([own("0xnew", 5.0)], [booking("0xnew", "Umbuchung")], MONTH)["test/bounty-r1"]
+    assert (pot["spent"], pot["exempt"]) == (5.0, 0.0)
+
+
+def test_the_exemption_is_only_for_own_transfers():
+    """A payment to somebody else counts, whatever its hash says."""
+    pot = wr.split_by_budget([flow(ROUND_2, 11.0)], [], MONTH)["test/bounty-r1"]
+    assert (pot["spent"], pot["exempt"]) == (11.0, 0.0)
+
+
+def test_exactly_two_transfers_are_exempt():
+    assert set(wr.CAP_EXEMPT_TRANSFERS) == set((ROUND_2, TOP_UP))
 
 
 def test_the_legacy_cap_name_still_resolves():

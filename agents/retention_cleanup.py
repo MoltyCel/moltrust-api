@@ -27,6 +27,12 @@ log = logging.getLogger("retention")
 # message arrived, and short enough not to become a standing liability.
 CONTACT_RETENTION_MONTHS = 12
 
+# A reseller application holds the same details as a contact message (company,
+# name, e-mail address, free text), so it has the same limit, whatever its
+# status. The account of an accepted reseller is in reseller_accounts and does
+# not refer to the application (ops FIX-RESELLER-ANTRAG-FRIST-1223).
+# docs/invariants/c-reseller-applications-within-retention.yaml checks it.
+APPLICATION_RETENTION_MONTHS = 12
 
 
 def _record(**kw):
@@ -116,13 +122,32 @@ async def main():
             # the whole job as failed when the part that matters succeeded.
             log.error("Contact retention skipped (%s)", type(exc).__name__)
 
+        applications_deleted = None     # None: not cleaned, which is not the same as 0
+        try:
+            applications_result = await conn.execute(
+                "DELETE FROM reseller_applications "
+                "WHERE ts < NOW() - ($1::int * INTERVAL '1 month')",
+                APPLICATION_RETENTION_MONTHS,
+            )
+            applications_deleted = int(applications_result.split()[-1]) if applications_result else 0
+            log.info("Reseller applications: %d row(s) older than %d months deleted",
+                     applications_deleted, APPLICATION_RETENTION_MONTHS)
+        except Exception as exc:
+            log.error("Reseller application retention skipped (%s)", type(exc).__name__)
+
         # Kein eigener Telegram-Versand mehr (ops KO1, 19.10.2026): die Zahlen
         # sind Routine und stehen als eine Zeile in der Sammelmeldung
         # (scripts/selftest.py --digest, ueber scripts/retention_status.py).
         _record(ok=True, request_log=deleted, contact_inbox=contact_deleted,
-                days=days)
+                reseller_applications=applications_deleted, days=days)
     finally:
         await conn.close()
+
+    # The mail copies of the two web forms, same period as contact_inbox. Last,
+    # and without raising: its result is in its own status file, which the
+    # invariant c-form-mails-within-retention reads.
+    from agents import form_mail_retention
+    form_mail_retention.run(loeschen=True)
 
 
 if __name__ == "__main__":

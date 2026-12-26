@@ -12,7 +12,9 @@ Acceptance criterion (SPEC §9.4):
 Architecture decisions (confirmed 2026-05-20):
   - Fetch timing: hybrid — eager at FastAPI startup with 3s timeout,
     falls back to lazy on first request if startup-fetch failed.
-  - Cache TTL: 1 hour. Refresh runs in background via asyncio.create_task.
+  - Cache TTL: 1 hour. A task started with the app reads the spec again every
+    30 minutes, whether or not anybody asks (since 24.12.2026, ops
+    DEFEKT-OPENAPI-GUARD-CACHE-1224); get_spec still refreshes a copy past its TTL.
   - Fail mode: graceful-degrade on cold-start failure (extendedAgentCard
     returns without MoltGuard fields); stale-while-revalidate for
     subsequent refresh failures (serves last-known-good cache).
@@ -32,11 +34,13 @@ from typing import Optional
 
 import httpx
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("moltrust.moltguard_discovery")  # app/app_logging.py: only "moltrust" reaches the journal
 
 MOLTGUARD_OPENAPI_URL = "https://api.moltrust.ch/guard/openapi.json"
 FETCH_TIMEOUT_S = 3.0
 CACHE_TTL_S = 3600  # 1 hour
+REFRESH_INTERVAL_S = 1800.0  # Regular refresh. Half the TTL, so failed reads fit inside the hour.
+RETRY_INTERVAL_S = 300.0     # After a failed read. Above MIN_FETCH_INTERVAL_S.
 
 # Hardening limits — addresses §2.3 cross-review P0/P1 findings (2026-05-20):
 MAX_RESPONSE_SIZE_BYTES = 1_000_000  # 1 MB. Current spec is ~53 KB; generous headroom + DoS cap.
@@ -50,6 +54,7 @@ _cache_at: float = 0.0
 _last_fetch_attempt_at: float = 0.0
 _refresh_lock = asyncio.Lock()
 _background_refresh_in_progress: bool = False
+_refresher: Optional[asyncio.Task] = None
 
 
 async def _fetch_spec() -> Optional[dict]:
@@ -104,9 +109,37 @@ async def _fetch_spec() -> Optional[dict]:
         return None
 
 
-async def warm_cache_on_startup() -> None:
-    """Eager cache warmup at FastAPI startup. Failure logs a warning but does not block startup."""
+async def _keep_fresh() -> None:
+    """
+    Read the spec again every REFRESH_INTERVAL_S, for as long as the process runs.
+
+    /openapi.json reads `_cache` directly and cannot wait for a fetch, and it may be asked
+    once a day (x402apis). A refresh that starts with a request would give that reader
+    yesterday's prices (ops DEFEKT-OPENAPI-GUARD-CACHE-1224).
+    """
     global _cache, _cache_at
+    wait = RETRY_INTERVAL_S if _cache is None else REFRESH_INTERVAL_S
+    while True:
+        await asyncio.sleep(wait)
+        spec = None
+        try:
+            async with _refresh_lock:
+                spec = await _fetch_spec()
+                if spec is not None:
+                    _cache = spec
+                    _cache_at = time.time()
+                    logger.info(f"moltguard_discovery: cache refreshed (regular), {len(spec.get('paths', {}))} paths")
+        except Exception as e:  # noqa: BLE001 - one bad read must not end the loop
+            logger.warning(f"moltguard_discovery: refresh failed: {type(e).__name__}")
+        wait = RETRY_INTERVAL_S if spec is None else REFRESH_INTERVAL_S
+
+
+async def warm_cache_on_startup() -> None:
+    """
+    Eager cache warmup at FastAPI startup, and the start of the regular refresh.
+    Failure logs a warning but does not block startup.
+    """
+    global _cache, _cache_at, _refresher
     spec = await _fetch_spec()
     if spec is not None:
         _cache = spec
@@ -114,6 +147,8 @@ async def warm_cache_on_startup() -> None:
         logger.info(f"moltguard_discovery: cache warmed at startup, {len(spec.get('paths', {}))} paths")
     else:
         logger.warning("moltguard_discovery: cold-start fetch failed; extendedAgentCard will graceful-degrade until lazy-retry succeeds")
+    # The reference keeps the task alive; the event loop holds tasks only weakly.
+    _refresher = asyncio.get_running_loop().create_task(_keep_fresh())
 
 
 async def _background_refresh() -> None:

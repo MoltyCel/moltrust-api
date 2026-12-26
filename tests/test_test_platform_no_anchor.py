@@ -262,11 +262,6 @@ SIGNERS = {fn for (_, fn), key in SIGNER_INVENTORY.items() if key in PRODUCTIVE_
 ALLOWED = {
     "anchor_to_base": {
         "anchor_registration", "anchor_for_agents",
-        # app/swarm/interaction_proof.py passes one argument to a two-argument
-        # function: TypeError before anything is signed, every time. Pinned by
-        # test_interaction_proof_anchor_never_reaches_the_signer; whoever fixes
-        # the arity has to route it through anchor_for_agents (see PR #610).
-        "anchor_on_chain",
     },
     "anchor_single_calldata": {
         "anchor_calldata_for_agents",
@@ -420,28 +415,6 @@ def test_every_route_that_reaches_a_door_is_known():
     }, routes
 
 
-def test_interaction_proof_anchor_never_reaches_the_signer(monkeypatch):
-    """The one listed exception outside the doors signs nothing today."""
-    import asyncio
-
-    from app.swarm import interaction_proof
-
-    reached = []
-
-    def signer():
-        reached.append("signer")
-        raise RuntimeError("stop")
-
-    async def slot():
-        reached.append("budget")
-        return False, 0
-
-    monkeypatch.setattr(m, "ipr_anchor_signer", signer)
-    monkeypatch.setattr(m, "_claim_anchor_slot", slot)
-    asyncio.run(interaction_proof.anchor_on_chain("ab" * 32))
-    assert reached == []
-
-
 def test_anchor_existing_keys_script_leaves_test_agents_out():
     """scripts/anchor_existing_keys.py signs with the productive key per agent."""
     tree = ast.parse((APP.parent / "scripts" / "anchor_existing_keys.py").read_text())
@@ -494,6 +467,8 @@ class VerdictConn:
     erc8004 = {TEST_ERC8004_ID: "test", REAL_ERC8004_ID: "a2a"}
 
     async def fetchval(self, sql, *args):
+        if "FROM basic_version_agents" in sql:
+            return None
         assert "FROM agents WHERE did" in sql, sql
         return self.platforms.get(args[0])
 

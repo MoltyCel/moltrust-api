@@ -27,11 +27,11 @@ fi
 
 # --- Query DB ---
 query() {
-    psql -h localhost -U "$DB_USER" -d "$DB_NAME" -t -A -c "$1" 2>/dev/null | tr -d '[:space:]'
+    psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "$1" 2>/dev/null | tr -d '[:space:]'
 }
 
 query_rows() {
-    psql -h localhost -U "$DB_USER" -d "$DB_NAME" -t -A -c "$1" 2>/dev/null
+    psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "$1" 2>/dev/null
 }
 
 # --- Agents & Credentials ---
@@ -46,7 +46,7 @@ fi
 # system agents. ACTIVE stays as the wider count; the SQL header says how the
 # two differ.
 IFS='|' read -r REGISTERED ACTIVE ACTIVE_WINDOW TEST_AGENTS PARTNER_TEST REVOKED USAGE_AGENTS ACTIVE_AGENTS < <(
-    psql -h localhost -U "$DB_USER" -d "$DB_NAME" -t -A -f "$AGENT_COUNTS_SQL"
+    psql -U "$DB_USER" -d "$DB_NAME" -t -A -f "$AGENT_COUNTS_SQL"
 )
 # Stichtag der Agentenzahlen: der Lesezeitpunkt dieser Abfrage, nicht die
 # Sendezeit. Zwischen beiden liegen die uebrigen Abfragen des Berichts, und eine

@@ -119,8 +119,7 @@ def _read() -> tuple[dict, int]:
     """(newest stored credential, stored proof values in no form we issue)"""
     import psycopg2
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW"),
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack",
                             options="-c default_transaction_read_only=on")
     try:
         cur = conn.cursor()

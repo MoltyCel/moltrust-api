@@ -97,6 +97,14 @@ if [ "$DRY_RUN" = true ]; then
   exit 0
 fi
 
+# --- Lars's release (ops SOCIAL-FREIGABE-1226). Without it nothing goes out; a
+# draft on dev.to (--draft) is not published and needs none.
+if [ "$PUBLISHED" = true ]; then
+  echo "social_release_missing: no release by Lars for this dev.to article, nothing sent" >&2
+  echo "use --draft to upload it unpublished" >&2
+  exit 5
+fi
+
 # --- load the key without printing it ----------------------------------------
 if [ -z "${DEVTO_API_KEY:-}" ]; then
   [ -f "$SECRET_FILE" ] || { echo "no DEVTO_API_KEY in env and $SECRET_FILE not found" >&2; exit 4; }

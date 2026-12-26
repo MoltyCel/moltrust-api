@@ -45,8 +45,8 @@ import httpx
 import psycopg2
 
 from app import notify
-from app import public_count, tagesbericht_eingang, zahlungen_split
-from agents import digest_card, voice_gate, x_meter, x_post
+from app import public_count, social_drafts, social_release, zahlungen_split
+from agents import digest_card, voice_gate, x_meter
 
 DATA_DIR = os.path.expanduser("~/moltstack/data")
 LOG_DIR = os.path.expanduser("~/moltstack/logs")
@@ -444,50 +444,34 @@ def run(dry_run: bool = False) -> None:
         write_heartbeat("paused", no_credits[:200])
         return
 
-    paused = x_meter.reads_paused()
-    if paused:
-        msg = f"X breaker closed: {paused} — not posting"
-        log.error(msg)
-        write_heartbeat("blocked", msg[:200])
-        send_telegram(f"⚠️ Weekly Proof Post held\n\n{msg}", channel=notify.ALERTS, art="pipeline-fehler")
-        return
-
-    media_ids = []
-    if png:
-        mid = x_post.upload_image(png)
-        if mid:
-            media_ids.append(mid)
-        else:
-            log.warning("Image upload failed — posting text only")
-
-    tweet_id = x_post.post(tweet, media_ids=media_ids or None, kind="proof")
-    if not tweet_id:
-        msg = "Weekly proof post failed to send"
+    # The post waits for Lars (ops SOCIAL-FREIGABE-1226). app/social_drafts.py
+    # posts it once he has released it, and holds it while the X breaker is closed.
+    draft_id = social_drafts.offer("proof", ["x"], [tweet], headline=f"Weekly Proof {week}",
+                                   image=png)
+    if not draft_id:
+        msg = "Weekly proof draft did not reach Lars"
         log.error(msg)
         write_heartbeat("error", msg)
-        send_telegram(f"⚠️ Weekly Proof Post\n{msg}", channel=notify.ALERTS, art="pipeline-fehler")
         return
 
     state["last_week"] = week
-    state["last_tweet_id"] = tweet_id
+    state["last_draft"] = draft_id
     state["last_measurement"] = {k: v for k, v in m.items() if k != "errors"}
     save_state(state)
 
-    url = f"https://x.com/MolTrust/status/{tweet_id}"
+    where = f"{social_drafts.PREFIX}{draft_id}, waiting for Lars"
     report = os.path.join(LOG_DIR, f"proof_{now:%Y%m%d}.md")
     try:
         with open(report, "w") as f:
             f.write(f"# Weekly Proof Post — {week}\n\n**Date:** {now:%Y-%m-%d %H:%M UTC}\n")
-            f.write(f"**Tweet:** {url}\n\n{tweet}\n\n## Measurement\n\n{facts_block(m)}\n\n")
+            f.write(f"**Draft:** {where}\n\n{tweet}\n\n## Measurement\n\n{facts_block(m)}\n\n")
             f.write(f"## Pre-send scan\n```\n{voice_gate.format_report(scan)}\n```\n")
         log.info(f"Report: {report}")
     except Exception as e:
         log.warning(f"Report write failed: {e}")
 
-    # A confirmation without an action: daily report, not Telegram (ops NOTIFY-3c).
-    tagesbericht_eingang.ablegen("proof_post",
-                                 f"\U0001f4ca Weekly Proof Post sent\n{url}\n\n{tweet}")
-    write_heartbeat("ok", f"posted {tweet_id}")
+    write_heartbeat("ok", f"{social_release.SILENCE}: proof offered as "
+                          f"{social_drafts.PREFIX}{draft_id}")
 
 
 if __name__ == "__main__":

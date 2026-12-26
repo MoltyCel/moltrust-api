@@ -62,15 +62,20 @@ def test_a_feed_text_escaped_twice_is_reported_and_other_wording_is_not(tmp_path
     assert rc == 1 and "feed guide.html: description shows &amp;" in out, out
 
 
-def test_a_redirect_stub_is_counted_and_not_compared(tmp_path, capsys):
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_card_for_a_redirect_page_is_reported(tmp_path, capsys, listed):
+    """ops FIX-BLOG-STUB-KARTE-1224. The page itself may stay, without a card."""
     (tmp_path / "old.html").write_text(
         '<html><head><meta http-equiv="refresh" content="0;url=/blog/guide.html"></head></html>')
     (tmp_path / "guide.html").write_text(_page())
-    (tmp_path / "index.html").write_text(
-        _index([("guide.html", "Link a Wallet", DESC), ("old.html", "old.html", "")]))
+    cards = [("guide.html", "Link a Wallet", DESC)] + [("old.html", "old.html", "")] * listed
+    (tmp_path / "index.html").write_text(_index(cards))
     (tmp_path / "feed.xml").write_text(_feed())
-    assert c.main(tmp_path) == 0
-    assert "1 cards, 1 redirect stubs, 1 feed items" in capsys.readouterr().out
+    rc, out = c.main(tmp_path), capsys.readouterr().out
+    assert rc == int(listed), out
+    assert ("card old.html: the page only redirects" in out) is listed, out
+    assert ("BLOG TEXT MATCHES ITS PAGES" in out) is not listed, out
+    assert f"1 cards, {int(listed)} redirect stubs, 1 feed items" in out, out
 
 
 def test_an_unread_or_empty_index_is_not_a_pass(tmp_path, capsys):

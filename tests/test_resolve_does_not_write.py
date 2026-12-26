@@ -36,6 +36,10 @@ class _Conn:
         self.log.append(query)
         return []
 
+    async def fetchval(self, query, *args):
+        self.log.append(query)
+        return None
+
     async def execute(self, query, *args):
         self.log.append(query)
         return "UPDATE 1"

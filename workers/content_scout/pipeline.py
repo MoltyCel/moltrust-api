@@ -64,7 +64,7 @@ async def run(dry_run: bool = True) -> dict:
             "⚠️ MolTrust Content-Scout: Anthropic API unhealthy (quota/credit?) — "
             "classify-only this cycle, no lead points. Check credits.", art="pipeline-fehler")
 
-    conn = await db.connect(secrets)
+    conn = await db.connect()
     seen = await db.seen_refs(conn)
     cands = ingest(seen)
 

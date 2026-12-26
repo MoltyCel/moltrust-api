@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""agents.public_key_hex has two writers: register-pop and rotate-key.
+"""agents.public_key_hex has three writers: register-pop, first-key and rotate-key.
 
 The column holds the key in force of a DID. register_agent_pop sets it once,
-with the new row. rotate_key replaces it and, in the same transaction, stores
-the retired key in agent_key_history and raises key_rotated. A further writer
-would replace a key without either, and the retired key would be missing from
-the DID document. That was the case for /vc/register-key in moltguard until
-2026-12-24 (ops FIX-REGISTERKEY-1223); moltguard checks its own side in CI.
+with the new row. first_key sets it once for a DID that was registered without
+one (ops ERSTSCHLUESSEL-1224). rotate_key replaces it and, in the same
+transaction, stores the retired key in agent_key_history and raises
+key_rotated. A further writer would replace a key without either, and the
+retired key would be missing from the DID document. That was the case for
+/vc/register-key in moltguard until 2026-12-24 (ops FIX-REGISTERKEY-1223);
+moltguard checks its own side in CI.
 
 This check executes nothing. It reads the .py files (AST), .sql and .sh files
 of the checkout and reports
@@ -15,7 +17,13 @@ of the checkout and reports
   - a write to agents, or to a table named at run time together with
     public_key_hex, whose target cannot be read from the source,
   - an entry in WRITERS that matches nothing any more,
-  - a rotate_key without the history row or without the event.
+  - a rotate_key without the history row or without the event,
+  - a rotate_key that leaves the anchor of the retired key on the row,
+  - a first_key that could replace a key, keeps no record, or no longer asks
+    for the API key of the DID or for the signature by the new key,
+  - a GET /identity/key that no longer asks whether the key was entered after
+    the registration; it would name the anchor of the registration for a key
+    that did not exist yet (ops FIX-ANKER-ROTATION-1225).
 
 It does not see a statement assembled from variables that name neither the
 table nor the column, nor a write by hand on the server.
@@ -37,11 +45,14 @@ SKIP = {"tests", "venv", ".venv", "node_modules", "site-packages", ".git"}
 
 MAIN = "app/main.py"
 ROTATE = "rotate_key"
+FIRST = "first_key"
+READ = "get_agent_public_key"
 # (file, function) for Python, (file, "") for SQL. A new writer needs a line
 # here, and with it the answer to where the retired key goes.
 WRITERS = {
     (MAIN, "register_agent_pop"): "first key, inserted with the agent row",
     (MAIN, ROTATE): "keeps the retired key and raises key_rotated",
+    (MAIN, FIRST): "first key of a DID registered without one, only while it has none",
     ("app/migrations/2026-07-02_agents_public_key_hex_unique.sql", ""):
         "one-off, cleared a duplicate test key",
     ("migrations/2026-10-18_v6_testdid_key.sql", ""):
@@ -126,18 +137,52 @@ def _files(root: Path) -> list[Path]:
     )
 
 
-def rotation_gaps(source: str) -> list[str]:
-    """What rotate_key no longer does beside the UPDATE."""
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == ROTATE:
-            texts = [t for t in map(_text, ast.walk(node)) if t is not None]
-            gaps = []
-            if not any(re.search(r"\bINSERT\s+INTO\s+agent_key_history\b", t, re.I) for t in texts):
-                gaps.append(f"{MAIN}: {ROTATE} stores no row in agent_key_history")
-            if "key_rotated" not in texts:
-                gaps.append(f"{MAIN}: {ROTATE} raises no key_rotated")
-            return gaps
-    return [f"{MAIN}: {ROTATE} not found"]
+# What a listed writer has to do beside the write, and what the route that shows
+# the key has to ask: ("sql", pattern, gap) looks at the strings, ("text", value,
+# gap) for one string, ("call", name, gap) for a call. That they also decide the
+# answer is held by tests/test_first_key.py and
+# tests/test_key_anchor_after_rotation.py.
+DUTIES = {
+    ROTATE: [
+        ("sql", r"\bINSERT\s+INTO\s+agent_key_history\b", "stores no row in agent_key_history"),
+        ("text", "key_rotated", "raises no key_rotated"),
+        ("sql", r"\bUPDATE\s+agents\s+SET\b.*\bkey_anchor_tx\s*=\s*NULL\b",
+         "leaves the anchor of the retired key"),
+    ],
+    FIRST: [
+        ("sql", r"\bUPDATE\s+agents\s+SET\b.*\bWHERE\b.*\bpublic_key_hex\s+IS\s+NULL\b",
+         "can replace a key that is there"),
+        ("sql", r"\bINSERT\s+INTO\s+agent_first_key\b", "stores no row in agent_first_key"),
+        ("call", "resolve_did_from_api_key", "does not ask which DID the API key belongs to"),
+        ("call", "verify_challenge", "does not check the challenge"),
+        ("call", "verify_first_key", "does not check the signature by the new key"),
+    ],
+    READ: [
+        ("sql", r"\bFROM\s+agent_key_history\b", "does not ask whether the key was rotated"),
+        ("sql", r"\bFROM\s+agent_first_key\b", "does not ask whether the key was entered later"),
+    ],
+}
+
+
+def duty_gaps(source: str) -> list[str]:
+    """What rotate_key, first_key and get_agent_public_key no longer do."""
+    functions = {n.name: n for n in ast.walk(ast.parse(source))
+                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in DUTIES}
+    out = []
+    for name, duties in DUTIES.items():
+        if name not in functions:
+            out.append(f"{MAIN}: {name} not found")
+            continue
+        nodes = list(ast.walk(functions[name]))
+        texts = [t for t in map(_text, nodes) if t is not None]
+        calls = {getattr(n.func, "attr", getattr(n.func, "id", None)) for n in nodes if isinstance(n, ast.Call)}
+        for kind, what, gap in duties:
+            met = {"sql": lambda: any(re.search(what, t, re.I | re.S) for t in texts),
+                   "text": lambda: what in texts,
+                   "call": lambda: what in calls}[kind]()
+            if not met:
+                out.append(f"{MAIN}: {name} {gap}")
+    return out
 
 
 def findings(root: Path = ROOT) -> list[str]:
@@ -165,7 +210,7 @@ def findings(root: Path = ROOT) -> list[str]:
                 out.append(f"{rel}:{line}: writes agents.public_key_hex{where}")
     for rel, function in sorted(set(WRITERS) - used):
         out.append(f"{rel}: {function or 'the file'} is listed as a writer and writes nothing")
-    out.extend(rotation_gaps((root / MAIN).read_text(encoding="utf-8")))
+    out.extend(duty_gaps((root / MAIN).read_text(encoding="utf-8")))
     return out
 
 
