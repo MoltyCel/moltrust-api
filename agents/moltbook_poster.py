@@ -9,6 +9,7 @@ Cron: 2x/day (09:00, 19:00 UTC)
 import os, sys, json, logging, random, datetime, hashlib, re
 import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app import social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # shared LLM solver: garbled-operator safe
 
 AGENT_NAME = "moltrust-agent"
@@ -386,6 +387,11 @@ def create_post(submolt, title, content):
         LAST_POST_FAILURE = "no_key"
         return None
 
+    if social_release.refusal("moltbook", social_release.moltbook_text(
+            {"title": title, "content": content})):
+        LAST_POST_FAILURE = social_release.SILENCE
+        return None
+
     headers = {"Authorization": f"Bearer {MOLTBOOK_KEY}"}
     payload = {
         "submolt_name": submolt,
@@ -726,7 +732,7 @@ def main():
     if flag("MOLTBOOK_REPLY_ONLY"):
         log.info("Reply-only mode on: this daily post is the one broadcast that remains")
 
-    # Pick and post
+    # Pick a post and put it before Lars
     picked, why = pick_post(state)
     if picked is None:
         log.info(f"Run done: no post, reason {why}")
@@ -734,23 +740,23 @@ def main():
     submolt, title, content = picked
     log.info(f"Selected: m/{submolt} — {title[:60]}")
 
-    post_id = create_post(submolt, title, content)
-
-    if post_id:
+    # The post waits for Lars (ops SOCIAL-FREIGABE-1226); app/social_drafts.py
+    # calls create_post() once he has released it. Booked now, so the day has
+    # one draft and tomorrow's is about something else, whatever he decides.
+    draft_id = social_drafts.offer("moltbook_poster", ["moltbook"], [content], title=title,
+                                   target={"account": AGENT_NAME, "submolt": submolt},
+                                   headline=f"Tagespost von {AGENT_NAME}")
+    if draft_id:
         state["posted_hashes"].append(post_hash(title))
         if "posted_titles" not in state:
             state["posted_titles"] = []
         state["posted_titles"].append(title)
         state["posted_titles"] = state["posted_titles"][-30:]  # keep last 30
         state["last_post_time"] = now.isoformat()
-        state["post_count"] = state.get("post_count", 0) + 1
         save_state(state)
-        log.info(f"Total posts: {state['post_count']}")
+        log.info(f"Run done: {social_release.SILENCE}, offered as {social_drafts.PREFIX}{draft_id}")
     else:
-        # A folded post ends the run like any other run without a post: with
-        # its reason on the closing line, not a bare "Failed to post" (ops P-POST).
-        log.error(f"Failed to post: {LAST_POST_FAILURE or 'unknown'}")
-        log.info(f"Run done: no post, reason {LAST_POST_FAILURE or 'unknown'}")
+        log.error("Run done: no post, reason draft_not_delivered")
 
     # Write run log
     log_file = os.path.join(LOG_DIR, f"moltbook_{now.strftime('%Y%m%d_%H%M')}.md")
@@ -758,8 +764,7 @@ def main():
         f.write(f"# Moltbook Poster — {now.strftime('%Y-%m-%d %H:%M UTC')}\n\n")
         f.write(f"- Submolt: m/{submolt}\n")
         f.write(f"- Title: {title}\n")
-        f.write(f"- Post ID: {post_id or 'FAILED'}\n")
-        f.write(f"- Total posts: {state.get('post_count', 0)}\n")
+        f.write(f"- Draft: {draft_id or 'not delivered'}\n")
 
     log.info("Done")
 

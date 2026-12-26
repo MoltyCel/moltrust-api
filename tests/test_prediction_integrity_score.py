@@ -61,7 +61,8 @@ async def conn(monkeypatch):
     c = await asyncpg.connect(host="localhost", user="moltstack",
                               database=os.getenv("DB_NAME", "moltstack_sandbox"))
     await c.execute("""CREATE TEMP TABLE prediction_wallets (
-        address text, platform text, linked_did text, prediction_score int, score_breakdown jsonb)""")
+        address text, platform text, linked_did text, prediction_score int, score_breakdown jsonb,
+        linked_at timestamptz)""")
     await c.execute("""CREATE TEMP TABLE prediction_market_events (
         wallet_address text, market_id text, position text, amount_in numeric(18,6))""")
     monkeypatch.setattr(pi, "_pool", lambda: _Pool(c))

@@ -110,7 +110,7 @@ def test_new_version_replies_with_change_line_first_and_buttons(world):
     assert msg["reply_to"] == DRAFT_MID
     assert msg["text"].startswith("✏️ Fassung 2: Zahl aus dem Artikel")
     assert "Second LinkedIn text" in msg["text"]
-    assert msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"li|post|{KEY}"
+    assert msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"] .startswith(f"li|post|{KEY}|")
     assert linkedin_post.load_pending()[KEY]["text"] == NEW
 
 

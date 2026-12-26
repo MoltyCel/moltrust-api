@@ -27,6 +27,7 @@ for p in (str(REPO), str(REPO / "agents")):
         sys.path.insert(0, p)
 
 import moltbook_poster as mp  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 CLEAN = "TITLE: A score of zero is a measurement\nBODY:\nNo score means nobody looked. Which one did you check?"
@@ -195,31 +196,34 @@ def test_clock_skew_inside_the_margin_still_counts_as_new(monkeypatch):
     assert mp.create_post("agents", "t", "b") == "p1"
 
 
-# --- main: a folded post ends the run with its reason -----------------------
+# --- main: the run ends with a draft before Lars (ops SOCIAL-FREIGABE-1226) ---
 
-def _run_main(monkeypatch, tmp_path, created_at):
+def _run_main(monkeypatch, tmp_path, draft_id):
+    offered = []
     monkeypatch.setattr(mp, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mp, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(mp, "pick_post", lambda state: (("agents", "t", "b"), "ok"))
-    _post(monkeypatch, created_at)
+    monkeypatch.setattr(mp, "create_post", lambda *a: pytest.fail("posted without a release"))
+    monkeypatch.setattr(mp.social_drafts, "offer",
+                        lambda *a, **k: offered.append((a, k)) or draft_id)
     mp.main()
-    return mp.load_state()
+    return mp.load_state(), offered
 
 
-def test_a_run_whose_post_is_from_yesterday_ends_not_new_and_uncounted(monkeypatch, tmp_path, caplog):
+def test_the_run_offers_one_draft_and_books_the_day(monkeypatch, tmp_path, caplog):
     with caplog.at_level("INFO"):
-        state = _run_main(monkeypatch, tmp_path, _iso(datetime.timedelta(days=-1)))
-    assert "NOT NEW: p1 created" in caplog.text
-    assert "POSTED" not in caplog.text
-    assert "Run done: no post, reason not_new" in caplog.text
-    assert state.get("post_count", 0) == 0
+        state, offered = _run_main(monkeypatch, tmp_path, "3F9A0C71DE")
+        mp.main()
+    assert len(offered) == 1, "a second run on the same day offered a second draft"
+    args, kw = offered[0]
+    assert args == ("moltbook_poster", ["moltbook"], ["b"])
+    assert kw["title"] == "t" and kw["target"] == {"account": "moltrust-agent", "submolt": "agents"}
+    assert state["posted_titles"] == ["t"] and state["last_post_time"]
+    assert "Run done: social_release_missing, offered as BEITRAG-3F9A0C71DE" in caplog.text
+
+
+def test_a_draft_that_does_not_reach_lars_leaves_the_day_open(monkeypatch, tmp_path, caplog):
+    with caplog.at_level("INFO"):
+        state, _ = _run_main(monkeypatch, tmp_path, None)
+    assert "Run done: no post, reason draft_not_delivered" in caplog.text
     assert not state.get("last_post_time")
-
-
-def test_a_run_whose_post_is_from_now_is_counted(monkeypatch, tmp_path, caplog):
-    with caplog.at_level("INFO"):
-        state = _run_main(monkeypatch, tmp_path, _iso(datetime.timedelta(seconds=-5)))
-    assert "POSTED to m/agents! Post ID: p1" in caplog.text
-    assert "NOT NEW" not in caplog.text
-    assert "Run done: no post" not in caplog.text
-    assert state["post_count"] == 1

@@ -40,5 +40,11 @@ herkunft: >
 
   Ein Vorgaenger ohne revocation_check nennt keine Stelle zum Nachfragen und
   bekommt kein Urteil; so liest es auch /enforce/check.
+
+  Ergaenzt 25.12.2026 (ops DEFEKT-API-1224, externe Meldung vom 24.12.2026):
+  evaluate fragte die Registry nur nach dem Aussteller des vorgelegten AAE. War
+  die DID widerrufen, die einen Vorgaenger ausgestellt hatte, blieb es bei ALLOW,
+  waehrend /enforce/check die Kette ablehnte. Seitdem antwortet evaluate DENY mit
+  ancestor_issuer_revoked. submit lehnte den Fall schon vorher ab.
   Verhalten an den Endpunkten: tests/test_aae_ancestor_revocation.py, beide Proben
   fuer diesen Pruefer: tests/test_check_ancestor_revocation.py.

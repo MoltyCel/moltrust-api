@@ -92,7 +92,7 @@ def psql(sql: str, **variables: str) -> list[list[str]]:
     stdin ersetzt — bei `-c` bleibt `:'plat'` stehen und die Abfrage scheitert
     am Doppelpunkt. Geprüft in beiden Formen.
     """
-    args = ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+    args = ["psql", "-U", "moltstack", "-d", "moltstack",
             "-X", "-A", "-t", "-F", "\x1f"]
     for name, value in variables.items():
         args += ["-v", f"{name}={value}"]

@@ -1,0 +1,30 @@
+id: c-totp-single-path
+titel: A TOTP code is accepted in one place and once, and no admin or reseller session starts without one
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_totp_single_path.py
+erwartung:
+  operator: contains
+  wert: "TOTP SINGLE PATH"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-3, from the ASVS 5.0 self-assessment of
+  21.12.2026, V6.5.1, V6.3.3 and V6.3.4). /admin/login recorded the codes it
+  accepted; /admin/reseller/elevate, /2fa/confirm and /2fa/enroll had a check of
+  their own that did not, so one code worked there again and again while its
+  window was open. The login took a password without a code unless
+  ADMIN_TOTP_REQUIRED was "1", and the default was off. Since then app/totp.py
+  is the only place that accepts a code, and the switch is gone. This check
+  reads the source with the AST and fails on a second comparison, on a route
+  that writes before the code is used up, on a new place that starts an admin
+  session, and on the switch coming back.
+  25.12.2026 (same job, V6.3.3): the reseller portal, which shows the agents and
+  the invoice amounts of a reseller, opened with the password alone. A session
+  now needs a code as well (app/reseller_totp.py). The check fails on a reseller
+  session that starts without it. Behaviour: tests/test_reseller_second_factor.py.

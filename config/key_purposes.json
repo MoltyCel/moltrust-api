@@ -11,20 +11,20 @@
       "variablen": ["BASE_ANCHOR_KEY", "BASE_ANCHOR_ADDR"],
       "adresse": "0xd8f5bB747f7459BF3e1cc1aD041E2cA57B946C38",
       "zugang": "app/chain_keys.py:vc_anchor_signer",
+      "gesetzt_am": "2026-07-08",
+      "rotation_tage": 365,
       "ohne_frist": {
-        "BASE_ANCHOR_KEY": "Wallet key. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224). In use since 2026-07-08.",
         "BASE_ANCHOR_ADDR": "the public address, replaced with the key"
       },
       "rotationsweg": "Neue EOA, Gas aus dem Bestand, BASE_ANCHOR_KEY/BASE_ANCHOR_ADDR in ~/.moltrust_secrets tauschen, Dienst neu starten. Die Signeradresse steht in docs/spec-fakten/anchor-commitment.md und braucht dort lars-go; der Commitment ist die Calldata, der Signierer nur ein Hinweis."
     },
     "ipr-anker": {
-      "beschreibung": "Interaction-Proof-, DID-Key- und Music-VC-Anker, Namensraum MolTrust/IPR/v1",
+      "beschreibung": "Interaction-Proof-, DID-Key-, Music-VC- und Skill-VC-Anker, Namensraum MolTrust/IPR/v1; die Skill-VC-Anker (app/skill_anchor.py) MolTrust/SkillVC/1",
       "variablen": ["BASE_WRITE_KEY"],
       "adresse": "0xD63f988201A0Bd184deaB7D4e97b1717B25a5800",
       "zugang": "app/chain_keys.py:ipr_anchor_signer",
-      "ohne_frist": {
-        "BASE_WRITE_KEY": "Wallet key. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224). In use since 2026-10-12."
-      },
+      "gesetzt_am": "2026-10-12",
+      "rotation_tage": 365,
       "rotationsweg": "No key of its own yet: this purpose reads the same variable as reputation-feedback. The way there is an own funded address plus an entry in the signer table of docs/spec-fakten/anchor-commitment.md; that is decided outside this repo (ops S5)."
     },
     "registry-write": {
@@ -37,7 +37,7 @@
       "rotation_tage": 365,
       "ohne_frist": {
         "SIGNER_AWS_REGION": "configuration",
-        "SIGNER_KMS_KEY_ID": "An identifier. The KMS key it names is a wallet key, in use since 2026-10-14. The owner of the wallets decides its interval; not decided yet (ops API-SCHLUESSELFRIST-1224)."
+        "SIGNER_KMS_KEY_ID": "An identifier. The KMS key it names, in use since 2026-10-14, has no fixed interval: its private key never leaves KMS, and a new one takes on-chain transactions for each of the eight agent IDs. It is replaced on suspicion of misuse. Decided by the owner of the wallets on 2026-12-25 (ops API-SCHLUESSELFRIST-1224)."
       },
       "rotationsweg": "The date is that of the access key (SIGNER_AWS_*): create a second one for the IAM user, replace both variables, restart, delete the old one; the address stays. The KMS key itself is bound to the owner of the eight agent IDs. A new key means a new KMS key, transferFrom for each ID from the current owner and then setAgentWallet: on-chain transactions, human-gated (wallet/keys). The address is derived from the KMS public key; SIGNER_ADDRESS, when set, must match it. No fallback to BASE_WRITE_KEY."
     },

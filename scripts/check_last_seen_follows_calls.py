@@ -69,7 +69,7 @@ def psql(sql: str, **variables: object) -> list[list[str]]:
     Über stdin und nicht über `-c`: psql ersetzt Variablen in Dateien und auf
     stdin, bei `-c` bleibt der Doppelpunkt stehen und die Abfrage scheitert.
     """
-    args = ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+    args = ["psql", "-U", "moltstack", "-d", "moltstack",
             "-X", "-A", "-t", "-F", "\x1f"]
     for name, value in variables.items():
         args += ["-v", f"{name}={value}"]

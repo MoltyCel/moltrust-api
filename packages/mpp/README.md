@@ -43,7 +43,10 @@ payer on to the next handler, so this package does not offer a check after
 the charge.
 
 ## Companion packages
-- [@moltrust/x402](https://www.npmjs.com/package/@moltrust/x402) — same API for x402 endpoints
+- [@moltrust/x402](https://www.npmjs.com/package/@moltrust/x402) — for x402
+  endpoints, with an API of its own: `requireMolTrust({ minScore, jwks })`
+  checks offline an attestation and a signature that the calling agent sends.
+  It does not look up a wallet.
 
 ## Links
 - MolTrust: https://moltrust.ch

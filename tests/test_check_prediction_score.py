@@ -1,7 +1,7 @@
-"""scripts/check_prediction_score.py finds a changed weight and stays silent without one.
+"""scripts/check_prediction_score.py finds a changed weight or day and stays silent without one.
 
 Both sides run: the query of the route in Postgres, and a build of MoltGuard's
-prediction-scoring.ts cut down to what the check calls.
+prediction-scoring.ts and prediction-binding.ts cut down to what the check calls.
 """
 import os
 
@@ -25,12 +25,23 @@ export function calculatePredictionScore() {
 }
 """
 
+BINDING = """
+const PROVEN_SINCE = Date.parse('2026-12-17T00:00:00Z');
+export function provenBinding(row) {
+  const proven = row.linked_at != null && new Date(row.linked_at).getTime() >= PROVEN_SINCE;
+  return proven ? row : { ...row, linked_did: null };
+}
+"""
+
 
 @pytest.fixture
 def build(monkeypatch, tmp_path):
     (tmp_path / "package.json").write_text('{"type": "module"}')
     path = tmp_path / "prediction-scoring.js"
     monkeypatch.setattr(cps, "SCORING", path)
+    binding = tmp_path / "prediction-binding.js"
+    binding.write_text(BINDING)
+    monkeypatch.setattr(cps, "BINDING", binding)
     monkeypatch.setattr(cps, "PSQL", ["psql", "-w", "-X", "-q", "-tA", "-F", "\t", "-v", "ON_ERROR_STOP=1",
                                       "-h", "localhost", "-U", "moltstack",
                                       "-d", os.getenv("DB_NAME", "moltstack_sandbox")])
@@ -68,6 +79,29 @@ def test_a_part_added_in_moltguard_is_found(build, capsys):
     cps.SCORING.write_text(text.replace("breakdown = { roi: 50,", "breakdown = { streak: 100, roi: 50,"))
     assert cps.main() == 0
     assert "as computed today: MoltGuard " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("old, new, wallet", [
+    ("2026-12-17", "2026-12-18", "bound at the first moment"),
+    ("2026-12-17", "2026-12-16", "bound a moment too early"),
+    ("proven ? row :", "row.linked_did ? row :", "bound without a proof"),
+    ("row.linked_at != null &&", "row.linked_at == null ||", "bound at no known time"),
+])
+def test_another_rule_for_bindings_is_named(build, capsys, old, new, wallet):
+    build()
+    assert old in BINDING
+    cps.BINDING.write_text(BINDING.replace(old, new))
+    assert cps.main() == 0
+    *found, count = capsys.readouterr().out.splitlines()
+    assert int(count) == len(found) >= 1
+    assert any(line.startswith(f"{wallet}: MoltGuard ") for line in found), found
+
+
+def test_a_missing_binding_build_is_unreadable(build, capsys):
+    build()
+    cps.BINDING.unlink()
+    assert cps.main() == 2
+    assert capsys.readouterr().out.startswith("UNREADABLE: ")
 
 
 def test_a_missing_build_is_unreadable(build, capsys):

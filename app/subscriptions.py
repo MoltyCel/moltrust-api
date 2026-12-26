@@ -28,7 +28,7 @@ from typing import Optional
 
 import stripe
 from fastapi import HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from limits import parse as _parse_limit
 
 logger = logging.getLogger("subscriptions")
@@ -206,6 +206,8 @@ def confirmation_mail(token: str, tier: str) -> tuple:
         "Someone asked for a 4-week MolTrust trial with this mail address "
         f"(plan: {tier}).\n\n"
         f"Confirm the address: {CONFIRM_URL}{token}\n\n"
+        "Opening the link confirms nothing; the button on the page does. Without a "
+        "browser, send a POST to the same address.\n\n"
         "Then call POST https://api.moltrust.ch/billing/checkout again with the same "
         "API key; the answer carries the checkout link. The trial needs no card. "
         "Without a card at the end of the trial the subscription pauses and nothing "
@@ -240,8 +242,10 @@ def notice_confirmation_mail(token: str) -> tuple:
         "A MolTrust API account names this mail address, and there is a notice for "
         "its holder. Notices go to confirmed addresses only.\n\n"
         f"If the account is yours, confirm the address: {CONFIRM_URL}{token}\n\n"
+        "Opening the link confirms nothing; the button on the page does. Without a "
+        "browser, send a POST to the same address.\n\n"
         "The link is valid for 48 hours. If you did not open the account, ignore this "
-        "mail and leave the link closed. The account then gets no notice through to you.\n\n"
+        "mail. The account then gets no notice through to you.\n\n"
         "-- MolTrust | https://moltrust.ch"
     )
     return subject, text
@@ -249,12 +253,40 @@ def notice_confirmation_mail(token: str) -> tuple:
 
 # ── email confirmation ───────────────────────────────────────────────────────
 
+CONFIRMED_NEXT = ("Account notices now reach this address. For a trial, call POST "
+                  "https://api.moltrust.ch/billing/checkout again with the same API key "
+                  "and body; the answer carries the checkout link.")
+
+# Without an action the form goes to the address the page was opened at, so the
+# token stays out of the HTML.
+_CONFIRM_FORM = (
+    "<h1>Confirm your mail address</h1>"
+    "<p>A MolTrust API account names the mail address this link was sent to. Once "
+    "confirmed, the account can start the trial of this address and its domain, and "
+    "account notices go to this address.</p>"
+    "<p>If the account is not yours, close this page. Nothing has been confirmed.</p>"
+    '<form method="post"><button type="submit">Confirm this address</button></form>')
+_CONFIRM_DONE = f"<h1>Mail address confirmed</h1><p>{CONFIRMED_NEXT}</p>"
+
+
+def confirm_page(confirmed: bool) -> HTMLResponse:
+    return HTMLResponse(
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>MolTrust mail address</title>'
+        "<style>body{font:16px/1.5 sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}"
+        "button{font:inherit;padding:.6rem 1.2rem}</style></head><body>"
+        + (_CONFIRM_DONE if confirmed else _CONFIRM_FORM) + "</body></html>",
+        headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                                            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 async def is_confirmed(conn, payer_ref: str, email: str) -> bool:
-    """True when the link sent to this address was opened for this account. An
+    """True when the link sent to this address was confirmed for this account. An
     address confirmed for one account says nothing about another account."""
     return bool(await conn.fetchval(
         "SELECT 1 FROM billing_email_confirmations WHERE payer_ref = $1 AND email_norm = $2 "
@@ -299,13 +331,27 @@ async def request_confirmation(conn, payer_ref: str, email: str, tier: Optional[
     return {"sent": sent, "reason": None if sent else "mail_failed"}
 
 
-async def confirm_token(conn, token: str, now=None) -> bool:
-    now = now or _dt.datetime.now(_dt.timezone.utc)
+async def _open_link(conn, token: str, now):
+    """The row of a link that still counts, None for an unknown or old one."""
     row = await conn.fetchrow(
-        "SELECT payer_ref, email_norm, sent_at FROM billing_email_confirmations "
+        "SELECT payer_ref, email_norm, sent_at, confirmed_at FROM billing_email_confirmations "
         "WHERE token_hash = $1", _token_hash(token or ""))
-    if row is None or now - row["sent_at"] > CONFIRM_TTL:
-        return False
+    return None if row is None or now - row["sent_at"] > CONFIRM_TTL else row
+
+
+async def link_confirmed(conn, token: str, now=None) -> Optional[bool]:
+    """Whether the address of this link is confirmed; None when the link does not
+    count. Reads only: a mail server that checks links opens this one too."""
+    row = await _open_link(conn, token, now or _dt.datetime.now(_dt.timezone.utc))
+    return None if row is None else row["confirmed_at"] is not None
+
+
+async def confirm_token(conn, token: str, now=None) -> Optional[bool]:
+    """Confirm the address of this link: True, or None when the link does not count."""
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    row = await _open_link(conn, token, now)
+    if row is None:
+        return None
     first = await conn.fetchval(
         "UPDATE billing_email_confirmations SET confirmed_at = $3 "
         "WHERE payer_ref = $1 AND email_norm = $2 AND confirmed_at IS NULL RETURNING 1",
@@ -502,11 +548,12 @@ async def checkout(req, x_api_key: Optional[str], pool, require_key, account_for
                 sent = await request_confirmation(conn, payer_ref, email, tier, caller=caller)
                 if sent["reason"] == "too_many_links":
                     raise HTTPException(429, "Too many confirmation links to this mail address in "
-                                             "24 hours. Open the last one or try again tomorrow.")
+                                             "24 hours. Use the last one or try again tomorrow.")
                 return JSONResponse(status_code=202, content={
                     "status": "email_confirmation_required",
-                    "message": "A confirmation link went to the account's mail address. Open it, "
-                               "then call POST /billing/checkout again with the same body.",
+                    "message": "A confirmation link went to the account's mail address. Open it "
+                               "and press the button; an agent without a browser sends a POST "
+                               "to the link. Then call POST /billing/checkout again with the same body.",
                     "mail_sent": sent["sent"],
                     "reason": sent["reason"],
                 })

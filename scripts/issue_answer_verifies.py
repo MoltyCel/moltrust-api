@@ -59,8 +59,7 @@ def check(vc: dict, verify) -> list[str]:
 def _newest_stored() -> dict:
     import psycopg2
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW"))
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack")
     try:
         cur = conn.cursor()
         cur.execute("SELECT raw_vc FROM credentials WHERE raw_vc IS NOT NULL ORDER BY id DESC LIMIT 1")

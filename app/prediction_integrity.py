@@ -42,8 +42,15 @@ DOCUMENT_VERSION = 1
 # src/services/prediction-scoring.ts. The column alone still counts an invented
 # win rate for a wallet last synced before 2026-11-11. It stands in only for a
 # wallet that was never synced and has no parts. ORDER BY names the computed
-# score, not the column. c-prediction-score-same-in-both compares both sides
-# daily.
+# score, not the column.
+#
+# A DID counts only with a proven binding. Until 2026-12-16 MoltGuard's
+# POST /prediction/wallet-link stored any DID for any wallet; 2026-12-17 is the
+# first full day on which it asked both the wallet and the DID for a signature.
+# An older binding is served like a missing one, by the rule of provenBinding()
+# in moltguard src/services/prediction-binding.ts.
+#
+# c-prediction-score-same-in-both compares score and DID of both sides daily.
 _QUERY = """
 SELECT pw.address,
        COALESCE(ROUND((
@@ -52,7 +59,8 @@ SELECT pw.address,
          + (pw.score_breakdown->>'sampleSize')::numeric * 20
          + (pw.score_breakdown->>'recency')::numeric * 10
        ) / 70), pw.prediction_score)::int AS prediction_score,
-       pw.linked_did, pme.position, pme.amount_in
+       CASE WHEN pw.linked_at >= '2026-12-17T00:00:00Z' THEN pw.linked_did END AS linked_did,
+       pme.position, pme.amount_in
   FROM prediction_market_events pme
   JOIN prediction_wallets pw ON pw.address = pme.wallet_address
  WHERE pme.market_id = $1 AND pw.platform = $2

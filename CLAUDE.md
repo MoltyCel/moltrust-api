@@ -115,18 +115,24 @@ wenn dieselbe Wallet zahlt.
 Die Regel oben gilt für Oktober bis Dezember 2026 und bleibt als Historie
 stehen. Ab Januar 2027 gilt der folgende Abschnitt.
 
-### Defekt-Topf 2027 (Freigabe Lars, 10.12.2026)
+### Defekt-Topf 2027 (Freigabe Lars, 10.12.2026, erhöht am 16.12.2026)
 
-**20 USDC pro Monat, Januar bis März 2027, Deckel 60 USDC.** Überprüfung am
+**50 USDC pro Monat, Januar bis März 2027, Deckel 150 USDC.** Überprüfung am
 **31.03.2027**; ohne neue Freigabe zahlt der Topf ab April nichts mehr aus.
 Geführt als `BUDGETS["defect-bounty-2027"]` in `scripts/wallet_reconcile.py`,
 getrennt vom Herbsttopf und vom 21,10er-Deckel.
+
+Freigegeben waren am 10.12. zunächst 20 USDC pro Monat, die 50 stammen aus der
+Entscheidung vom 16.12.2026 (Kommentar 7783534604 in
+`MoltyCel/moltrust-security`). Der Deckel ist daraus abgeleitet, 3 × 50. Wer
+einen Betrag ändert, ändert Code und diesen Absatz im selben PR;
+`f-pots-match-the-rules` vergleicht beide täglich.
 
 - **Auszahlung aus `0xd8f5`**, Adressen programmatisch aus der Meldung, Dry-run
   zuerst, eigene Reproduktion vor jeder Zahlung — wie im Herbst.
 - **Staffel 1–10 USDC je reproduziertem Fund**, nach Schwere.
 - **Monatsrest verfällt**, kein Übertrag. Wer im Januar 6 USDC zahlt, hat im
-  Februar wieder 20.
+  Februar wieder 50.
 - **`pool_spend`-Zweck: `defect-bounty YYYY-MM`**, sofort gebucht. Der Monat im
   Zweck ist der Monat des Funds und bestimmt den Topf: `defect-bounty 2026-12`
   bleibt im Herbsttopf, auch wenn die Zahlung im Januar rausgeht;
@@ -224,15 +230,22 @@ verglichen.
 - **Buchen ist keine Erinnerungssache.** `scripts/x402_self_payment.py` schreibt
   seine Zeile selbst. Wer ein neues Skript baut, das Geld bewegt, baut die
   Buchung mit ein.
-- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`: Rekonstruktion aus der
-  Kette gegen `pool_spend`. **Differenz = Alarm.**
-- **Nur eine Richtung ist ein Vorfall.** Kette vorn = Ausgabe ohne Buchung, exit
-  1. Buch vorn = Zahlung, die der Explorer noch nicht indexiert hat, löst sich
-  von selbst.
+- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`, täglich ruft ihn die
+  Invariante `f-abfluss-gebucht` auf. Er ordnet jede Buchung ihrem Transfer zu:
+  über den Hash, über die EIP-3009-Nonce oder über den Relay-Hash. **Ein
+  Transfer ohne eigene Buchung = Alarm, exit 1**, auch wenn die Summen
+  zueinander passen.
+- **Nur eine Richtung ist ein Vorfall.** Eine Buchung ohne Transfer ist meist
+  eine Zahlung, die der Index noch nicht kennt. Sie steht als Zeile in der
+  Ausgabe und löst keinen Alarm aus.
 - **Umbuchungen zwischen eigenen Wallets sind keine Ausgabe**, zählen aber gegen
-  den Deckel der abgebenden Wallet.
+  den Deckel der abgebenden Wallet. Ausgenommen sind die zwei in
+  `CAP_EXEMPT_TRANSFERS`: 11,00 USDC vom 23.09. und 3,00 USDC vom 05.10.2026,
+  beide an `0xa175` (Lars 26.12.2026). Jede weitere Ausnahme braucht seine
+  Freigabe.
 - **`tx_hash` darf ein Relay-Hash sein**, wenn die Auszahlung über einen Vertrag
-  lief. Der Abgleich vergleicht deshalb Beträge je Wallet, nicht nur Hashes.
+  lief, oder `nonce:0x…` bei einer x402-Zahlung ohne Hash in der Antwort. Eine
+  Zeile je Transfer: eine Sammelbuchung ohne Hash lässt sich nicht zuordnen.
 - **Niemals einen Hash erfinden.** Eine erfundene Zeile in einer Abgleichstabelle
   ist schlimmer als eine fehlende.
 
@@ -566,7 +579,7 @@ Kommentare beantwortet; gesendet hat er in der Zeit nichts.
 
 ## Identity Kontext
 
-**MoltyCel = Lars Kroehls GitHub-Identität** (lars@moltrust.ch, "Lars Kroehl"). Kein separater Bot, kein separater privater Account. Manuelle Posts via MoltyCel-Account sind normal. Autonom posten nur die in WORKFLOW.md §0.1 benannten Dauerpipelines (Stand 08.10.2026); alles andere geht über Lars, keine Sitzung postet selbst.
+**MoltyCel = Lars Kroehls GitHub-Identität** (lars@moltrust.ch, "Lars Kroehl"). Kein separater Bot, kein separater privater Account. Manuelle Posts via MoltyCel-Account sind normal. Seit 26.12.2026 postet kein Programm und keine Sitzung ohne Freigabe von Lars zu genau diesem Kanal und Text (WORKFLOW.md §0.1, `docs/social-release.md`).
 
 ## Deploy läuft über GitHub Actions (HART, ab 02.10.2026)
 
@@ -722,7 +735,7 @@ Nach jedem neuen Endpoint, jedem neuen Skill, jeder neuen API-Capability:
 
 - [ ] **Gate:** Ist der Endpoint internal-only / admin-only (nicht für externe Konsumenten-Agents gedacht)? Wenn ja: **nicht** in Agent-Card / öffentlicher OpenAPI-Spec eintragen, restliche Discovery-Schritte überspringen — internal-Entscheidung in `docs/BACKLOG.md` oder Audit-Eintrag dokumentieren.
 - [ ] Agent-Card (`/.well-known/agent-card.json`) — neuer Skill / Capability eingetragen, A2A v1.0-konform. **Quelle ist `.well-known/agent-card.json` in diesem Repo, nie die Datei im Webroot.** Ändern heißt: Repo-Datei bearbeiten → `python -m scripts.resign_agent_card --in .well-known/agent-card.json --in-place` (signiert neu und weigert sich, eine unverifizierbare Card zu schreiben) → committen → deployen. Ein Handgriff direkt in `/var/www/html/.well-known/agent-card.json` macht die Signatur ungültig; am 20.09.2026 lief die Card so einen Tag lang mit einer Signatur, die zu ihrem Rumpf nicht mehr passte.
-- [ ] **MCP-Katalog:** Neues MCP-Tool im Server? → offizielles MCP Registry und Glama nachziehen. Smithery nimmt seit 19.10.2026 keine neuen Server mehr an (API: HTTP 403 „Updating servers has been removed“); ein bestehender Eintrag lässt sich bis 31.10.2026 noch re-publishen, danach bleibt `@moltrust/moltrust-mcp-server` eingefroren. Kein Löschen. Die Skill-Liste der Agent-Card vergleicht der Watchdog seit 27.10.2026 (ops WD-1027) ID für ID mit `.well-known/agent-card.json` im Repo; eine feste Sollzahl gibt es nicht mehr. `watchdog.py::check_discovery_drift` meldet die Smithery-Zahl ab 31.10. als „frozen“ und alarmiert nur, wenn der Eintrag verschwindet oder leer ist; der wöchentliche `_check_smithery_record` alarmiert bei Delisting. **Paket und Origin zählen verschieden:** Glama indexiert das GitHub-Repo, also das Paket (48). Der Origin hat seit 20.10.2026 (#843) 61 Tools: das Paket plus fünf `molcheck_*`, deren fünf Alias-Namen `moltproof_*` und drei `ads_*`, alle aus `services/mcp_http.py` und nur am gehosteten Endpunkt. Paket gegen Origin ist kein Drift — wer die beiden Zahlen gegeneinander hält, alarmiert auf eine Architekturentscheidung.
+- [ ] **MCP-Katalog:** Neues MCP-Tool im Server? → offizielles MCP Registry und Glama nachziehen. Smithery entfällt: Unser Eintrag ist entfernt (404 am 23.12.2026), neue Server nimmt Smithery seit 19.10.2026 nicht mehr an. Die Skill-Liste der Agent-Card vergleicht der Watchdog seit 27.10.2026 (ops WD-1027) ID für ID mit `.well-known/agent-card.json` im Repo; eine feste Sollzahl gibt es nicht mehr. `watchdog.py::check_discovery_drift` prüft stündlich, ob der Origin auf `tools/list` antwortet, und vergleicht montags Glama mit dem Paket; `check_registry_matches_pypi` vergleicht montags die MCP Registry mit PyPI. Eine Quelle, die nicht antwortet, zählt als nicht gemessen (`ok: None`, ❔). **Paket und Origin zählen verschieden:** Glama indexiert das GitHub-Repo, also das Paket (46 seit 1.3.5). Der Origin hat 62 Tools: das Paket plus fünf `molcheck_*`, deren fünf Alias-Namen `moltproof_*`, drei `ads_*` und drei `canary_*`, alle aus `services/mcp_http.py` und nur am gehosteten Endpunkt. Paket gegen Origin ist kein Drift — wer die beiden Zahlen gegeneinander hält, alarmiert auf eine Architekturentscheidung.
 - [ ] Falls authentifizierte Erweiterung: Extended Agent Card (`/extendedAgentCard`) gepflegt
 - [ ] OpenAPI-Contract (`/docs`-Spec) — Pfad, Schema, Beispiele konsistent
 - [ ] `api.moltrust.ch/llms.txt` — Endpoint-Referenz für Agent-Konsumenten aktualisiert

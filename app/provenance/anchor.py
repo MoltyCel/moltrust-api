@@ -139,7 +139,8 @@ async def anchor_batch(conn, anchor_fn) -> dict:
     probe's record does not go into it. They stay 'pending' (the table's CHECK
     allows no other status for "never"), are never picked up, and do not
     count towards `batched`, so scripts/anchor_iprs.sh still stops at 0. A
-    batch with only test records is "no_pending".
+    batch with only test records is "no_pending". Records of agents in the basic
+    version (app/basic_version.py) are left out in the same way.
     """
     from app.anchor_guard import TEST_PLATFORM
     rows = await conn.fetch(
@@ -150,6 +151,7 @@ async def anchor_batch(conn, anchor_fn) -> dict:
                  SELECT 1 FROM agents a
                   WHERE a.did = r.agent_did
                     AND lower(btrim(coalesce(a.platform, ''))) = $1)
+             AND NOT EXISTS (SELECT 1 FROM basic_version_agents b WHERE b.did = r.agent_did)
            ORDER BY r.created_at ASC
            LIMIT 100""",
         TEST_PLATFORM,
@@ -340,12 +342,16 @@ async def anchor_credentials_batch(conn, anchor_fn, limit: int = 200) -> dict:
 
     One transaction per batch rather than one per credential: 134 separate
     anchors would be 134 gas payments for a claim the root already carries.
+
+    Credentials of agents in the basic version stay out: for those DIDs nothing
+    is ever written to a blockchain (app/basic_version.py).
     """
     rows = await conn.fetch(
         """SELECT c.id, c.subject_did, c.credential_type, c.issued_at, c.proof_value
              FROM credentials c
              LEFT JOIN credential_anchors a ON a.credential_id = c.id
             WHERE a.credential_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM basic_version_agents b WHERE b.did = c.subject_did)
             ORDER BY c.issued_at ASC
             LIMIT $1""",
         limit,

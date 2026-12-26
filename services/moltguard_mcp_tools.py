@@ -186,7 +186,7 @@ def register_moltguard_tools(mcp):
         data = await _guard_post("/api/credential/issue", {"address": address})
         return json.dumps(data, indent=2)
 
-    # Served instead of the package's tool of the same name, see mcp_http.py.
+    # The package serves this name since 1.3.5; FastMCP keeps the first registration.
     @mcp.tool(title="Wallet credential: verify", annotations=ToolAnnotations(readOnlyHint=True))
     async def moltguard_credential_verify(
         jws: Annotated[str, Field(

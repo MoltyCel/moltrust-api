@@ -32,6 +32,8 @@ for p in (str(ROOT), str(ROOT / "agents")):
         sys.path.insert(0, p)
 
 import ambassador  # noqa: E402
+from tests.fixtures.social_open import (  # noqa: E402,F401  (autouse)
+    drafts_released_at_once, social_writers_open)
 
 
 POST_ID = "post-1"

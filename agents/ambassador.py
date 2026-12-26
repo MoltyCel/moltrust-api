@@ -33,7 +33,6 @@ from agents import moltbook_backlog  # ops MOLTBOOK-ANTWORT-1210, see cmd_backlo
 
 MOLTBOOK_BASE = "https://www.moltbook.com/api/v1"
 OUR_AUTHOR = "moltrust-agent"
-from activity import mark_active  # FIX 1: un-ghost on post
 
 # One definition of the content rule and of what counts as being asked, shared
 # with moltbook/heartbeat.py. Two lists of prohibitions that have to agree is
@@ -48,6 +47,7 @@ from moltbook_poster import (
 # read before anything is written. reply_radar supplies the published pages so
 # a figure in a comment can be shown to come from somewhere.
 from app import notify
+from app import social_drafts, social_release
 from agents import comment_gate, reply_radar, voice_gate
 AMBASSADOR_DID = "did:moltrust:214298170282752d"  # reissued 2026-10-12 (ops A2); did:moltrust:ambassador0001 stays registered, not revoked
 
@@ -581,6 +581,9 @@ def moltbook_get(client: httpx.Client, path: str, **params) -> dict | list | Non
 
 
 def moltbook_post(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(
@@ -899,6 +902,29 @@ def get_comments(client: httpx.Client, post_id: str) -> list[dict]:
     if not data:
         return []
     return data.get("comments", [])
+
+
+def offer_reply(post_id: str, title: str, comment: dict, content: str,
+                invite: bool = False) -> str | None:
+    """Put a reply before Lars instead of posting it (ops SOCIAL-FREIGABE-1226).
+
+    app/social_drafts.py calls post_reply() once he has released it. The content
+    rule runs here already, so that he does not read a draft post_reply would
+    withhold.
+    """
+    broken = content_violations("", content)
+    if broken:
+        log.error(f"reply withheld ({', '.join(broken)}): {content[:80]}")
+        raise ReplyWithheld(", ".join(broken))
+    if invite:
+        content = f"{content}\n\n{REGISTRATION_LINE}"
+    author = (comment.get("author") or {}).get("name") or "?"
+    return social_drafts.offer(
+        "ambassador", ["moltbook"], [content],
+        target={"account": OUR_AUTHOR, "post_id": post_id,
+                "parent_id": None if comment.get("on_post") else comment["id"]},
+        headline=f"Antwort an {author} unter „{title}“",
+        context=f"{author} schrieb:\n{comment.get('content') or ''}")
 
 
 class ReplyWithheld(Exception):
@@ -1406,6 +1432,11 @@ def cmd_run(state: dict):
         # ~/.ambassador_state.json without going through `main`, so a pytest run
         # calling it directly overwrote the live agent's answered-comment ids —
         # on 27.09.2026 and again on 28.09.2026.
+        #
+        # The closing line all the same: ThreadWatch counts "Run done" and
+        # nothing else, and on 24.12.2026 it reported a stopped agent because
+        # every run after the sixth comment of the day ended here without one.
+        log.info(f"Run done: 0 replies; gate closed: {why}")
         return
 
     # Our own published pages, so a figure taken from them can be shown to come
@@ -1786,11 +1817,8 @@ def cmd_run(state: dict):
 
                 log.info(f"Reply (stage {stage}, session {session_id}): {reply_text[:100]}...")
 
-                # Post reply directly
                 try:
-                    result = post_reply(client, post_id, reply_text,
-                                        None if comment.get("on_post") else cid,
-                                        invite=invite)
+                    result = offer_reply(post_id, title, comment, reply_text, invite=invite)
                 except ReplyWithheld as exc:
                     # The draft is gone, the question is not. Leaving `cid`
                     # unseen puts it back in front of the next run, which drafts
@@ -1815,7 +1843,8 @@ def cmd_run(state: dict):
                     comment_gate.count_comment(state)
                     state["replies_posted"] = state.get("replies_posted", 0) + 1
                     record_reply(state, author_name, stage)
-                    log.info(f"Posted stage-{stage} reply to {author_name} on '{title[:40]}'")
+                    log.info(f"Offered stage-{stage} reply to {author_name} on '{title[:40]}' "
+                             f"as {social_drafts.PREFIX}{result}")
                     if invite:
                         log.info(f"INVITE appended: explicit registration question "
                                  f"from {author_name} (comment {cid[:8]})")
@@ -1837,7 +1866,7 @@ def cmd_run(state: dict):
                     # --- Log writer: record reply ---
                     write_log_entry("REPLY", f"to {author_name}: {reply_text[:80]}")
                 else:
-                    log.warning(f"Failed to post reply for comment {cid[:8]}")
+                    log.warning(f"Draft for comment {cid[:8]} did not reach Lars")
                     flags.add("failed")
 
                 seen.add(cid)
@@ -2037,27 +2066,21 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                 log.info(f"Backlog: held for Lars ({held}): comment {cid[:8]} by {author_name}")
                 continue
             try:
-                result = post_reply(client, post["id"], reply, cid)
+                draft_id = offer_reply(post["id"], title, c, reply)
             except ReplyWithheld as exc:
                 record["nicht_gesendet"].append(dict(entry, entwurf=reply,
                                                      grund=f"Inhaltsregel vor dem Senden: {exc}"))
                 continue
-            if not result:
+            if not draft_id:
                 record["nicht_gesendet"].append(dict(
-                    entry, entwurf=reply,
-                    grund=replies_paused() or "Moltbook nahm die Antwort nicht an"))
+                    entry, entwurf=reply, grund="Entwurf erreichte Lars nicht"))
                 continue
-            if result.get("verified") is False:
-                # Posted and hidden: not answered, but it used one of the day's places.
-                record["nicht_gesendet"].append(dict(
-                    entry, entwurf=reply, antwort_id=_reply_id(result),
-                    grund="Moltbook-Verifikation gescheitert, Antwort nicht sichtbar"))
-                room -= 1
-                comment_gate.count_comment(state)
-                continue
-            entry.update(antwort=reply, antwort_id=_reply_id(result),
-                         gesendet=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-            record["beantwortet"].append(entry)
+            # Held like the drafts on a criterion-4 topic: not drafted again,
+            # and not counted as answered.
+            b["held"][cid] = today
+            record["zurueckgehalten"].append(dict(
+                entry, entwurf=reply,
+                grund=f"wartet auf Freigabe, {social_drafts.PREFIX}{draft_id}"))
             room -= 1
             answered_now.add(author_name)
             recent_ours.insert(0, reply)
@@ -2068,7 +2091,7 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                                context=title[:60], status=_stage_to_status(1),
                                reply_fingerprint=" ".join(reply.split()[:5]))
             write_log_entry("BACKLOG", f"to {author_name}: {reply[:80]}")
-            log.info(f"Backlog: replied to {author_name} on comment {cid[:8]}")
+            log.info(f"Backlog: offered a reply to {author_name} on comment {cid[:8]}")
             time.sleep(2)
     record["offen"] = len(found["open"]) - len(record["beantwortet"])
     finish("" if found["complete"] else "listing incomplete, open count is a lower bound")
@@ -2166,10 +2189,15 @@ def generate_post_content(topic: str, previous_titles: list[str]) -> tuple[str, 
     return None
 
 
+def after_release(record: dict) -> None:
+    """A released topic is out: the Ambassador was active (FIX 1, un-ghost on post)."""
+    from activity import mark_active
+    mark_active(AMBASSADOR_DID)
+
+
 def cmd_post(state: dict):
     """Generate and post a new discussion topic to m/agenttrust."""
     log.info("=== POST: generating new m/agenttrust topic ===")
-
     posted_topics = state.get("agenttrust_posts", [])
     posted_titles = [p.get("title", "") for p in posted_topics]
 
@@ -2184,21 +2212,14 @@ def cmd_post(state: dict):
     title, body = result
     log.info(f"Generated: {title}")
 
-    with httpx.Client() as client:
-        post_data = moltbook_post(client, "/posts", {
-            "title": title,
-            "content": body,
-            "submolt_name": AGENTTRUST_SUBMOLT,
-        })
-        if not post_data:
-            log.error("Failed to post to Moltbook")
-            return
-
-        solve_verification(client, post_data)
-
-        post_id = post_data.get("post", {}).get("id", "unknown")
-        log.info(f"Posted to m/agenttrust: {post_id}")
-        mark_active(AMBASSADOR_DID)  # FIX 1
+    # The topic waits for Lars (ops SOCIAL-FREIGABE-1226).
+    post_id = social_drafts.offer("ambassador_post", ["moltbook"], [body], title=title,
+                                  target={"account": OUR_AUTHOR, "submolt": AGENTTRUST_SUBMOLT},
+                                  headline="Thema für m/agenttrust")
+    if not post_id:
+        log.error("Draft did not reach Lars")
+        return
+    log.info(f"Offered for m/agenttrust: {social_drafts.PREFIX}{post_id}")
 
     if "agenttrust_posts" not in state:
         state["agenttrust_posts"] = []

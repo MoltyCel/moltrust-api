@@ -142,13 +142,13 @@ async def test_a_confirmed_address_gets_the_notice_once(async_client, mails, dom
     key = await _key(async_client, address)
     await _use(async_client, key, QUOTA - 1)
     assert len(mails) == 1 and _is_link(mails[0])
-    r = await async_client.get("/billing/confirm-email", params={"token": _token(mails[0])})
+    r = await async_client.post("/billing/confirm-email", params={"token": _token(mails[0])})
     assert r.status_code == 200, r.text
     await _use(async_client, key)
     assert len(mails) == 2 and mails[1]["to"] == address
     assert eq.upgrade_link(eq.FREE_PLAN) in mails[1]["text"] and not _is_link(mails[1])
-    # Opening the link again does not bring the notice a second time.
-    await async_client.get("/billing/confirm-email", params={"token": _token(mails[0])})
+    # Confirming again does not bring the notice a second time.
+    await async_client.post("/billing/confirm-email", params={"token": _token(mails[0])})
     async with m.db_pool.acquire() as conn:
         assert await conn.fetchval(
             "SELECT count(*) FROM evidence_meter e JOIN api_keys k ON k.payer_ref = e.account_ref "
@@ -160,7 +160,7 @@ async def test_an_address_confirmed_for_the_trial_gets_the_notice_at_once(async_
     key = await _key(async_client, f"name@{domain}")
     r = await async_client.post("/billing/checkout", headers={"X-API-Key": key}, json={"tier": "base"})
     assert r.status_code == 202, r.text
-    await async_client.get("/billing/confirm-email", params={"token": _token(mails[0])})
+    await async_client.post("/billing/confirm-email", params={"token": _token(mails[0])})
     await _use(async_client, key, QUOTA - 1)
     assert len(mails) == 2
     assert eq.upgrade_link(eq.FREE_PLAN) in mails[1]["text"]
@@ -172,7 +172,7 @@ async def test_a_confirmation_counts_for_one_account_only(async_client, mails, d
     address = f"name@{domain}"
     own, foreign = await _key(async_client, address), await _key(async_client, address)
     await _use(async_client, own, QUOTA - 1)
-    await async_client.get("/billing/confirm-email", params={"token": _token(mails[0])})
+    await async_client.post("/billing/confirm-email", params={"token": _token(mails[0])})
     await _use(async_client, foreign, QUOTA - 1)
     assert len(mails) == 2 and _is_link(mails[1])
 

@@ -6,6 +6,7 @@ second press does not reply twice, and every decision is visible to W9.
 import pytest
 
 from agents import moltbook_drafts as md
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 CID = "148d962a-da6b-4eaf-a40e-34fc566888fe"
 
@@ -43,7 +44,8 @@ def sender():
 
 
 def buttons(markup):
-    return [b["callback_data"] for b in markup["inline_keyboard"][0]]
+    """Verb and comment id of each button; the mark of the text is checked below."""
+    return ["|".join(b["callback_data"].split("|")[:3]) for b in markup["inline_keyboard"][0]]
 
 
 def press(verb, cid=CID):
@@ -129,7 +131,8 @@ def test_a_decided_comment_is_not_offered_again(gate):
 
 
 def test_callback_data_fits_telegrams_64_bytes():
-    assert len(f"{md.PREFIX}send|{CID}".encode()) <= 64
+    mark = md.social_release.mark("moltbook", "any draft")
+    assert len(f"{md.PREFIX}send|{CID}|{mark}".encode()) <= 64
 
 
 def test_the_consumer_hands_mb_presses_to_this_module(monkeypatch):

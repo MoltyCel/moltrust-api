@@ -34,7 +34,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify, paths
+from app import notify, paths, social_release
 
 log = logging.getLogger("moltbook_drafts")
 
@@ -45,8 +45,8 @@ PENDING = "moltbook_pending.json"
 # draft that passes here is not longer than one the Ambassador may write.
 MAX_CHARS = 1200
 
-# A comment id is a UUID, 36 characters. "mb|send|" adds 8: 44 of the 64 bytes
-# Telegram allows for callback_data.
+# A comment id is a UUID, 36 characters. "mb|send|" adds 8 and the mark of the
+# text 9: 53 of the 64 bytes Telegram allows for callback_data.
 PREFIX = "mb|"
 
 DECIDED = ("gesendet", "verworfen", "verworfen (Console)")
@@ -147,7 +147,8 @@ def offer(entries: list[dict], send=None) -> int:
         problems = scan(e)
         ok = not problems
         keyboard = {"inline_keyboard": [[
-            *([{"text": "\u2705 Senden", "callback_data": f"{PREFIX}send|{cid}"}] if ok else []),
+            *([{"text": "\u2705 Senden", "callback_data":
+                f"{PREFIX}send|{cid}|{social_release.mark('moltbook', e['draft'])}"}] if ok else []),
             {"text": "\U0001f5d1 Verwerfen", "callback_data": f"{PREFIX}drop|{cid}"},
         ]]}
         pending[cid] = {k: e.get(k) for k in ("post_id", "post_title", "author",
@@ -195,7 +196,7 @@ def handle(cq: dict, data: str, dry_run: bool = False, post=None) -> None:
     """A button press on a Moltbook draft. The only path to the write."""
     post = post or _post
     try:
-        _, verb, cid = data.split("|", 2)
+        _, verb, cid, mark = (data.split("|") + [""])[:4]
     except ValueError:
         log.warning(f"unparseable moltbook callback: {data[:40]}")
         return
@@ -217,11 +218,18 @@ def handle(cq: dict, data: str, dry_run: bool = False, post=None) -> None:
         return
     if verb != "send" or not entry.get("gate_ok"):
         return
+    refused = social_release.button_refusal(cq, "moltbook", entry["draft"], mark,
+                                            entry.get("offered_at"))
+    if refused:
+        _edit(cq, f"\u26a0\ufe0f Nicht gesendet: {refused}.")
+        log.warning(f"{cid}: not sent, {refused}")
+        return
     if dry_run:
         log.info(f"{cid}: dry run, nothing sent")
         return
     try:
-        result = post(entry, cid)
+        with social_release.released("moltbook", [entry["draft"]], ref=f"Knopf {data}"):
+            result = post(entry, cid)
     except Exception as e:
         # ReplyWithheld included: the draft stays parked without a result, so
         # the comment is still owed and W9 keeps counting it.

@@ -49,15 +49,30 @@ the first day the stricter filter covers.
 ``seven_days_ago`` carries both sums as they stood a week earlier
 (app/stats_history.py).
 
-The response is cached in process for ``CACHE_SECONDS`` and sent with the same
-``max-age``, so a page that polls it costs at most one pair of queries per
-worker every five minutes.
+When it is computed
+-------------------
+The count takes 40 seconds and more on the live table, so no caller waits for
+it (ops DEFEKT-STATS-USAGE-LATENZ-1223). An answer is reused for
+``CACHE_SECONDS`` and sent with the same ``max-age``. The first call after that
+starts one computation in the background and gets the previous answer, as does
+everybody else until the new one is there; ``generated_at`` says how old it is.
+A computation that fails leaves the previous answer in place, and the next call
+starts another.
+
+The start of the API computes once. Until that is done it serves the last
+answer from before the restart, which is kept in ``KEPT``. Only without that
+file does an early caller wait.
 """
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
+import logging
+import os
 import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -67,11 +82,14 @@ from pydantic import BaseModel, Field
 from app import stats_history
 from app.usage import BULK_REQUESTS_PER_DAY, TRAFFIC_CLASS_SQL
 
-router = APIRouter(tags=["Stats"])
+logger = logging.getLogger("moltrust.public_usage")
 
 PATH = "/stats/usage"
 WINDOW_DAYS = 30
 CACHE_SECONDS = 300
+POOL_WAIT_SECONDS = 5
+# logs/ is the one directory the service may write (app/agent_watch.py HEARTBEAT).
+KEPT = Path(__file__).resolve().parents[1] / "logs" / "public_usage.json"
 
 # Positive list (CLAUDE.md, "Ein Ausschluss steht als Positivliste").
 COUNTED_CLASSES = ("library", "browser", "empty-ua", "unknown")
@@ -144,12 +162,14 @@ class UsageStats(BaseModel):
     excluded: list[str] = Field(description="What is not counted.")
     generated_at: dt.datetime = Field(description="When this figure was computed (UTC).",
                                       examples=["2026-12-20T01:00:00Z"])
-    cache_seconds: int = Field(description="How long this answer is reused.", examples=[300])
+    cache_seconds: int = Field(
+        description="Age in seconds after which the next call starts a new computation. "
+                    "Until it is done the previous answer is served.", examples=[300])
     seven_days_ago: stats_history.UsageSevenDaysAgo
 
 
 _cache: dict = {"at": 0.0, "body": None}
-_lock = asyncio.Lock()
+_running: asyncio.Task | None = None
 
 
 def _pool():
@@ -159,10 +179,14 @@ def _pool():
 
 async def compute(conn, today: dt.date, now: dt.datetime) -> dict:
     classes = list(COUNTED_CLASSES)
+    began = time.perf_counter()
     live = await conn.fetchrow(LIVE_SQL, WINDOW_DAYS, classes,
                                INTERNAL_UA_PATTERN, CLIENT_UA_PATTERN)
+    live_done = time.perf_counter()
     history = await conn.fetchrow(HISTORY_SQL, WINDOW_DAYS, classes)
     first_rollup = await conn.fetchval(FIRST_DAY_SQL)
+    logger.info("usage figures: request_log %.1f s, usage_daily %.1f s",
+                live_done - began, time.perf_counter() - live_done)
 
     requests_30d = int(live["requests"] or 0)
     requests_older = int(history["requests"] or 0)
@@ -185,6 +209,78 @@ async def _today(conn) -> dt.date:
     return await conn.fetchval("SELECT CURRENT_DATE")
 
 
+async def _recompute() -> dict:
+    async with _pool().acquire() as conn:
+        today = await _today(conn)
+        body = await compute(conn, today, dt.datetime.now(dt.timezone.utc))
+        body["seven_days_ago"] = await stats_history.seven_days_ago(
+            conn, stats_history.USAGE_FIELDS)
+    _cache["body"] = body
+    _cache["at"] = time.monotonic()
+    _keep(body)
+    return body
+
+
+def _log_failure(task: asyncio.Task) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning("usage figures not computed: %s", type(task.exception()).__name__)
+
+
+def _refresh() -> asyncio.Task:
+    """The running computation, or a new one. Never two at a time."""
+    global _running
+    if _running is None or _running.done():
+        _running = asyncio.create_task(_recompute())
+        _running.add_done_callback(_log_failure)
+    return _running
+
+
+def _keep(body: dict) -> None:
+    tmp = KEPT.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(body), encoding="utf-8")
+        os.replace(tmp, KEPT)
+    except OSError as exc:
+        logger.warning("usage figures not kept: %s", type(exc).__name__)
+
+
+def _kept() -> dict | None:
+    """The last answer from before the restart; None if there is none in today's form."""
+    try:
+        body = json.loads(KEPT.read_text(encoding="utf-8"))
+        UsageStats.model_validate(body)
+    except (OSError, ValueError):
+        return None
+    return body
+
+
+async def _compute_at_start() -> None:
+    # The API also starts without its database and gets the pool later.
+    while _pool() is None:
+        await asyncio.sleep(POOL_WAIT_SECONDS)
+    _refresh()
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    """Starts after the startup handlers of app/main.py and ends before its
+    shutdown handler, which closes the pool and waits for connections in use."""
+    if _cache["body"] is None:
+        _cache.update(body=_kept(), at=float("-inf"))
+    start = asyncio.create_task(_compute_at_start())
+    try:
+        yield
+    finally:
+        tasks = [t for t in (start, _running) if t is not None and not t.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=3)
+
+
+router = APIRouter(tags=["Stats"], lifespan=_lifespan)
+
+
 @router.get(
     PATH,
     response_model=UsageStats,
@@ -192,25 +288,20 @@ async def _today(conn) -> dt.date:
     description=(
         "Sums only, no key needed. Excludes health checks, our own hosts, uptime "
         "monitors, scanners, crawlers and bulk traffic; for the last 30 days also our "
-        "own programs and test agents. Cached for 5 minutes. Rules: `excluded`."
+        "own programs and test agents. Reused for 5 minutes, then computed again in the "
+        "background while the previous answer is served; `generated_at` says when these "
+        "figures were computed. Rules: `excluded`."
     ),
 )
 async def usage_stats(request: Request):
-    now_mono = time.monotonic()
     body = _cache["body"]
-    if body is None or now_mono - _cache["at"] >= CACHE_SECONDS:
-        async with _lock:
-            body = _cache["body"]
-            if body is None or time.monotonic() - _cache["at"] >= CACHE_SECONDS:
-                pool = _pool()
-                if pool is None:
-                    raise HTTPException(503, "Database unavailable")
-                async with pool.acquire() as conn:
-                    today = await _today(conn)
-                    body = await compute(conn, today, dt.datetime.now(dt.timezone.utc))
-                    body["seven_days_ago"] = await stats_history.seven_days_ago(
-                        conn, stats_history.USAGE_FIELDS)
-                _cache["body"] = body
-                _cache["at"] = time.monotonic()
+    if body is None or time.monotonic() - _cache["at"] >= CACHE_SECONDS:
+        if _pool() is not None:
+            refresh = _refresh()
+            if body is None:
+                # shield: a caller who hangs up does not end it for the others.
+                body = await asyncio.shield(refresh)
+        elif body is None:
+            raise HTTPException(503, "Database unavailable")
     return JSONResponse(content=body,
                         headers={"Cache-Control": f"public, max-age={CACHE_SECONDS}"})

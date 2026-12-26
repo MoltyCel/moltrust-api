@@ -51,7 +51,6 @@ SECRETS_FILE = HOME / ".moltrust_secrets"
 ANTHROPIC_KEY_FILE = HOME / ".anthropic_key"  # primary, mirrors trustscout.py
 
 # --- DB ---
-DB_HOST = "localhost"
 DB_NAME = "moltstack"
 DB_USER = "moltstack"
 

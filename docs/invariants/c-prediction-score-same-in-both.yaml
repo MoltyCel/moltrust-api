@@ -1,5 +1,5 @@
 id: c-prediction-score-same-in-both
-titel: /prediction/integrity computes a prediction score as the deployed MoltGuard does
+titel: /prediction/integrity serves the score and the DID of a wallet as the deployed MoltGuard does
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -7,7 +7,7 @@ abfrage:
   timeout: 90
   # Puts made-up wallets through the query of the route and through the deployed
   # build of MoltGuard. Reads no table, stores nothing, no network. The last line
-  # is the number of findings, the lines before name wallet and both scores.
+  # is the number of findings, the lines before name wallet and both values.
   wert: |
     cd /home/moltstack/moltstack || { echo "UNREADABLE: /home/moltstack/moltstack is missing"; exit 0; }
     ./venv/bin/python -m scripts.check_prediction_score
@@ -27,3 +27,8 @@ herkunft: >
   leaderboard and the profile. The route now computes it in SQL, with the weights
   written a second time. CI of either repository cannot see the other one change.
   The behaviour of the route is held by tests/test_prediction_integrity_score.py.
+  Extended on 25.12.2026 (ops FIX-PREDICTION-ALTBINDUNG-1225): both services
+  showed the DID of a wallet that MoltGuard had bound before 2026-12-17 without
+  asking for a proof, and counted it as verified. The day from which a binding
+  counts stands in both repositories too. The route is held by
+  tests/test_prediction_integrity_binding.py.

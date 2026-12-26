@@ -4,7 +4,7 @@ Both routes grant FREE_REGISTRATION_CREDITS to a fresh DID. /identity/register
 has carried three gates on that path since the email-path Sybil work: the
 per-key backoff (check_registration_rate), at most EMAIL_PATH_MAX_DIDS_PER_IP_24H
 new DIDs per anonymized network and at most EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H
-per non-public email domain, counted over registration_ip on agents and over
+per confirmed non-public email domain, counted over registration_ip on agents and over
 email_path_registrations. The ERC-8004 dual route had none of them and stored no
 registration_ip, so one free key per DID (POST /auth/signup) turned it into a
 faucet, platform=test even without on-chain cost (reported by kta1kri,
@@ -24,7 +24,7 @@ from fastapi import Request
 from fastapi.testclient import TestClient
 
 import app.main as m
-from app import accounts, agent_profile
+from app import accounts, agent_profile, subscriptions
 
 NET_A = "198.51.100.7"
 NET_A2 = "198.51.100.200"     # same /24 as NET_A
@@ -121,6 +121,9 @@ def lab(monkeypatch, status_position):
     async def none(*a, **k):
         return None
 
+    async def no_plan(*a, **k):
+        return 0
+
     async def anchor(platform, did, ts):
         db.chain.append(("anchor", did))
         return None, "not_anchored"
@@ -153,7 +156,18 @@ def lab(monkeypatch, status_position):
     monkeypatch.setattr(m, "link_api_key_to_did", none)
     monkeypatch.setattr(m, "ensure_balance_row", none)
     monkeypatch.setattr(m, "grant_credits", grant)
-    monkeypatch.setattr(accounts, "payer_ref_for_key", none)
+    # A key is its own account here, without a plan. Addresses at corp.example are
+    # confirmed; the confirmation itself is in tests/test_register_race.py.
+    async def account(conn, api_key):
+        return api_key
+
+    async def confirmed(conn, payer_ref, email):
+        return email.endswith("@corp.example")
+
+    monkeypatch.setattr(accounts, "payer_ref_for_key", account)
+    monkeypatch.setattr(accounts, "slot_quota", no_plan)
+    monkeypatch.setattr(accounts, "link_agent", none)
+    monkeypatch.setattr(subscriptions, "is_confirmed", confirmed)
     monkeypatch.setattr(agent_profile, "store_declared", none)
     monkeypatch.setattr(agent_profile, "enrich_in_background", none)
     monkeypatch.setattr(m.limiter, "enabled", False)

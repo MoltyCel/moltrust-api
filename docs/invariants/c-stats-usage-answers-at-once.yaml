@@ -1,0 +1,26 @@
+id: c-stats-usage-answers-at-once
+titel: GET /stats/usage serves the previous answer while the new count runs
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    # The route in its own process without database, then one public GET.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_usage_answers_at_once.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops DEFEKT-STATS-USAGE-LATENZ-1223). The count over 30 days of
+  request_log took 41 to 48 seconds, and the first caller after the five
+  minutes of the cache waited for it, with everybody who came meanwhile. The
+  ticker on moltrust.ch gives up after 8 seconds and then shows no call
+  figures: about 12 % of the time. The same open GET held up a restart of the
+  API for 38 seconds (c-api-restart-short). Trigger and silence:
+  tests/test_check_usage_answers_at_once.py; the route itself:
+  tests/test_public_usage_answers_at_once.py.

@@ -24,10 +24,10 @@ def _ci_schema():
 # app_with_lifespan, because some tables are created by the app at startup.
 @pytest.mark.asyncio
 async def test_every_written_column_exists(app_with_lifespan):
-    from app import admin_totp
+    from app import totp
     from app.main import db_pool
     async with db_pool.acquire() as conn:
-        await admin_totp.ensure_table(conn)  # created at the first login, not at startup
+        await totp.ensure_table(conn)  # created at the first login, not at startup
     found, _ = check.writes()
     # A reader that finds next to nothing would pass as well.
     assert len({w.table for w in found}) > 50, "the reader no longer sees the writes"

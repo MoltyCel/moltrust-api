@@ -16,6 +16,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-signatur  # invariant: signature form fits the target addresses
     python3 agents/mail_agent.py --pruefe-echo     # invariant: no draft passes that echoes the mail (rule u)
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
+    python3 agents/mail_agent.py --pruefe-speicherfrist  # invariant: no proposal is kept past twelve months
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
 
@@ -45,6 +46,7 @@ Rules this module is built around:
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import datetime as dt
 import email
@@ -362,6 +364,46 @@ def _vorschlaege_gesperrt():
         d = _lesen_json(VORSCHLAEGE)
         yield d
         _schreiben_json(VORSCHLAEGE, d)
+
+
+# ── How long a proposal is kept (ops FIX-MAIL-EMPFAENGER-1224) ──
+#
+# A proposal holds sender, subject, summary and draft of a mail to us. Until
+# 25.12.2026 nothing removed one. The privacy notice names this period, so a
+# change here is a change there. The mailbox itself is not touched.
+SPEICHER_MONATE = 12
+# --sammel removes twice a day; the invariant allows for two missed days.
+SPEICHER_KARENZ = dt.timedelta(days=2)
+
+
+def speicher_grenze(jetzt: dt.datetime) -> str:
+    """The moment SPEICHER_MONATE months ago, as the store writes it; 29 February becomes the 28th."""
+    j, m = divmod(jetzt.year * 12 + jetzt.month - 1 - SPEICHER_MONATE, 12)
+    tag = min(jetzt.day, calendar.monthrange(j, m + 1)[1])
+    return _iso(jetzt.astimezone(dt.timezone.utc).replace(year=j, month=m + 1, day=tag))
+
+
+def _speicher_ab(v: dict) -> str:
+    """The start of the period: made, or answered when that came later. "" when unknown."""
+    if not v.get("erstellt_at"):
+        return ""
+    return max(v["erstellt_at"], v.get("gesendet_at") or "")
+
+
+def speicher_leeren(jetzt: dt.datetime | None = None) -> int:
+    """Remove every proposal past the period. Returns how many.
+
+    Two kinds stay and are reported by pruefe_speicherfrist: one without a time,
+    whose age nobody knows, and one stuck in "sendet", where it is open whether
+    the reply went out.
+    """
+    grenze = speicher_grenze(jetzt or _jetzt())
+    with _vorschlaege_gesperrt() as d:
+        weg_damit = [vid for vid, v in d.items()
+                     if "" < _speicher_ab(v) < grenze and v.get("status") != "sendet"]
+        for vid in weg_damit:
+            del d[vid]
+    return len(weg_damit)
 
 
 def heartbeat(status: str, detail: str) -> None:
@@ -2782,7 +2824,16 @@ def _kb_laden() -> dict:
 # fallback to another token.
 
 SICHERHEIT_REPO = "MoltyCel/moltrust-security"
-SICHERHEIT_ISSUE = 31
+# The coordination issue is the one open issue with this label; its number is
+# read before every post and never written here. Until 23.12.2026 it stood
+# here as 31, and the coordination moves to a new issue at 2000 comments
+# (ops FIX-MAILAGENT-ISSUE-1223; same rule as ops/koordinationsissue.py in
+# moltrust-security). c-mail-koordinationsissue-per-label holds it.
+KOORD_LABEL = "ops-koordination"
+KOORD_VERSUCHE = 3          # during a move both issues carry the label for a few seconds
+KOORD_PAUSE_S = 10.0
+KOORD_KETTE_MAX = 10        # predecessors the search follows at most
+_FORTSETZUNG = re.compile(r"Fortsetzung von #(\d+)")
 MAIL_TOKEN_VAR = "MAIL_AGENT_GH_TOKEN"
 KOMMENTAR_PREFIX = "Mail-Agent:"
 KLARTEXT_MAX = 120
@@ -2832,6 +2883,64 @@ def klartext(s: str, n: int = KLARTEXT_MAX) -> str:
     return s if len(s) <= n else s[:n - 1].rstrip() + "…"
 
 
+class KoordFehler(RuntimeError):
+    """The coordination issue cannot be read from GitHub."""
+
+
+class KoordUnklar(KoordFehler):
+    """No open issue, or more than one, carries KOORD_LABEL."""
+
+
+def koord_issue(gh: GitHub) -> dict:
+    """The one open issue with KOORD_LABEL, read live. Raises KoordFehler.
+
+    GET /repos/{owner}/{repo}/issues also returns pull requests; they are
+    dropped (docs.github.com/en/rest/issues/issues#list-repository-issues).
+    A wrong count is read again KOORD_VERSUCHE times, because a move creates
+    the new issue with the label before it takes it off the old one.
+    """
+    for i in range(KOORD_VERSUCHE):
+        st, d = gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues",
+                           params={"labels": KOORD_LABEL, "state": "open", "per_page": 10})
+        if st != 200 or not isinstance(d, list):
+            raise KoordFehler(f"Koordinationsissue nicht lesbar (HTTP {st})")
+        d = [x for x in d if "pull_request" not in x]
+        if len(d) == 1:
+            return d[0]
+        if i + 1 < KOORD_VERSUCHE:
+            _warten(KOORD_PAUSE_S)
+    nummern = ", ".join(f"#{x.get('number')}" for x in d) or "keins"
+    raise KoordUnklar(f"{len(d)} offene Issues mit Label {KOORD_LABEL} ({nummern}), erwartet genau eins")
+
+
+def _koord_basis(gh: GitHub) -> str | None:
+    """API path of the coordination issue for a post; None when there is no single one.
+
+    A post into a guessed issue would be worse than none, so the caller posts
+    nothing.
+    """
+    try:
+        return f"/repos/{SICHERHEIT_REPO}/issues/{int(_koord_gemeldet(gh)['number'])}"
+    except KoordFehler as e:
+        log.warning(f"mail agent posts nothing: {e}")
+    return None
+
+
+def _koord_gemeldet(gh: GitHub) -> dict:
+    """koord_issue, and a message when no or several issues carry the label.
+
+    The text is the same for every blocked post and search, so the throttle in
+    app/notify.py lets it through once.
+    """
+    try:
+        return koord_issue(gh)
+    except KoordUnklar as e:
+        notify.send_telegram(f"Mail-Agent postet nichts in die Ops-Koordination: {e}. "
+                             f"Das Label gehört an genau ein offenes Issue in {SICHERHEIT_REPO}.",
+                             channel=notify.ALERTS, art="pipeline-fehler")
+        raise
+
+
 def kommentar(text: str, gh: GitHub) -> str | None:
     """One comment in the coordination issue, label needs-chat. Returns its URL.
 
@@ -2840,7 +2949,9 @@ def kommentar(text: str, gh: GitHub) -> str | None:
     """
     if not text.startswith(KOMMENTAR_PREFIX + " "):
         raise ValueError("comment without the Mail-Agent prefix")
-    base = f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}"
+    base = _koord_basis(gh)
+    if not base:
+        return None
     st, c = gh.anfrage("POST", f"{base}/comments", json_body={"body": text})
     if st != 201:
         log.warning(f"mail agent comment: HTTP {st}")
@@ -2860,22 +2971,48 @@ class Abgleich:
         self._auftrag: str | None = None
 
     def kommentare(self) -> list[str]:
+        """Every comment of the last ISSUE_TAGE days, oldest first, also from the
+        predecessors when the coordination moved within that window."""
         if self._kommentare is None:
             seit = (_jetzt() - dt.timedelta(days=ISSUE_TAGE)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            out: list[str] = []
-            for seite in range(1, ISSUE_SEITEN_MAX + 1):
-                st, d = self.gh.anfrage(
-                    "GET", f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}/comments",
-                    params={"since": seit, "per_page": 100, "page": seite})
-                if st != 200 or not isinstance(d, list):
-                    raise RuntimeError(f"Koordinationsissue nicht lesbar (HTTP {st})")
-                out += [str(c.get("body") or "") for c in d]
-                if len(d) < 100:
-                    break
-            else:
-                raise RuntimeError("Koordinationsissue: Seitendeckel erreicht")
-            self._kommentare = out
+            self._kommentare = [b for n in reversed(self._issues_seit(seit)) for b in self._lesen(n, seit)]
         return self._kommentare
+
+    def _issues_seit(self, seit: str) -> list[int]:
+        """The coordination issue and its predecessors since `seit`, newest first.
+
+        An issue names its predecessor as "Fortsetzung von #N" in title or
+        text. One that is named and cannot be read raises: a partial answer
+        would let the job step file a second job.
+        """
+        info = _koord_gemeldet(self.gh)
+        kette = [int(info["number"])]
+        while seit < str(info.get("created_at") or ""):
+            m = _FORTSETZUNG.search(f"{info.get('title') or ''}\n{info.get('body') or ''}")
+            if not m or int(m.group(1)) in kette:
+                log.warning(f"coordination issue #{kette[-1]} is younger than {ISSUE_TAGE} days "
+                            f"and names no predecessor")
+                break
+            n = int(m.group(1))
+            if len(kette) > KOORD_KETTE_MAX:
+                raise RuntimeError(f"Koordinationsissue: über {KOORD_KETTE_MAX} Vorgänger")
+            st, info = self.gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues/{n}")
+            if st != 200 or not isinstance(info, dict):
+                raise RuntimeError(f"Vorgänger #{n} des Koordinationsissues nicht lesbar (HTTP {st})")
+            kette.append(n)
+        return kette
+
+    def _lesen(self, n: int, seit: str) -> list[str]:
+        out: list[str] = []
+        for seite in range(1, ISSUE_SEITEN_MAX + 1):
+            st, d = self.gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues/{n}/comments",
+                                    params={"since": seit, "per_page": 100, "page": seite})
+            if st != 200 or not isinstance(d, list):
+                raise RuntimeError(f"Koordinationsissue nicht lesbar (HTTP {st})")
+            out += [str(c.get("body") or "") for c in d]
+            if len(d) < 100:
+                return out
+        raise RuntimeError("Koordinationsissue: Seitendeckel erreicht")
 
     def treffer(self, namen: list[str]) -> tuple[str, str] | None:
         """(name, job) for the newest comment that names one of `namen`."""
@@ -3848,8 +3985,10 @@ def _job_posten(text: str, gh: GitHub) -> str | None:
     m = re.match(r"Neuer Job: (\S+) ", text)
     if not m or not _DEFEKT_KUERZEL.fullmatch(m.group(1)):
         raise ValueError("job comment outside the DEFEKT pattern")
-    st, c = gh.anfrage("POST", f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}/comments",
-                       json_body={"body": text})
+    base = _koord_basis(gh)
+    if not base:
+        return None
+    st, c = gh.anfrage("POST", f"{base}/comments", json_body={"body": text})
     if st != 201:
         log.warning(f"defect job comment: HTTP {st}")
         return None
@@ -4341,7 +4480,10 @@ def pruefe_chatweg() -> list[str]:
     """
     d = _lesen_json(VORSCHLAEGE)
     befunde = []
+    grenze = speicher_grenze(_jetzt())
     for z in _zeilen(VERSAND):
+        if z.get("vorschlag") not in d and "" < (z.get("ts") or "") < grenze:
+            continue        # its proposal was removed by speicher_leeren
         v = d.get(z.get("vorschlag")) or {}
         if weg(v.get("kategorie", "")) != WEG_SENDEN:
             befunde.append(f"Versand {z.get('message_id')}: Kategorie {v.get('kategorie')} "
@@ -4354,6 +4496,32 @@ def pruefe_chatweg() -> list[str]:
             befunde.append(f"Vorschlag {vid[:12]}: {kat} auf Weg {v['weg']}")
         if v.get("chat_claim") and v["chat_claim"] < _iso(_jetzt() - dt.timedelta(hours=1)):
             befunde.append(f"Vorschlag {vid[:12]}: Übergabe an den Chat hängt seit {v['chat_claim'][:16]}")
+    return befunde
+
+
+def pruefe_speicherfrist(jetzt: dt.datetime | None = None) -> list[str]:
+    """Invariant c-mail-store-within-retention. Empty list = holds.
+
+    Reads the store as it is, independently of the removal: no proposal older
+    than SPEICHER_MONATE plus SPEICHER_KARENZ, and none without a time. A store
+    that is there and cannot be read is a finding, not an empty store.
+    """
+    grenze = speicher_grenze((jetzt or _jetzt()) - SPEICHER_KARENZ)
+    try:
+        with open(_pfad(VORSCHLAEGE), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as ex:
+        return [f"{VORSCHLAEGE} nicht lesbar: {type(ex).__name__}"]
+    befunde = []
+    for vid, v in d.items():
+        ab = _speicher_ab(v)
+        if not ab:
+            befunde.append(f"Vorschlag {vid[:12]}: ohne Zeit, Frist nicht bestimmbar")
+        elif ab < grenze:
+            befunde.append(f"Vorschlag {vid[:12]}: von {ab[:10]}, älter als {SPEICHER_MONATE} Monate "
+                           f"(Status {v.get('status')})")
     return befunde
 
 
@@ -4467,6 +4635,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-melder-job", action="store_true")
     g.add_argument("--pruefe-phishing", action="store_true")
     g.add_argument("--pruefe-auth-kopf", action="store_true")
+    g.add_argument("--pruefe-speicherfrist", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -4480,8 +4649,9 @@ def main(argv=None) -> int:
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
             or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
-            or a.pruefe_auth_kopf or a.pruefe_echo):
-        befunde = (pruefe_auth_kopf() if a.pruefe_auth_kopf else
+            or a.pruefe_auth_kopf or a.pruefe_echo or a.pruefe_speicherfrist):
+        befunde = (pruefe_speicherfrist() if a.pruefe_speicherfrist else
+                   pruefe_auth_kopf() if a.pruefe_auth_kopf else
                    pruefe_echo() if a.pruefe_echo else
                    pruefe_signatur() if a.pruefe_signatur else
                    pruefe_archivlink() if a.pruefe_archivlink else
@@ -4499,6 +4669,9 @@ def main(argv=None) -> int:
         print(bericht(a.bericht))
         return 0
     if a.sammel:
+        entfernt = speicher_leeren()
+        if entfernt:
+            log.info(f"mail agent: {entfernt} proposals past {SPEICHER_MONATE} months removed")
         r = sammeln()
         heartbeat("ok", f"sammel: {r['angeboten']} angeboten, {r['ohne']} ohne Antwort")
         return 0

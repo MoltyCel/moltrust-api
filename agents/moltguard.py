@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+from app import social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
 # ---------------------------------------------------------------------------
@@ -242,6 +243,9 @@ def _legacy_regex_solve(text: str) -> str | None:
 
 
 def moltbook_post_req(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(
@@ -299,6 +303,20 @@ def _update_state(title: str):
     state["last_post_time"] = datetime.now(timezone.utc).isoformat()
     state["post_count"] = state.get("post_count", 0) + 1
     STATE_FILE.write_text(json.dumps(state, indent=2))
+
+
+def put_before_lars(title: str, content: str, submolt: str) -> str | None:
+    """File the post as a draft (ops SOCIAL-FREIGABE-1226).
+
+    app/social_drafts.py calls post_to_moltbook() once Lars has released it.
+    Cut to Moltbook's limits here, so that he reads what would be posted.
+    """
+    draft_id = social_drafts.offer("moltguard", ["moltbook"], [content[:5000]], title=title[:300],
+                                   target={"account": "moltguard_v1", "submolt": submolt},
+                                   headline="Tagespost von moltguard_v1")
+    log.info(f"Run done: {social_release.SILENCE}, offered as {social_drafts.PREFIX}{draft_id}"
+             if draft_id else "Run done: no post, reason draft_not_delivered")
+    return draft_id
 
 
 def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: str) -> bool:
@@ -674,8 +692,7 @@ If anomalies exist, highlight them. If not, note that markets look healthy."""
     title, content = result
     submolt = _pick_submolt("post-brief")
 
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
+    put_before_lars(title, content, submolt)
 
 
 def cmd_post_deep():
@@ -743,8 +760,7 @@ Be data-driven. Mention data source (Polymarket Gamma API)."""
     title, content = result
     submolt = _pick_submolt("post-deep")
 
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
+    put_before_lars(title, content, submolt)
 
 
 EDU_TOPICS = [
@@ -844,8 +860,7 @@ def cmd_post_edu():
     title, content = result
     submolt = _pick_submolt("post-edu")
 
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
+    put_before_lars(title, content, submolt)
 
 
 # ---------------------------------------------------------------------------

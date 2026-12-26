@@ -28,6 +28,8 @@ for p in (str(ROOT), str(ROOT / "agents")):
 
 import ambassador  # noqa: E402
 from agents import moltbook_backlog as mb  # noqa: E402
+from tests.fixtures.social_open import (  # noqa: E402,F401  (autouse)
+    drafts_released_at_once, social_writers_open)
 
 NOW = datetime(2026, 12, 14, 21, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -271,32 +273,23 @@ def test_a_backed_reply_is_sent_and_logged_with_everything_criterion_2_names(run
     path, body = run.posted[0]
     assert path == "/posts/p1/comments" and body["parent_id"] == "t1"
     rec = run.record()
-    e = rec["beantwortet"][0]
+    assert rec["beantwortet"] == [], "a draft before Lars is not an answer"
+    e = rec["zurueckgehalten"][0]
     assert e["faden"] == "https://www.moltbook.com/post/p1#t1"
     assert e["comment_id"] == "t1" and e["verfasser"] == "alice"
-    assert e["antwort"] == f"{PARA}\n\n{QUESTION}" == body["content"]
-    assert e["antwort_id"] == "r1" and e["gesendet"]
+    assert e["entwurf"] == f"{PARA}\n\n{QUESTION}" == body["content"]
+    assert "BEITRAG-" in e["grund"] and "t1" in mb.bstate(run.state)["held"]
     assert e["quellen"] == [DEV]
     assert e["scan"].endswith("ohne Fund")
     assert rec["absaetze"] == 1
-    assert rec["offen"] == 0 and rec["vollstaendig"] is True
-
-
-def test_a_reply_moltbook_did_not_verify_is_not_counted_as_answered(run, monkeypatch):
-    monkeypatch.setattr(ambassador, "solve_verification", lambda *a, **k: False)
-    ambassador.cmd_backlog(run.state)
-    rec = run.record()
-    assert rec["beantwortet"] == []
-    first = rec["nicht_gesendet"][0]
-    assert first["antwort_id"] == "r1" and "Verifikation" in first["grund"]
-    assert run.state["comments_per_day"], "the posted comment did not count against the cap"
+    assert rec["offen"] == 2 and rec["vollstaendig"] is True
 
 
 def test_only_the_room_the_day_left(run):
     run.room = 1
     ambassador.cmd_backlog(run.state)
     assert len(run.posted) == 1
-    assert run.record()["offen"] == 1
+    assert len(run.record()["zurueckgehalten"]) == 1
     assert run.state["comments_per_day"], "the backlog reply did not count against the cap"
 
 
@@ -322,8 +315,8 @@ def test_no_fitting_paragraph_sends_the_question_alone(run):
     """A question states nothing, so it needs no page (ops comment 7887185466)."""
     run.answer = json.dumps({"pick": None, "question": QUESTION})
     ambassador.cmd_backlog(run.state)
-    e = run.record()["beantwortet"][0]
-    assert e["antwort"] == QUESTION
+    e = run.record()["zurueckgehalten"][0]
+    assert e["entwurf"] == QUESTION
     assert e["quellen"] == [mb.NO_STATEMENT]
 
 
@@ -349,7 +342,7 @@ def test_a_paragraph_the_gate_refuses_is_never_offered(run):
     ambassador.cmd_backlog(run.state)
     assert run.record()["absaetze"] == 0
     assert PARA not in run.asked[0][1]
-    assert run.record()["beantwortet"][0]["antwort"] == QUESTION
+    assert run.record()["zurueckgehalten"][0]["entwurf"] == QUESTION
 
 
 def test_a_refused_combination_falls_back_to_the_question(run):
@@ -357,7 +350,7 @@ def test_a_refused_combination_falls_back_to_the_question(run):
     run.verdict = lambda text: ((False, ["g2f Substanz-Boden"]) if "\n\n" in text
                                 else (True, []))
     ambassador.cmd_backlog(run.state)
-    assert run.record()["beantwortet"][0]["antwort"] == QUESTION
+    assert run.record()["zurueckgehalten"][0]["entwurf"] == QUESTION
 
 
 def test_a_failed_scan_is_not_sent_and_says_why(run):
@@ -451,11 +444,11 @@ def test_a_held_draft_uses_up_an_attempt(run):
     assert mb.bstate(run.state)["attempts"] == {"t1": 1}
 
 
-def test_a_refusal_by_moltbook_uses_up_an_attempt(run, monkeypatch):
+def test_a_draft_that_does_not_reach_lars_uses_up_an_attempt(run, monkeypatch):
     run.tree = [c("t1", "alice")]
     monkeypatch.setattr(ambassador, "moltbook_post", lambda client, path, body: None)
     ambassador.cmd_backlog(run.state)
-    assert run.record()["nicht_gesendet"][0]["grund"] == "Moltbook nahm die Antwort nicht an"
+    assert run.record()["nicht_gesendet"][0]["grund"] == "Entwurf erreichte Lars nicht"
     assert mb.bstate(run.state)["attempts"] == {"t1": 1}
 
 
@@ -466,7 +459,7 @@ def test_the_comments_given_up_on_come_back(run):
     st = mb.bstate(run.state)
     assert "tries" not in st and st["drafted"] == {"t1": 3, "t2": 1}
     ambassador.cmd_backlog(run.state)
-    assert {e["comment_id"] for e in run.record()["beantwortet"]} == {"t1", "t2"}
+    assert {e["comment_id"] for e in run.record()["zurueckgehalten"]} == {"t1", "t2"}
 
 
 def test_the_least_drafted_comment_goes_first(run):
@@ -474,7 +467,7 @@ def test_the_least_drafted_comment_goes_first(run):
     run.tree = [c("t1", "alice", when=OLDER), c("t2", "bob")]
     mb.bstate(run.state)["drafted"]["t1"] = 2
     ambassador.cmd_backlog(run.state)
-    assert run.record()["beantwortet"][0]["comment_id"] == "t2"
+    assert run.record()["zurueckgehalten"][0]["comment_id"] == "t2"
 
 
 # ── 22.12.2026: the model writes no statement ──
@@ -578,8 +571,8 @@ def test_a_question_alone_goes_out_through_the_real_gate(run, monkeypatch,
     run.tree = [c("t1", "alice", "Does the verification method survive a key rotation?")]
     run.answer = json.dumps({"pick": None, "question": QUESTION})
     ambassador.cmd_backlog(run.state)
-    e = run.record()["beantwortet"][0]
-    assert e["antwort"] == QUESTION
+    e = run.record()["zurueckgehalten"][0]
+    assert e["entwurf"] == QUESTION
     assert "ohne Fund" in e["scan"] and mb.OPENER_NOTE in e["scan"]
 
 
