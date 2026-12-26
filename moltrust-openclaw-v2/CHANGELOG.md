@@ -2,7 +2,8 @@
 
 ## 2.0.0-alpha.4
 
-Tested inside a running gateway on OpenClaw 2026.11.34 and 2026.12.18.
+Tested inside a running gateway on OpenClaw 2026.11.34, 2026.12.18 and
+2026.12.21.
 
 ### Fixed
 
@@ -22,7 +23,8 @@ Tested inside a running gateway on OpenClaw 2026.11.34 and 2026.12.18.
 - `installAllowlist` and `installBlocklist` apply to every install the gateway
   runs. In earlier versions skills, bundles, single files and packages without
   a name passed both lists. The blocklist matches the package name, the plugin
-  id or the skill name.
+  id or the skill name. With either list set, an install that carries no name
+  is blocked.
 - A lookup that gets no answer within 10 seconds counts as failed and blocks,
   unless `failOpen: true`.
 - `moltrust.status` reports the package version.
@@ -30,12 +32,13 @@ Tested inside a running gateway on OpenClaw 2026.11.34 and 2026.12.18.
 ### Changed
 
 - The README's install command is
-  `openclaw plugins install npm:@moltrust/openclaw-plugin`. Without `npm:` the
-  host searches ClawHub.
+  `openclaw plugins install npm:@moltrust/openclaw-plugin@alpha`. Without
+  `npm:` the host searches ClawHub, without `@alpha` it refuses the prerelease.
 - OpenClaw 2026.11.34 is the oldest supported host. An older one refuses the
   install.
 - `event.metadata.did` is no longer read for messages: the host does not hand
   it over. The sender id has to be the DID.
+- The package contains `assets/icon.png`.
 
 ## 2.0.0-alpha.3 — 2026-12-19
 

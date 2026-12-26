@@ -17,12 +17,15 @@ commands / gateway RPC / CLI surface.
 ## Install
 
 ```bash
-openclaw plugins install npm:@moltrust/openclaw-plugin
+openclaw plugins install npm:@moltrust/openclaw-plugin@alpha
 ```
 
-Keep the `npm:` prefix. Without it OpenClaw looks the name up on ClawHub, where
-this package is not published. Requires OpenClaw 2026.11.34 or later; an older
-host refuses the install.
+Keep both the `npm:` prefix and `@alpha`. Without the prefix OpenClaw looks the
+name up on ClawHub and not on npm. Without `@alpha` it refuses the package,
+because the current version is a prerelease. OpenClaw asks two questions before
+it installs; in a script, answer them with `--force --accept-capabilities`.
+
+Requires OpenClaw 2026.11.34 or later; an older host refuses the install.
 
 Set `minTrustScore` (see *Configuration*), restart your gateway and check that
 it loaded the plugin. Its log names the hooks:
@@ -37,7 +40,7 @@ If that line is missing, no call and no message is gated.
 
 | Hook | What it gates |
 |---|---|
-| `before_install` | Plugin and skill installs that go through the gateway, against `installAllowlist` / `installBlocklist` (package name, or skill name) |
+| `before_install` | Plugin and skill installs that go through the gateway, against `installAllowlist` / `installBlocklist` (package name, plugin id or skill name). With either list set, an install that carries no name is blocked |
 | `before_tool_call` | Sensitive tool calls (default: `pay_*`, `transfer_*`, `x402_*`, `agent_call_*`) — blocks if own agent or any DID in params is below `minTrustScore`. Tools of an MCP server count by their own name: `wallet__pay_send` matches `pay_` |
 | `before_dispatch` | Inbound messages whose sender id is a DID — below `minTrustScore` the message does not reach the model and the sender gets a warning |
 | `gateway_start` | Connectivity probe + optional self-verify |
@@ -140,7 +143,7 @@ or too new) counts as below `minTrustScore` and is blocked, also with
 
 **v2.0.0-alpha.2 is affected:** it read a field the API does not return and
 let every DID through regardless of `minTrustScore`. Upgrade to
-v2.0.0-alpha.3. See `CHANGELOG.md`.
+v2.0.0-alpha.4. See `CHANGELOG.md`.
 
 ### Response signature verification — planned for v2.1
 
@@ -168,7 +171,8 @@ agent you'd permit (i.e. cache cannot mask a decision flip).
 
 ### OpenClaw version range
 
-Tested inside a running gateway on OpenClaw 2026.11.34 and 2026.12.18.
+Tested inside a running gateway on OpenClaw 2026.11.34, 2026.12.18 and
+2026.12.21.
 `openclaw.compat.pluginApi` in `package.json` carries the lower bound, and
 `openclaw plugins install` refuses the package on an older host.
 
