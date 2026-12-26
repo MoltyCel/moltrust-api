@@ -122,3 +122,18 @@ def test_a_known_writer_that_is_not_found_is_unreadable(monkeypatch, capsys):
     monkeypatch.setattr(check, "KNOWN", check.KNOWN | {"agents/gone.py:post"})
     assert check.main([]) == 2
     assert "UNREADABLE" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name,check_first,findings", [
+    ("handle_linkedin", "", 1),
+    ("handle_linkedin", "    if social_release.button_refusal(cq, c, t, m, at):\n        return\n", 0),
+    ("handle_linkedin", "    if social_release.from_lars(cq, chat):\n        return\n", 1),
+    ("handle_something_new", "    social_release.button_refusal(cq, c, t, m, at)\n", 1),
+])
+def test_a_button_that_releases_without_its_check_is_found(tmp_path, name, check_first, findings):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "reply_radar.py").write_text(
+        f"def {name}(cq, c, t, m, at, chat):\n{check_first}"
+        "    with social_release.released(c, [t], ref='r'):\n        post(t)\n")
+    rows = check.writers(tmp_path)
+    assert len(rows) == findings and not any(ok for _, _, ok in rows)
