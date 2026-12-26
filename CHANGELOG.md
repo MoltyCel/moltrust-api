@@ -281,6 +281,17 @@ deprecated field goes away.
   `ignored_fields_total` gives the count when there were more. Values are never
   repeated.
 
+## Live with the deploy of ops DEFEKT-SCORE-NULL-1223 — a withheld score is no longer 0.0
+
+- Live since 23.12.2026. `GET /x402/verify` and `GET /a2a/agent-card/{did}`
+  answer a withheld score with `null` (`trust_score`, on the card `trust.score`)
+  and `"withheld": true`. Until now they answered `0.0`. The field `withheld` is
+  new on both, on the card inside `trust`.
+- A score of 0 is still `0.0`, with `"withheld": false`.
+- `GET /x402/verify` answers 503 when the score cannot be read from the
+  database. Until now it answered 200 with `trust_score: 0.0`.
+- For a revoked DID only the new field is added, with `"withheld": false`.
+
 ## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
 
 - Live since 23.12.2026. For an agent scored from endorsements, a confirmed and
