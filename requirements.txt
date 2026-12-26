@@ -72,9 +72,13 @@ aiosmtplib>=5.1.1
 # Floor is the fix for GHSA-jpw9-pfvf-9f58 / CVE-2026-52869 — below it the SSE and
 # Streamable-HTTP transports route a request into an existing session on the
 # session id alone, and streamable-http is the transport we serve at /mcp.
-# 2.4.1 is what the services were ported to (ops MCP-V2-1225); <3: a major version
-# renames what they import, 2.0 did.
-mcp>=2.4.1,<3
+# 2.4.1 is what the services were ported to (ops MCP-V2-1225). Pinned with the
+# three packages it brings along: it takes any version of them, pip would install
+# the newest, and the deploy stops when that differs from requirements.lock.
+mcp==2.4.1
+httpx2==2.18.2
+opentelemetry-api==1.46.2
+truststore==0.10.5
 # services/mcp_http.py imports moltrust_mcp_server.server. Our own package
 # (MoltyCel/moltrust-mcp-server); 1.2.1 carries the request-scoped api_key fix,
 # 1.2.2 the mcp floor above, 1.2.7 the tool annotations and parameter
