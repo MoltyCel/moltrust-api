@@ -258,6 +258,15 @@ deprecated field goes away.
   `ignored_fields_total` gives the count when there were more. Values are never
   repeated.
 
+## Live with the deploy of ops ARCADE-KATALOG-1223 — test accounts for catalog reviewers
+
+- Live since 24.12.2026. `POST /auth/reviewer-access` with an address at the mail
+  domain of a listed MCP catalog sends a one-time code to that mailbox (202).
+  `POST /auth/reviewer-access/claim` with the code returns a DID, an API key for
+  30 days and 2,000 credits. Domains that are not listed get 403
+  `domain_not_listed`. Limits: `docs/reviewer-access.md`.
+- `POST /credits/transfer` refuses a transfer out of such an account with 402.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
