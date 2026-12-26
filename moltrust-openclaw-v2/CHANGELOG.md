@@ -19,8 +19,10 @@ Tested inside a running gateway on OpenClaw 2026.11.34 and 2026.12.18.
 - **Payment tools of MCP servers are gated.** The host names them
   `<server>__<tool>`. `sensitivePrefixes` was compared with the whole name, so
   `wallet__pay_send` passed. A prefix now matches the tool's own name as well.
-- `installAllowlist` and `installBlocklist` apply to skills, by skill name. In
-  earlier versions every skill passed the allowlist.
+- `installAllowlist` and `installBlocklist` apply to every install the gateway
+  runs. In earlier versions skills, bundles, single files and packages without
+  a name passed both lists. The blocklist matches the package name, the plugin
+  id or the skill name.
 - A lookup that gets no answer within 10 seconds counts as failed and blocks,
   unless `failOpen: true`.
 - `moltrust.status` reports the package version.
