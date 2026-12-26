@@ -10782,13 +10782,13 @@ class MusicCredentialRequest(BaseModel):
     agent_did: str = Field(max_length=128)
     tool: str = Field(max_length=128)
     human_oversight: str = Field(max_length=16)
-    genre: str = Field(default=None, max_length=64)
+    genre: str | None = Field(default=None, max_length=64)
     rights: str = Field(max_length=64)
     track_title: str = Field(max_length=256)
-    track_description: str = Field(default=None, max_length=1024)
-    human_name: str = Field(default=None, max_length=128)
-    session: str = Field(default=None, max_length=128)
-    isrc: str = Field(default=None, max_length=15)
+    track_description: str | None = Field(default=None, max_length=1024)
+    human_name: str | None = Field(default=None, max_length=128)
+    session: str | None = Field(default=None, max_length=128)
+    isrc: str | None = Field(default=None, max_length=15)
 
     @field_validator("human_oversight")
     @classmethod
@@ -13438,7 +13438,7 @@ async def dashboard_journal_entry(request: Request, date: str):
 
 class JournalAppendRequest(BaseModel):
     text: str = Field(max_length=2000)
-    date: str = Field(default=None, max_length=10)
+    date: str | None = Field(default=None, max_length=10)
 
 @app.post("/admin/journal/append", include_in_schema=False)
 async def journal_append(request: Request, body: JournalAppendRequest):
