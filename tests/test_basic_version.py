@@ -344,6 +344,31 @@ async def test_a_renewed_credential_is_not_pending(lab):
     assert r.json()["anchor"]["status"] == "not_anchored"
 
 
+async def test_an_interaction_record_is_not_shown_as_pending(lab):
+    """The three reads of a record. The table holds "pending" for both agents."""
+    basic, standard = await lab.register(), await lab.register("base")
+    ids = {basic.did: uuid.uuid4(), standard.did: uuid.uuid4()}
+    async with m.db_pool.acquire() as conn:
+        for did, ipr_id in ids.items():
+            await conn.execute(
+                "INSERT INTO interaction_proof_records (id, agent_did, output_hash, output_type, "
+                "source_hashes, source_refs, confidence, confidence_basis, agent_signature, produced_at) "
+                "VALUES ($1, $2, $3, 'text', '[]', '[]', 0.5, 'declared', 's', now())",
+                ipr_id, did, "sha256:" + uuid.uuid4().hex * 2)
+    try:
+        for did, expected in ((basic.did, "not_anchored"), (standard.did, "pending")):
+            listed = (await lab.client.get(f"/vc/ipr/agent/{did}")).json()
+            assert [r["anchor_status"] for r in listed["records"]] == [expected], listed
+            one = (await lab.client.get(f"/vc/ipr/{ids[did]}")).json()
+            assert one["anchor_status"] == expected, one
+            status = (await lab.client.get(f"/vc/ipr/{ids[did]}/status")).json()
+            assert status["db_status"] == expected, status
+    finally:
+        async with m.db_pool.acquire() as conn:
+            await conn.execute("DELETE FROM interaction_proof_records WHERE id = ANY($1::uuid[])",
+                               list(ids.values()))
+
+
 async def test_the_agent_row_holds_no_network(lab):
     """As little personal data as possible: no address, no network, no country."""
     from app import agent_profile
