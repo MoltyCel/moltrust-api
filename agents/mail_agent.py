@@ -2824,7 +2824,16 @@ def _kb_laden() -> dict:
 # fallback to another token.
 
 SICHERHEIT_REPO = "MoltyCel/moltrust-security"
-SICHERHEIT_ISSUE = 31
+# The coordination issue is the one open issue with this label; its number is
+# read before every post and never written here. Until 23.12.2026 it stood
+# here as 31, and the coordination moves to a new issue at 2000 comments
+# (ops FIX-MAILAGENT-ISSUE-1223; same rule as ops/koordinationsissue.py in
+# moltrust-security). c-mail-koordinationsissue-per-label holds it.
+KOORD_LABEL = "ops-koordination"
+KOORD_VERSUCHE = 3          # during a move both issues carry the label for a few seconds
+KOORD_PAUSE_S = 10.0
+KOORD_KETTE_MAX = 10        # predecessors the search follows at most
+_FORTSETZUNG = re.compile(r"Fortsetzung von #(\d+)")
 MAIL_TOKEN_VAR = "MAIL_AGENT_GH_TOKEN"
 KOMMENTAR_PREFIX = "Mail-Agent:"
 KLARTEXT_MAX = 120
@@ -2874,6 +2883,64 @@ def klartext(s: str, n: int = KLARTEXT_MAX) -> str:
     return s if len(s) <= n else s[:n - 1].rstrip() + "…"
 
 
+class KoordFehler(RuntimeError):
+    """The coordination issue cannot be read from GitHub."""
+
+
+class KoordUnklar(KoordFehler):
+    """No open issue, or more than one, carries KOORD_LABEL."""
+
+
+def koord_issue(gh: GitHub) -> dict:
+    """The one open issue with KOORD_LABEL, read live. Raises KoordFehler.
+
+    GET /repos/{owner}/{repo}/issues also returns pull requests; they are
+    dropped (docs.github.com/en/rest/issues/issues#list-repository-issues).
+    A wrong count is read again KOORD_VERSUCHE times, because a move creates
+    the new issue with the label before it takes it off the old one.
+    """
+    for i in range(KOORD_VERSUCHE):
+        st, d = gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues",
+                           params={"labels": KOORD_LABEL, "state": "open", "per_page": 10})
+        if st != 200 or not isinstance(d, list):
+            raise KoordFehler(f"Koordinationsissue nicht lesbar (HTTP {st})")
+        d = [x for x in d if "pull_request" not in x]
+        if len(d) == 1:
+            return d[0]
+        if i + 1 < KOORD_VERSUCHE:
+            _warten(KOORD_PAUSE_S)
+    nummern = ", ".join(f"#{x.get('number')}" for x in d) or "keins"
+    raise KoordUnklar(f"{len(d)} offene Issues mit Label {KOORD_LABEL} ({nummern}), erwartet genau eins")
+
+
+def _koord_basis(gh: GitHub) -> str | None:
+    """API path of the coordination issue for a post; None when there is no single one.
+
+    A post into a guessed issue would be worse than none, so the caller posts
+    nothing.
+    """
+    try:
+        return f"/repos/{SICHERHEIT_REPO}/issues/{int(_koord_gemeldet(gh)['number'])}"
+    except KoordFehler as e:
+        log.warning(f"mail agent posts nothing: {e}")
+    return None
+
+
+def _koord_gemeldet(gh: GitHub) -> dict:
+    """koord_issue, and a message when no or several issues carry the label.
+
+    The text is the same for every blocked post and search, so the throttle in
+    app/notify.py lets it through once.
+    """
+    try:
+        return koord_issue(gh)
+    except KoordUnklar as e:
+        notify.send_telegram(f"Mail-Agent postet nichts in die Ops-Koordination: {e}. "
+                             f"Das Label gehört an genau ein offenes Issue in {SICHERHEIT_REPO}.",
+                             channel=notify.ALERTS, art="pipeline-fehler")
+        raise
+
+
 def kommentar(text: str, gh: GitHub) -> str | None:
     """One comment in the coordination issue, label needs-chat. Returns its URL.
 
@@ -2882,7 +2949,9 @@ def kommentar(text: str, gh: GitHub) -> str | None:
     """
     if not text.startswith(KOMMENTAR_PREFIX + " "):
         raise ValueError("comment without the Mail-Agent prefix")
-    base = f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}"
+    base = _koord_basis(gh)
+    if not base:
+        return None
     st, c = gh.anfrage("POST", f"{base}/comments", json_body={"body": text})
     if st != 201:
         log.warning(f"mail agent comment: HTTP {st}")
@@ -2902,22 +2971,48 @@ class Abgleich:
         self._auftrag: str | None = None
 
     def kommentare(self) -> list[str]:
+        """Every comment of the last ISSUE_TAGE days, oldest first, also from the
+        predecessors when the coordination moved within that window."""
         if self._kommentare is None:
             seit = (_jetzt() - dt.timedelta(days=ISSUE_TAGE)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            out: list[str] = []
-            for seite in range(1, ISSUE_SEITEN_MAX + 1):
-                st, d = self.gh.anfrage(
-                    "GET", f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}/comments",
-                    params={"since": seit, "per_page": 100, "page": seite})
-                if st != 200 or not isinstance(d, list):
-                    raise RuntimeError(f"Koordinationsissue nicht lesbar (HTTP {st})")
-                out += [str(c.get("body") or "") for c in d]
-                if len(d) < 100:
-                    break
-            else:
-                raise RuntimeError("Koordinationsissue: Seitendeckel erreicht")
-            self._kommentare = out
+            self._kommentare = [b for n in reversed(self._issues_seit(seit)) for b in self._lesen(n, seit)]
         return self._kommentare
+
+    def _issues_seit(self, seit: str) -> list[int]:
+        """The coordination issue and its predecessors since `seit`, newest first.
+
+        An issue names its predecessor as "Fortsetzung von #N" in title or
+        text. One that is named and cannot be read raises: a partial answer
+        would let the job step file a second job.
+        """
+        info = _koord_gemeldet(self.gh)
+        kette = [int(info["number"])]
+        while seit < str(info.get("created_at") or ""):
+            m = _FORTSETZUNG.search(f"{info.get('title') or ''}\n{info.get('body') or ''}")
+            if not m or int(m.group(1)) in kette:
+                log.warning(f"coordination issue #{kette[-1]} is younger than {ISSUE_TAGE} days "
+                            f"and names no predecessor")
+                break
+            n = int(m.group(1))
+            if len(kette) > KOORD_KETTE_MAX:
+                raise RuntimeError(f"Koordinationsissue: über {KOORD_KETTE_MAX} Vorgänger")
+            st, info = self.gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues/{n}")
+            if st != 200 or not isinstance(info, dict):
+                raise RuntimeError(f"Vorgänger #{n} des Koordinationsissues nicht lesbar (HTTP {st})")
+            kette.append(n)
+        return kette
+
+    def _lesen(self, n: int, seit: str) -> list[str]:
+        out: list[str] = []
+        for seite in range(1, ISSUE_SEITEN_MAX + 1):
+            st, d = self.gh.anfrage("GET", f"/repos/{SICHERHEIT_REPO}/issues/{n}/comments",
+                                    params={"since": seit, "per_page": 100, "page": seite})
+            if st != 200 or not isinstance(d, list):
+                raise RuntimeError(f"Koordinationsissue nicht lesbar (HTTP {st})")
+            out += [str(c.get("body") or "") for c in d]
+            if len(d) < 100:
+                return out
+        raise RuntimeError("Koordinationsissue: Seitendeckel erreicht")
 
     def treffer(self, namen: list[str]) -> tuple[str, str] | None:
         """(name, job) for the newest comment that names one of `namen`."""
@@ -3890,8 +3985,10 @@ def _job_posten(text: str, gh: GitHub) -> str | None:
     m = re.match(r"Neuer Job: (\S+) ", text)
     if not m or not _DEFEKT_KUERZEL.fullmatch(m.group(1)):
         raise ValueError("job comment outside the DEFEKT pattern")
-    st, c = gh.anfrage("POST", f"/repos/{SICHERHEIT_REPO}/issues/{SICHERHEIT_ISSUE}/comments",
-                       json_body={"body": text})
+    base = _koord_basis(gh)
+    if not base:
+        return None
+    st, c = gh.anfrage("POST", f"{base}/comments", json_body={"body": text})
     if st != 201:
         log.warning(f"defect job comment: HTTP {st}")
         return None

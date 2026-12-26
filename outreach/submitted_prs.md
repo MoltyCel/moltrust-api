@@ -55,7 +55,7 @@ Last updated: 2026-03-09
 |--------|--------|-------|
 | wong2/awesome-mcp-servers (3.7k) | BLOCKED | PR creation forbidden for MoltyCel. Branch at MoltyCel/awesome-mcp-servers-2:add-moltrust |
 | MobinX/awesome-mcp-list (868) | SKIPPED | Stale (7 months no commit), 46 open issues backlog |
-| Smithery.ai | PENDING | Submitted via web UI 2026-03-01, checking registry |
+| Smithery.ai | CLOSED | Listing removed (404 on 2026-12-23); no new servers since 2026-10-19 |
 | ClawHub | BLOCKED | Account age requirement (14 days). Retry ~2026-03-05 |
 | Glama.ai | TODO | Manual web UI submission needed |
 | VoltAgent/awesome-openclaw-skills | WAIT | Need ClawHub publish + traction first |
@@ -103,6 +103,6 @@ Last updated: 2026-03-09
 
 - https://moltrust.ch/github → GitHub repo
 - https://moltrust.ch/pypi → PyPI page
-- https://moltrust.ch/smithery → Smithery.ai listing
+- https://moltrust.ch/smithery → Glama.ai listing (since 2026-12-24)
 - https://moltrust.ch/glama → Glama.ai listing
 awesome-x402: https://github.com/xpaysh/awesome-x402/pull/219

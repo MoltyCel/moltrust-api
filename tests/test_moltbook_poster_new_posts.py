@@ -27,6 +27,7 @@ for p in (str(REPO), str(REPO / "agents")):
         sys.path.insert(0, p)
 
 import moltbook_poster as mp  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 CLEAN = "TITLE: A score of zero is a measurement\nBODY:\nNo score means nobody looked. Which one did you check?"

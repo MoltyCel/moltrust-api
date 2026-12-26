@@ -1,5 +1,7 @@
 # Smithery.ai — MolTrust MCP Server verbinden
 
+**Überholt (23.12.2026):** Smithery nimmt seit 19.10.2026 keine neuen Server an, unser Eintrag dort ist entfernt. Die Anleitung bleibt als Verlauf stehen.
+
 ## Status
 - `smithery.yaml` ist im Repo: https://github.com/MoltyCel/moltrust-mcp-server/blob/main/smithery.yaml
 - Server ist noch NICHT auf Smithery gelistet

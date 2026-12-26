@@ -76,11 +76,29 @@ def check():
     try:
         v = look()
     except Exception as e:
-        return {"surface": "X", "ok": True, "unverifiable": True,
+        return {"surface": "X", "ok": None, "unverifiable": True,
                 "detail": f"unreachable ({e})"}
     return {"surface": "X", "ok": v == 1, "detail": "measured"}
 """)
     assert out == []
+
+
+def test_ok_beside_unverifiable_is_a_finding(tmp_path):
+    """registry.smithery.ai was gone for weeks behind this pair (ops SMITHERY-WATCHDOG-1223)."""
+    out = scan_src(tmp_path, """
+def check():
+    try:
+        v = look()
+    except Exception as e:
+        return {"surface": "X", "ok": True, "unverifiable": True,
+                "detail": f"unreachable ({e})"}
+    return {"surface": "X", "ok": v == 1, "detail": "measured"}
+""")
+    assert [k for _, k, _ in out] == ["DECLARED"]
+
+
+def test_the_x402_validator_check_is_a_watcher():
+    assert "scripts/x402_validator_check.py" in ccgu.WATCHERS
 
 
 def test_a_blind_detail_outside_an_except_branch_is_a_finding(tmp_path):

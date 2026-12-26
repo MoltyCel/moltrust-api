@@ -271,6 +271,7 @@ def test_a_reply_to_a_comment_still_carries_its_parent(monkeypatch):
 # --- the guard: W9 reads mentions too ------------------------------------------------
 
 from agents import watchdog as wd  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 W9_NOW = datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc)
 STEALTH_ID = next(n["relatedPostId"] for n in PAGE["notifications"]

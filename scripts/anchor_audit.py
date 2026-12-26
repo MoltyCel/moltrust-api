@@ -202,7 +202,7 @@ async def main(quiet):
     except BaseRpcNotConfigured as exc:
         telegram(f"MolTrust — Anchor-Audit nicht gelaufen: {exc}", art="integritaet-abweichung")
         return 2
-    conn = await asyncpg.connect(host="localhost", user="moltstack", database="moltstack")
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     reports = [await audit_iprs(conn, w3), await audit_credentials(conn, w3)]
     await conn.close()
 

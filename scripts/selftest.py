@@ -107,7 +107,7 @@ def run_query(inv: dict) -> tuple[str | None, str | None]:
     try:
         if art == "sql":
             p = subprocess.run(
-                ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+                ["psql", "-U", "moltstack", "-d", "moltstack",
                  "-X", "-A", "-t", "-c", q],
                 capture_output=True, text=True, timeout=180)
         elif art == "shell":

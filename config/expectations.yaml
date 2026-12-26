@@ -239,6 +239,9 @@ pipelines:
       # Ops X-PAUSE (Lars 03.12.2026, "Pausieren"): X_POSTING_PAUSED=1 in
       # ~/.moltrust_secrets; the digest posts to X only.
       x_paused_by_lars: "x_paused_by_lars"
+      # Ops SOCIAL-FREIGABE-1226 (Lars 26.12.2026): no post without his release
+      # of that text (app/social_release.py, SILENCE).
+      social_release_missing: "social_release_missing"
     x_only: true
     kosten_erwartung:
       min: 0.015
@@ -265,6 +268,8 @@ pipelines:
       # Ops X-PAUSE (Lars 03.12.2026): the X leg is skipped, Bluesky and the
       # LinkedIn draft go ahead, so this block is not x_only.
       x_paused_by_lars: "x_paused_by_lars"
+      # Ops SOCIAL-FREIGABE-1226: the draft goes to Telegram, nothing is posted.
+      social_release_missing: "social_release_missing"
     quellen:
       - name: feed
         endpoint: "https://moltrust.ch/blog/feed.xml"
@@ -302,6 +307,8 @@ pipelines:
       # Ops X-PAUSE (Lars 03.12.2026): the X teaser is skipped, Bluesky and
       # the LinkedIn draft go ahead, so this block is not x_only.
       x_paused_by_lars: "x_paused_by_lars"
+      # Ops SOCIAL-FREIGABE-1226: the draft goes to Telegram, nothing is posted.
+      social_release_missing: "social_release_missing"
     kosten_erwartung:
       min: 0.0
       max: 0.45
@@ -414,6 +421,8 @@ pipelines:
       probe_cap_reached: "Comment gate: .*probe"
       spam_rate_block: "Comment gate: .*spam"
       no_relevant_comments: "Comment gate: .*(?:no |nothing|kein)"
+      # Ops SOCIAL-FREIGABE-1226 (Lars 26.12.2026): no reply without his release.
+      social_release_missing: "Comment gate: social_release_missing"
     kosten_erwartung:
       min: 0.0
       max: 0.0
@@ -497,6 +506,8 @@ pipelines:
     # exact mistake this file was written after.
     silence_ok:
       brett_leer: "nothing to post — board is empty"
+      # Ops SOCIAL-FREIGABE-1226 (Lars 26.12.2026): no post without his release.
+      social_release_missing: "social_release_missing"
       taskmarket_ohne_kanal: "taskmarket: not posted"
     kosten_erwartung:
       min: 0.0

@@ -281,9 +281,9 @@ Wenn während des Sprints eine architektonische Mid-Course-Korrektur nötig ist 
 - [ ] STATUS.md update triggern
 - [ ] Sprint-Post-Deploy-Report in `docs/sprints/` schreiben (Stand, was funktioniert hat, was Backlog wurde)
 - [ ] **Discovery-Flächen synchron?** MCP-Tool oder A2A-Skill geändert → Listing nachziehen, sonst findet der Konsumenten-Agent die neue Capability nicht:
-    - **MCP-Katalog:** neues/entferntes Tool → Smithery-Listing **re-publishen** (`@moltrust/moltrust-mcp-server`, manuelle UI-Sequenz bzw. Schema-Re-Publish, siehe `docs/sprints/2026-05-12_smithery-v2-workflow.md`). Sonst listet Smithery weniger Tools als der Server exponiert (Fall 2026-07: Server 44 vs Smithery 39).
+    - **MCP-Katalog:** neues/entferntes Tool → offizielles MCP Registry und Glama nachziehen. Beide führen das Paket, die Registry über den Publish-Workflow von `moltrust-mcp-server`, Glama über das GitHub-Repo. Smithery entfällt, unser Eintrag dort ist entfernt (404 am 23.12.2026).
     - **Agent-Card:** neuer/entfernter Skill → `.well-known/agent-card.json` im Repo nachziehen, neu signieren, deployen. Der Watchdog vergleicht die Live-Karte ID für ID mit dieser Datei (ops WD-1027).
-    - **Erzwungen, nicht nur dokumentiert:** `agents/watchdog.py::check_discovery_drift` (täglich) gleicht `tools/list` (live Server) gegen die Smithery-Registry ab und die Card gegen die Baseline — Δ → Telegram.
+    - **Erzwungen, nicht nur dokumentiert:** `agents/watchdog.py::check_discovery_drift` vergleicht stündlich die Live-Card mit der Karte im Repo und montags Glama mit dem Paket; `check_registry_matches_pypi` vergleicht montags die MCP Registry mit PyPI. Abweichungen meldet der Watchdog.
 
 ### 4.2 Working-Tree-Hygiene
 

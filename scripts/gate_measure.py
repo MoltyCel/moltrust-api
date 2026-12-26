@@ -227,7 +227,7 @@ def main() -> int:
     group.add_argument("--collect", action="store_true")
     group.add_argument("--report", action="store_true")
     ap.add_argument("--dsn", default=os.environ.get(
-        "DATABASE_URL", "postgresql://moltstack@localhost/moltstack"))
+        "DATABASE_URL", "postgresql://moltstack@/moltstack"))
     args = ap.parse_args()
 
     try:

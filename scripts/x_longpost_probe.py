@@ -33,6 +33,7 @@ from agents import x_meter  # noqa: E402
 from requests_oauthlib import OAuth1
 
 from app import notify
+from app import social_release
 
 notify.silence_http_request_logs()
 
@@ -69,6 +70,10 @@ def main(publish: bool, keep: bool) -> int:
           f"verified_type={me.get('verified_type')}")
 
     text = probe_text()
+    refused = social_release.refusal("x", text)
+    if refused:
+        print(refused, file=sys.stderr)
+        return 1
     print(f"posting {len(text)} characters…")
     r = requests.post(TWEETS, json={"text": text}, auth=a, timeout=30)
     print(f"POST /2/tweets -> {r.status_code}")

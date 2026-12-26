@@ -1,0 +1,33 @@
+id: c-mail-koordinationsissue-per-label
+titel: The mail agent posts into the one open issue that carries the coordination label, and searches its predecessor after a move
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    set -a && . /home/moltstack/.moltrust_secrets && set +a
+    ./venv/bin/python scripts/check_mail_agent_issue.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+detail_aus_wert: true
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-MAILAGENT-ISSUE-1223). agents/mail_agent.py held the
+  coordination issue as the fixed number 31. The coordination moves to a new
+  issue at 2000 comments, and #31 had 2049 that evening. Reproduced against a
+  GitHub double: after a move comments and defect jobs went into the archive,
+  at GitHub's limit of 2500 comments a defect job was not posted at all, the
+  30-day search did not see the new issue, and with no or two labelled issues
+  the agent still posted. The move came the same evening; until the fix was
+  deployed the agent posted into #31, where the coordinator had to carry
+  each comment over. The number now comes from the label before every
+  post. This check runs the deployed posting and search code against a double
+  with a made-up issue number, reads live that exactly one open issue carries
+  the label, and compares the stored comment links with it. A missing token or
+  an unreadable GitHub is UNREADABLE. No autofix: which issue is the right one
+  is for the coordinator. Trigger and silence probe:
+  tests/test_check_mail_agent_issue.py.

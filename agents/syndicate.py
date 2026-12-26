@@ -42,6 +42,7 @@ import httpx
 from defusedxml import ElementTree as ET
 
 from app import notify
+from app import social_release
 from app import tagesbericht_eingang
 from agents import linkedin_rules, voice_gate, x_meter, x_post
 
@@ -313,6 +314,9 @@ def _facets(text: str) -> list[dict]:
 
 def bluesky_mirror(parts: list[str]) -> list[str]:
     """Mirror the thread to Bluesky. Returns posted URIs, empty when unavailable."""
+    for part in parts:
+        if social_release.refusal("bluesky", part):
+            return []
     creds = bluesky_creds()
     if not creds:
         log.info("Bluesky skipped: BLUESKY_HANDLE / BLUESKY_APP_PASSWORD not set")
@@ -395,7 +399,14 @@ SECRETS_FILE = os.path.expanduser("~/.moltrust_secrets")
 
 
 def armed() -> tuple[bool, str]:
-    """(armed, reason). Armed only with the variable set to 1 by the caller."""
+    """(armed, reason). Armed only with the variable set to 1 by the caller.
+
+    Since 26.12.2026 (ops SOCIAL-FREIGABE-1226) no cron line arms a post by
+    itself: the draft goes to Telegram and nothing to X or Bluesky.
+    """
+    off = social_release.automatic_off()
+    if off:
+        return False, off
     try:
         with open(SECRETS_FILE) as f:
             if re.search(rf"^\s*(?:export\s+)?{ARMED_VAR}\s*=", f.read(), re.M):

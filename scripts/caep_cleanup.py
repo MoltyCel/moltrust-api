@@ -27,7 +27,6 @@ RETENTION_DAYS = int(os.environ.get("CAEP_RETENTION_DAYS", "90"))
 
 async def main():
     conn = await asyncpg.connect(
-        host="localhost",
         database=os.getenv("DB_NAME", "moltstack"),
         user="moltstack",
     )
