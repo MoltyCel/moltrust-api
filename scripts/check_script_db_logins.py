@@ -10,17 +10,20 @@ where the server asks for a password, and then the password has to stay valid.
   --repo      every tracked script of this repo, without app/, tests/ and
               .github/. app/ has its own rule (tests/test_db_login.py). Runs
               in CI through tests/test_check_script_db_logins.py.
-  (default)   on the server: the programs crontab, at and systemd start from
-              outside this repo, and ~/bin. No CI sees those files.
+  (default)   on the server: our crontab, /etc/crontab, /etc/cron.d, at and
+              systemd, both the command lines themselves and the programs they
+              start from outside this repo, and ~/bin. No CI sees those files.
 
-Prints one line per finding and the number of findings last. UNREADABLE and
-exit 2 when the list of programs could not be read or came back empty.
+Prints one line per finding and the number of findings last. A program we may
+not read is a finding. UNREADABLE and exit 2 when the list of programs could
+not be read or came back empty.
 """
 import argparse
 import ast
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 
@@ -130,7 +133,21 @@ def repo_files() -> list[pathlib.Path]:
             if pathlib.Path(f).suffix in SUFFIXES and not f.startswith(SKIPPED)]
 
 
-PROGRAM = re.compile(r"(?:~|\$HOME|/home/moltstack)/[\w./-]+")
+SYSTEM_CRON = (pathlib.Path("/etc/crontab"), pathlib.Path("/etc/cron.d"))
+
+
+def _is_file(path: pathlib.Path) -> bool:
+    """True as well for a path we may not look at: reading it then names it.
+
+    pathlib.Path.is_file raises there up to Python 3.13, and one such path
+    ended the whole check on 26.12.2026.
+    """
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def programs(*texts: str, home: pathlib.Path) -> set[pathlib.Path]:
@@ -148,27 +165,52 @@ def programs(*texts: str, home: pathlib.Path) -> set[pathlib.Path]:
             p = pathlib.Path(word)
             if not p.is_absolute() and p.suffix in SUFFIXES and cd:
                 p = pathlib.Path(cd[-1]) / p
-            if p.is_absolute() and p.is_file() and (p.suffix in SUFFIXES or home / "bin" in p.parents):
+            if p.is_absolute() and (p.suffix in SUFFIXES or home / "bin" in p.parents) and _is_file(p):
                 p = p.resolve()
                 if REPO not in p.parents:
                     out.add(p)
     return out
 
 
-def server_files() -> list[pathlib.Path]:
+class Unreadable(Exception):
+    """A source of the program list did not answer."""
+
+
+def server_sources() -> tuple[list[tuple[str, str]], list[pathlib.Path]]:
+    """([(name, command lines)], [program files]) as the server starts them."""
     home = pathlib.Path.home()
 
     def ask(*cmd):
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=True).stdout
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unreadable(f"{' '.join(cmd[:2])}: {type(exc).__name__}") from exc
 
+    texts, closed = [("crontab", ask("crontab", "-l"))], set()
+    for place in SYSTEM_CRON:
+        # cron itself skips names with a dot in /etc/cron.d
+        files = sorted(f for f in place.iterdir() if "." not in f.name) if place.is_dir() else [place]
+        for f in files:
+            if not f.exists():
+                continue
+            try:
+                texts.append((str(f), f.read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                closed.add(f)  # main() reads it again and names it
     units = [u.split()[0] for u in ask("systemctl", "list-units", "--type=service", "--all",
                                        "--no-legend", "--plain").splitlines() if u.split()]
-    starts = ask("systemctl", "show", "-p", "ExecStart", "--value", *units)
-    jobs = [ask("at", "-c", j.split()[0]) for j in ask("atq").splitlines() if j.split()]
-    found = programs(ask("crontab", "-l"), starts, *jobs, home=home)
+    texts.append(("systemd ExecStart", ask("systemctl", "show", "-p", "ExecStart", "--value", *units)))
+    for j in ask("atq").splitlines():
+        if j.split():
+            texts.append((f"at job {j.split()[0]}", ask("at", "-c", j.split()[0])))
+    found = programs(*(t for _, t in texts), home=home)
     if (home / "bin").is_dir():
         found |= {p for p in (home / "bin").iterdir() if p.is_file()}
-    return sorted(found)
+    return texts, sorted(found | closed)
+
+
+def _shown(path) -> str:
+    return str(path).replace(str(pathlib.Path.home()), "~")
 
 
 def main(argv=None) -> int:
@@ -176,7 +218,10 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", action="store_true")
     args = ap.parse_args(argv)
     try:
-        files = repo_files() if args.repo else server_files()
+        texts, files = ([], repo_files()) if args.repo else server_sources()
+    except Unreadable as exc:
+        print(f"UNREADABLE: {exc}")
+        return 2
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"UNREADABLE: {type(exc).__name__}")
         return 2
@@ -184,20 +229,24 @@ def main(argv=None) -> int:
         print("UNREADABLE: no program found")
         return 2
     n = 0
+    for name, text in texts:
+        for line, what in _lines(text, js=False):
+            print(f"{_shown(name)}:{line} {what}")
+            n += 1
     for path in files:
         try:
             source = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue  # a binary in ~/bin
         except OSError as exc:
-            print(f"{path}: not readable ({type(exc).__name__})")
+            print(f"{_shown(path)}: not readable ({type(exc).__name__})")
             n += 1
             continue
         try:
             found = logins(source, path.suffix)
         except SyntaxError:
             found = [(0, "not parsable")]
-        name = path.relative_to(REPO) if REPO in path.parents else str(path).replace(str(pathlib.Path.home()), "~")
+        name = path.relative_to(REPO) if REPO in path.parents else _shown(path)
         for line, what in found:
             print(f"{name}:{line} {what}")
         n += len(found)
