@@ -218,7 +218,6 @@ def _syndicate_item(monkeypatch, sy):
                                                 "linkedin": "li text"})
     monkeypatch.setattr(sy.voice_gate, "scan", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(sy.voice_gate, "format_report", lambda s: "ok")
-    monkeypatch.setattr(sy, "armed", lambda: (True, "armed"))
     monkeypatch.setattr(sy, "post_guard", lambda *a, **k: None)
     monkeypatch.setattr(sy, "note_post", lambda *a, **k: None)
     monkeypatch.setattr(sy, "record_linkedin_draft", lambda *a, **k: None)
@@ -226,39 +225,33 @@ def _syndicate_item(monkeypatch, sy):
     return item
 
 
-def test_syndication_skips_x_and_keeps_bluesky_and_linkedin(paused, no_x_call, monkeypatch):
-    from agents import syndicate as sy
-    item = _syndicate_item(monkeypatch, sy)
-    sent = {}
-    monkeypatch.setattr(sy.x_post, "post_thread", lambda *a, **k: pytest.fail("X thread"))
-    monkeypatch.setattr(sy, "bluesky_mirror", lambda parts: sent.setdefault("bsky", parts) and ["at://x/1"])
-    monkeypatch.setattr(sy, "deliver_linkedin",
-                        lambda i, text, extra="": sent.setdefault("li", (text, extra)) and True)
+def _offered(monkeypatch, sy, item):
+    """The channels of the draft, and that LinkedIn is handed over after it."""
+    order = []
+    monkeypatch.setattr(sy, "bluesky_creds", lambda: ("moltrust.ch", "pw"))
+    monkeypatch.setattr(sy.social_drafts, "offer", lambda source, channels, parts, **k:
+                        order.append((source, channels, parts)) or "3F9A0C71DE")
+    monkeypatch.setattr(sy, "deliver_linkedin", lambda i, text, extra="": order.append(extra) or True)
     monkeypatch.setattr(sy, "send_telegram", lambda *a, **k: pytest.fail("alert sent"))
     state: dict = {}
     assert sy.process_item(item, state) is True
-    rec = state["items"]["g1"]
-    assert rec["status"] == "posted" and rec["tweet_ids"] == []
-    assert rec["x_skipped"].startswith(x_meter.PAUSE_SILENCE)
-    assert rec["bluesky"] == ["at://x/1"]
-    assert sent["bsky"] == ["one", "two"]
-    assert sent["li"][0] == "li text" and x_meter.PAUSE_SILENCE in sent["li"][1]
+    assert state["items"]["g1"]["status"] == "offered"
+    assert state["items"]["g1"]["draft"] == "BEITRAG-3F9A0C71DE"
+    return order
 
 
-def test_syndication_posts_to_x_without_the_switch(isolated, monkeypatch):
-    """Schweigeprobe: the X thread goes out as before, Bluesky after it."""
+def test_syndication_leaves_x_out_of_the_draft_while_paused(paused, no_x_call, monkeypatch):
     from agents import syndicate as sy
-    item = _syndicate_item(monkeypatch, sy)
-    order = []
-    monkeypatch.setattr(sy.x_post, "post_thread",
-                        lambda parts, **k: order.append("x") or ["11", "12"])
-    monkeypatch.setattr(sy, "bluesky_mirror", lambda parts: order.append("bsky") or [])
-    monkeypatch.setattr(sy, "deliver_linkedin", lambda *a, **k: order.append("li") or True)
-    state: dict = {}
-    assert sy.process_item(item, state) is True
-    assert order == ["x", "bsky", "li"]
-    assert state["items"]["g1"]["tweet_ids"] == ["11", "12"]
-    assert "x_skipped" not in state["items"]["g1"]
+    order = _offered(monkeypatch, sy, _syndicate_item(monkeypatch, sy))
+    assert order == [("syndication", ["bluesky"], ["one", "two"]),
+                     "X und Bluesky: wartet als BEITRAG-3F9A0C71DE auf Freigabe"]
+
+
+def test_syndication_offers_x_without_the_switch(isolated, monkeypatch):
+    """Schweigeprobe: without the pause X is in the draft."""
+    from agents import syndicate as sy
+    order = _offered(monkeypatch, sy, _syndicate_item(monkeypatch, sy))
+    assert order[0] == ("syndication", ["x", "bluesky"], ["one", "two"])
 
 
 def test_the_credits_hold_does_not_stop_bluesky_while_lars_paused_x(paused, monkeypatch):

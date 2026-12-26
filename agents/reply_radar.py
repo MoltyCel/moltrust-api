@@ -2616,6 +2616,13 @@ def consume_and_post(dry_run: bool = False) -> None:
             mail_agent.aenderungen_konsumieren()
         except Exception as e:
             log.error(f"  mail change requests failed: {type(e).__name__}")
+        # ops SOCIAL-FREIGABE-1226: "BEITRAG-3F9A0C71DE FREI" releases exactly that
+        # draft, and this run publishes it. Before the free-text fallback.
+        try:
+            from app import social_drafts
+            social_drafts.run()
+        except Exception as e:
+            log.error(f"  released posts failed: {type(e).__name__}: {e}")
         # ops MELD-RUECKKANAL: "ENTSCH-20261117 1A 2B" answers to a decision message.
         try:
             from app import entscheidungen
@@ -2723,7 +2730,7 @@ def handle_linkedin(cq: dict, data: str, dry_run: bool) -> None:
     """
     from agents import linkedin_post
     try:
-        _, verb, key = data.split("|", 2)
+        _, verb, key, mark = (data.split("|") + [""])[:4]
     except ValueError:
         log.warning(f"  unparseable linkedin callback: {data[:40]}")
         return
@@ -2754,6 +2761,12 @@ def handle_linkedin(cq: dict, data: str, dry_run: bool) -> None:
         log.info(f"  linkedin {key}: verworfen")
         return
     if verb != "post":
+        return
+    refused = social_release.button_refusal(cq, "linkedin", entry["text"], mark,
+                                            entry.get("offered_at") or entry.get("drafted_at"))
+    if refused:
+        log.warning(f"  linkedin {key}: not posted, {refused}")
+        edit_message(chat_id, msg_id, f"\u26a0\ufe0f Nicht gepostet: {refused}.")
         return
     if dry_run:
         log.info(f"  linkedin {key}: dry run, nichts gepostet")
@@ -2947,6 +2960,10 @@ def handle_decision(state, decisions, auth, cq, verb, tweet_id, today, dry_run):
 
     # auth= is passed explicitly: x_post.post falls back to the @MolTrust pair
     # when it gets None, and lars is known not to be None here.
+    if not social_release.from_lars(cq.get("from"), msg.get("chat")):
+        log.warning(f"  {tweet_id}: not posted — the button was not pressed by Lars")
+        decisions[tweet_id]["result"] = "stranger"
+        return
     with social_release.released("x", [text], ref=f"Knopf rr|post|{tweet_id}"):
         reply_id = x_post.post(text, reply_to=tweet_id, kind="reply", auth=lars)
     if not reply_id:

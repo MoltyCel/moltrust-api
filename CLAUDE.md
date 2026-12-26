@@ -576,7 +576,7 @@ Kommentare beantwortet; gesendet hat er in der Zeit nichts.
 
 ## Identity Kontext
 
-**MoltyCel = Lars Kroehls GitHub-Identität** (lars@moltrust.ch, "Lars Kroehl"). Kein separater Bot, kein separater privater Account. Manuelle Posts via MoltyCel-Account sind normal. Autonom posten nur die in WORKFLOW.md §0.1 benannten Dauerpipelines (Stand 08.10.2026); alles andere geht über Lars, keine Sitzung postet selbst.
+**MoltyCel = Lars Kroehls GitHub-Identität** (lars@moltrust.ch, "Lars Kroehl"). Kein separater Bot, kein separater privater Account. Manuelle Posts via MoltyCel-Account sind normal. Seit 26.12.2026 postet kein Programm und keine Sitzung ohne Freigabe von Lars zu genau diesem Kanal und Text (WORKFLOW.md §0.1, `docs/social-release.md`).
 
 ## Deploy läuft über GitHub Actions (HART, ab 02.10.2026)
 

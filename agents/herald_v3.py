@@ -22,9 +22,9 @@ from requests_oauthlib import OAuth1
 import requests as req_lib
 
 from app import notify
-from agents import digest_card, voice_gate, x_meter, x_post
+from agents import digest_card, voice_gate, x_meter
 from app import gh
-from app import social_release
+from app import social_drafts, social_release
 
 AGENT_DID = "did:moltrust:97caa5d172314d80"
 AGENT_NAME = "MolTrust Herald v3"
@@ -598,13 +598,6 @@ def run_digest(dry_run: bool = False):
             log.info(f"Digest for {today} already posted. Skipping.")
             write_heartbeat("skipped", f"digest already posted {today}")
             return
-        # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
-        # Before the feed and the drafting call, so a stopped day costs nothing.
-        off = social_release.automatic_off()
-        if off:
-            log.warning(f"{off} — not posting the digest")
-            write_heartbeat("paused", off[:200])
-            return
         # Credits depleted (ops DEPX-KLASSE): a known state with a declared
         # reason, not a failure. Checked before the feed and the drafting
         # call, so a paused day costs nothing. No alert and no attempt; the
@@ -688,89 +681,72 @@ def run_digest(dry_run: bool = False):
               f"card: {out if png else 'render failed'}\n{'=' * 50}")
         return
 
-    # Same condition as the other standing pipelines (WORKFLOW 0.1, 2026-10-08):
-    # when the X breaker has closed the day, the digest waits too.
-    paused = x_meter.reads_paused()
-    if paused:
-        msg = f"X breaker closed: {paused} — not posting the digest"
-        log.error(msg)
-        write_heartbeat("blocked", msg[:200])
-        send_telegram(f"⚠️ <b>Herald Digest held</b>\n{msg}", channel=notify.ALERTS, art="pipeline-fehler")
-        return
-
-    media_ids = []
-    if png:
-        mid = x_post.upload_image(png)
-        if mid:
-            media_ids.append(mid)
-        else:
-            log.warning("Image upload failed — posting text only")
-
-    # The card belongs on the hook, which is the tweet the timeline shows.
-    ids = x_post.post_thread([hook, body], media_ids_first=media_ids or None,
-                             kind="digest")
-    if not ids:
+    # The digest waits for Lars (ops SOCIAL-FREIGABE-1226). app/social_drafts.py
+    # posts it once he has released it, holds it while the X breaker is closed,
+    # and calls after_release() below.
+    draft_id = social_drafts.offer(
+        "digest", ["x"], [hook, body], headline=f"Digest {today}", image=png,
+        after={"picks": [_flag_data(m) for m in picks]})
+    if not draft_id:
         state["consecutive_failures"] = state.get("consecutive_failures", 0) + 1
         save_state(state)
-        msg = f"Digest post failed (attempt #{state['consecutive_failures']})"
+        msg = f"Digest draft did not reach Lars (attempt #{state['consecutive_failures']})"
         log.error(msg)
         write_heartbeat("error", msg)
-        send_telegram(f"⚠️ <b>Herald Digest</b>\n{msg}", channel=notify.ALERTS, art="pipeline-fehler")
         return
 
-    tweet_id = ids[0]
-    if len(ids) < 2:
-        # The hook is up and the link is not. Worth saying, and not worth
-        # retrying: post_thread stops rather than duplicating what is already
-        # posted, and a second attempt would put the hook up twice.
-        msg = (f"Digest hook posted, link reply did not: "
-               f"https://x.com/MolTrust/status/{tweet_id}")
-        log.error(msg)
-        send_telegram(f"⚠️ <b>Herald Digest</b>\n{msg}", channel=notify.ALERTS, art="pipeline-fehler")
-
     state["last_digest_date"] = today
-    state["last_post_time"] = now.isoformat()
-    state["last_tweet_id"] = tweet_id
-    state["last_thread_ids"] = ids
     state["last_mode"] = "digest"
+    state["last_draft"] = draft_id
     state["consecutive_failures"] = 0
     recent = state.get("recent_tweets", [])
     recent.append(hook[:100])
     state["recent_tweets"] = recent[-10:]
     save_state(state)
 
-    for m in picks:
-        sigs = m.get("signals", {}) or {}
-        slug = m.get("slug")
-        flag_id = insert_flag_record({
-            "market_id": m.get("marketId", ""),
-            "question": m.get("marketQuestion", ""),
-            "anomaly_score": m.get("anomalyScore", 0),
-            "signals": sigs,
-            "polymarket_url": f"https://polymarket.com/event/{slug}" if slug else None,
-            "assessment": m.get("assessment", ""),
-        }, tweet_id)
-        if flag_id:
-            log.info(f"Outcome tracking: {flag_id}")
-
     report_path = os.path.join(LOG_DIR, f"digest_{now.strftime('%Y%m%d')}.md")
     with open(report_path, "w") as f:
         f.write("# MolTrust Daily Integrity Digest\n")
         f.write(f"**Date:** {now_str}\n")
         f.write(f"**Markets scanned:** {len(markets)}\n")
-        f.write(f"**Card:** {'yes' if media_ids else 'text only'}\n\n")
+        f.write(f"**Card:** {'yes' if png else 'text only'}\n\n")
         f.write(f"**Hook:**\n{hook}\n\n")
         f.write(f"**Reply:**\n{body}\n\n")
-        f.write(f"**Tweet ID:** {tweet_id}\n")
-        f.write(f"**Thread IDs:** {', '.join(ids)}\n")
-        f.write(f"**URL:** https://x.com/MolTrust/status/{tweet_id}\n\n")
+        f.write(f"**Draft:** {social_drafts.PREFIX}{draft_id}, waiting for Lars\n\n")
         f.write("## Picks\n")
         for m in picks:
             f.write(f"- {m.get('anomalyScore')}/100 [{m.get('riskTier')}] "
                     f"{m.get('marketQuestion')}\n")
         f.write(f"\n## Pre-send scan\n```\n{voice_gate.format_report(scan)}\n```\n")
     log.info(f"Report: {report_path}")
-    write_heartbeat("ok", f"Digest posted: {tweet_id}")
+    write_heartbeat("ok", f"{social_release.SILENCE}: digest offered as "
+                          f"{social_drafts.PREFIX}{draft_id}")
+
+
+def _flag_data(m: dict) -> dict:
+    """What insert_flag_record needs of a pick, kept with the draft."""
+    slug = m.get("slug")
+    return {
+        "market_id": m.get("marketId", ""),
+        "question": m.get("marketQuestion", ""),
+        "anomaly_score": m.get("anomalyScore", 0),
+        "signals": m.get("signals", {}) or {},
+        "polymarket_url": f"https://polymarket.com/event/{slug}" if slug else None,
+        "assessment": m.get("assessment", ""),
+    }
+
+
+def after_release(record: dict) -> None:
+    """The digest is out: remember its id and start the outcome tracking."""
+    tweet_id = record["results"]["x"][0].rsplit("/", 1)[-1]
+    state = load_state()
+    state["last_post_time"] = record.get("sent_at")
+    state["last_tweet_id"] = tweet_id
+    save_state(state)
+    for pick in (record.get("after") or {}).get("picks") or []:
+        flag_id = insert_flag_record(pick, tweet_id)
+        if flag_id:
+            log.info(f"Outcome tracking: {flag_id}")
 
 
 def run(dry_run: bool = False):

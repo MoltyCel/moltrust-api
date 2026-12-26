@@ -22,17 +22,23 @@ Dieses Dokument definiert die Routinen, die solche Akkumulation verhindern. Es e
 **Konsequenz für Console-Diagnose:**
 - Posts vom MoltyCel-Account ≠ "Bot-Aktivität". Lars postet manuell via diesen Account.
 
-**Externe Posts (Stand 08.10.2026, ersetzt „Autonomes Bot-Posting ist seit 12.04.26 deaktiviert"):**
-Vier stehende Pipelines haben eine Dauerfreigabe von Lars (08.10.2026), sonst keine:
+**Externe Posts (Stand 26.12.2026, ops SOCIAL-FREIGABE-1226):**
+Keine Pipeline hat eine Dauerfreigabe. Jeder Beitrag, jede Antwort und jeder
+Artikel in einem sozialen Kanal braucht eine Freigabe von Lars zu genau diesem
+Kanal und Text (Lars, 26.12.2026: „kein automatisches Posten ohne meine
+Zustimmung"). Jede schreibende Funktion fragt vor dem Senden
+`app/social_release.py`; der Weg vom Entwurf zum Beitrag steht in
+`docs/social-release.md`. Die Dauerfreigabe vom 08.10.2026 ist aufgehoben. Sie
+galt für diese vier Pipelines, die seitdem nur noch Entwürfe vorlegen:
 
 - **Herald-Digest** — `agents/herald_v3.py digest`, täglich 12:00 UTC, X.
 - **Blog-Syndikation** — `agents/syndicate.py`, neuer Post (`*/30`) und Evergreen
-  (Di/Do 09:00 UTC), X und Bluesky. Postet nur mit `SYNDICATE_ARMED=1` in der
-  jeweiligen Cron-Zeile (nie in `~/.moltrust_secrets`).
+  (Di/Do 09:00 UTC), X und Bluesky. `SYNDICATE_ARMED` in der Cron-Zeile hat
+  seit dem 26.12.2026 keine Wirkung mehr.
 - **Weekly Proof** — `agents/proof_post.py`, sonntags, X.
 - **Ambassador** — `agents/ambassador.py`, alle 30 Minuten, Antworten auf Moltbook.
 
-Für alle vier gelten dieselben Bedingungen:
+Für ihre Entwürfe gelten weiter diese Bedingungen:
 
 | Bedingung | Herald | Syndikation | Weekly Proof | Ambassador |
 |---|---|---|---|---|
@@ -55,8 +61,8 @@ Syndikations-Posts vom 30.09. und 01.10. kamen genau so zustande.
 
 Die alte Zeile „seit 12.04.26 deaktiviert" stimmte ab dem 20.09.2026 nicht mehr
 (syndicate im Cron), und der Herald-Digest postet laut `data/x_posts.jsonl`
-mindestens seit dem 27.09.2026 täglich. Wer heute einen autonomen Post sieht,
-prüft zuerst, ob er aus einer der vier Pipelines stammt.
+mindestens seit dem 27.09.2026 täglich. Ein Beitrag ohne Freigabe von Lars ist
+seit dem 26.12.2026 ein Vorfall, gleich aus welchem Programm.
 
 Stand der letzten 30 Tage bei Aufnahme (08.10.2026): Weekly Proof 2 Posts
 (27.09., 04.10.), $0,40 laut `x_meter`; Ambassador 109 Antworten auf Moltbook

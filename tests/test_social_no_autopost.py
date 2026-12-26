@@ -2,9 +2,8 @@
 
 Decision Lars, 26.12.2026: "kein automatisches Posten ohne meine Zustimmung".
 Each test takes a writer as its cron line or service calls it and counts the
-requests that would publish something. This file names no function of
-app/social_release.py on purpose: it describes the behaviour and was red on the
-code before the change, where a new feed entry went to Bluesky by itself.
+requests that would publish something. It was red on the
+code before 26.12.2026, where a new feed entry went to Bluesky by itself.
 """
 from __future__ import annotations
 
@@ -97,7 +96,7 @@ def syndicate(monkeypatch, tmp_path, sent):
     monkeypatch.setattr(sy, "EVERGREEN_HEARTBEAT_FILE", str(tmp_path / "ehb.json"))
     monkeypatch.setattr(sy, "REGISTER_FILE", str(tmp_path / "reg.json"))
     monkeypatch.setattr(sy, "LINKEDIN_DRAFTS", str(tmp_path / "li.jsonl"))
-    monkeypatch.setattr(sy, "SECRETS_FILE", os.devnull)
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path))
     monkeypatch.setattr(sy, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(sy, "_RUN_POSTS", 0)
     monkeypatch.setattr(x_meter, "LEDGER", str(tmp_path / "meter.jsonl"))
@@ -112,7 +111,9 @@ def syndicate(monkeypatch, tmp_path, sent):
     monkeypatch.setattr(sy.voice_gate, "scan", lambda *a, **k: {"ok": True, "violations": []})
     monkeypatch.setattr(sy.voice_gate, "format_report", lambda scan: "PASS")
     drafts: list[str] = []
-    monkeypatch.setattr(sy, "send_telegram", lambda m, **k: drafts.append(m) or True)
+    monkeypatch.setattr(sy, "send_telegram", lambda m, **k: True)
+    monkeypatch.setattr(sy.notify, "send_telegram_message",
+                        lambda m, **k: drafts.append(m) or len(drafts))
     # Armed exactly as the cron line does it.
     monkeypatch.setenv("SYNDICATE_ARMED", "1")
     sy.save_state({"seen": [], "items": {}})

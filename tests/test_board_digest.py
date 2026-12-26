@@ -69,7 +69,7 @@ def rig(monkeypatch, tmp_path):
         sent["telegram"].append((channel, message))
         return True
 
-    monkeypatch.setattr(board_digest, "post_to_moltbook", fake_post)
+    monkeypatch.setattr(board_digest, "put_before_lars", fake_post)
     monkeypatch.setattr(board_digest.notify, "send_telegram", fake_telegram)
     return sent
 
@@ -101,7 +101,7 @@ def test_a_filled_board_posts_once_and_records_it(rig, monkeypatch, tmp_path):
     from app import tagesbericht_eingang
     filed = tagesbericht_eingang.lesen()
     assert [e["quelle"] for e in filed] == ["board_digest"]
-    assert filed[0]["text"].startswith("Brett: 2 Eintraege, Moltbook-Post post-1.")
+    assert filed[0]["text"].startswith("Brett: 2 Eintraege, Entwurf BEITRAG-post-1 wartet auf Freigabe.")
 
 
 def test_the_dry_run_builds_the_line_and_sends_nothing(rig, monkeypatch, tmp_path):
@@ -160,7 +160,7 @@ def test_a_refused_text_is_an_error_and_not_a_quiet_day(rig, monkeypatch, tmp_pa
     busy — the one state in which the line matters.
     """
     monkeypatch.setattr(board_digest, "read_board", lambda now: [_entry(["code"])])
-    monkeypatch.setattr(board_digest, "post_to_moltbook", lambda t, b: None)
+    monkeypatch.setattr(board_digest, "put_before_lars", lambda t, b: None)
 
     assert board_digest.run() == 1
 

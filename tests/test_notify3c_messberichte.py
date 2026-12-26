@@ -42,17 +42,13 @@ BERICHTE = {
 # Measurement reports that now file into the inbox: (file, function) -> reason.
 MESSBERICHT = {
     ("agents/board_digest.py", "run"):
-        "Confirms the board post with an entry count; nothing to act on.",
-    ("agents/proof_post.py", "run"):
-        "Confirms that the weekly proof post went out; nothing to act on.",
+        "Confirms the board draft with an entry count; nothing to act on.",
     ("agents/reply_radar.py", "maybe_report_decisions"):
         "Counts of draft decisions at the first sample size.",
     ("agents/reply_radar.py", "filter_report"):
         "Tally of the radar filter with a sample of dropped posts.",
     ("agents/reply_radar.py", "report_counts"):
         "Counts of draft decisions on request.",
-    ("agents/syndicate.py", "post_evergreen"):
-        "Confirms an evergreen post with its links; nothing to act on.",
     ("agents/traffic_monitor.py", "file_report"):
         "New and recurring API callers, twice a day.",
     ("ops/cron/moltbook_stats_meldung.py", "main"):
@@ -181,8 +177,10 @@ BLEIBT = {
         1, "Confirms to Lars that a free-text message no other consumer took was filed (21.11.2026)."),
     ("agents/syndicate.py", "note_no_source"): (
         1, "Once a day: no LinkedIn draft, no source from the last 7 days; Lars asked for it (ops CO5)."),
-    ("agents/syndicate.py", "hold_unarmed"): (
-        1, "A draft that was not posted and is handed to Lars to post."),
+    ("app/social_drafts.py", "offer"): (
+        2, "A social post that goes out only when Lars releases it, with its image (ops SOCIAL-FREIGABE-1226)."),
+    ("app/social_drafts.py", "_say"): (
+        1, "What became of the draft Lars answered (ops SOCIAL-FREIGABE-1226)."),
     ("agents/syndicate.py", "note_block"): (
         1, "A post deferred in the evergreen queue, with the proposal to take it out; Lars decides."),
     ("agents/syndicate.py", "note_no_figure"): (
@@ -366,7 +364,6 @@ def test_every_classification_has_a_sentence():
         assert (WURZEL / k[0]).exists(), k
     assert not set(MESSBERICHT) & set(BLEIBT) - {
         # Mixed functions: the measurement branch files, the finding branch sends.
-        ("agents/syndicate.py", "post_evergreen"),
         ("scripts/evergreen_verify.py", "main"),
         ("scripts/linkedin_auth_check.py", "main"),
         ("scripts/post_video.py", "main"),

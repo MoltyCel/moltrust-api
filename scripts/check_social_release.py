@@ -152,7 +152,7 @@ def python_writers(path: pathlib.Path, rel: str) -> list[tuple[str, str, bool]]:
 
 # Where a decision by Lars arrives. Only these may open a release; anywhere else
 # `social_release.released(...)` would be a program releasing its own text.
-RELEASERS = {"agents/reply_radar.py", "agents/moltbook_drafts.py"}
+RELEASERS = {"app/social_drafts.py", "agents/reply_radar.py", "agents/moltbook_drafts.py"}
 
 
 def self_released(path: pathlib.Path, rel: str) -> list[tuple[str, str, bool]]:
