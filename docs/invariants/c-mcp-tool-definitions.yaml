@@ -1,5 +1,5 @@
 id: c-mcp-tool-definitions
-titel: Every tool of the hosted MCP endpoint is annotated, MolCheck and canary tools announce their fields, and a refused call names no internal address
+titel: Every tool of the hosted MCP endpoint has a title and annotations, reading tools announce their fields, and a refused call names no internal address
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -26,4 +26,5 @@ herkunft: >
   tests/test_mcp_hosted_tool_definitions.py. Since 25.12.2026 (ops MCP-SPEC-1224)
   it also finds a molcheck_*, moltproof_* or canary_* tool that announces only a
   text as its output, as all 64 did until then; the answers themselves:
-  tests/test_mcp_structured_answers.py.
+  tests/test_mcp_structured_answers.py. Since 26.12.2026 (ops MCP-V2-1225) it asks
+  every tool for a title and openWorldHint, and every reading one for its fields.

@@ -10,6 +10,7 @@ the caller wrote there, at the end of X-Forwarded-For. The API runs without its
 database; GET /reputation/query/{did} answers without one and allows 30 calls a
 minute per address.
 """
+import asyncio
 import os
 import pathlib
 import subprocess
@@ -31,8 +32,8 @@ MCP_SERVER = """
 import sys
 sys.path.insert(0, "services")
 import mcp_http
-mcp_http.mcp.settings.port = int(sys.argv[1])
-mcp_http.mcp.run(transport="streamable-http")
+options = {**mcp_http.HTTP_OPTIONS, "port": int(sys.argv[1])}
+mcp_http.mcp.run(transport="streamable-http", **options)
 """
 
 
@@ -156,5 +157,10 @@ def test_our_services_get_the_address(caller_address, url):
 def test_only_an_outside_address_is_a_caller(caller_address, peer, expected):
     client = types.SimpleNamespace(host=peer) if peer else None
     context = types.SimpleNamespace(request=types.SimpleNamespace(client=client))
-    mcp = types.SimpleNamespace(_mcp_server=types.SimpleNamespace(request_context=context))
-    assert caller_address.caller_of(mcp) == expected
+
+    async def call_next(ctx):
+        # As the ads tools do: the request is sent from a worker thread.
+        return caller_address.caller(), await asyncio.to_thread(caller_address.caller)
+
+    assert asyncio.run(caller_address.keep_request(context, call_next)) == (expected, expected)
+    assert caller_address.caller() is None  # nothing stays behind for the next call

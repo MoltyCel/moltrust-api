@@ -9,7 +9,9 @@ arrived at the stand-in. Every limit per address or per network counts on it.
 One tool per client that sends requests, because each builds its own: the
 moltrust-mcp-server package (API and MoltGuard), the MoltGuard, MolCheck and
 canary tools in services/, and the ads tools, which use the SDK's synchronous
-client in a worker thread. A second pass sends calls of both addresses at the
+client in a worker thread. Each is called the way a client of MCP 2026-07-28 does
+and the way an older one does; the library serves the two on separate paths. A
+second pass sends calls of both addresses at the
 same time, which is where one caller could be given the address of the other.
 
 No request leaves the machine and no port of the running service is used.
@@ -24,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import itertools
 import json
 import os
 import pathlib
@@ -38,6 +41,7 @@ SERVICES = pathlib.Path(__file__).resolve().parent.parent / "services"
 # Documentation ranges (RFC 5737, RFC 3849).
 CALLERS = ("198.51.100.7", "2001:db8:1:2::9")
 FORGED = "203.0.113.200"
+MODERN = "2026-07-28"
 DID = "did:moltrust:aaaabbbbccccdddd"
 WALLET = "0x" + "ab" * 20
 
@@ -109,11 +113,27 @@ def as_nginx(address: str) -> dict[str, str]:
     return {"X-Real-IP": address, "X-Forwarded-For": f"{FORGED}, {address}"}
 
 
-def ask(port: int, name: str, arguments: dict, headers: dict[str, str]) -> dict:
+def modern(method: str, params: dict) -> tuple[dict, dict[str, str]]:
+    """`params` and headers of a request as a client of MCP 2026-07-28 sends it."""
+    headers = {"MCP-Protocol-Version": MODERN, "Mcp-Method": method}
+    if "name" in params:
+        headers["Mcp-Name"] = params["name"]
+    meta = {"io.modelcontextprotocol/protocolVersion": MODERN,
+            "io.modelcontextprotocol/clientInfo": {"name": "check", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {}}
+    return {**params, "_meta": meta}, headers
+
+
+def ask(port: int, name: str, arguments: dict, headers: dict[str, str],
+        new: bool = False) -> dict:
     """The result of a tools/call at the MCP endpoint on `port`: content and isError."""
+    params = {"name": name, "arguments": arguments}
+    if new:
+        params, more = modern("tools/call", params)
+        headers = {**headers, **more}
     # urllib, not httpx: in this process httpx is the client under test.
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": name, "arguments": arguments}}).encode()
+                       "params": params}).encode()
     request = urllib.request.Request(  # noqa: S310 - loopback
         f"http://127.0.0.1:{port}/mcp", data=body, method="POST",
         headers={"Content-Type": "application/json", "X-API-Key": "mt_check_placeholder",
@@ -124,9 +144,11 @@ def ask(port: int, name: str, arguments: dict, headers: dict[str, str]) -> dict:
     return json.loads(data[-1] if data else raw)["result"]
 
 
-def call_tool(port: int, name: str, arguments: dict, headers: dict[str, str]) -> str:
+def call_tool(port: int, name: str, arguments: dict, headers: dict[str, str],
+              new: bool = False) -> str:
     """The text a tools/call at the MCP endpoint on `port` answers with."""
-    return "\n".join(c.get("text", "") for c in ask(port, name, arguments, headers)["content"])
+    return "\n".join(c.get("text", "")
+                     for c in ask(port, name, arguments, headers, new)["content"])
 
 
 def start_server(upstream: str) -> int:
@@ -140,9 +162,10 @@ def start_server(upstream: str) -> int:
     moltguard_mcp_tools.MOLTGUARD_URL = upstream
     import mcp_http
     port = free_port()
-    mcp_http.mcp.settings.port = port
-    threading.Thread(target=lambda: asyncio.run(mcp_http.mcp.run_streamable_http_async()),
-                     daemon=True).start()
+    options = {**mcp_http.HTTP_OPTIONS, "port": port}
+    threading.Thread(
+        target=lambda: asyncio.run(mcp_http.mcp.run_streamable_http_async(**options)),
+        daemon=True).start()
     wait_for_port(port)
     return port
 
@@ -170,17 +193,18 @@ def findings() -> list[str]:
     for name, arguments in TOOLS.items():
         if name == "ads_check":
             arguments = {**arguments, "profile": template["profile"]}
-        for caller in CALLERS:
+        for caller, new in itertools.product(CALLERS, (False, True)):
             seen.clear()
-            call_tool(port, name, arguments, as_nginx(caller))
-            out += judge(name, caller, list(seen))
+            call_tool(port, name, arguments, as_nginx(caller), new)
+            out += judge(f"{name} ({MODERN if new else 'older client'})", caller, list(seen))
 
     # Both callers at once; the DID in the path says whose request it is.
     seen.clear()
     owner = {f"did:moltrust:{i:016x}": CALLERS[i % 2] for i in range(40)}
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda did: call_tool(port, "moltrust_reputation", {"did": did},
-                                            as_nginx(owner[did])), owner))
+                                            as_nginx(owner[did]), did[-1] in "13579bdf"),
+                      owner))
     for did, caller in owner.items():
         own = [s for s in seen if did in s[0].replace("%3A", ":")]
         out += judge("at the same time", caller, own)

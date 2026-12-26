@@ -19,7 +19,7 @@ herkunft: >
   24.12.2026 (ops FIX-MCP-VERIFY-GRUND-1223). moltguard_credential_verify said
   "signature verification failed" for every refused credential, an expired one
   and one of a revoked DID included. The text stood in two places, the
-  moltrust-mcp-server package and services/moltguard_mcp_tools.py, and FastMCP
-  serves whichever is registered first. A package bump or a changed order in
+  moltrust-mcp-server package and services/moltguard_mcp_tools.py, and the
+  library serves whichever is registered first. A package bump or a changed order in
   mcp_http.py can bring the old text back, so the check asks the assembled
   server. Trigger and silence: tests/test_mcp_verify_names_reason.py.

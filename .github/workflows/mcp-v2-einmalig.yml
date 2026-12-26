@@ -1,0 +1,61 @@
+# One-off for ops MCP-V2-1225: the lock file and the size of the tool list. Removed before the merge.
+name: mcp-v2-einmalig
+on:
+  push:
+    branches: [ops/mcp-v2-1225]
+permissions:
+  contents: read
+jobs:
+  einmalig:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r requirements.txt pytest pytest-asyncio pytest-timeout httpx
+      - name: the versions of the server (ops/lockdrift-bekannt.txt)
+        run: |
+          pip install -q pydantic==2.12.5 pydantic-settings==2.14.2 starlette==1.3.1 fastapi==0.136.3 \
+            uvicorn==0.40.0 sse-starlette==3.2.0 typing-inspection==0.4.2 slowapi==0.1.9 websockets==15.0.1
+          pip check || true
+      - name: MCP tests
+        env:
+          MOLTRUST_API_KEYS: 'mt_ci_placeholder_key'
+          NONCE_SECRET: 'ci-placeholder-nonce-secret'
+          MOLTSTACK_DB_PW: 'ci-placeholder'
+          STRIPE_WEBHOOK_SECRET: 'whsec_ci_placeholder'
+          BASESCAN_WEBHOOK_SECRET: 'ci-placeholder-basescan-secret'
+        run: |
+          pytest -q --tb=short --timeout=300 tests/test_*mcp*.py tests/test_ar1027_aliases.py \
+            tests/test_watchdog_unread_is_not_ok.py tests/test_watchdog_glama_listing.py \
+            tests/test_watchdog_weekly_checks.py 2>&1 | tail -150
+      - name: tool list
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, sys
+          sys.path.insert(0, ".")
+          from scripts import check_mcp_caller_address as c, check_mcp_tool_definitions as d
+          from scripts.gen_mcp_server_card import live_tools
+          port = c.start_server("http://127.0.0.1:9")
+          tools = live_tools(f"http://127.0.0.1:{port}/mcp")
+          json.dump(tools, open("tools.json", "w"), indent=1)
+          print(len(tools), d.definition_findings(tools))
+          PY
+      - name: lock
+        if: always()
+        run: |
+          pip install -q pip-tools
+          grep -v '^moltrust-mcp-server' requirements.txt > req.txt
+          cp requirements.lock neu.lock
+          pip-compile -q --allow-unsafe --generate-hashes --output-file=neu.lock req.txt
+          diff <(grep -oE '^[A-Za-z0-9_.-]+(\[[^]]*\])?==[^ ]+' requirements.lock) <(grep -oE '^[A-Za-z0-9_.-]+(\[[^]]*\])?==[^ ]+' neu.lock) || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: einmalig
+          path: |
+            tools.json
+            neu.lock

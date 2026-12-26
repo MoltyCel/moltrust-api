@@ -5,11 +5,11 @@ Reads tools/list of the running server and makes two read-only calls: one that
 MolCheck answers and one that it refuses.
 Findings:
 
-  annotations   a tool without readOnlyHint
-  title         a tool from services/ without a title (HOSTED_PREFIXES)
+  annotations   a tool without readOnlyHint or openWorldHint
+  title         a tool without a title
   parameter     a parameter of such a tool without a description
-  output        a tool of STRUCTURED_PREFIXES that announces only a text as its
-                output, or molcheck_registry answering without its fields
+  output        a reading tool, or one of STRUCTURED_PREFIXES, that announces only a
+                text as its output, or molcheck_registry answering without its fields
   refusal       the refused call is not marked as an error, or its text names an
                 internal address
 
@@ -28,9 +28,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from scripts.gen_mcp_server_card import DEFAULT_URL, _rpc, live_tools  # noqa: E402
 
 HOSTED_PREFIXES = ("molcheck_", "moltproof_", "ads_", "canary_")
-# Tools whose output schema names the fields (ops MCP-SPEC-1224). The others still
+# Tools whose output schema names the fields even though they write (ops
+# MCP-SPEC-1224). Of the reading ones every tool does, except TEXT_ONLY. The others
 # announce {"result": string}, which is what a tool declared `-> str` gets.
 STRUCTURED_PREFIXES = ("molcheck_", "moltproof_", "canary_")
+# Reading tools that still answer with a text; ops MCP-V2-1225 names what for.
+TEXT_ONLY = ("ads_onboard", "ads_mandate_template")
 INTERNAL = re.compile(r"127\.0\.0\.1|localhost|://10\.|:\d{4}/")
 REFUSED_CALL = {"name": "molcheck_verify", "arguments": {
     "agent": "0x0000000000000000000000000000000000000001", "mandate": {}, "actions": []}}
@@ -42,18 +45,20 @@ def definition_findings(tools: list[dict]) -> list[str]:
     out = []
     for t in tools:
         name = t["name"]
-        if (t.get("annotations") or {}).get("readOnlyHint") is None:
+        hints = t.get("annotations") or {}
+        if None in (hints.get("readOnlyHint"), hints.get("openWorldHint")):
             out.append(f"annotations: {name}")
-        if not name.startswith(HOSTED_PREFIXES):
-            continue
         if not t.get("title"):
             out.append(f"title: {name}")
-        out += [f"parameter: {name}.{p}"
-                for p, s in (t.get("inputSchema") or {}).get("properties", {}).items()
-                if not s.get("description")]
         fields = set((t.get("outputSchema") or {}).get("properties", {}))
-        if name.startswith(STRUCTURED_PREFIXES) and fields <= {"result"}:
+        promised = (hints.get("readOnlyHint") and name not in TEXT_ONLY
+                    or name.startswith(STRUCTURED_PREFIXES))
+        if promised and fields <= {"result"}:
             out.append(f"output: {name}")
+        if name.startswith(HOSTED_PREFIXES):
+            out += [f"parameter: {name}.{p}"
+                    for p, s in (t.get("inputSchema") or {}).get("properties", {}).items()
+                    if not s.get("description")]
     return out
 
 

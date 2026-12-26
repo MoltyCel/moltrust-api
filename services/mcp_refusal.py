@@ -1,20 +1,24 @@
 """How a tool of the hosted MCP endpoint refuses a call (ops FIX-MCP-ISERROR-1223).
 
-It raises. FastMCP sets `isError` only for a raised exception; a returned text is
-a result, whatever it says, and a client that reads the mark takes it for the
-answer. scripts/check_mcp_refusals.py holds every tool in this directory to it.
+It raises a ToolError. The library sets `isError` only for a raised exception; a
+returned text is a result, whatever it says, and a client that reads the mark
+takes it for the answer. And it passes on the text of a ToolError only: of any
+other exception the caller reads "Error executing tool" and no reason.
+scripts/check_mcp_refusals.py holds every tool in this directory to it.
 """
 from __future__ import annotations
 
 import json
 from typing import Any
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 KEY_REQUIRED = ("Send your MolTrust API key as X-API-Key on the MCP connection. "
                 "Free key: POST https://api.moltrust.ch/auth/signup.")
 _SAME_AGAIN = "Repeating the call unchanged gives the same answer."
 
 
-class Refused(Exception):
+class Refused(ToolError):
     """Carries the refusal as JSON: `error`, what else is known, and `next`."""
 
     def __init__(self, error: str, detail: Any, next: str, **more: Any) -> None:
