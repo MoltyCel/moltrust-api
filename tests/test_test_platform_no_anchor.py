@@ -467,6 +467,8 @@ class VerdictConn:
     erc8004 = {TEST_ERC8004_ID: "test", REAL_ERC8004_ID: "a2a"}
 
     async def fetchval(self, sql, *args):
+        if "FROM basic_version_agents" in sql:
+            return None
         assert "FROM agents WHERE did" in sql, sql
         return self.platforms.get(args[0])
 

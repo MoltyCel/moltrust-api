@@ -31,6 +31,10 @@ Two signers have no route and so no door; each refuses a test agent itself:
 `erc8004_reputation.publish_verdict` (looks up the subject DID and the
 ERC-8004 ID with `any_test_agent` / `is_test_erc8004_agent`).
 
+An agent of the basic version (app/basic_version.py) never gets a transaction
+either. `skip_status` asks both questions, and every door for an existing agent
+goes through it.
+
 tests/test_test_platform_no_anchor.py pins that no function in the repo
 reaches a productive signer except through one of these doors (or a listed,
 justified exception, including the two scripts outside app/), and docs/invariants/c-test-platform-never-anchored.yaml checks the
@@ -43,6 +47,7 @@ TEST_PLATFORM = "test"
 
 # The `status` a response carries when the anchor was skipped on purpose.
 ANCHOR_SKIPPED_TEST = "skipped: platform=test"
+ANCHOR_SKIPPED_BASIC = "skipped: basic version"
 ANCHOR_DONE = "anchored"
 # anchor_to_base answered None: key not configured, RPC down, budget exhausted.
 ANCHOR_NOT_DONE = "not_anchored"
@@ -102,6 +107,16 @@ async def any_test_agent(conn, dids) -> bool:
         if await is_test_agent(conn, did):
             return True
     return False
+
+
+async def skip_status(conn, dids) -> str | None:
+    """Why nothing is signed for `dids`, or None when a transaction may be sent."""
+    from app.basic_version import any_basic
+    if await any_test_agent(conn, dids):
+        return ANCHOR_SKIPPED_TEST
+    if await any_basic(conn, dids):
+        return ANCHOR_SKIPPED_BASIC
+    return None
 
 
 async def is_test_erc8004_agent(conn, agent_id) -> bool:

@@ -242,3 +242,5 @@ q -v ON_ERROR_STOP=1 -f migrations/2026-12-24_outcome_settlement_text.sql
 q -v ON_ERROR_STOP=1 -f migrations/2026-05-21_create_discovery_snapshots.sql
 # The outcome of each charge (app/paid_calls.py runs the same file at startup).
 q -v ON_ERROR_STOP=1 -f migrations/2026-12-25_credit_calls.sql
+# The DIDs registered without an anchor (app/basic_version.py runs the same file).
+q -v ON_ERROR_STOP=1 -f migrations/2026-12-26_basic_version_agents.sql

@@ -885,6 +885,9 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
         referral_source,
         _sub_quantity(sub),
     )
+    if active and payer_ref and tier in ("base", "scale"):
+        from app.accounts import link_buyer
+        await link_buyer(conn, payer_ref)
     from app import subscriptions as _subs
     await _subs.record_status(conn, sub)
     logger.info(
