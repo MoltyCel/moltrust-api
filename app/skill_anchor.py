@@ -33,8 +33,8 @@ RESEND_AFTER_S = 3600
 # Short, because a restart of the API waits for it. A block takes two seconds.
 RECEIPT_TIMEOUT_S = 10
 
-# Test agents are left out here, so that they do not fill the run. The door
-# refuses them as well. A hash of any other form is not anchored and is reported
+# Test agents and agents of the basic version (app/basic_version.py) are left out
+# here, so that they do not fill the run. The door refuses them as well. A hash of any other form is not anchored and is reported
 # by the invariant.
 PENDING_SQL = """
     SELECT s.skill_hash, s.agent_did FROM skill_credentials s
@@ -43,6 +43,7 @@ PENDING_SQL = """
        AND NOT EXISTS (SELECT 1 FROM agents a
                         WHERE a.did = s.agent_did
                           AND lower(btrim(coalesce(a.platform, ''))) = $1)
+       AND NOT EXISTS (SELECT 1 FROM basic_version_agents b WHERE b.did = s.agent_did)
      ORDER BY s.issued_at
      LIMIT $2"""
 
@@ -74,9 +75,11 @@ async def run_once(pool) -> int:
     global _failures, _not_before
     if pool is None:
         return 0
+    from app import basic_version
     from app import main as m
 
     async with pool.acquire() as conn:
+        await basic_version.ensure_table(conn)
         rows = await conn.fetch(PENDING_SQL, TEST_PLATFORM, PER_RUN)
     recorded = 0
     for row in rows:
