@@ -24,6 +24,7 @@ belongs to another role, and the column already separates the two kinds.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Mapping, Optional
 
 SHADOW_PREFIX = "did:moltrust:ext_"
@@ -32,6 +33,29 @@ SHADOW_PREFIX = "did:moltrust:ext_"
 def shadow_did_for(external_did: str) -> str:
     """The MolTrust DID the test harness creates for an external caller."""
     return SHADOW_PREFIX + hashlib.sha256(external_did.encode()).hexdigest()[:16]
+
+
+def named_address(external_did: str) -> Optional[str]:
+    """The account address a did:pkh or did:ethr names, else None.
+
+    These two methods say in the identifier who controls it. POST
+    /identity/bridge accepts such a DID only from the wallet it names; the
+    signature of another wallet says nothing about it (ops KLASSEN-SWEEP-1219,
+    K6-01). Other methods name no wallet, and control_proof then states what was
+    checked: a wallet signature over the DID, by the holder of the MolTrust DID.
+    """
+    m = re.fullmatch(r"did:(?:pkh:[^:]+:[^:]+|ethr(?::[^:]+)?):([^:]+)", external_did)
+    return m[1] if m else None
+
+
+def names_other_address(external_did: str, wallet: str) -> bool:
+    """True when the DID names an account and it is not `wallet` (hex in any case)."""
+    address = named_address(external_did)
+    if address is None:
+        return False
+    if address.lower().startswith("0x"):
+        return address.lower() != wallet.lower()
+    return address != wallet
 
 
 def has_control_proof(row: Optional[Mapping[str, Any]]) -> bool:

@@ -1,0 +1,578 @@
+# Verifier registry (class K6, ops KLASSEN-SWEEP-1219, 19.12.2026).
+#
+# One entry per function that checks a signature or a proof, or that trusts
+# the output of such a check. scripts/check_verifier_registry.py finds every
+# Python function in app/, packages/x402-py and sdk/python that calls a
+# signature primitive or a `wrapper: true` entry and turns red when it has no
+# entry here, when an entry is stale, or when a trusted field has no binding.
+#
+#   signed:   the fields the signature (or proof) covers
+#   trusted:  field -> binding, one of
+#               signed            the field is listed in `signed`
+#               compared:<where>  compared to a value the verifier already holds
+#               leave:<reason>    deliberately not bound
+#   wrapper:  true when callers of this function are verifiers too and must
+#             be listed themselves (matched by function name)
+#
+# Entries without a primitive call of their own (routes, chain reads, the
+# JavaScript packages) are listed so their trusted fields are declared too;
+# the check only verifies that they still exist.
+verifiers:
+
+  # --- wallet binding and DID bridge (app/main.py) -------------------------
+  - id: api-wallet-signature
+    file: app/main.py
+    function: _verify_wallet_signature
+    wrapper: true
+    primitive: eth_account Account.recover_message / nacl VerifyKey.verify
+    signed: [did, external_did, wallet_address, nonce, chain]
+    trusted:
+      wallet_address: signed
+    notes: >
+      Builds the signed message itself: "MolTrust DID Binding" without
+      external_did for /identity/bind, "MolTrust DID Bridge" with it for
+      /identity/bridge. Returns a bool; its callers bind the rest.
+  - id: api-identity-bind
+    file: app/main.py
+    function: bind_wallet
+    signed: [did, wallet_address, nonce, chain]
+    trusted:
+      did: signed
+      wallet_address: signed
+      chain: signed
+      nonce: "compared:_verify_nonce (HMAC over the DID, 300 s) and wallet_bound_at"
+  - id: api-identity-bridge
+    file: app/main.py
+    function: bridge_did
+    signed: [moltrust_did, external_did, wallet_address, nonce, chain]
+    trusted:
+      moltrust_did: signed
+      external_did: signed
+      wallet_address: signed
+      chain: signed
+      nonce: "compared:_verify_nonce (HMAC over the MolTrust DID, 300 s)"
+      external_did_address: "compared:wallet_address, for did:pkh and did:ethr (names_other_address)"
+      external_did_control: "leave:a DID of another method names no wallet; control_proof says wallet_signature, no more"
+  - id: api-identity-import-score
+    file: app/main.py
+    function: import_external_score
+    signed: []
+    trusted:
+      moltrust_did: "compared:owner of the API key (resolve_did_from_api_key)"
+      external_did: "compared:did_bridges row with a control proof (app/bridge_proof.py)"
+      external_system: "compared:ScoreImportRequest allow-list"
+      external_score: "leave:self-reported; bounded to the range of its system and weighed at most 0.3 (notes)"
+    notes: >
+      external_score is bounded to the range of its system
+      (_EXTERNAL_SCORE_RANGE) and weighs at most SELF_REPORTED_IMPORT_WEIGHT;
+      no proof from the external system is checked.
+
+  # --- payments (app/)-----------------------------------------------------
+  - id: api-usdc-transfer
+    file: app/usdc.py
+    function: verify_usdc_transfer
+    signed: []
+    trusted:
+      to: "compared:BASE_ADDR (Transfer log recipient)"
+      token: "compared:USDC contract address"
+      amount: "compared:Transfer log value"
+      purpose: "leave:a transfer carries no purpose; x402_receipts makes it single use across deposit and x402"
+  - id: api-credits-deposit
+    file: app/main.py
+    function: credits_deposit
+    signed: []
+    trusted:
+      from: "compared:wallet bound to the caller's DID"
+      tx_hash: "compared:usdc_deposits (one deposit per transaction)"
+  - id: api-payment-webhook
+    file: app/main.py
+    function: payment_webhook
+    signed: [body]
+    trusted:
+      body: signed
+
+  # --- enforcement (app/enforcement) ----------------------------------------
+  - id: api-request-signature
+    file: app/enforcement/request_signature.py
+    function: verify_request
+    signed: [method, path, did, content_digest, created, nonce, keyid]
+    trusted:
+      did: signed
+      keyid: signed
+      body: "compared:Content-Digest against sha-256 of the body"
+      created: signed
+      nonce: "compared:request_signature_nonces (single use)"
+      key: "compared:require_current_key for the DID and keyid"
+  - id: api-aae-envelope
+    file: app/enforcement/acceptance_gate.py
+    function: _verify_envelope_core
+    signed: [payload]
+    trusted:
+      payload: signed
+      signing_did: "compared:registry key resolved for the kid (did:moltrust only)"
+  - id: api-aae-jws
+    file: app/enforcement/acceptance_gate.py
+    function: verify_aae_jws
+    signed: [payload]
+    trusted:
+      payload: signed
+      subject: "compared:verify_subject_binding when a challenge is given"
+      ancestors: "compared:verify_delegation_chain"
+  - id: api-subject-binding
+    file: app/enforcement/subject_binding.py
+    function: verify_subject_binding
+    signed: [nonce, aud, iat, aae_id]
+    trusted:
+      aae_id: signed
+      aud: signed
+      iat: signed
+      nonce: signed
+      subject_did: "compared:kid DID and the subject's authentication key"
+  - id: api-delegation-chain
+    file: app/enforcement/delegation_chain.py
+    function: verify_delegation_chain
+    signed: [ancestor envelopes]
+    trusted:
+      ancestors: "compared:verify_core over each ancestor envelope"
+  - id: api-aae-evaluate
+    file: app/main.py
+    function: aae_evaluate
+    signed: []
+    trusted:
+      envelope: "compared:verify_aae_jws"
+  - id: api-mandate-envelope
+    file: app/enforcement/envelope_proof.py
+    function: _one
+    signed: [header, kid, payload, mandate]
+    trusted:
+      payload: signed
+      kid: signed
+      public_key: "compared:require_current_key for the DID and kid (key in force)"
+      issuer: "compared:_verify_envelope_core (signing DID)"
+      mandate: signed
+  - id: api-mandate-envelope-chain
+    file: app/enforcement/envelope_proof.py
+    function: _verify
+    signed: [envelopes]
+    trusted:
+      envelopes: signed
+      sent_mandate: "compared:digest of the signed mandate"
+      ancestors: "compared:verify_delegation_chain over _one of each parent"
+      subject: "leave:not checked at this boundary and said so in every answer (NOT_CHECKED, AAE section 5 step 4)"
+  - id: api-verdict-signature
+    file: app/enforcement/verdict_sign.py
+    function: verify_verdict
+    signed: [record]
+    trusted:
+      record: signed
+  - id: api-receipt-ed25519
+    file: app/enforcement/receipt.py
+    function: _verify_ed25519
+    signed: [message]
+    trusted: {}
+  - id: api-receipt-es256
+    file: app/enforcement/receipt.py
+    function: _verify_es256
+    signed: [message]
+    trusted: {}
+  - id: api-ratify-ed25519
+    file: app/enforcement/ratify.py
+    function: _ed25519_verify
+    wrapper: true
+    signed: [message]
+    trusted: {}
+  - id: api-ratify
+    file: app/enforcement/ratify.py
+    function: ratify
+    signed: [prior_core_digest, decision, authority]
+    trusted:
+      decision: signed
+      authority: signed
+      mandate: "compared:prior_record.core.mandate_digest"
+      key: "compared:key named for the authority in the mandate"
+      prior_record: "leave:a calculation over the record the caller sends; the answer is unsigned and claims no issuer"
+
+  # --- credentials, delegation, keys ----------------------------------------
+  - id: api-dilithium
+    file: app/crypto/dilithium.py
+    function: verify
+    signed: [payload]
+    trusted: {}
+  - id: api-hybrid-proof
+    file: app/crypto/hybrid.py
+    function: verify_proof
+    signed: [credential]
+    trusted:
+      credential: signed
+      issuer_key: "compared:verify key and issuer DID document passed by the caller"
+  - id: api-credential-verify
+    file: app/credentials.py
+    function: verify_credential
+    signed: [credential]
+    trusted:
+      credential: signed
+  - id: api-ucan-signature
+    file: app/delegation.py
+    function: _verify_sig
+    wrapper: true
+    signed: [signing_input]
+    trusted: {}
+  - id: api-ucan
+    file: app/delegation.py
+    function: verify_ucan
+    signed: [iss, aud, cap, exp, nbf, fct, prf]
+    trusted:
+      iss: signed
+      aud: signed
+      cap: signed
+      exp: signed
+      prf: "compared:verify_ucan of each proof, proof aud == delegator"
+  - id: api-delegation-parent
+    file: app/delegation.py
+    function: prove_parent
+    signed: [iss, aud, cap, exp, nbf, fct, prf]
+    trusted:
+      parent_did: "compared:the delegator of the token against the DID before the subject"
+      child_did: "compared:the token's aud and the last DID of the chain against subject_did"
+      hop_depth: "compared:counted from the signed proofs (prf)"
+  - id: api-key-rotation
+    file: app/key_rotation.py
+    function: verify_rotation
+    signed: [did, current_key, new_key]
+    trusted:
+      new_key: signed
+  - id: api-keyless-pop
+    file: app/keyless_register.py
+    function: verify_pop
+    signed: [challenge]
+    trusted:
+      public_key: "compared:the key the signature verifies under"
+      challenge: signed
+      purpose: "leave:one proof serves register-pop and signup-did by design (their docstrings); a challenge lives 300 s"
+  - id: api-leak-event
+    file: app/leak_canary.py
+    function: verify_event
+    signed: [event]
+    trusted:
+      event: signed
+  - id: api-leak-holder-proof
+    file: app/leak_canary.py
+    function: check_holder_proof
+    signed: [did, path, content_digest]
+    trusted:
+      did: signed
+      path: signed
+      body: "compared:content-digest line against sha-256 of the body"
+      public_key: "compared:carried in the event the registry signed (verify_event)"
+  - id: api-leak-presentation
+    file: app/leak_canary.py
+    function: describe_presentation
+    signed: [request]
+    trusted:
+      holder: "compared:verify_request"
+  - id: api-ipr-signature
+    file: app/provenance/ipr.py
+    function: verify_agent_signature
+    signed: [aae_ref, agent_did, confidence, confidence_basis, output_hash, output_type, produced_at, schema_version, source_hashes]
+    trusted:
+      agent_did: signed
+      output_hash: signed
+      produced_at: signed
+      confidence: signed
+      source_refs: "leave:a note beside source_hashes, which are signed"
+  - id: api-ipr-verify
+    file: app/main.py
+    function: ipr_verify
+    signed: []
+    trusted:
+      anchor: "leave:read from the record; GET /vc/ipr/{id}/status asks the chain"
+  - id: api-ipr-tx-on-chain
+    file: app/provenance/reconcile.py
+    function: _check_tx_on_chain
+    signed: []
+    trusted:
+      tx: "compared:self-send of an IPR_ANCHOR_SENDERS key with calldata of the record's own root"
+  - id: api-spiffe-proof
+    file: app/spiffe_proof.py
+    function: verify_svid_proof
+    signed: [spiffe_uri, did, nonce]
+    trusted:
+      spiffe_uri: signed
+      did: signed
+      nonce: "compared:check_nonce (HMAC over SPIFFE ID and DID)"
+      certificate_chain: "compared:verify_chain (trust bundle of the ID's own trust domain)"
+  - id: api-spiffe-chain
+    file: app/spiffe_proof.py
+    function: verify_chain
+    wrapper: true
+    primitive: cryptography.x509.verification client verifier
+    signed: [leaf, intermediates]
+    trusted:
+      leaf: signed
+      trust_domain: "compared:config/spiffe_trust_bundles, only the CAs of that domain"
+      validity: "compared:the time of the request"
+      leaf_key: "compared:_check_key (accepted curves and RSA sizes)"
+  - id: api-spiffe-signature
+    file: app/spiffe_proof.py
+    function: _verify_signature
+    wrapper: true
+    primitive: ECDSA / RSA-PSS key.verify
+    signed: [msg]
+    trusted: {}
+    notes: >
+      Raises InvalidSignature. verify_svid_proof builds the message from the
+      SPIFFE ID, the DID and the nonce, and takes the key from the checked leaf.
+
+  # --- foreign proofs (app/foreign_proof) -----------------------------------
+  - id: api-foreign-dispatch
+    file: app/foreign_proof/__init__.py
+    function: check
+    signed: []
+    trusted:
+      format: "compared:module table"
+  - id: api-foreign-jws
+    file: app/foreign_proof/common.py
+    function: verify_jws_signature
+    signed: [signing_input]
+    trusted: {}
+  - id: api-foreign-ack-id
+    file: app/foreign_proof/ack_id.py
+    function: verify
+    signed: [claims]
+    trusted:
+      claims: signed
+      key: "compared:context key or offline DID of the issuer"
+      handshake: "compared:_holds_under (key of the agent DID), audience and nonce of the verifier"
+  - id: api-foreign-ack-id-handshake
+    file: app/foreign_proof/ack_id.py
+    function: _holds_under
+    wrapper: true
+    signed: [signing_input]
+    trusted: {}
+  - id: api-foreign-ap2-signature
+    file: app/foreign_proof/ap2_chain.py
+    function: _check_signature
+    wrapper: true
+    signed: [signing_input]
+    trusted: {}
+  - id: api-foreign-ap2-chain
+    file: app/foreign_proof/ap2_chain.py
+    function: verify_chain
+    signed: [open mandate, closed mandate]
+    trusted:
+      open mandate: signed
+      closed mandate: signed
+      issuer_key: "compared:context.issuer_jwk or issuer_jwks of the verifier (_issuer_key)"
+      agent_key: "compared:cnf.jwk of the issuer-signed open mandate and the requesting agent"
+      binding: "compared:hash of the open mandate, audience, nonce and age (_check_binding)"
+  - id: api-foreign-ap2
+    file: app/foreign_proof/ap2.py
+    function: verify
+    signed: [mandate]
+    trusted:
+      mandate: signed
+      key: "compared:context key of the signer"
+  - id: api-foreign-x401
+    file: app/foreign_proof/x401.py
+    function: check_sd_jwt
+    signed: [claims, key_binding]
+    trusted:
+      claims: signed
+      holder: "compared:cnf.jwk of the issuer-signed token"
+  - id: api-foreign-erc8004-recover
+    file: app/foreign_proof/erc8004.py
+    function: _recover
+    wrapper: true
+    signed: [typed data]
+    trusted: {}
+  - id: api-foreign-erc8004
+    file: app/foreign_proof/erc8004.py
+    function: verify
+    signed: [chain_id, registry, agent_id, newWallet, owner, deadline]
+    trusted:
+      newWallet: signed
+      owner: signed
+      deadline: signed
+      agentWallet: "leave:a fact in the report; the check agent_wallet beside it says whether the signature covers it"
+
+  # --- signer self-checks (app/chain_keys.py) -------------------------------
+  - id: api-kms-sign-digest
+    file: app/chain_keys.py
+    function: sign_digest
+    signed: [digest]
+    trusted: {}
+    notes: Recovers the own KMS signature to pick v; reads no outside input.
+  - id: api-kms-sign-transaction
+    file: app/chain_keys.py
+    function: sign_transaction
+    signed: [transaction]
+    trusted: {}
+    notes: Recovers the own signed transaction; reads no outside input.
+
+  # --- sdk/python moltrust_enforce ------------------------------------------
+  - id: sdk-ratify-ed25519
+    file: sdk/python/src/moltrust_enforce/_ratify_core.py
+    function: _ed25519_verify
+    wrapper: true
+    signed: [message]
+    trusted: {}
+  - id: sdk-ratify
+    file: sdk/python/src/moltrust_enforce/_ratify_core.py
+    function: ratify
+    signed: [prior_core_digest, decision, authority]
+    trusted:
+      decision: signed
+      authority: signed
+      mandate: "compared:prior_record.core.mandate_digest"
+      key: "compared:key named for the authority in the mandate"
+      prior_record: "leave:a calculation over the record the caller holds; verify_record checks the record"
+  - id: sdk-gate-attestation
+    file: sdk/python/src/moltrust_enforce/gate.py
+    function: verify_attestation
+    wrapper: true
+    signed: [did, public_key, trust_score, withheld, valid_until, track_record]
+    trusted:
+      did: signed
+      public_key: signed
+      trust_score: signed
+      valid_until: signed
+      kid: "compared:JWKS key for the kid"
+  - id: sdk-gate-proof
+    file: sdk/python/src/moltrust_enforce/gate.py
+    function: _verify_proof
+    wrapper: true
+    signed: [method, path, did, timestamp]
+    trusted:
+      method: signed
+      path: signed
+      did: signed
+      timestamp: signed
+      public_key: "compared:public_key of the verified attestation"
+  - id: sdk-gate
+    file: sdk/python/src/moltrust_enforce/gate.py
+    function: gate
+    signed: []
+    trusted:
+      did: "compared:verify_attestation and _verify_proof"
+  - id: sdk-verify-ed25519
+    file: sdk/python/src/moltrust_enforce/verify.py
+    function: _verify_ed25519
+    wrapper: true
+    signed: [message]
+    trusted: {}
+  - id: sdk-mandate-envelope
+    file: sdk/python/src/moltrust_enforce/envelope.py
+    function: _open
+    signed: [header, kid, payload]
+    trusted:
+      payload: signed
+      kid: signed
+      key: "compared:keys of the signing DID in the trust list, keyid equal to kid"
+      issuer: "compared:DID of the kid"
+  - id: sdk-mandate-envelope-chain
+    file: sdk/python/src/moltrust_enforce/envelope.py
+    function: verify_envelope
+    signed: [envelopes]
+    trusted:
+      envelopes: signed
+      sent_mandate: "compared:digest of the signed mandate"
+      ancestors: "compared:verify_delegation_chain over _open of each parent"
+      issuer: "compared:expected_issuer when given"
+      validity: "compared:decision time over the whole chain"
+      revocation: "leave:not looked up offline, the service's statement (check_authenticity)"
+  - id: sdk-evidence-signature
+    file: sdk/python/src/moltrust_enforce/verify.py
+    function: _item_signature_holds
+    signed: [statement]
+    trusted:
+      statement: signed
+      key: "compared:keys of the source in the trust list"
+  - id: sdk-verify-record
+    file: sdk/python/src/moltrust_enforce/verify.py
+    function: verify_record
+    signed: [record, evidence]
+    trusted:
+      record: signed
+      transaction: "leave:V1 recomputes the record from the transaction given; which one was executed is the caller's to know"
+  - id: sdk-canary-event
+    file: sdk/python/src/moltrust_enforce/canary.py
+    function: _signature_holds
+    signed: [event]
+    trusted:
+      event: signed
+      kid: "compared:keys of the leak-canary source in the trust list"
+  - id: sdk-canary-holder-proof
+    file: sdk/python/src/moltrust_enforce/canary.py
+    function: _holder_proof_holds
+    signed: [did, path, content_digest]
+    trusted:
+      did: signed
+      path: signed
+      body: "compared:content-digest line against sha-256 of the body"
+      public_key: "compared:carried in the event the registry signed (_signature_holds)"
+  - id: sdk-x402-transaction
+    file: sdk/python/src/moltrust_enforce/x402_gate.py
+    function: x402_transaction
+    signed: []
+    trusted:
+      payment: "compared:requirements (payTo, amount, asset, network)"
+  - id: sdk-x402-check-payment
+    file: sdk/python/src/moltrust_enforce/x402_gate.py
+    function: check_payment
+    signed: []
+    trusted:
+      mandate: "compared:accept_mandate"
+      resource: "compared:expected_resource when given"
+      payer: "leave:admission policy: a mandate that limits payers has a constraint on `from`"
+  - id: sdk-x402-hook
+    file: sdk/python/src/moltrust_enforce/x402_gate.py
+    function: require_moltrust_verdict
+    signed: []
+    trusted:
+      resource: "compared:served resource (expected_resource required)"
+
+  # --- packages (JavaScript) --------------------------------------------------
+  - id: pkg-x402-attestation
+    file: packages/x402/index.js
+    function: verifyAttestation
+    signed: [did, public_key, trust_score, withheld, valid_until, track_record]
+    trusted:
+      did: signed
+      public_key: signed
+      valid_until: signed
+      kid: "compared:JWKS key for the kid"
+  - id: pkg-x402-proof
+    file: packages/x402/index.js
+    function: verifyProof
+    signed: [method, path, did, timestamp]
+    trusted:
+      method: signed
+      path: signed
+      did: signed
+      timestamp: signed
+  - id: pkg-x402-transaction
+    file: packages/x402/x402-gate.js
+    function: x402Transaction
+    signed: []
+    trusted:
+      payment: "compared:requirements (payTo, amount, asset, network)"
+  - id: pkg-x402-check-payment
+    file: packages/x402/x402-gate.js
+    function: checkPayment
+    signed: []
+    trusted:
+      mandate: "compared:acceptMandate"
+      resource: "compared:expectedResource when given"
+      payer: "leave:admission policy: a mandate that limits payers has a constraint on `from`"
+  - id: pkg-x402-hook
+    file: packages/x402/x402-gate.js
+    function: requireMoltrustVerdict
+    signed: []
+    trusted:
+      resource: "compared:served resource (expectedResource required)"
+  - id: pkg-mpp-wallet
+    file: packages/mpp/index.js
+    function: extractWalletFromMPP
+    signed: []
+    trusted:
+      wallet: "compared:credential source of the MPP charge"
