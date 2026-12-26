@@ -39,8 +39,6 @@ FEED = [item(C), item(B), item(A)]          # newest first; A is the oldest
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
-    monkeypatch.setattr(sy, "SECRETS_FILE", str(tmp_path / "no-secrets"))
-    monkeypatch.setenv("SYNDICATE_ARMED", "1")
     state = tmp_path / "syndicate_state.json"
     state.write_text(json.dumps({"seen": [i["guid"] for i in FEED]}))
     monkeypatch.setattr(sy, "STATE_FILE", str(state))
@@ -56,7 +54,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(sy, "_RUN_POSTS", 0)
     monkeypatch.setattr(sy, "fetch_feed", lambda: [dict(i) for i in FEED])
     monkeypatch.setattr(sy, "fetch_article_text", lambda u, limit=6000: "42 things")
-    monkeypatch.setattr(sy, "bluesky_mirror", lambda parts: [])
+    monkeypatch.setattr(sy.x_meter, "posting_paused", lambda: None)
     monkeypatch.setattr(sy, "deliver_linkedin", lambda *a, **k: True)
     monkeypatch.setattr(sy, "record_linkedin_draft", lambda *a, **k: None)
 
@@ -69,8 +67,8 @@ def world(monkeypatch):
                         {"parts": [f"42 hook {i['link']}", f"link {i['link']}"], "linkedin": ""})
     monkeypatch.setattr(sy, "check_teaser", lambda parts, i:
                         (False, BLOCK_REPORT) if i["link"] in w["blocked"] else (True, "PASS"))
-    monkeypatch.setattr(sy.x_post, "post_thread", lambda parts, kind=None:
-                        w["posted"].append(parts[1].split()[-1]) or ["11"])
+    monkeypatch.setattr(sy.social_drafts, "offer", lambda source, channels, parts, **k:
+                        w["posted"].append(parts[1].split()[-1]) or "3F9A0C71DE")
     monkeypatch.setattr(sy, "send_telegram", lambda m, **k: w["sent"].append(m) or True)
     return w
 

@@ -25,7 +25,7 @@ import json
 import logging
 import os
 
-from app import notify, paths, telegram_inbox
+from app import notify, paths, social_release, telegram_inbox
 from agents import linkedin_post, linkedin_rules, reply_decisions, voice_gate
 
 log = logging.getLogger("linkedin_feedback")
@@ -136,7 +136,8 @@ def redraft(key: str, entry: dict, feedback: str, reply_to: int) -> int | None:
     if ok:
         body = head + "Voice-Gate bestanden. Posten oder verwerfen über die Knöpfe darunter."
         keyboard = {"inline_keyboard": [[
-            {"text": "✅ Posten", "callback_data": f"li|post|{key}"},
+            {"text": "✅ Posten",
+             "callback_data": f"li|post|{key}|{social_release.mark('linkedin', text)}"},
             {"text": "\U0001f5d1 Verwerfen", "callback_data": f"li|drop|{key}"},
         ]]}
         mid = notify.send_telegram_message(body, channel=notify.STATS, parse_mode="HTML",
@@ -157,6 +158,7 @@ def redraft(key: str, entry: dict, feedback: str, reply_to: int) -> int | None:
              "feedback": feedback})
         if ok:
             cur["text"] = text
+            cur["offered_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         linkedin_post.save_pending(pending)
     _record(key, version, feedback, text, change, ok, problems, mid)
     log.info(f"  linkedin {key}: version {version} after feedback: "

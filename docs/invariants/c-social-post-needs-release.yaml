@@ -23,5 +23,8 @@ herkunft: >
   wird ausgefuehrt), sucht Aufrufe an Endpunkte, die veroeffentlichen, und
   zaehlt die Funktionen, die nicht vorher fragen. Fehlt eine der bekannten
   Schreibstellen im Ergebnis, endet sie mit UNREADABLE und Exit 2, weil eine
-  Null dann nichts belegt. Tests: tests/test_social_release.py,
-  tests/test_social_no_autopost.py.
+  Null dann nichts belegt. Seit demselben Tag zaehlt auch ein Knopf-Handler als
+  Befund, der eine Freigabe oeffnet, ohne vorher Absender und Fassung zu
+  pruefen: der Knopf unter der alten Fassung eines LinkedIn-Entwurfs haette die
+  neue Fassung veroeffentlicht. Tests: tests/test_social_release.py,
+  tests/test_social_no_autopost.py, tests/test_social_stale_button.py.

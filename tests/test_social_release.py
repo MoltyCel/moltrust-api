@@ -65,54 +65,7 @@ def test_the_linkedin_writer_raises_before_it_reads_a_token(monkeypatch):
         linkedin_post.post_share("text")
 
 
-# ── the scheduled runs stop before they draft, and say why ──
-
-@pytest.fixture
-def agents_path(monkeypatch):
-    monkeypatch.syspath_prepend(os.path.join(REPO, "agents"))
-
-
-def _must_not_run(*a, **k):
-    pytest.fail("the run went on without a release")
-
-
-def test_the_poster_and_the_ambassador_name_the_reason(agents_path, monkeypatch, caplog):
-    import ambassador
-    import moltbook_poster
-    monkeypatch.setattr(moltbook_poster, "load_state", dict)
-    monkeypatch.setattr(moltbook_poster, "pick_post", _must_not_run)
-    monkeypatch.setattr(ambassador.comment_gate, "run_allowance", _must_not_run)
-    caplog.set_level("INFO")
-    moltbook_poster.main()
-    ambassador.cmd_run({})
-    done = [r.getMessage() for r in caplog.records if "Run done:" in r.getMessage()]
-    assert len(done) == 2 and all(sr.SILENCE in line for line in done)
-
-
-def test_the_x_pipelines_name_the_reason_in_their_heartbeat(agents_path, monkeypatch):
-    from agents import herald_v3, proof_post
-    beats = []
-    for module in (herald_v3, proof_post):
-        monkeypatch.setattr(module, "load_state", dict)
-        monkeypatch.setattr(module, "write_heartbeat", lambda s, d="": beats.append((s, d)))
-    monkeypatch.setattr(herald_v3, "X_CONSUMER_KEY", "k")
-    monkeypatch.setattr(herald_v3, "fetch_feed", _must_not_run)
-    monkeypatch.setattr(proof_post, "measure", _must_not_run)
-    herald_v3.run_digest()
-    proof_post.run()
-    assert [s for s, _ in beats] == ["paused", "paused"]
-    assert all(d.startswith(sr.SILENCE) for _, d in beats)
-
-
-def test_the_watchdog_counts_the_silence_as_switched_off():
-    import datetime
-    from agents import watchdog
-    now = datetime.datetime.now(datetime.timezone.utc)
-    rows = watchdog.check_moltbook_writers(now, get=_must_not_run)
-    rows.append(watchdog.check_moltbook_unanswered(now, get=_must_not_run))
-    assert len(rows) == 4
-    assert all(r["ok"] is None and r["paused"] for r in rows)
-
+# ── a quiet channel has its declared reason ──
 
 def test_the_register_declares_the_reason():
     import yaml
@@ -120,8 +73,7 @@ def test_the_register_declares_the_reason():
         text = f.read()
     declared = [p["name"] for p in yaml.safe_load(text)["pipelines"]
                 if sr.SILENCE in (p.get("silence_ok") or {})]
-    assert set(declared) == {"herald_v3", "syndicate", "syndicate_evergreen",
-                             "comment_gate", "board_digest"}
+    assert set(declared) == {"herald_v3", "syndicate", "syndicate_evergreen", "board_digest"}
 
 
 # ── the check ──
@@ -170,3 +122,18 @@ def test_a_known_writer_that_is_not_found_is_unreadable(monkeypatch, capsys):
     monkeypatch.setattr(check, "KNOWN", check.KNOWN | {"agents/gone.py:post"})
     assert check.main([]) == 2
     assert "UNREADABLE" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name,check_first,findings", [
+    ("handle_linkedin", "", 1),
+    ("handle_linkedin", "    if social_release.button_refusal(cq, c, t, m, at):\n        return\n", 0),
+    ("handle_linkedin", "    if social_release.from_lars(cq, chat):\n        return\n", 1),
+    ("handle_something_new", "    social_release.button_refusal(cq, c, t, m, at)\n", 1),
+])
+def test_a_button_that_releases_without_its_check_is_found(tmp_path, name, check_first, findings):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "reply_radar.py").write_text(
+        f"def {name}(cq, c, t, m, at, chat):\n{check_first}"
+        "    with social_release.released(c, [t], ref='r'):\n        post(t)\n")
+    rows = check.writers(tmp_path)
+    assert len(rows) == findings and not any(ok for _, _, ok in rows)

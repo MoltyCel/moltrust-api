@@ -12,7 +12,9 @@ publishing endpoint. Each has to call `social_release.refusal` before that
 request. Endpoints we do not use today (Reddit, Farcaster, Discord webhooks,
 Mastodon) are on the list too, so a new writer is found on its first day.
 A release may be opened only where Lars's decision arrives (RELEASERS); a call
-of `social_release.released` anywhere else counts as a finding as well.
+of `social_release.released` anywhere else counts as a finding as well. So does a
+button handler that opens one without its check first (BUTTONS): until
+26.12.2026 the button under an old version of a LinkedIn draft posted the new one.
 
 The last line is what the invariant c-social-post-needs-release reads:
 `social writers <n>, without release <m>`. Exit 0 when m is 0, 1 on a finding,
@@ -152,7 +154,37 @@ def python_writers(path: pathlib.Path, rel: str) -> list[tuple[str, str, bool]]:
 
 # Where a decision by Lars arrives. Only these may open a release; anywhere else
 # `social_release.released(...)` would be a program releasing its own text.
-RELEASERS = {"agents/reply_radar.py", "agents/moltbook_drafts.py"}
+RELEASERS = {"app/social_drafts.py", "agents/reply_radar.py", "agents/moltbook_drafts.py"}
+
+
+# The handlers of a button, and what each has to ask before it opens a release. A
+# draft that can be rewritten needs button_refusal (who pressed it, and is it the
+# version above the button); the X reply needs from_lars. A handler that is not
+# listed here is a finding until it is.
+BUTTONS = {
+    "agents/reply_radar.py:handle_linkedin": "button_refusal",
+    "agents/reply_radar.py:handle_decision": "from_lars",
+    "agents/moltbook_drafts.py:handle": "button_refusal",
+}
+
+
+def unchecked_buttons(path: pathlib.Path, rel: str) -> list[tuple[str, str, bool]]:
+    """Handlers that open a release without the check named in BUTTONS."""
+    if rel not in RELEASERS or rel == "app/social_drafts.py":
+        return []   # social_drafts answers to why_not(), not to a button
+    out = []
+    for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8", errors="replace"))):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call)
+                 and isinstance(c.func, ast.Attribute)]
+        opens = [c.lineno for c in calls if c.func.attr == "released"]
+        if not opens:
+            continue
+        need = BUTTONS.get(f"{rel}:{fn.name}")
+        if not any(c.func.attr == need and c.lineno < min(opens) for c in calls):
+            out.append((f"{rel}:{fn.name}", "button unchecked", False))
+    return out
 
 
 def self_released(path: pathlib.Path, rel: str) -> list[tuple[str, str, bool]]:
@@ -180,7 +212,8 @@ def writers(root: pathlib.Path = REPO) -> list[tuple[str, str, bool]]:
         if path.suffix == ".py":
             if not HINT.search(path.read_text(encoding="utf-8", errors="replace")):
                 continue
-            out +=python_writers(path, str(rel)) + self_released(path, str(rel))
+            out += (python_writers(path, str(rel)) + self_released(path, str(rel))
+                    + unchecked_buttons(path, str(rel)))
         elif path.suffix == ".sh":
             text = path.read_text(encoding="utf-8", errors="replace")
             code = "\n".join(line for line in text.splitlines()

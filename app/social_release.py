@@ -12,10 +12,11 @@ The answer is None only inside `released()`, for the same channel and the same
 text. No release, another channel or another text is a refusal, and the
 function sends nothing.
 
-`released()` is entered by the handler of a button Lars pressed under a draft
-(LinkedIn, Moltbook reply, X reply). The scheduled pipelines have no such
-button yet: they ask `automatic_off()` before they draft and stop, with
-SILENCE as the declared reason.
+`released()` is entered where a decision by Lars arrives: app/social_drafts.py
+for a draft he answered with its number, and the handlers of the buttons under
+a LinkedIn draft, a Moltbook reply and an X reply. The programs themselves only
+file drafts (`social_drafts.offer`), with SILENCE as the declared reason for a
+channel that stays quiet.
 
 What this does not cover: upvotes on Moltbook, which publish no text, and
 `/verify`, which answers the arithmetic question under a post already released.
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import datetime
 import hashlib
 import logging
 
@@ -34,6 +36,9 @@ log = logging.getLogger("social_release")
 # The declared reason in config/expectations.yaml. A run that stops here writes
 # it into its log line and heartbeat.
 SILENCE = "social_release_missing"
+
+# A draft without an answer is void after this many days.
+TTL_DAYS = 7
 
 CHANNELS = ("x", "bluesky", "linkedin", "moltbook", "devto", "github_discussions")
 
@@ -55,6 +60,44 @@ def moltbook_text(body: dict) -> str:
     title = body.get("title")
     content = body.get("content") or ""
     return f"{title}\n\n{content}" if title else content
+
+
+MARK = 8     # characters of digest() a button carries; Telegram allows 64 bytes in all
+
+
+def mark(channel: str, text: str) -> str:
+    """What a button carries so that it can only release the text above it."""
+    return digest(channel, text)[:MARK]
+
+
+def from_lars(sender: dict | None, chat: dict | None) -> bool:
+    """The private chat the drafts go to: chat id equals his user id, no bot."""
+    from app import notify
+    sender, chat = sender or {}, chat or {}
+    lars = str(notify.chat_id_for(notify.STATS) or "").strip()
+    return (bool(lars) and not sender.get("is_bot")
+            and str(sender.get("id", "")) == lars and str(chat.get("id", "")) == lars)
+
+
+def button_refusal(cq: dict, channel: str, text: str, carried: str,
+                   offered_at: str | None) -> str | None:
+    """Why a pressed button is no release of `text`, or None.
+
+    A draft can be replaced by a new version while the old message with its
+    button is still in the chat; until 26.12.2026 that button posted the new
+    text. A button without a mark is from before that day.
+    """
+    if not from_lars(cq.get("from"), (cq.get("message") or {}).get("chat")):
+        return "der Knopf wurde nicht von Lars in seinem Chat gedrückt"
+    if carried != mark(channel, text):
+        return "der Knopf gehört zu einer anderen Fassung"
+    try:
+        age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(offered_at)
+    except (TypeError, ValueError):
+        return "das Datum des Entwurfs ist nicht lesbar"
+    if age > datetime.timedelta(days=TTL_DAYS):
+        return f"verfallen, älter als {TTL_DAYS} Tage"
+    return None
 
 
 @contextlib.contextmanager
@@ -83,12 +126,3 @@ def refusal(channel: str, text: str) -> str | None:
         return None
     log.warning(why)
     return why
-
-
-def automatic_off() -> str | None:
-    """Why a scheduled pipeline drafts and posts nothing.
-
-    Asked at the start of a run, so a stopped pipeline costs no model call.
-    """
-    return (f"{SILENCE}: scheduled posts are off since 26.12.2026 (Lars), "
-            f"until each draft can wait for his release")

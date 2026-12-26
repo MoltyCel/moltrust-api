@@ -1,16 +1,17 @@
-"""Blog syndication — one new post becomes an X thread, a LinkedIn draft and a
-Bluesky mirror.
+"""Blog syndication — one new post becomes a draft for X and Bluesky and one for
+LinkedIn.
 
 Polls https://moltrust.ch/blog/feed.xml every 30 minutes. A feed item that is
 new to the state file gets drafted into a 4-6 tweet thread: the hook carries no
 link, the link sits in the last tweet. The draft passes the (a)-(f) pre-send
-scan in agents/voice_gate.py before anything is posted; a blocked draft goes to
-Telegram instead of to X and is retried on the next runs, then left alone.
+scan in agents/voice_gate.py before anybody sees it; a blocked draft goes to
+Telegram with the findings and is retried on the next runs, then left alone.
 
-The LinkedIn side is a draft only — it goes to Telegram for Lars to paste into
-the company page. The Bluesky mirror posts itself, but only once
-BLUESKY_HANDLE and BLUESKY_APP_PASSWORD exist in ~/.moltrust_secrets; without
-them the run logs the skip and carries on.
+Nothing here posts by itself (ops SOCIAL-FREIGABE-1226, 26.12.2026). The thread
+for X and Bluesky goes to Lars as a draft with a number, and
+app/social_drafts.py publishes it once he has released that number. The
+LinkedIn side goes to Telegram with its own two buttons. Bluesky is offered only
+once BLUESKY_HANDLE and BLUESKY_APP_PASSWORD exist in ~/.moltrust_secrets.
 
 First run on a fresh state file seeds every current feed item as seen and posts
 nothing, so switching this on does not fire forty threads at the archive.
@@ -42,9 +43,9 @@ import httpx
 from defusedxml import ElementTree as ET
 
 from app import notify
+from app import social_drafts
 from app import social_release
-from app import tagesbericht_eingang
-from agents import linkedin_rules, voice_gate, x_meter, x_post
+from agents import linkedin_rules, voice_gate, x_meter
 
 FEED_URL = "https://moltrust.ch/blog/feed.xml"
 MODEL_DRAFT = "claude-opus-5"
@@ -384,61 +385,26 @@ def bluesky_mirror(parts: list[str]) -> list[str]:
 
 # ── Main ──
 
-# ── Armed or not (2026-10-08) ──
+# ── Before Lars, not on the channel (ops SOCIAL-FREIGABE-1226, 26.12.2026) ──
 #
 # Seven tweets went out from this module without anybody's approval: on
-# 2026-09-30 and 2026-10-01, both times from a run outside the cron. The rule
-# is that external posts go through Lars. So posting to X or Bluesky needs
-# SYNDICATE_ARMED=1 in the cron line that starts the run. Without it the thread
-# is delivered as a draft to Telegram, nothing is posted, and the run ends with
-# exit 0. The variable must not come from ~/.moltrust_secrets, which every cron
-# line sources: a switch in a shared file arms every caller at once.
-
-ARMED_VAR = "SYNDICATE_ARMED"
-SECRETS_FILE = os.path.expanduser("~/.moltrust_secrets")
+# 2026-09-30 and 2026-10-01, both times from a run outside the cron. From
+# 2026-10-08 a run posted only with SYNDICATE_ARMED=1 in its cron line. Lars
+# ended that on 26.12.2026: a thread is a draft until he releases it. The
+# variable has no effect any more.
 
 
-def armed() -> tuple[bool, str]:
-    """(armed, reason). Armed only with the variable set to 1 by the caller.
-
-    Since 26.12.2026 (ops SOCIAL-FREIGABE-1226) no cron line arms a post by
-    itself: the draft goes to Telegram and nothing to X or Bluesky.
-    """
-    off = social_release.automatic_off()
-    if off:
-        return False, off
-    try:
-        with open(SECRETS_FILE) as f:
-            if re.search(rf"^\s*(?:export\s+)?{ARMED_VAR}\s*=", f.read(), re.M):
-                return False, (f"{ARMED_VAR} steht in {SECRETS_FILE} — dort zählt er "
-                               f"nicht, er gehört in die Cron-Zeile")
-    except OSError:
-        pass
-    if os.environ.get(ARMED_VAR, "") == "1":
-        return True, f"{ARMED_VAR}=1"
-    return False, f"{ARMED_VAR} nicht gesetzt"
-
-
-def hold_unarmed(kind: str, item: dict, parts: list[str], linkedin: str,
-                 reason: str) -> None:
-    """Hand the draft to Telegram instead of posting it. No X, no Bluesky."""
-    log.info(f"NOT POSTED ({kind}): {reason} — draft to Telegram, nothing sent to X or Bluesky")
-    body = "\n\n".join(f"[{i}/{len(parts)}] {p}" for i, p in enumerate(parts, 1))
-    msg = (f"\U0001f4dd <b>Syndicate-Entwurf ({kind}), nicht gepostet</b>\n"
-           f"{html.escape(item['title'])}\n{item['link']}\n"
-           f"Grund: {html.escape(reason)}\n\n<pre>{html.escape(body[:2500])}</pre>")
-    if linkedin:
-        # ops CN2: a LinkedIn text that breaks rule 1 or 5 does not reach Lars,
-        # on this path either. The X draft still goes; the reason is counted.
-        cn2 = linkedin_rules.cn2_problems(linkedin)
-        if cn2:
-            linkedin_rules.record_refusal(cn2, "unarmed", linkedin_key(item))
-            log.warning("LinkedIn draft refused (CN2): " + "; ".join(cn2))
-            msg += ("\n\n<b>LinkedIn</b>: zurückgehalten, "
-                    + html.escape(" · ".join(linkedin_rules.rules_of(cn2))))
-        else:
-            msg += f"\n\n<b>LinkedIn</b>\n<pre>{html.escape(linkedin[:1500])}</pre>"
-    send_telegram(msg, channel=notify.STATS, art="social-entwurf")
+def offer_thread(item: dict, parts: list[str]) -> str | None:
+    """Put a thread before Lars. Its number, "" when no channel is open, None
+    when the draft did not reach him."""
+    channels = [] if x_meter.posting_paused() else ["x"]
+    if bluesky_creds():
+        channels.append("bluesky")
+    if not channels:
+        log.warning("X is paused and Bluesky has no credentials, no channel to offer")
+        return ""
+    draft_id = social_drafts.offer("syndication", channels, parts, headline=item["title"])
+    return f"{social_drafts.PREFIX}{draft_id}" if draft_id else None
 
 
 # ── Guards before any post (2026-10-08) ──
@@ -904,7 +870,8 @@ def deliver_linkedin(item: dict, text: str, extra: str = "") -> bool:
         return False
     linkedin_post.remember(key, text, item)
     keyboard = {"inline_keyboard": [[
-        {"text": "\u2705 Posten", "callback_data": f"li|post|{key}"},
+        {"text": "\u2705 Posten",
+         "callback_data": f"li|post|{key}|{social_release.mark('linkedin', text)}"},
         {"text": "\U0001f5d1 Verwerfen", "callback_data": f"li|drop|{key}"},
     ]]}
     # ops NOTIFY-4 criterion 4: at most four lines; the gate report and any
@@ -1185,50 +1152,17 @@ def process_item(item: dict, state: dict, dry_run: bool = False) -> bool:
             f"<pre>{html.escape(voice_gate.format_report(scan))}</pre>", art="pipeline-fehler")
         return give_up
 
-    is_armed, why = armed()
-    if not is_armed:
-        hold_unarmed("neuer Post", item, parts, drafted.get("linkedin", ""), why)
-        record["status"] = "held_unarmed"
-        record["held_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        record["held_reason"] = why
-        return True
-
     post_guard()
-    x_off = x_meter.posting_paused()
-    if x_off:
-        # Paused by Lars (ops X-PAUSE): X is skipped, not failed. The item is
-        # done with once Bluesky and the LinkedIn draft have gone, so lifting
-        # the switch later does not post a backlog of old threads to X.
+    waiting = offer_thread(item, parts)
+    if waiting is None:
+        record["status"] = "offer_failed"
+        return record["attempts"] >= MAX_DRAFT_ATTEMPTS
+    if waiting:
         note_post()
-        record["status"] = "posted"
-        record["tweet_ids"] = []
-        record["x_skipped"] = x_off[:200]
-        record["posted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        thread_url = f"— (X pausiert: {x_meter.PAUSE_SILENCE})"
-        log.warning(f"{x_off} — X thread skipped; Bluesky and LinkedIn go ahead")
-    else:
-        ids = x_post.post_thread(parts, kind="syndication")
-        if not ids:
-            record["status"] = "post_failed"
-            send_telegram(f"⚠️ <b>Syndicate</b>\nX post failed:\n{item['title']}", channel=notify.ALERTS, art="pipeline-fehler")
-            return record["attempts"] >= MAX_DRAFT_ATTEMPTS
-        if len(ids) < len(parts):
-            note_post()
-            record["status"] = "partial"
-            record["tweet_ids"] = ids
-            send_telegram(f"⚠️ <b>Syndicate</b>\nThread stopped at "
-                          f"{len(ids)}/{len(parts)} tweets:\n{item['title']}\n"
-                          f"https://x.com/MolTrust/status/{ids[0]}", art="pipeline-fehler")
-            return True
-
-        note_post()
-        record["status"] = "posted"
-        record["tweet_ids"] = ids
-        record["posted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        thread_url = f"https://x.com/MolTrust/status/{ids[0]}"
-        log.info(f"Thread posted: {thread_url}")
-
-    record["bluesky"] = bluesky_mirror(parts)
+    record["status"] = "offered"
+    record["draft"] = waiting
+    record["offered_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    where = f"wartet als {waiting} auf Freigabe" if waiting else "kein Kanal offen"
 
     linkedin = drafted.get("linkedin", "")
     if linkedin:
@@ -1236,22 +1170,20 @@ def process_item(item: dict, state: dict, dry_run: bool = False) -> bool:
         # CN2 or gate rules (or whose send failed) returns False and was never
         # shown to anyone (ops LI-UPLOAD criterion 4).
         delivered = deliver_linkedin(item, linkedin,
-                                     extra=f"X thread: {thread_url}\n"
-                                           f"Bluesky: {len(record['bluesky'])} posts")
+                                     extra=f"X und Bluesky: {where}")
         record["linkedin_drafted"] = bool(delivered)
         if delivered:
             record_linkedin_draft(item, "regular")
     else:
         send_telegram(f"✅ <b>Syndicate</b>\n{html.escape(item['title'])}\n"
-                      f"{thread_url}\n(no LinkedIn draft returned)", art="pipeline-bericht")
+                      f"{where}\n(no LinkedIn draft returned)", art="pipeline-bericht")
 
     report = os.path.join(LOG_DIR, f"syndicate_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.md")
     try:
         with open(report, "w") as f:
             f.write(f"# Syndication — {item['title']}\n\n")
             f.write(f"**Source:** {item['link']}\n**Register:** {item['category']}\n")
-            f.write(f"**Thread:** {thread_url}\n")
-            f.write(f"**Bluesky:** {len(record['bluesky'])} posts\n\n## Thread\n\n{body}\n\n")
+            f.write(f"**Thread:** {where}\n\n## Thread\n\n{body}\n\n")
             f.write(f"## LinkedIn draft\n\n{linkedin}\n\n")
             f.write(f"## Pre-send scan\n```\n{voice_gate.format_report(scan)}\n```\n")
         log.info(f"Report: {report}")
@@ -1275,7 +1207,7 @@ def bluesky_web_url(uri: str) -> str:
 
 
 def post_evergreen(item: dict, reg: dict, dry_run: bool = False) -> int:
-    """One archive post, teased on X and mirrored to Bluesky."""
+    """One archive post, teased on X and Bluesky once Lars releases it."""
     now = datetime.datetime.now(datetime.timezone.utc)
     item["article_text"] = fetch_article_text(item["link"])
     if not item["article_text"]:
@@ -1332,64 +1264,38 @@ def post_evergreen(item: dict, reg: dict, dry_run: bool = False) -> int:
         return BLOCKED
     clear_blocks(item, reg)
 
-    is_armed, why = armed()
-    if not is_armed:
-        hold_unarmed("Evergreen", item, parts, drafted.get("linkedin", ""), why)
-        return 0
-
     try:
         state_guard(load_state())
         post_guard()
     except Halt as e:
         return halt(str(e))
-    x_off = x_meter.posting_paused()
-    if x_off:
-        # Paused by Lars (ops X-PAUSE): the teaser goes to Bluesky only.
-        log.warning(f"{x_off} \u2014 X teaser skipped; Bluesky and LinkedIn go ahead")
-        ids: list[str] = []
+    waiting = offer_thread(item, parts)
+    if waiting is None:
+        return 1
+    if waiting:
         note_post()
-        url = f"\u2014 (X pausiert: {x_meter.PAUSE_SILENCE})"
-    else:
-        ids = x_post.post_thread(parts, kind="syndication")
-        if ids:
-            note_post()
-        if not ids:
-            send_telegram(f"\u26a0\ufe0f <b>Evergreen</b>: X-Post fehlgeschlagen\n"
-                          f"{html.escape(item['title'])}", channel=notify.ALERTS, art="pipeline-fehler")
-            return 1
-        url = f"https://x.com/MolTrust/status/{ids[0]}"
-    bluesky = bluesky_mirror(parts)
 
+    # The cooldown starts when the draft is before Lars: a teaser he does not
+    # release is not drafted again two days later.
     entry = reg.setdefault(item["link"], {})
-    entry.update({"last": now.isoformat(), "title": item["title"],
-                  "tweet_ids": ids, "bluesky": bluesky,
-                  "count": int(entry.get("count", 0)) + 1})
-    if x_off:
-        entry["x_skipped"] = x_off[:200]
+    entry.update({"last": now.isoformat(), "title": item["title"], "draft": waiting,
+                  "offered": int(entry.get("offered", 0)) + 1})
     save_register(reg)
-
-    bsky_url = bluesky_web_url(bluesky[0]) if bluesky else "—"
-    # A confirmation without an action: daily report, not Telegram (ops NOTIFY-3c).
-    tagesbericht_eingang.ablegen(
-        "syndicate",
-        f"\U0001f331 <b>Evergreen</b>\n{html.escape(item['title'])}\n"
-        f"{item['link']}\n\nX: {url}\nBluesky: {bsky_url}\n\n"
-        f"<pre>{html.escape(parts[0])}</pre>", html=True)
+    where = f"wartet als {waiting} auf Freigabe" if waiting else "kein Kanal offen"
 
     # The same handoff the regular syndication path makes: LinkedIn has no
     # write path here, so the draft goes where a person can paste it.
     linkedin = drafted.get("linkedin", "")
     if linkedin:
         delivered = deliver_linkedin({**item, "_mode": "evergreen"}, linkedin,
-                                     extra=f"X thread: {url}\nBluesky: {bsky_url}")
+                                     extra=f"X und Bluesky: {where}")
         entry["linkedin_drafted"] = bool(delivered)
         save_register(reg)
         if delivered:
             record_linkedin_draft(item, "evergreen")
     else:
         log.warning("no LinkedIn draft returned")
-    log.info(f"Posted: {url}  ·  bluesky {bsky_url}")
-    print(f"X:       {url}\nBluesky: {bsky_url}")
+    log.info(f"Offered: {item['link']}, {where}")
     return 0
 
 
@@ -1490,7 +1396,7 @@ def run(dry_run: bool = False, force_guid: str | None = None) -> int | None:
     done_items = state.get("items", {})
     pending = [i for i in pending
                if done_items.get(i["guid"], {}).get("status") not in
-               ("posted", "partial", "draft_failed")]
+               ("posted", "partial", "offered", "draft_failed")]
 
     # Only the last FRESH_HOURS are news. The rest is the archive, whatever
     # `seen` says: mark it, say so once, post nothing.

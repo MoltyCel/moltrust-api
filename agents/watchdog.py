@@ -9,7 +9,7 @@ import os, sys, json, datetime, glob, hashlib, httpx, logging, re
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify, rotated_logs, social_release
+from app import notify, rotated_logs, social_drafts
 from app.base_rpc import base_rpc_url
 
 from agents import x_budget, x_meter
@@ -523,6 +523,7 @@ MOLTBOOK_WRITERS = [
         # A day is the limit set in ops W9; six days went unnoticed before.
         "max_hours": 24,
         "cron": "agents/ambassador.py run",
+        "source": "ambassador",
     },
     {
         "surface": "Moltbook/Poster",
@@ -530,6 +531,7 @@ MOLTBOOK_WRITERS = [
         "writes": "post",
         "max_hours": 36,  # once a day at 09:00, so 24 h x 1.5
         "cron": "agents/moltbook_poster.py",
+        "source": "moltbook_poster",
     },
     {
         "surface": "Moltbook/MoltGuard",
@@ -537,6 +539,7 @@ MOLTBOOK_WRITERS = [
         "writes": "post",
         "max_hours": 36,  # post-deep once a day at 13:00, so 24 h x 1.5
         "cron": "agents/moltguard.py post-deep",
+        "source": "moltguard",
         # Where the run writes the id Moltbook gave it (ops MB-1107). Read only
         # when the listing looks silent, see logged_post_verdict().
         "log": "moltguard.log",
@@ -692,15 +695,17 @@ def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> l
     """One verdict per scheduled Moltbook writer: has it written within max_hours."""
     get = get or _moltbook_get
     read_log = read_log or _writer_log_lines
-    off = social_release.automatic_off()
-    if off:
-        # Switched off by decision (ops SOCIAL-FREIGABE-1226): their silence is
-        # wanted, so it is neither a verdict nor a source we cannot read.
-        return [{"surface": w["surface"], "ok": None, "paused": True, "detail": off}
-                for w in MOLTBOOK_WRITERS]
     out = []
     for w in MOLTBOOK_WRITERS:
         what = "Kommentar" if w["writes"] == "comment" else "neuer Post"
+        # Since ops SOCIAL-FREIGABE-1226 the writer puts a draft before Lars.
+        # Whether it appears is his decision, so the draft is the sign of life.
+        offered = social_drafts.last_offer(w["source"])
+        if offered and 0 <= (now - offered).total_seconds() / 3600 < w["max_hours"]:
+            out.append({"surface": w["surface"], "ok": True, "detail": (
+                f"letzter Entwurf an Lars vor {(now - offered).total_seconds() / 3600:.1f} h "
+                f"({offered:%Y-%m-%d %H:%MZ})")})
+            continue
         try:
             last = last_moltbook_write(w, get)
             hours = (now - last).total_seconds() / 3600 if last else None
@@ -852,7 +857,8 @@ def unanswered_moltbook_comments(now: datetime.datetime, get) -> list:
     # yet visible in the listing. Without this one Verwerfen keeps W9 red for
     # as long as the post stays in the window.
     from agents import moltbook_drafts
-    decided = moltbook_drafts.decided_ids()
+    # A reply that is before Lars, or that he dropped, is not owed either.
+    decided = moltbook_drafts.decided_ids() | social_drafts.offered_comments()
     found = []
     for post in posts:
         when = _moltbook_stamp(post.get("created_at"))
@@ -981,9 +987,6 @@ def check_moltbook_unanswered(now: datetime.datetime, get=None) -> dict:
     in foreign threads, wait past the W9 day."""
     get = get or _moltbook_get
     surface = "Moltbook/Unbeantwortet"
-    off = social_release.automatic_off()
-    if off:
-        return {"surface": surface, "ok": None, "paused": True, "detail": off}
     try:
         ids = unanswered_moltbook_comments(now, get)
         named = unanswered_moltbook_mentions(now, get)
@@ -2386,8 +2389,7 @@ def run():
     try:
         for mw in check_moltbook_writers(now):
             log.info(f"  {_mark(mw)} {mw['surface']}: {mw['detail']}")
-            observe(mw["surface"], mw, f"🔇 <b>{mw['surface']}</b>: {mw['detail']}",
-                    paused=bool(mw.get("paused")))
+            observe(mw["surface"], mw, f"🔇 <b>{mw['surface']}</b>: {mw['detail']}")
     except Exception as e:
         log.warning(f"  ❔ Moltbook: check did not run ({type(e).__name__})")
         _blind("Moltbook", e)
@@ -2405,8 +2407,7 @@ def run():
     try:
         mu = check_moltbook_unanswered(now)
         log.info(f"  {_mark(mu)} {mu['surface']}: {mu['detail']}")
-        observe(mu["surface"], mu, f"💬 <b>{mu['surface']}</b>: {mu['detail']}",
-                paused=bool(mu.get("paused")))
+        observe(mu["surface"], mu, f"💬 <b>{mu['surface']}</b>: {mu['detail']}")
     except Exception as e:
         log.warning(f"  ❔ Moltbook/Unbeantwortet: check did not run ({type(e).__name__})")
         _blind("Moltbook/Unbeantwortet", e)
