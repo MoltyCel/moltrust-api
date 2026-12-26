@@ -1,0 +1,24 @@
+id: c-nachtruhe
+titel: At night only an outage, money or a security incident reaches Lars, and nothing held back is lost
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_nachtruhe.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops VORSCHLAG-BREMSE-1224, decision Lars 01:17 MEZ). In the seven
+  days before, 103 Telegram messages reached Lars between 22:00 and 07:00, 96
+  from the Mac and 7 from this server. Since then app/nachtruhe.py holds back
+  what is neither outage nor money nor security incident and sends it at 08:00
+  local time. A queue that nobody empties would swallow messages silently, and
+  a way around the rule would only show up on Lars' phone. This check counts
+  both: entries still queued after 08:30, and night sends without a recorded
+  reason. Trigger and silence probe: tests/test_nachtruhe.py.

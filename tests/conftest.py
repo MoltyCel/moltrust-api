@@ -76,6 +76,10 @@ os.environ.setdefault("CREDITS_ENABLED", "true")
 os.environ.setdefault("MOLTRUST_SECRETS_FILE", os.devnull)
 os.environ.setdefault("MOLTRUST_NOTIFY", "off")
 
+# Quiet hours (app/nachtruhe.py): a fixed noon, or every test that sends would
+# fail between 22:00 and 07:00. tests/test_nachtruhe.py sets its own times.
+os.environ["MOLTRUST_NACHTRUHE_JETZT"] = "2026-12-24T11:00:00Z"
+
 # --- Test database isolation -------------------------------------------------
 # Route ALL tests at the sandbox DB, never the live `moltstack` DB. Both the app
 # pool (app.main startup) and the per-module test connections read DB_NAME, so

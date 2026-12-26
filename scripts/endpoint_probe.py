@@ -4,6 +4,10 @@ MolTrust Endpoint Probe — monitors critical API endpoints every 5 minutes.
 
 Alerts via Telegram on 2 consecutive failures (deduped).
 Sends recovery alert when endpoint comes back.
+
+Also delivers what app/nachtruhe.py held back during the night, from 08:00 local
+time on (ops VORSCHLAG-BREMSE-1224). It sits here because this script runs every
+five minutes, so 08:00 needs no crontab line that shifts with daylight saving.
 """
 
 import json
@@ -23,7 +27,7 @@ import requests
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify
+from app import nachtruhe, notify
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -169,6 +173,14 @@ def main():
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     state = load_state()
+
+    if not DRY_RUN:
+        try:
+            n = nachtruhe.zustellen()
+            if n:
+                log.info("Night messages delivered: %d", n)
+        except Exception as e:  # the probe itself must run whatever happens here
+            log.error("Night messages not delivered: %s", type(e).__name__)
 
     log.info("Probe run started (%s endpoints)%s", len(ENDPOINTS), " [DRY-RUN]" if DRY_RUN else "")
 
