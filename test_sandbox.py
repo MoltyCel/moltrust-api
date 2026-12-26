@@ -7,16 +7,12 @@ import pytest, httpx, hashlib, json, os, asyncio, asyncpg, sys, math
 from datetime import datetime, timezone, timedelta
 
 BASE = "http://localhost:8005"
-DB_PW = os.getenv("MOLTSTACK_DB_PW", "")
 
 # Ensure app module is importable
 sys.path.insert(0, "/home/moltstack/moltstack")
 
 async def _sandbox_conn():
-    return await asyncpg.connect(
-        host="localhost", database="moltstack_sandbox",
-        user="moltstack", password=DB_PW
-    )
+    return await asyncpg.connect(user="moltstack", database="moltstack_sandbox")
 
 async def _insert_test_endorsement(
     conn, endorser, endorsed, skill="python",

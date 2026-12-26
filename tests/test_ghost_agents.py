@@ -45,13 +45,13 @@ def test_the_plain_list_is_unchanged_and_has_no_ghost_filter():
 
 
 def test_the_overview_counts_with_the_shared_rule():
-    body = SRC[SRC.index('@app.get("/admin/dashboard/overview")'):SRC.index('@app.get("/admin/dashboard/agents")')]
+    body = SRC[SRC.index('@app.get("/admin/dashboard/overview"'):SRC.index('@app.get("/admin/dashboard/agents"')]
     assert "ghost_count = await conn.fetchval(GHOST_COUNT_SQL)" in body
     assert not re.search(r"ghost_count = await conn\.fetchval\(\s*\"SELECT", body)
 
 
 def test_the_list_answers_ghosts_only_when_asked():
-    body = SRC[SRC.index('async def dashboard_agents'):SRC.index('@app.get("/admin/dashboard/agent-clusters")')]
+    body = SRC[SRC.index('async def dashboard_agents'):SRC.index('@app.get("/admin/dashboard/agent-clusters"')]
     assert 'ghosts = status == "ghost"' in body
     assert "DASHBOARD_GHOSTS_SQL if ghosts else DASHBOARD_AGENTS_SQL" in body
     assert '"total": total' in body

@@ -1,0 +1,29 @@
+id: c-no-plaintext-db-dump
+titel: No readable database dump older than an hour in ~/backups
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    python3 -I scripts/check_plaintext_dumps.py
+erwartung:
+  operator: eq
+  wert: 0
+# Paths, sizes and modes; never content.
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-DUMP-KLARTEXT). The database dump is written encrypted
+  with age since this day (scripts/backup_db.sh), mode 0600, and
+  offsite_backup.sh, backup_repair.sh and security_check.sh read only the
+  encrypted form. This check keeps it that way for every other writer too: it
+  judges a file by its first bytes, so a dump made by hand before a maintenance
+  is found under any name, and an encrypted dump with open permissions is found
+  as well. scripts/backup_db.sh --encrypt-old encrypts what it names. Deleting
+  a backup stays a decision of Lars, therefore no autofix.
+  Daily, because the finding does not change within a day; a dump lies for
+  seven days, so none slips through between two runs.
+  Red and silent case: tests/test_check_plaintext_dumps.py.

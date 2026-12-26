@@ -125,7 +125,7 @@ async def _slot_granted():
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, status_position):
     pool = Pool()
     calls = {"anchor": [], "calldata": [], "music": [], "feedback": []}
 
@@ -170,9 +170,9 @@ def env(monkeypatch):
     monkeypatch.setattr(m, "get_provider_by_did", none)
     monkeypatch.setattr(m, "insert_provider", row)
     monkeypatch.setattr(m, "insert_lineup", row)
-    monkeypatch.setattr(m, "issue_fantasy_lineup_credential", lambda did, claims: {})
+    monkeypatch.setattr(m, "issue_fantasy_lineup_credential", lambda did, claims, **kw: {})
     monkeypatch.setattr(m, "resolve_onchain_agent", onchain)
-    monkeypatch.setattr(m, "issue_credential", lambda did, typ, claims: {})
+    monkeypatch.setattr(m, "issue_credential", lambda did, typ, claims, **kw: {})
     monkeypatch.setattr(m.limiter, "enabled", False)
     m.app.dependency_overrides[m.verify_api_key] = lambda: KEY
     try:

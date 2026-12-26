@@ -30,7 +30,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import notify
 
 TELEGRAM_BOT_TOKEN = None
-DB_URL = None
 
 # Scanner/bot noise — never worth a repair candidate.
 NOISE = r"(wp-includes|wp-admin|xmlrpc|/\.env|\.php|/\.git)"
@@ -106,7 +105,7 @@ EXPECTED_404 = [
 
 
 def load_config():
-    global TELEGRAM_BOT_TOKEN, DB_URL
+    global TELEGRAM_BOT_TOKEN
     secrets_file = os.path.expanduser("~/.moltrust_secrets")
     if os.path.exists(secrets_file):
         with open(secrets_file) as f:
@@ -116,8 +115,6 @@ def load_config():
                     k, _, v = line.partition("=")
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
     TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-    db_pw = os.environ.get("MOLTSTACK_DB_PW", "")
-    DB_URL = f"postgresql://moltstack:{db_pw}@localhost:5432/moltstack"
 
 
 async def fetch_hits_per_ua(conn):
@@ -438,7 +435,7 @@ def probe(endpoint: str) -> int | None:
 
 async def main():
     load_config()
-    conn = await asyncpg.connect(DB_URL)
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     try:
         alle = await fetch_hits_per_ua(conn)
         now = datetime.now(timezone.utc)

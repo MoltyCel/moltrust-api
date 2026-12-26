@@ -24,9 +24,12 @@ Rules, each with a test in tests/test_evidence_quota.py:
   not call this module.
 - Mandates with profile "ads" are counted by app/ads_plan.py and not here.
 - At 80 % of the quota the account gets one mail per month with the link to the
-  next plan. At 100 % Free without a card answers 402 with the same link; Free
-  with a card and Pro go on and record each further receipt as an overage
-  event, which the Stripe meter hand-off reads (GET /admin/evidence/meter).
+  next plan. An address nobody confirmed for this account gets the confirmation
+  link in its place, and the notice once that was opened: at signup anybody can
+  name any address (ops FIX-SIGNUP-MAIL-1224). At 100 % Free without a card
+  answers 402 with the same link; Free with a card and Pro go on and record each
+  further receipt as an overage event, which the Stripe meter hand-off reads
+  (GET /admin/evidence/meter).
 - POST /evidence/charge lets an x402 route (MolCheck in moltguard) draw a call
   from the quota of a plan key instead of asking for USDC.
 
@@ -103,17 +106,23 @@ _OP_TAG = b"moltrust:evidence-op:v1\x00"
 # POST /evidence/charge), so it must not count a second time on the operator's
 # own quota. The DID header proves nothing, so the exemption needs a shared
 # secret: moltguard sends PREPAID_HEADER with the value of PREPAID_TOKEN_VAR,
-# set in the environment of both services. Unset, nothing is exempt and the call
+# set in the environment of both services (rotation: config/key_purposes.json,
+# purpose internal-quota-token). Unset, nothing is exempt and the call
 # counts like any other (the stricter direction).
 PREPAID_HEADER = "X-MolTrust-Quota-Prepaid"
 PREPAID_TOKEN_VAR = "MOLTRUST_INTERNAL_QUOTA_TOKEN"
 _MIN_TOKEN_LEN = 32
 
 
+def _prepaid_token() -> str:
+    # The name is spelled out: scripts/key_purposes_check.py finds readers by it.
+    return os.getenv("MOLTRUST_INTERNAL_QUOTA_TOKEN", "")
+
+
 def prepaid_by_internal_token(presented: Optional[str]) -> bool:
     """True when the request carries the internal prepaid token. Constant-time
     compare; an unset or short configured token exempts nothing."""
-    expected = os.getenv(PREPAID_TOKEN_VAR, "")
+    expected = _prepaid_token()
     if len(expected) < _MIN_TOKEN_LEN or not presented:
         return False
     return hmac.compare_digest(presented.encode("utf-8", "surrogateescape"),
@@ -435,16 +444,31 @@ async def deliver_mail(to_email: str, subject: str, text: str) -> bool:
         return False
 
 
+async def rearm_warning(conn, account_ref: str, now: Optional[_dt.datetime] = None) -> None:
+    """Give this month's warning back: the account's address was just confirmed, and
+    until then it got the confirmation link instead of the notice."""
+    await conn.execute(
+        "UPDATE evidence_meter SET warned_80_at = NULL WHERE account_ref = $1 "
+        "AND month_key = $2 AND kind = $3", account_ref, month_key(now), KIND_EVIDENCE)
+
+
 async def notify_threshold(conn, account: dict, decision: dict) -> bool:
-    """Send the 80 % mail for a decision that claimed the warning. Without an
+    """Send the 80 % mail for a decision that claimed the warning, or the
+    confirmation link when the address is not confirmed for this account. Without an
     address, or when sending fails, the claim is released so a later call retries."""
     if not decision.get("warn"):
         return False
     email = account.get("email")
     sent = False
     if email:
-        subject, text = warning_mail(account, decision)
-        sent = await deliver_mail(email, subject, text)
+        from app import subscriptions as _subs
+        if await _subs.is_confirmed(conn, account["account_ref"], email):
+            subject, text = warning_mail(account, decision)
+            sent = await deliver_mail(email, subject, text)
+        else:
+            link = await _subs.request_confirmation(conn, account["account_ref"], email, None)
+            # A link sent minutes ago for the trial does the same job.
+            sent = link["sent"] or link["reason"] == "recently_sent"
     if not sent:
         await conn.execute(
             "UPDATE evidence_meter SET warned_80_at = NULL WHERE account_ref = $1 "

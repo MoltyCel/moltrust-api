@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+from dataclasses import dataclass
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -119,10 +120,14 @@ async def policy_problem(conn, delegator_did: str, n_proofs: int) -> tuple[int, 
 
 
 # --- Verification -----------------------------------------------------------
+class TokenFormatError(ValueError):
+    """The token as presented is not one we issue. The text goes to the caller."""
+
+
 def _decode_token(token: str) -> tuple[dict, dict, bytes, bytes]:
     parts = token.split(".")
     if len(parts) != 3:
-        raise ValueError("not a compact JWT (need 3 segments)")
+        raise TokenFormatError("not a compact JWT (need 3 segments)")
     header = json.loads(_b64url_decode(parts[0]))
     payload = json.loads(_b64url_decode(parts[1]))
     sig = _b64url_decode(parts[2])
@@ -131,7 +136,7 @@ def _decode_token(token: str) -> tuple[dict, dict, bytes, bytes]:
     # the leak canary looks the token up by the SHA-256 of its text. The first
     # two segments are covered by the signature as text; this one is not.
     if _b64url_encode(sig) != parts[2]:
-        raise ValueError("signature is not canonical base64url, the form the token was issued in")
+        raise TokenFormatError("signature is not canonical base64url, the form the token was issued in")
     signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
     return header, payload, sig, signing_input
 
@@ -152,8 +157,11 @@ def verify_ucan(token: str, *, expected_audience: str | None = None,
     checks: dict[str, bool] = {}
     try:
         header, payload, sig, signing_input = _decode_token(token)
-    except Exception as e:
+    except TokenFormatError as e:
         return {"valid": False, "errors": [f"decode: {e}"], "checks": {}}
+    except Exception:  # the caller's own bytes: not base64url, not JSON
+        return {"valid": False, "errors": ["decode: header or payload is not base64url JSON"],
+                "checks": {}}
 
     checks["header_typ_alg"] = header.get("typ") == "JWT" and header.get("alg") == "EdDSA"
     if header.get("alg") == "none":
@@ -223,3 +231,86 @@ def verify_ucan(token: str, *, expected_audience: str | None = None,
     valid = all(v for k, v in checks.items() if k != "audience" or expected_audience is not None) and not errors
     return {"valid": bool(valid), "checks": checks, "errors": errors,
             "payload": payload, "delegator": delegator, "audience": payload.get("aud")}
+
+
+# --- The delegation record --------------------------------------------------
+# An active agent_delegations row parent -> child is what
+# POST /credentials/verify-chain reads as "the parent delegated to the child".
+# POST /credentials/issue writes it for the child, so it needs something only
+# the parent can obtain: a token minted with the parent's key, for this child,
+# that names the record. A token for any other purpose is no consent to it.
+# Guard: docs/invariants/c-delegation-row-needs-parent-proof.yaml.
+RECORD_RESOURCE = "moltrust:delegation"
+RECORD_ABILITY = "delegation/record"
+RECORD_HINT = (
+    "The parent mints the token with its own key: POST /delegation/create with "
+    f"audience_did = subject_did and the capability {RECORD_ABILITY} on {RECORD_RESOURCE}, "
+    "without caveats ([{}]). Send it as delegation_proof.")
+
+
+@dataclass(frozen=True)
+class ProvenDelegation:
+    """A delegation parent -> child the parent has signed. Built by prove_parent only."""
+    parent_did: str
+    child_did: str
+    hop_depth: int
+
+
+class DelegationRefused(Exception):
+    """The request names a parent it does not prove. Nothing was signed or stored."""
+
+    def __init__(self, status: int, error: str, detail: str):
+        super().__init__(detail)
+        self.status, self.error, self.detail = status, error, detail
+
+
+class DelegationNotRecorded(Exception):
+    """The row could not be written; the transaction around it was rolled back."""
+
+
+def _hops(payload: dict) -> int:
+    return 1 + max((_hops(_decode_token(p)[1]) for p in payload.get("prf") or []), default=0)
+
+
+def prove_parent(chain: list[str], subject_did: str, proof: str | None) -> ProvenDelegation | None:
+    """The proven delegation behind `chain`, or None when it names no parent.
+
+    The parent is the DID before the subject. Raises DelegationRefused when the
+    chain does not end at the subject, or the parent's proof is missing or does
+    not hold. Hops further up are not recorded; hop_depth counts the proofs.
+    """
+    if len(chain) < 2:
+        if proof is not None:
+            raise DelegationRefused(400, "delegation_chain_missing",
+                                    "delegation_proof needs a delegation_chain that names the parent")
+        return None
+    if chain[-1] != subject_did:
+        raise DelegationRefused(400, "delegation_chain_subject_mismatch",
+                                "delegation_chain has to end at subject_did")
+    parent = chain[-2]
+
+    def refusal(why: str) -> DelegationRefused:
+        return DelegationRefused(403, "delegation_not_proven", why)
+
+    if proof is None:
+        raise refusal("delegation_chain names a parent, but the request carries no proof that "
+                      "the parent delegated to subject_did")
+    # Signature first: verify_ucan reads the fields of a payload whatever its
+    # signature says, and only what mint_ucan built is sure to have their types.
+    try:
+        _header, _payload, sig, signing_input = _decode_token(proof)
+    except (ValueError, RecursionError):
+        raise refusal("delegation_proof is not a token of this registry") from None
+    if not _verify_sig(signing_input, sig):
+        raise refusal("delegation_proof is not signed by this registry")
+    result = verify_ucan(proof, expected_audience=subject_did)
+    if not result["valid"]:
+        raise refusal("delegation_proof is not valid: " + "; ".join(result["errors"])[:300])
+    if result["delegator"] != parent:
+        raise refusal("delegation_proof was not issued by the parent in delegation_chain")
+    abilities = result["payload"]["cap"].get(RECORD_RESOURCE)
+    # Unconditional only: a caveat is a condition nobody here can check.
+    if not isinstance(abilities, dict) or abilities.get(RECORD_ABILITY) != [{}]:
+        raise refusal(f"delegation_proof does not carry the capability {RECORD_ABILITY} "
+                      f"on {RECORD_RESOURCE}")
+    return ProvenDelegation(parent, subject_did, _hops(result["payload"]))

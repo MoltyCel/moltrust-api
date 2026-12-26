@@ -2,12 +2,14 @@
 
 import asyncpg
 from web3 import Web3
+from web3.exceptions import TransactionNotFound
 import logging
 
 log = logging.getLogger("moltrust.usdc")
 
 # --- Config ---
 from app.base_rpc import base_rpc_url
+from app.error_log import reference
 from app.payment_address import payment_address
 
 USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -139,9 +141,11 @@ async def verify_usdc_transfer(tx_hash: str) -> dict:
         result["error"] = "No USDC transfer to MolTrust wallet found in this transaction"
         return result
 
+    except TransactionNotFound:
+        result["error"] = "Transaction not found. Is it confirmed?"
+        return result
     except Exception as e:
-        log.error(f"USDC verification error: {e}")
-        result["error"] = f"Verification failed: {str(e)}"
+        result["error"] = f"The transaction could not be read from Base. {reference('usdc deposit', e)}"
         return result
 
 

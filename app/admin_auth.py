@@ -5,6 +5,8 @@ import secrets
 from datetime import datetime, timezone, timedelta
 import bcrypt
 
+from app import session_policy
+
 
 def _load_admin_users() -> dict:
     """
@@ -42,7 +44,10 @@ def verify_password(username: str, password: str) -> bool:
     user = ADMIN_USERS.get(username)
     if not user:
         return False
-    return bcrypt.checkpw(password.encode(), user["hash"].encode())
+    try:
+        return bcrypt.checkpw(password.encode(), user["hash"].encode())
+    except ValueError:  # bcrypt 5 raises above 72 bytes: refused like any wrong password
+        return False
 
 
 def create_session(username: str) -> tuple[str, datetime]:
@@ -53,22 +58,31 @@ def create_session(username: str) -> tuple[str, datetime]:
     # "[REDACTED]" in the middle that matched no session. Hex cannot match
     # either pattern; the entropy is the same 256 bits.
     token = secrets.token_hex(32)
-    expires = datetime.now(timezone.utc) + timedelta(hours=24)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(hours=24)
     SESSIONS[token] = {
         "username": username,
         "role": ADMIN_USERS[username]["role"],
         "expires": expires,
+        "created": now,
+        "last_seen": now,
     }
     return token, expires
 
 
-def verify_session(token: str) -> dict | None:
+def verify_session(token: str, *, touch: bool = False) -> dict | None:
+    """The session behind this token, or None once it has expired or been idle for
+    session_policy.IDLE. Only touch=True counts as activity: a caller that
+    forgets it ends the session early, never late."""
     session = SESSIONS.get(token)
     if not session:
         return None
-    if datetime.now(timezone.utc) > session["expires"]:
+    now = datetime.now(timezone.utc)
+    if now > session["expires"] or session_policy.idle(session["last_seen"], now):
         SESSIONS.pop(token, None)
         return None
+    if touch:
+        session["last_seen"] = now
     return session
 
 
@@ -81,10 +95,39 @@ def session_ref(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def session_ref_live(ref: str | None) -> bool:
+def session_ref_live(ref: str | None, *, touch: bool = False) -> bool:
     """Is the session behind this reference still logged in and not expired?"""
-    return bool(ref) and any(session_ref(t) == ref and verify_session(t)
+    return bool(ref) and any(session_ref(t) == ref and verify_session(t, touch=touch)
                              for t in list(SESSIONS))
+
+
+def list_sessions(username: str, current: str = "") -> list[dict]:
+    """The live sessions of this user, newest first, without their tokens."""
+    live = [(t, verify_session(t)) for t in list(SESSIONS)]
+    return [
+        {
+            "id": session_policy.public_id(session_ref(t)),
+            "created_at": s["created"].isoformat(),
+            "last_seen_at": s["last_seen"].isoformat(),
+            "expires_at": s["expires"].isoformat(),
+            "current": t == current,
+        }
+        for t, s in sorted((x for x in live if x[1]), key=lambda x: x[1]["created"], reverse=True)
+        if s["username"] == username
+    ]
+
+
+def end_sessions(username: str, which: str) -> int:
+    """End one session of this user by its id, or all of them. Returns how many.
+
+    A reseller-admin elevation lives only as long as the session it was made
+    from (app/reseller_admin.py), so it ends with it."""
+    ended = [t for t, s in list(SESSIONS.items())
+             if s["username"] == username and verify_session(t)
+             and which in (session_policy.ALL_SESSIONS, session_policy.public_id(session_ref(t)))]
+    for t in ended:
+        invalidate_session(t)
+    return len(ended)
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +173,23 @@ def admin_token_from(request) -> str:
     if not is_web_client(request) or request.headers.get("origin", "") not in ADMIN_WEB_ORIGINS:
         raise HTTPException(403, "cookie session requires the admin web client")
     return token
+
+
+# The admin page reloads these by itself every 15 to 30 seconds (setInterval in
+# moltrust-web assets/js/admin.js). They need a session like every other route,
+# but do not count as activity: with them an open tab would never be idle.
+# scripts/check_reseller_passwords_sessions.py compares the list with the page.
+POLLED_PATHS = frozenset({
+    "/admin/dashboard/overview",
+    "/admin/dashboard/agents",
+    "/admin/dashboard/activity",
+})
+
+
+def session_from(request) -> dict | None:
+    """The admin session of a request, counted as activity unless the page polls."""
+    token = admin_token_from(request)
+    return verify_session(token, touch=request.url.path not in POLLED_PATHS) if token else None
 
 
 def set_admin_cookie(response, token: str, expires: datetime) -> None:

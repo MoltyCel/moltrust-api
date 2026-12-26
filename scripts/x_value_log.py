@@ -33,7 +33,7 @@ READING = datetime.date(2026, 10, 17)
 
 
 DSN = os.environ.get("DATABASE_URL",
-                     "postgresql://moltstack@localhost/moltstack")
+                     "postgresql://moltstack@/moltstack")
 
 
 def one(sql: str, args: tuple) -> int:

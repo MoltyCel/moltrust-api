@@ -1,19 +1,17 @@
 id: c-no-random-base64-in-responses
-titel: Keine neue Stelle, die zufaellige base64-Werte erzeugt, ohne dass jemand die Antwortfilter-Folge geprueft hat
+titel: Every place that makes base64 says how the value gets past the response filter, and our published keys arrive whole
 kategorie: "C"
 tempo: daily
 abfrage:
   art: shell
   wert: |
-    # Zaehlt token_urlsafe-Aufrufe im Code (Kommentare mit dem Wort zaehlen
-    # nicht). Bekannt sind zwei, beide ohne Antwortkoerper-Wirkung: der PKCE
-    # Verifier in app/x_lars_oauth2.py (geht an den Token-Endpunkt) und das
-    # Bestaetigungstoken in app/subscriptions.py (geht per Mail). Der
-    # LinkedIn-State ist seit ops FIX-ASVS-5 Hex (app/oauth_flow.py).
-    cd /home/moltstack/moltstack && grep -rnE "^[^#]*token_urlsafe\(" app --include='*.py' | wc -l
+    # Reads app/ with the AST against config/base64_outputs.json and fetches the
+    # three documents that publish our keys. Public GETs, nothing is written.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_base64_outputs.py --live https://api.moltrust.ch
 erwartung:
-  operator: eq
-  wert: 2
+  operator: contains
+  wert: "BASE64 OUTPUTS DECLARED"
 schweregrad: warn
 autofix: none
 deckel: 0
@@ -24,6 +22,16 @@ herkunft: >
   der 43-Zeichen-Tags, 2,9 % der 86-Zeichen-Signaturen. Dritte Instanz nach
   AR-1024 und den Session-Tokens. Der Sweep vom 02.12.2026 stellte den
   GitHub-State und den Subject-Binding-Nonce auf Hex um und nahm
-  registry_signature in die Namensausnahme. Wer eine neue token_urlsafe-Stelle
-  einfuehrt, die in eine Antwort geht, bricht diese Pruefung und nimmt Hex oder
-  eine begruendete Ausnahme (tests/test_scrub_sweep.py).
+  registry_signature in die Namensausnahme. Bis 23.12.2026 zaehlte diese
+  Pruefung nur token_urlsafe-Aufrufe und blieb deshalb gruen, als #1294 den
+  oeffentlichen Schluessel eines Umschlags mit b64encode in die Antwort von
+  /enforce/check stellte: 9 % solcher Schluessel kamen als [REDACTED] an (ops
+  DEFEKT-SCHLUESSELFILTER-1223, CI-Laeufe 51322204965 und 51322224361). Seither
+  zaehlt sie jede Stelle, die base64 erzeugt. Wer eine neue einfuehrt, nimmt Hex
+  oder traegt sie in config/base64_outputs.json ein
+  (tests/test_check_base64_outputs.py). Seit ops DEFEKT-REGISTRY-JWK-1223
+  (25.12.2026) prueft sie auch, dass die Pfade mit reach verbatim: in
+  _VERBATIM_PATHS stehen. /.well-known/registry-key.json fehlte dort, der
+  Schluessel von 2026 kam zufaellig heil an. Ein neuer waere bis #1326 mit
+  1,8 % geschwaerzt worden, danach noch, wenn er wie ein Token beginnt (sk-,
+  ghs_; 2 von einer Million). Der Wechsel ist im Januar 2027 faellig.

@@ -1,0 +1,28 @@
+id: f-one-list-of-own-wallets
+titel: Our own wallets are listed in app/own_addresses.py and nowhere beside it
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of files with a list of their own, the lines
+  # before name them.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    out=$(venv/bin/python -m scripts.check_own_wallet_lists 2>/dev/null)
+    printf '%s\n' "${out:-UNREADABLE no answer}"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-ADOPT-EIGENE-1224). scripts/adopt_compare.py kept three
+  wallet prefixes of its own (0xd8f5, 0xd63f, 0x3802) while app/own_addresses.py
+  had grown to seven addresses. A payment from Lars' wallet 0x825c or from the
+  escrow wallet 0xa175 would have stood as "Fremde Zahler" in the comparison of
+  08.01.2027. f-funders-of-our-wallets-are-own keeps the list complete, but no
+  check saw a reader that does not read it. A finding is settled in the repo:
+  the file imports OWN_ADDRESSES, or goes into KNOWN with a reason. Test:
+  tests/test_check_own_wallet_lists.py.

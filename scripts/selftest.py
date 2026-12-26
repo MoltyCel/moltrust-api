@@ -62,6 +62,12 @@ GREEN_FIXES = {
         "bash", "-lc",
         "cd ~/moltstack && scripts/registry_proof_publish.sh",
     ],
+    # Fetches the two DB-IP files again; a file that fails its check never
+    # replaces the one in place (c-geo-files-current).
+    "refresh_geo_files": [
+        "bash", "-lc",
+        "cd ~/moltstack && ./venv/bin/python scripts/geo_db_refresh.py",
+    ],
 }
 
 
@@ -101,7 +107,7 @@ def run_query(inv: dict) -> tuple[str | None, str | None]:
     try:
         if art == "sql":
             p = subprocess.run(
-                ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+                ["psql", "-U", "moltstack", "-d", "moltstack",
                  "-X", "-A", "-t", "-c", q],
                 capture_output=True, text=True, timeout=180)
         elif art == "shell":

@@ -34,7 +34,6 @@ from app import notify
 from app import tagesbericht_eingang
 
 # Configuration
-DB_PASSWORD = os.getenv('MOLTSTACK_DB_PW', '')
 TRUSTED_PREFIXES = ['127.', '::1', '10.', '172.16.', '192.168.', '88.99.', '116.202.', '46.225.175.']
 
 NEW_WINDOW_HOURS = 24      # first_seen newer than this => "truly new"
@@ -43,12 +42,7 @@ MIN_REQUESTS = 10          # min requests in active window to count
 
 
 def db_connect():
-    return psycopg2.connect(
-        host="localhost",
-        database="moltstack",
-        user="moltstack",
-        password=DB_PASSWORD,
-    )
+    return psycopg2.connect(dbname="moltstack", user="moltstack")
 
 
 def is_trusted_ip(ip):
@@ -246,7 +240,7 @@ def format_telegram_message(new_callers, recurring_callers, dids=None):
     ]
 
     # Identities, not addresses. The caller counts above are IPs, and an IP is
-    # neither an agent nor a person: 104.30.180.0 is Cloudflare WARP and carries
+    # neither an agent nor a person: one /24 of Cloudflare WARP carries
     # dozens of unrelated agents behind one address.
     if dids:
         gate_note = f", {dids['gate']} via gate header" if dids["gate"] else ""

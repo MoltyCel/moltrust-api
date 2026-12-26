@@ -15,6 +15,9 @@ abfrage:
   # payer_usage_meter and never touches the ledger. An assessment the admin key
   # records for another DID is charged to the admin key's DID and shows up
   # here; that is a finding to look at, not a reason to widen the query.
+  # A call that was running when the process was killed gets its charge back
+  # although it may have written (credit_calls, state unknown, app/paid_calls.py);
+  # it counts as charged here.
   # Rows before the cutoff stay out of the count; charges are read from five
   # minutes before it, because the charge precedes the write. The total comes
   # first and ends in ';', so "=0;" cannot match "=05;".
@@ -31,12 +34,17 @@ abfrage:
          AND created_at >= timestamptz '2026-12-18 00:00:00+00'
        GROUP BY did
     ), c AS (
-      SELECT coalesce(from_did, to_did) AS did, reference AS ref,
-             sum(CASE tx_type WHEN 'api_call' THEN 1 ELSE -1 END) AS n
-        FROM credit_transactions
-       WHERE tx_type IN ('api_call', 'api_refund')
-         AND reference IN ('POST /sports/predictions/commit', 'POST /compliance/assess')
-         AND created_at >= timestamptz '2026-12-18 00:00:00+00' - interval '5 minutes'
+      SELECT did, ref, sum(n) AS n FROM (
+        SELECT coalesce(from_did, to_did) AS did, reference AS ref,
+               CASE tx_type WHEN 'api_call' THEN 1 ELSE -1 END AS n
+          FROM credit_transactions
+         WHERE tx_type IN ('api_call', 'api_refund')
+           AND reference IN ('POST /sports/predictions/commit', 'POST /compliance/assess')
+           AND created_at >= timestamptz '2026-12-18 00:00:00+00' - interval '5 minutes'
+        UNION ALL
+        SELECT did, ref, 1 FROM credit_calls
+         WHERE state = 'unknown' AND refund_tx IS NOT NULL
+      ) booked
        GROUP BY 1, 2
     ), bad AS (
       SELECT w.did FROM w

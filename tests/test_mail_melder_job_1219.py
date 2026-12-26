@@ -41,6 +41,8 @@ class GH:
         self.posts: list[dict] = []
 
     def anfrage(self, methode, pfad, *, json_body=None, params=None, roh=False):
+        if methode == "GET" and pfad.endswith("/issues"):      # the coordination issue, by label
+            return 200, [{"number": 31, "created_at": "2026-01-01T00:00:00Z"}]
         if methode == "GET" and pfad.endswith("/issues/31/comments"):
             return (self.status, self.kom) if self.status == 200 else (self.status, None)
         if methode == "GET" and pfad.endswith("/contents/ops/moltrust-ops.md"):
@@ -231,4 +233,4 @@ def test_invariant_reports_a_hanging_claim():
 
 def test_cli_flag_exit_code(capsys):
     assert MA.main(["--pruefe-melder-job"]) == 0
-    assert "befunde=0" in capsys.readouterr().out
+    assert capsys.readouterr().out.splitlines()[-1] == "0"

@@ -1,0 +1,40 @@
+id: c-credit-grant-sybil-gate
+titel: Every route that grants free credits to a new registration pays the Sybil cost of /identity/register (key backoff, network cap, domain cap)
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_credit_grant_sybil_gate.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Reported by kta1kri by mail on 19.12.2026 against 9ad5215, reproduced on the
+  running 0afd63c (ops DEFEKT-API-1219-2). POST /identity/register grants
+  FREE_REGISTRATION_CREDITS and says in its own comment that it therefore
+  must not be a free DID/credit faucet: check_registration_rate per key, at
+  most EMAIL_PATH_MAX_DIDS_PER_IP_24H new DIDs per anonymized network and at
+  most EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H per non-public email domain (since
+  25.12.2026 per confirmed one, ops FIX-REGISTER-RENNEN-1225). POST
+  /identity/erc8004/register granted the same 100 credits with none of the
+  three and wrote no registration_ip, so even the network cap of the other
+  route could not see its rows. POST /auth/signup issues a key for any new
+  address and /credits/transfer moves credits between DIDs, so one fresh key
+  per DID farmed credits into one account; platform=test did it without any
+  on-chain cost. Since the fix both routes call one helper pair,
+  _credited_registration_gate before the agent row and
+  _record_credited_registration after it. This check reads app/ with the AST
+  and turns red on any grant_credits call in a function that does not call
+  check_registration_rate, the gate (above the grant) and the record, or that
+  inserts into agents without registration_ip. The list of exceptions is a
+  positive list with a reason each (the primitive, paid credits from an
+  invoice or a USDC deposit, the ADMIN_KEY batch route, the reviewer account
+  behind a code mailed to a listed catalog domain); a stale entry is a
+  finding. Trigger and silence: tests/test_check_credit_grant_sybil_gate.py;
+  behaviour of both routes against one shared count:
+  tests/test_erc8004_register_sybil_gate.py.

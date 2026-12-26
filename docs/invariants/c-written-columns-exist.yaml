@@ -1,0 +1,30 @@
+id: c-written-columns-exist
+titel: Every column an INSERT or UPDATE in the code names exists in the production database
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads the Python sources with the AST and information_schema.columns.
+  # Writes nothing. The last line is the count, the lines before name the columns.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_written_columns.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-CI-SCHEMA-1223). The CI database lacked columns that
+  production has: agents.last_active_at, ten columns of music_credentials that
+  POST /music/credential/issue writes, and fantasy_lineups.credential. No test
+  could run those writes, and touch_last_seen failed in CI on every call without
+  anyone noticing. The other direction hurts more: code that names a column
+  production lacks fails on every write, as POST /test-harness/endorse did until
+  23.12.2026 (ops FIX-HARNESS-PROTOKOLL-1223). tests/test_written_columns.py runs
+  the same script against the CI schema before a merge; this one asks production,
+  where a migration may be missing. Not seen: names put together at run time and
+  SQL outside the Python sources. Trigger and silence:
+  tests/test_written_columns.py.

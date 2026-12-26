@@ -2,7 +2,11 @@
   "id": "moltrust",
   "name": "MolTrust",
   "description": "W3C DID identity verification, trust scoring, sybil detection, and lifecycle hooks (install / tool-call / inbound / gateway-start) for OpenClaw agents via MolTrust.",
-  "version": "2.0.0",
+  "version": "2.0.0-alpha.4",
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": ["moltrust_verify", "moltrust_trust_score", "moltrust_endorse"]
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -48,13 +52,13 @@
         "type": "array",
         "items": { "type": "string" },
         "default": [],
-        "description": "Plugin/skill packageNames allowed to install. Empty = no allowlist gate."
+        "description": "Package names (plugin id if there is no package name) and skill names allowed to install. Empty = no allowlist gate."
       },
       "installBlocklist": {
         "type": "array",
         "items": { "type": "string" },
         "default": [],
-        "description": "Plugin/skill packageNames blocked from install."
+        "description": "Package names, plugin ids and skill names blocked from install."
       },
       "cacheTtlMs": {
         "type": "integer",

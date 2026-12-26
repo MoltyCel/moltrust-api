@@ -13,7 +13,8 @@ read raw_vc), so removing the field breaks no anchor.
 Order of a run:
  1. Refuse if this checkout's anchor.py still writes evidence: the next batch
     (every two hours) would put it back on new rows.
- 2. --apply only: pg_dump of `credentials` into a 0600 file; its sha256 is printed.
+ 2. --apply only: pg_dump of `credentials`, encrypted with age into a 0600 file; the
+    sha256 of that file is printed.
  3. Before: the 67 rows with an ipfs_cid are fetched from the gateway and compared
     with raw_vc, and the conformance commitment of app/main.py
     (sha256(json.dumps(vc, sort_keys=True))) is computed over both.
@@ -37,7 +38,6 @@ import argparse
 import datetime as dt
 import hashlib
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -80,12 +80,16 @@ def anchor_still_writes_evidence() -> bool:
 
 def backup() -> tuple[pathlib.Path, str]:
     BACKUP_DIR.mkdir(mode=0o700, exist_ok=True)
-    path = BACKUP_DIR / f"c1-credentials-{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}.sql"
-    env = dict(os.environ, PGPASSWORD=os.environ.get("MOLTSTACK_DB_PW", ""))
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        subprocess.run(["pg_dump", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
-                        "-t", "credentials", "--no-owner"], stdout=out, env=env, check=True)
+    path = BACKUP_DIR / f"c1-credentials-{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}.sql.age"
+    # Encrypted on the way to the disk, like the daily dump.
+    tool = str(REPO / "scripts" / "backup_db.sh")
+    dump = subprocess.Popen(["pg_dump", "-U", "moltstack", "-d", "moltstack",
+                             "-t", "credentials", "--no-owner"], stdout=subprocess.PIPE)
+    subprocess.run([tool, "--encrypt", str(path)], stdin=dump.stdout, check=True)
+    dump.stdout.close()
+    if dump.wait() != 0:
+        raise subprocess.CalledProcessError(dump.returncode, "pg_dump")
+    subprocess.run([tool, "--verify", str(path)], check=True)
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -147,8 +151,7 @@ def main(argv=None) -> int:
         path, digest = backup()
         report["backup"] = {"file": str(path), "sha256": digest}
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW"))
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack")
     conn.autocommit = False
     cur = conn.cursor()
 

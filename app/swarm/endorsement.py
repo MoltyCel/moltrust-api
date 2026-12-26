@@ -178,6 +178,10 @@ async def issue_endorsement(
             }
         }
 
+        # A verifier sees a revocation in the published lists (ops STATUSLISTE-1223).
+        from app import status_list
+        vc["credentialStatus"] = await status_list.reserve(conn, endorsed_did)
+
         # 11. Ed25519 via JCS; Ed25519 + ML-DSA-65 only on request (ops PQC-LIVE-W2)
         from app.credentials import get_signing_key
         from app.crypto.hybrid import dual_sign

@@ -1,0 +1,64 @@
+[
+  {
+    "reason": "The score cache fills on a miss: a computed score is stored for its validity period, and a change of 10 points or more is announced as a CAEP event. A second call within that period reads the row and writes nothing. No GET may delete the row.",
+    "writes": ["INSERT trust_score_cache", "INSERT caep_events"],
+    "routes": [
+      "/a2a/agent-card/{did}",
+      "/attestations/{attestation_id}",
+      "/badge/{did:path}",
+      "/explorer/agent/{identifier}",
+      "/identity/badge/{did}",
+      "/identity/badge/{did}.svg",
+      "/identity/spiffe/{spiffe_uri:path}",
+      "/resolve/erc8004/{agent_id}",
+      "/skill/trust-score/{did:path}",
+      "/swarm/graph/{did:path}",
+      "/trust/gate/{did:path}",
+      "/wallet/{address}",
+      "/x402/verify"
+    ]
+  },
+  {
+    "reason": "The cold-start score is cached in the agent's own row (cold_start_* columns) for 24 hours. It is computed from public data, the caller supplies none of it.",
+    "writes": ["UPDATE agents"],
+    "routes": ["/skill/trust-score/{did:path}", "/trust/gate/{did:path}"]
+  },
+  {
+    "reason": "Append-only log of the decisions the route handed out, one row per call.",
+    "writes": ["INSERT gate_events"],
+    "routes": ["/trust/gate/{did:path}"]
+  },
+  {
+    "reason": "Append-only log of the answers the route handed out, one row per call.",
+    "writes": ["INSERT x402_verify_calls"],
+    "routes": ["/x402/verify"]
+  },
+  {
+    "reason": "The nonce of a signed request is stored so the same signature cannot be used twice. Only a request with a valid signature reaches it.",
+    "writes": ["INSERT request_signature_nonces", "DELETE request_signature_nonces"],
+    "routes": ["/evidence/usage", "/extendedAgentCard"]
+  },
+  {
+    "reason": "The first read in a new month moves the operator's budget rows to that month. The result depends on the date alone, further reads change nothing.",
+    "writes": ["UPDATE agent_budget_caps"],
+    "routes": [
+      "/operators/{operator_did}/agents/{agent_did}/budget-cap",
+      "/operators/{operator_did}/budget-caps"
+    ]
+  },
+  {
+    "reason": "The provider sends the browser back with a GET. The flow is bound to the browser that started it (docs/invariants/c-oauth-flows-bound.yaml).",
+    "writes": ["INSERT agents"],
+    "routes": ["/auth/github/callback"]
+  },
+  {
+    "reason": "The provider sends the browser back with a GET. The flow is bound to the admin session that started it (docs/invariants/c-oauth-flows-bound.yaml).",
+    "writes": ["INSERT linkedin_oauth"],
+    "routes": ["/oauth/linkedin/callback"]
+  },
+  {
+    "reason": "The time of the last request of the caller's own session, at most once per minute. An idle session ends by it (app/session_policy.py); only a request with a live session token reaches it.",
+    "writes": ["UPDATE reseller_sessions"],
+    "routes": ["/reseller/agents", "/reseller/billing", "/reseller/me", "/reseller/sessions"]
+  }
+]

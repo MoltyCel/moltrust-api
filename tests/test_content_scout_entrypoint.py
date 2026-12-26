@@ -48,7 +48,7 @@ def _stub_outside(monkeypatch, tmp_path):
         "title": "a thread", "repo": "example/repo", "number": 1}]}))
     conn = _Conn()
 
-    async def connect(secrets):
+    async def connect():
         return conn
 
     async def seen_refs(c):

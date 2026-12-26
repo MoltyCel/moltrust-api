@@ -1,0 +1,32 @@
+id: c-get-routes-read-only
+titel: No GET route writes to the database without a listed reason, and a forced score recompute takes the admin key
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_get_routes_read_only.py --live https://api.moltrust.ch
+erwartung:
+  operator: contains
+  wert: "GET ROUTES READ ONLY"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops FIX-ASVS-6, from the ASVS 5.0 self-assessment of
+  21.12.2026, V3.5.3). GET /swarm/propagate/{did} deleted the DID's
+  trust_score_cache row and computed the score again, without a login and
+  without a rate limit. Scanners that walk the OpenAPI had been calling it. It
+  is a POST with the admin key and 10 calls a minute since then. This check
+  reads every GET handler under app/ and the functions it calls with the AST;
+  an INSERT, UPDATE, DELETE or TRUNCATE has to be listed with a reason in
+  config/get_route_writes.json, and an entry nothing needs any more is a
+  finding too. It also asks the running API twice without credentials: the GET
+  has to answer 405, the POST 403. Neither call reaches the database.
+  Extended 25.12.2026 (ops FIX-MAILLINK-KLICK-1225): GET /billing/confirm-email
+  confirmed a mail address, and the list allowed it. A mail server that opens
+  links to check them thereby confirmed an address for whoever had named it, who
+  could then start the trial of the address and its domain. The POST confirms
+  since then. A route in MAILED takes no entry in the list. The behaviour against
+  Postgres is in tests/test_confirm_link_needs_a_click.py.
