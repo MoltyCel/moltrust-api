@@ -25,6 +25,10 @@ from pathlib import Path
 
 import httpx
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import social_release  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -575,6 +579,9 @@ def publish_to_moltbook(client: httpx.Client, infra_results: dict, content_findi
 
 
 def moltbook_post(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(

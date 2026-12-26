@@ -5,6 +5,7 @@ import json
 import pytest
 
 from agents import syndicate as sy
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 # The scan's rules come from the fixture copy, not the box-only clone (conftest).
 pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")

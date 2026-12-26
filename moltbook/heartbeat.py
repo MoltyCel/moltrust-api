@@ -27,6 +27,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from app import paths as _paths  # noqa: E402
+from app import social_release  # noqa: E402
 
 # Resolved through app.paths so MOLTRUST_ROOT can redirect it. A
 # FileHandler built at import time writes to the production log on every
@@ -409,6 +410,10 @@ async def moltbook_get(client: httpx.AsyncClient, path: str, key: str, **params)
 
 
 async def moltbook_post(client: httpx.AsyncClient, path: str, key: str, body: dict) -> dict | None:
+    # An upvote publishes no text; everything else needs Lars's release.
+    if path != "/verify" and not path.endswith("/upvote") and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     try:
         r = await client.post(
             f"{BASE}{path}",

@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from agents import supervision, x_meter, x_post
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOW = datetime.datetime(2026, 12, 12, 7, 0, tzinfo=datetime.timezone.utc)

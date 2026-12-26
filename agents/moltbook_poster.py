@@ -9,6 +9,7 @@ Cron: 2x/day (09:00, 19:00 UTC)
 import os, sys, json, logging, random, datetime, hashlib, re
 import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app import social_release
 from lib.moltbook_verify import solve_challenge  # shared LLM solver: garbled-operator safe
 
 AGENT_NAME = "moltrust-agent"
@@ -386,6 +387,11 @@ def create_post(submolt, title, content):
         LAST_POST_FAILURE = "no_key"
         return None
 
+    if social_release.refusal("moltbook", social_release.moltbook_text(
+            {"title": title, "content": content})):
+        LAST_POST_FAILURE = social_release.SILENCE
+        return None
+
     headers = {"Authorization": f"Bearer {MOLTBOOK_KEY}"}
     payload = {
         "submolt_name": submolt,
@@ -725,6 +731,12 @@ def main():
 
     if flag("MOLTBOOK_REPLY_ONLY"):
         log.info("Reply-only mode on: this daily post is the one broadcast that remains")
+
+    # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
+    off = social_release.automatic_off()
+    if off:
+        log.info(f"Run done: no post, reason {off}")
+        return
 
     # Pick and post
     picked, why = pick_post(state)
