@@ -3726,8 +3726,7 @@ async def trust_gate(
                 "verified_at": verified_at,
             }
 
-        basic = ({"basic_version": _basic_version.notice()}
-                 if await _basic_version.is_basic(conn, did) else {})
+        basic = await _basic_version.is_basic(conn, did)
         result = await compute_phase2_score(did, conn)
         score = result.get("score")
         withheld = result.get("withheld", False)
@@ -3739,29 +3738,27 @@ async def trust_gate(
                     conn, did, "ALLOW", None, "behavioral", float(score),
                     min_score, allow_cold_start, context, caller_ip,
                 )
-                return {
+                return _basic_version.with_notice(basic, {
                     "did": did,
-                    **basic,
                     "decision": "ALLOW",
                     "trust_score": float(score),
                     "min_score_required": min_score,
                     "score_source": "behavioral",
                     "verified_at": verified_at,
-                }
+                })
             await _log_gate_event(
                 conn, did, "DENY", "insufficient_trust_score", "behavioral",
                 float(score), min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return _basic_version.with_notice(basic, {
                 "did": did,
-                **basic,
                 "decision": "DENY",
                 "reason": "insufficient_trust_score",
                 "trust_score": float(score),
                 "min_score_required": min_score,
                 "score_source": "behavioral",
                 "register_url": REGISTER_URL,
-            }
+            })
 
         # Path 3 — withheld. Cold-start is opt-in, and only for a DID without
         # endorsers (app/cold_start.py contract); a missing count counts as
@@ -3771,15 +3768,14 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", None, None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return _basic_version.with_notice(basic, {
                 "did": did,
-                **basic,
                 "decision": "DENY",
                 "reason": "score_withheld",
                 "trust_score": None,
                 "min_score_required": min_score,
                 "register_url": REGISTER_URL,
-            }
+            })
 
         from app.cold_start import get_cold_start_score
         cold = await get_cold_start_score(did, conn)
@@ -3790,9 +3786,8 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", "cold_start", None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return _basic_version.with_notice(basic, {
                 "did": did,
-                **basic,
                 "decision": "DENY",
                 "reason": "score_withheld",
                 "trust_score": None,
@@ -3800,31 +3795,29 @@ async def trust_gate(
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
                 "register_url": REGISTER_URL,
-            }
+            })
 
         if cs_score >= min_score:
             await _log_gate_event(
                 conn, did, "ALLOW", None, "cold_start", float(cs_score),
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return _basic_version.with_notice(basic, {
                 "did": did,
-                **basic,
                 "decision": "ALLOW",
                 "trust_score": float(cs_score),
                 "min_score_required": min_score,
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
                 "verified_at": verified_at,
-            }
+            })
 
         await _log_gate_event(
             conn, did, "DENY", "insufficient_trust_score", "cold_start",
             float(cs_score), min_score, allow_cold_start, context, caller_ip,
         )
-        return {
+        return _basic_version.with_notice(basic, {
             "did": did,
-            **basic,
             "decision": "DENY",
             "reason": "insufficient_trust_score",
             "trust_score": float(cs_score),
@@ -3832,7 +3825,7 @@ async def trust_gate(
             "score_source": "cold_start",
             "cold_start_basis": cold.get("cold_start_basis"),
             "register_url": REGISTER_URL,
-        }
+        })
 
 
 # ---------------------------------------------------------------------------

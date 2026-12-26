@@ -143,6 +143,13 @@ def notice() -> dict:
     return {"anchor": ANCHOR_NONE, "note": LIMITATION}
 
 
+def with_notice(basic: bool, answer: dict) -> dict:
+    """`answer`, with the notice when it is about a basic DID."""
+    if basic:
+        answer["basic_version"] = notice()
+    return answer
+
+
 def registration_anchor() -> dict:
     """`base_anchor` in the answer to the registration."""
     return {"tx_hash": None, "chain": None, "status": NOT_ANCHORED,
