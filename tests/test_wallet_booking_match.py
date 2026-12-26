@@ -210,8 +210,8 @@ def test_an_unbooked_own_transfer_is_listed_and_does_not_fail_the_run(run):
 
 
 def test_the_pot_shows_what_went_to_our_own_wallets(run):
-    """The cap still counts own transfers (CLAUDE.md); the split makes them
-    readable, and a nonce booking keeps its purpose."""
+    """The cap counts own transfers unless they are named as exempt; the split
+    makes them readable, and a nonce booking keeps its purpose."""
     _, out, text = run([flow("0xint", 10.0, internal=True), flow("0x2", 0.05)], [booking(f"nonce:{NONCE}", 0.05)],
                        {"0x2": authorization_receipt(TEST_WALLET, NONCE)})
     pots = out["wallets"][0]["budgets"]
@@ -219,6 +219,17 @@ def test_the_pot_shows_what_went_to_our_own_wallets(run):
     assert pots["test/bounty-r1"]["internal"] == 10.0
     assert pots["_unattributed"] == 0.0
     assert "davon 10.0000 an eigene Wallets umgebucht" in text
+
+
+def test_an_exempt_transfer_is_shown_and_does_not_use_up_the_cap(run):
+    tx = "0x8b221e00ccdfa909802d52f769df9b18b82328e034bd24074fedc6ce1bc3f2af"
+    code, out, text = run([flow(tx, 11.0, internal=True)], [booking(tx, 11.0)])
+    wallet = out["wallets"][0]
+    pot = wallet["budgets"]["test/bounty-r1"]
+    assert code == 0
+    assert (pot["spent"], pot["exempt"]) == (0.0, 11.0)
+    assert wallet["internal_usdc"] == 11.0, "the wallet line still shows the money that left"
+    assert "dazu 11.0000 umgebucht, zaehlt nicht gegen den Deckel" in text
 
 
 def test_an_unreadable_receipt_ends_as_unchecked(run, monkeypatch, capsys):
