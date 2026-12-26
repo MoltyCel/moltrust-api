@@ -37,6 +37,10 @@ AGENT = "0x" + "11" * 20
 # A 403 is most often a key the API does not know, so its next step says where a
 # valid one comes from.
 WAY_TO_A_KEY = "https://api.moltrust.ch/auth/signup"
+# The one tool below that the package serves (since 1.3.5). The package names the
+# call that returns a DID and a key at once.
+FROM_PACKAGE = "moltguard_credential_verify"
+WAY_IN_THE_PACKAGE = "https://api.moltrust.ch/identity/register-usage"
 PACKAGE = "moltrust_mcp_server."
 
 # tool -> arguments. ads_check gets its profile from the server first.
@@ -135,7 +139,8 @@ def findings() -> list[str]:
             _Service.seen.clear()
             result = hosted.ask(port, name, arguments, {})
             what = f"{name} on {status}"
-            needles = (str(status), REASON) + ((WAY_TO_A_KEY,) if status == 403 else ())
+            way = WAY_IN_THE_PACKAGE if name == FROM_PACKAGE else WAY_TO_A_KEY
+            needles = (str(status), REASON) + ((way,) if status == 403 else ())
             out += judge(what, result, needles)
             if not _Service.seen:
                 out.append(f"{what}: no request arrived, the refusal was not checked")
