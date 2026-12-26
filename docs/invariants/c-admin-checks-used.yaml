@@ -1,0 +1,25 @@
+id: c-admin-checks-used
+titel: Every admin-key check under app/ stands in front of a route
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_admin_checks_used.py
+erwartung:
+  operator: contains
+  wert: "ADMIN CHECKS USED"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops ADMIN-STUFEN-UNGENUTZT-1224). app/admin_rbac.py described
+  admin keys in the tiers READ, WRITE and DESTROY since 09.05.2026, and no
+  route on main ever called it: every admin-key route compares the header with
+  the one ADMIN_KEY. Two security reviews of December 2026 read the module and
+  recorded the tiers as the rule in force. The module is removed. The check
+  reads app/ with the AST and follows the imports: a function that reads the
+  header x-admin-key and that no route reaches is a finding, also when a used
+  function elsewhere has the same name. Trigger and silence:
+  tests/test_check_admin_checks_used.py.
