@@ -31,6 +31,7 @@ import httpx
 
 from agents import voice_gate, x_meter, x_post
 from app import notify
+from app import social_release
 from app import tagesbericht_eingang
 
 TEXT = ("AI agents need a mandate. But mandates aren't a guarantee that nothing "
@@ -61,6 +62,10 @@ def gate_report(text: str) -> str:
 # ── X ──
 
 def post_to_x(path: str) -> dict:
+    for text in (TEXT, LINK_REPLY):
+        refused = social_release.refusal("x", text)
+        if refused:
+            return {"ok": False, "detail": refused, "upload_s": 0.0}
     mid, seconds = x_post.upload_video(path)
     if not mid:
         return {"ok": False, "detail": "media upload failed", "upload_s": seconds}
@@ -241,6 +246,8 @@ def bsky_create_video_post(sess: dict, blob: dict) -> dict | None:
     Order matters: a reply under a post that is about to be deleted is the half
     state this whole check exists to avoid.
     """
+    if social_release.refusal("bluesky", TEXT):
+        return None
     headers = {"Authorization": f"Bearer {sess['accessJwt']}"}
     now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     record = {
@@ -258,6 +265,8 @@ def bsky_create_video_post(sess: dict, blob: dict) -> dict | None:
 
 
 def bsky_create_link_reply(sess: dict, parent: dict) -> str | None:
+    if social_release.refusal("bluesky", LINK_REPLY):
+        return None
     headers = {"Authorization": f"Bearer {sess['accessJwt']}"}
     now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     record = {

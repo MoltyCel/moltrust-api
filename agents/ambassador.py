@@ -48,6 +48,7 @@ from moltbook_poster import (
 # read before anything is written. reply_radar supplies the published pages so
 # a figure in a comment can be shown to come from somewhere.
 from app import notify
+from app import social_release
 from agents import comment_gate, reply_radar, voice_gate
 AMBASSADOR_DID = "did:moltrust:214298170282752d"  # reissued 2026-10-12 (ops A2); did:moltrust:ambassador0001 stays registered, not revoked
 
@@ -581,6 +582,9 @@ def moltbook_get(client: httpx.Client, path: str, **params) -> dict | list | Non
 
 
 def moltbook_post(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(
@@ -1388,6 +1392,13 @@ def cmd_run(state: dict):
     log.info("=== RUN: checking for new comments ===")
 
     comment_gate.arm(state)
+    # No reply without Lars's release (ops SOCIAL-FREIGABE-1226). Before the
+    # Moltbook reads and the drafting, with the closing line of a closed gate.
+    off = None if DRY_RUN else social_release.automatic_off()
+    if off:
+        log.info(f"Comment gate: {off}")
+        log.info(f"Run done: 0 replies; gate closed: {off}")
+        return
     room, why, reading = comment_gate.run_allowance(state, MOLTBOOK_KEY)
     log.info(f"Comment gate: {why}")
     if room == 0:
@@ -1920,6 +1931,9 @@ def cmd_backlog(state: dict, force: bool = False) -> None:
                  f"{len(record['zurueckgehalten'])} held, {record['offen']} open; "
                  f"{record['hinweis']} -> {path}")
 
+    off = social_release.automatic_off()
+    if off:
+        return finish(off)
     room, why, _reading = comment_gate.run_allowance(state, MOLTBOOK_KEY)
     record["hinweis"] = why
     if room == 0:
@@ -2174,6 +2188,10 @@ def generate_post_content(topic: str, previous_titles: list[str]) -> tuple[str, 
 def cmd_post(state: dict):
     """Generate and post a new discussion topic to m/agenttrust."""
     log.info("=== POST: generating new m/agenttrust topic ===")
+    off = social_release.automatic_off()
+    if off:
+        log.warning(f"Run done: no post, reason {off}")
+        return
 
     posted_topics = state.get("agenttrust_posts", [])
     posted_titles = [p.get("title", "") for p in posted_topics]

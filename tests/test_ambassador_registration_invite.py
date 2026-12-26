@@ -25,6 +25,7 @@ from tests.test_ambassador_withheld_retry import (  # noqa: F401  (fixture)
     harness,
     seen,
 )
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 LINE = ("Registration: https://api.moltrust.ch/join?ref=did:moltrust:214298170282752d"
         "&src=moltbook")

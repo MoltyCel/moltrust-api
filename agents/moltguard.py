@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+from app import social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
 # ---------------------------------------------------------------------------
@@ -242,6 +243,9 @@ def _legacy_regex_solve(text: str) -> str | None:
 
 
 def moltbook_post_req(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(
@@ -1071,6 +1075,11 @@ def main():
     elif args.command == "scan-events":
         cmd_scan_events()
     elif args.command in ("post-brief", "post-deep", "post-edu"):
+        # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
+        off = social_release.automatic_off()
+        if off:
+            log.warning(f"Run done: no post, reason {off}")
+            return
         if not MOLTBOOK_KEY:
             log.error("MOLTGUARD_MOLTBOOK_KEY not set")
             return

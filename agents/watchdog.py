@@ -9,7 +9,7 @@ import os, sys, json, datetime, glob, hashlib, httpx, logging, re
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify, rotated_logs
+from app import notify, rotated_logs, social_release
 from app.base_rpc import base_rpc_url
 
 from agents import x_budget, x_meter
@@ -692,6 +692,12 @@ def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> l
     """One verdict per scheduled Moltbook writer: has it written within max_hours."""
     get = get or _moltbook_get
     read_log = read_log or _writer_log_lines
+    off = social_release.automatic_off()
+    if off:
+        # Switched off by decision (ops SOCIAL-FREIGABE-1226): their silence is
+        # wanted, so it is neither a verdict nor a source we cannot read.
+        return [{"surface": w["surface"], "ok": None, "paused": True, "detail": off}
+                for w in MOLTBOOK_WRITERS]
     out = []
     for w in MOLTBOOK_WRITERS:
         what = "Kommentar" if w["writes"] == "comment" else "neuer Post"
@@ -975,6 +981,9 @@ def check_moltbook_unanswered(now: datetime.datetime, get=None) -> dict:
     in foreign threads, wait past the W9 day."""
     get = get or _moltbook_get
     surface = "Moltbook/Unbeantwortet"
+    off = social_release.automatic_off()
+    if off:
+        return {"surface": surface, "ok": None, "paused": True, "detail": off}
     try:
         ids = unanswered_moltbook_comments(now, get)
         named = unanswered_moltbook_mentions(now, get)
@@ -2377,7 +2386,8 @@ def run():
     try:
         for mw in check_moltbook_writers(now):
             log.info(f"  {_mark(mw)} {mw['surface']}: {mw['detail']}")
-            observe(mw["surface"], mw, f"🔇 <b>{mw['surface']}</b>: {mw['detail']}")
+            observe(mw["surface"], mw, f"🔇 <b>{mw['surface']}</b>: {mw['detail']}",
+                    paused=bool(mw.get("paused")))
     except Exception as e:
         log.warning(f"  ❔ Moltbook: check did not run ({type(e).__name__})")
         _blind("Moltbook", e)
@@ -2395,7 +2405,8 @@ def run():
     try:
         mu = check_moltbook_unanswered(now)
         log.info(f"  {_mark(mu)} {mu['surface']}: {mu['detail']}")
-        observe(mu["surface"], mu, f"💬 <b>{mu['surface']}</b>: {mu['detail']}")
+        observe(mu["surface"], mu, f"💬 <b>{mu['surface']}</b>: {mu['detail']}",
+                paused=bool(mu.get("paused")))
     except Exception as e:
         log.warning(f"  ❔ Moltbook/Unbeantwortet: check did not run ({type(e).__name__})")
         _blind("Moltbook/Unbeantwortet", e)

@@ -53,6 +53,7 @@ from app import board as _board            # noqa: E402
 from app import notify                     # noqa: E402
 from app import tagesbericht_eingang  # noqa: E402 - ops NOTIFY-3c
 from app import paths                      # noqa: E402
+from app import social_release             # noqa: E402
 
 # DB_NAME is what the test suite redirects (tests/conftest.py points it at the
 # sandbox), DATABASE_URL is what the other cron agents read. Honouring both
@@ -163,6 +164,13 @@ def run(dry_run: bool = False) -> int:
         print(title)
         print(body)
         write_heartbeat("ok", f"dry run, {len(entries)} entries")
+        return 0
+
+    # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
+    off = social_release.automatic_off()
+    if off:
+        log.info("board digest: not posted — %s", off)
+        write_heartbeat("ok", f"quiet: {off}")
         return 0
 
     post_id = post_to_moltbook(title, body)

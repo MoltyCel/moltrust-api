@@ -33,6 +33,7 @@ for p in (str(REPO), str(REPO / "agents")):
 import board_digest  # noqa: E402
 
 from app import board  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 10, 17, 11, 0, tzinfo=UTC)

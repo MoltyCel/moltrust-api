@@ -34,7 +34,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import notify, paths
+from app import notify, paths, social_release
 
 log = logging.getLogger("moltbook_drafts")
 
@@ -221,7 +221,8 @@ def handle(cq: dict, data: str, dry_run: bool = False, post=None) -> None:
         log.info(f"{cid}: dry run, nothing sent")
         return
     try:
-        result = post(entry, cid)
+        with social_release.released("moltbook", [entry["draft"]], ref=f"Knopf {data}"):
+            result = post(entry, cid)
     except Exception as e:
         # ReplyWithheld included: the draft stays parked without a result, so
         # the comment is still owed and W9 keeps counting it.
