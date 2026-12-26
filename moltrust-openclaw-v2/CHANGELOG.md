@@ -1,5 +1,45 @@
 # Changelog — @moltrust/openclaw-plugin
 
+## 2.0.0-alpha.4
+
+Tested inside a running gateway on OpenClaw 2026.11.34, 2026.12.18 and
+2026.12.21.
+
+### Fixed
+
+- **The plugin runs on current OpenClaw hosts.** 2.0.0-alpha.2 and alpha.3
+  install there with "Installed plugin: moltrust" and are never started,
+  because the manifest did not set `activation.onStartup`. No call, message or
+  install was gated, with any `minTrustScore`, and no score was looked up.
+- **The agent tools exist.** The host dropped `moltrust_verify`,
+  `moltrust_trust_score` and `moltrust_endorse`: they were missing from
+  `contracts.tools` and had `handler()` where the host calls `execute()`.
+- **Inbound messages are gated.** The plugin used `inbound_claim`, which a
+  current host calls only for conversations bound to the plugin. It now uses
+  `before_dispatch`, which runs for every inbound message before the model.
+- **Payment tools of MCP servers are gated.** The host names them
+  `<server>__<tool>`. `sensitivePrefixes` was compared with the whole name, so
+  `wallet__pay_send` passed. A prefix now matches the tool's own name as well.
+- `installAllowlist` and `installBlocklist` apply to every install the gateway
+  runs. In earlier versions skills, bundles, single files and packages without
+  a name passed both lists. The blocklist matches the package name, the plugin
+  id or the skill name. With either list set, an install that carries no name
+  is blocked.
+- A lookup that gets no answer within 10 seconds counts as failed and blocks,
+  unless `failOpen: true`.
+- `moltrust.status` reports the package version.
+
+### Changed
+
+- The README's install command is
+  `openclaw plugins install npm:@moltrust/openclaw-plugin@alpha`. Without
+  `npm:` the host searches ClawHub, without `@alpha` it refuses the prerelease.
+- OpenClaw 2026.11.34 is the oldest supported host. An older one refuses the
+  install.
+- `event.metadata.did` is no longer read for messages: the host does not hand
+  it over. The sender id has to be the DID.
+- The package contains `assets/icon.png`.
+
 ## 2.0.0-alpha.3 — 2026-12-19
 
 ### Fixed
