@@ -188,7 +188,7 @@ def main() -> int:
                     help="also walk the whole history for a lifetime rate "
                          "(128 pages and growing; not for the weekly run)")
     ap.add_argument("--dsn", default=os.environ.get(
-        "DATABASE_URL", "postgresql://moltstack@localhost/moltstack"))
+        "DATABASE_URL", "postgresql://moltstack@/moltstack"))
     args = ap.parse_args()
 
     try:

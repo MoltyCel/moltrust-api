@@ -51,10 +51,7 @@ async def anchor_did_public_key(did: str, public_key_hex: str) -> dict:
 
 
 async def main():
-    conn = await asyncpg.connect(
-        host="localhost", database="moltstack",
-        user="moltstack", password=os.environ.get("MOLTSTACK_DB_PW", "")
-    )
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     # platform=test agents are our own probes and never get an anchor from the
     # productive key (app/anchor_guard.py); same normalisation as there.
     agents = await conn.fetch(

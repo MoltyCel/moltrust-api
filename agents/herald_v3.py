@@ -24,6 +24,7 @@ import requests as req_lib
 from app import notify
 from agents import digest_card, voice_gate, x_meter, x_post
 from app import gh
+from app import social_release
 
 AGENT_DID = "did:moltrust:97caa5d172314d80"
 AGENT_NAME = "MolTrust Herald v3"
@@ -185,6 +186,8 @@ def get_x_auth():
 
 def post_tweet(text: str, reply_to: str | None = None) -> str | None:
     """Post a tweet via X API v2. Returns tweet ID or None."""
+    if social_release.refusal("x", text):
+        return None
     auth = get_x_auth()
     if not auth:
         log.error("X credentials not available")
@@ -594,6 +597,13 @@ def run_digest(dry_run: bool = False):
         if state.get("last_digest_date") == today:
             log.info(f"Digest for {today} already posted. Skipping.")
             write_heartbeat("skipped", f"digest already posted {today}")
+            return
+        # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
+        # Before the feed and the drafting call, so a stopped day costs nothing.
+        off = social_release.automatic_off()
+        if off:
+            log.warning(f"{off} — not posting the digest")
+            write_heartbeat("paused", off[:200])
             return
         # Credits depleted (ops DEPX-KLASSE): a known state with a declared
         # reason, not a failure. Checked before the feed and the drafting
@@ -1033,6 +1043,10 @@ def post_to_github_discussions(title: str, body: str,
         if not category_id:
             return {"error": "No discussion categories found"}
 
+    refused = social_release.refusal("github_discussions", f"{title}\n\n{body}")
+    if refused:
+        return {"error": refused}
+
     # Create discussion via GraphQL mutation
     mutation = """
     mutation($repoId: ID!, $categoryId: ID!, $title: String!, $body: String!) {
@@ -1096,6 +1110,9 @@ def post_to_devto(title: str, body_markdown: str, tags: list, canonical_url: str
     """Publish an article to Dev.to. If apply_geo=True, logs GEO checklist reminder."""
     if not DEVTO_API_KEY:
         return {"error": "DEVTO_API_KEY not set. Add it to ~/.moltrust_secrets"}
+    refused = social_release.refusal("devto", f"{title}\n\n{body_markdown}")
+    if refused:
+        return {"error": refused}
     if apply_geo:
         log.info("GEO checklist: Verify 3+ numbers, definitions paragraph, standards spelled out, factual lede, FAQ if >600w")
     response = req_lib.post(

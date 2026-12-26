@@ -2,7 +2,7 @@
 
 import os, sys, glob, datetime, json, logging, traceback, httpx, tweepy
 
-from app import notify
+from app import notify, social_release
 
 AGENT_DID = "did:moltrust:97caa5d172314d80"
 AGENT_NAME = "MolTrust Herald"
@@ -194,6 +194,11 @@ def run():
     x = get_x_client()
     tweet_id = None
     if x:
+        refused = social_release.refusal("x", tweet)
+        if refused:
+            log.warning(refused)
+            write_heartbeat("paused", refused[:200])
+            return
         result = x.create_tweet(text=tweet)
         tweet_id = str(result.data["id"])
         log.info(f"POSTED to X! Tweet ID: {tweet_id}")

@@ -74,6 +74,8 @@ class GH:
             return 201, {"html_url": "https://github.com/x/issues/31#c1"}
         if methode == "POST" and pfad.endswith("/labels"):
             return 200, []
+        if methode == "GET" and pfad.endswith("/issues"):      # the coordination issue, by label
+            return 200, [{"number": 31, "created_at": "2026-01-01T00:00:00Z"}]
         if methode == "GET" and pfad.endswith("/comments"):
             return 200, self.kommentare_ if params.get("page") == 1 else []
         if methode == "GET" and pfad.endswith("/ops/moltrust-ops.md"):

@@ -117,8 +117,7 @@ def _fetch_did_document(url: str) -> dict:
 def _rows_and_marked():
     import psycopg2
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW"))
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack")
     try:
         cur = conn.cursor()
         cur.execute("SELECT id, raw_vc FROM credentials WHERE raw_vc IS NOT NULL ORDER BY id")

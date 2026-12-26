@@ -94,7 +94,7 @@ import httpx
 import requests
 from requests_oauthlib import OAuth1
 
-from app import notify, telegram_inbox
+from app import notify, social_release, telegram_inbox
 from agents import reply_decisions, voice_gate, x_meter, x_post
 
 DATA_DIR = os.path.expanduser("~/moltstack/data")
@@ -2762,8 +2762,10 @@ def handle_linkedin(cq: dict, data: str, dry_run: bool) -> None:
     # ops CN3: every share carries one of the two fixed images; a draft parked
     # before CN3 has no "image" and takes the text-post file.
     try:
-        posted = linkedin_post.post_share(
-            entry["text"], image=entry.get("image") or linkedin_post.IMAGE_TEXT)
+        with social_release.released("linkedin", [entry["text"]],
+                                     ref=f"Knopf {data}"):
+            posted = linkedin_post.post_share(
+                entry["text"], image=entry.get("image") or linkedin_post.IMAGE_TEXT)
     except Exception as e:
         # ops LI-UPLOAD: a failed upload or share used to raise out of here, so
         # the press ended as a log line and Lars saw nothing. Now the draft
@@ -2945,7 +2947,8 @@ def handle_decision(state, decisions, auth, cq, verb, tweet_id, today, dry_run):
 
     # auth= is passed explicitly: x_post.post falls back to the @MolTrust pair
     # when it gets None, and lars is known not to be None here.
-    reply_id = x_post.post(text, reply_to=tweet_id, kind="reply", auth=lars)
+    with social_release.released("x", [text], ref=f"Knopf rr|post|{tweet_id}"):
+        reply_id = x_post.post(text, reply_to=tweet_id, kind="reply", auth=lars)
     if not reply_id:
         log.error(f"  {tweet_id}: the post failed")
         edit_message(chat_id, message_id,

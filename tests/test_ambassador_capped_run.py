@@ -25,6 +25,7 @@ for p in (str(ROOT), str(ROOT / "agents"), str(ROOT / "scripts")):
 
 import ambassador  # noqa: E402
 import ambassador_outcome_check as check  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 _saved_argv = sys.argv
 sys.argv = ["threadwatch"]  # module runs argparse.parse_args() at import

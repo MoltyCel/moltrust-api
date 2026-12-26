@@ -338,7 +338,7 @@ def main() -> int:
     if st == 200:
         try:
             import psycopg2
-            dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack")
+            dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@/moltstack")
             with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
                 cur.execute(
                     "INSERT INTO pool_spend (pool, usdc, tx_hash, purpose, spent_at, recorded_at) "

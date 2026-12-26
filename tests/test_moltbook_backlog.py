@@ -28,6 +28,7 @@ for p in (str(ROOT), str(ROOT / "agents")):
 
 import ambassador  # noqa: E402
 from agents import moltbook_backlog as mb  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 NOW = datetime(2026, 12, 14, 21, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%S.000Z")

@@ -28,6 +28,7 @@ from pathlib import Path
 
 import httpx
 
+from app import social_release
 from lib.moltbook_verify import solve_challenge
 
 MOLTBOOK_BASE = "https://www.moltbook.com/api/v1"
@@ -148,6 +149,8 @@ def run_duo(self_author, other_author, moltbook_key, anthropic_key, persona, sta
                                target.get("title", ""), target.get("content", ""))
         if not comment:
             log.warning("duo: comment generation failed")
+            return False
+        if social_release.refusal("moltbook", comment[:2000]):
             return False
 
         try:

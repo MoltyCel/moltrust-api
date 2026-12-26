@@ -45,7 +45,7 @@ import httpx
 import psycopg2
 
 from app import notify
-from app import public_count, tagesbericht_eingang, zahlungen_split
+from app import public_count, social_release, tagesbericht_eingang, zahlungen_split
 from agents import digest_card, voice_gate, x_meter, x_post
 
 DATA_DIR = os.path.expanduser("~/moltstack/data")
@@ -370,6 +370,12 @@ def run(dry_run: bool = False) -> None:
     if not dry_run and state.get("last_week") == week:
         log.info(f"Proof post for {week} already sent. Skipping.")
         write_heartbeat("skipped", f"already posted {week}")
+        return
+    # No scheduled post without Lars's release (ops SOCIAL-FREIGABE-1226).
+    off = None if dry_run else social_release.automatic_off()
+    if off:
+        log.warning(f"{off} — not posting the weekly proof")
+        write_heartbeat("paused", off[:200])
         return
     # Paused by Lars (ops X-PAUSE): the post goes to X only, so a paused week
     # costs no measurement, no draft and no X call. Lifted only when he

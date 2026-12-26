@@ -38,7 +38,6 @@ import argparse
 import datetime as dt
 import hashlib
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -82,11 +81,10 @@ def anchor_still_writes_evidence() -> bool:
 def backup() -> tuple[pathlib.Path, str]:
     BACKUP_DIR.mkdir(mode=0o700, exist_ok=True)
     path = BACKUP_DIR / f"c1-credentials-{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}.sql.age"
-    env = dict(os.environ, PGPASSWORD=os.environ.get("MOLTSTACK_DB_PW", ""))
     # Encrypted on the way to the disk, like the daily dump.
     tool = str(REPO / "scripts" / "backup_db.sh")
-    dump = subprocess.Popen(["pg_dump", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
-                             "-t", "credentials", "--no-owner"], stdout=subprocess.PIPE, env=env)
+    dump = subprocess.Popen(["pg_dump", "-U", "moltstack", "-d", "moltstack",
+                             "-t", "credentials", "--no-owner"], stdout=subprocess.PIPE)
     subprocess.run([tool, "--encrypt", str(path)], stdin=dump.stdout, check=True)
     dump.stdout.close()
     if dump.wait() != 0:
@@ -153,8 +151,7 @@ def main(argv=None) -> int:
         path, digest = backup()
         report["backup"] = {"file": str(path), "sha256": digest}
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW"))
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack")
     conn.autocommit = False
     cur = conn.cursor()
 

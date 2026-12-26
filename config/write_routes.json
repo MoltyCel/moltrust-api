@@ -98,7 +98,7 @@
     "POST /compliance/declaration": {"class": "A", "auth": ["verify_api_key", "_require_did_owner_or_admin"]},
     "POST /auth/signup": {"class": "C-public", "reason": "public signup for a free key, rate limited"},
     "POST /auth/signup-did": {"class": "C-public", "reason": "key for the DID that owns the presented public key", "evidence": ["verify_challenge", "verify_pow", "verify_pop"]},
-    "POST /auth/reviewer-access": {"class": "C-public", "reason": "mails a one-time code to a listed catalog domain; limited per address and per domain"},
+    "POST /auth/reviewer-access": {"class": "C-public", "reason": "mails a one-time code to a listed catalog domain; limited per address, per network and per domain"},
     "POST /auth/reviewer-access/claim": {"class": "C-public", "reason": "the 256-bit one-time code from the mail opens one test account"},
     "POST /credits/transfer": {"class": "A", "auth": ["verify_api_key"]},
     "POST /credits/deposit": {"class": "A", "auth": ["verify_api_key"]},

@@ -38,7 +38,10 @@ if (!PRIVATE_KEY) {
 }
 
 const pool = new Pool({
-  connectionString: "postgresql://moltstack@localhost/moltstack",
+  // The local socket. Without a host node-postgres connects to localhost.
+  host: process.env.PGHOST || "/var/run/postgresql",
+  user: "moltstack",
+  database: "moltstack",
   max: 3,
 });
 

@@ -12,6 +12,7 @@ import pytest
 
 from agents import syndicate as sy
 from scripts import evergreen_verify as ev
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 
 A = "https://moltrust.ch/blog/a.html"

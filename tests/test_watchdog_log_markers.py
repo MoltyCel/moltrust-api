@@ -64,7 +64,7 @@ def test_a_red_already_reported_matches_both(harness, caplog):  # noqa: F811
 
 def test_unmeasured_surfaces_without_red_match_both(harness, caplog, monkeypatch):  # noqa: F811
     monkeypatch.setattr(wd, "check_registry_matches_pypi",
-                        lambda: {"ok": True, "unverifiable": True, "surface": "Registry",
+                        lambda: {"ok": None, "unverifiable": True, "surface": "Registry",
                                  "detail": "PyPI nicht erreichbar"})
     text = _run(harness, caplog, 0)
     assert "All agents healthy" not in text

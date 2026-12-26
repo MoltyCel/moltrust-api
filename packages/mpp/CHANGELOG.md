@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.6 — 2026-12-25, tag mpp-v1.0.6
+
+### Fixed
+
+- Both 403 answers of `requireScore` name
+  `https://api.moltrust.ch/identity/register-pop` in `register`. Up to 1.0.5
+  they named `https://moltrust.ch/register`, a page that answers 404. The
+  address takes a `POST`. Fetch the challenge first with
+  `GET https://api.moltrust.ch/identity/register-challenge`.
+- `register` no longer carries `?wallet=`.
+- The README said `@moltrust/x402` has the same API as this package. Version
+  3.0.1 of that package has no `requireScore`. The entry now names
+  `requireMolTrust` and what it checks.
+
+### Unchanged
+
+- Exports, options, status codes and the field names of the answers.
+
 ## 1.0.5 — 2026-12-17, tag mpp-v1.0.5 (set at release)
 
 ### Security

@@ -65,6 +65,7 @@ import httpx
 
 from app import linkedin_oauth as oauth
 from app import paths
+from app import social_release
 
 log = logging.getLogger("linkedin_post")
 
@@ -203,6 +204,9 @@ def post_share(text: str, author_urn: str | None = None,
     With `image` (one of IMAGES) the share carries that image (ops CN3); a
     failed upload raises and nothing is posted, rather than posting without it.
     """
+    refused = social_release.refusal("linkedin", text)
+    if refused:
+        raise social_release.NotReleased(refused)
     tokens = oauth.load_tokens()
     if not tokens:
         raise RuntimeError("nicht autorisiert — /oauth/linkedin/start zuerst")

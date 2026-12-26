@@ -14,12 +14,16 @@ check answered anyway. The same morning, two of the catalogue's own invariants
 had the same shape for the same reason.
 
 So this is a check about checks. It walks the Python that reports health and
-finds the two shapes that produce green out of nothing:
+finds the three shapes that produce green out of nothing:
 
   1. a green verdict built inside an `except` handler — the call failed, and
      the answer is still ok
   2. a green verdict whose own detail text says it did not measure —
      "unreachable", "skipped", "could not", "no answer"
+  3. a green verdict that declares itself unverifiable — "ok": True beside
+     "unverifiable": True. The declaration is right and the ok is not; it has
+     to be None. Until 2026-12-23 this pair was the accepted way out, and the
+     Smithery checks used it hourly for a host that no longer resolved.
 
 Shape 1 is the structural one and is what the invariant counts. A watchdog may
 legitimately decide that an unreachable third-party index is not its business
@@ -45,6 +49,7 @@ WATCHERS = [
     "scripts/threadwatch.py",
     "scripts/gate_measure.py",
     "scripts/gate_probe.py",
+    "scripts/x402_validator_check.py",
     "agents/comment_gate.py",
     "agents/proof_post.py",
 ]
@@ -65,13 +70,8 @@ def green_dict(node):
     for k, v in zip(node.keys, node.values):
         if isinstance(k, ast.Constant) and isinstance(k.value, str):
             pairs[k.value] = v
-    # A verdict that declares itself unverifiable is not claiming health. The
-    # watchdog already had that word for one check (the x402 validator, marked
-    # ❔ rather than ✅); this makes it the general escape hatch, and the only
-    # one. Declaring is allowed, passing silently is not.
-    declared = pairs.get("unverifiable")
-    if isinstance(declared, ast.Constant) and declared.value is True:
-        return None
+    # Declaring "unverifiable" is the way out only with "ok": None. Beside a
+    # green value it is a finding of its own, see scan().
     for key in GREEN_KEYS:
         v = pairs.get(key)
         if isinstance(v, ast.Constant) and v.value is True:
@@ -120,7 +120,12 @@ def scan(path):
             continue
         where = func_of.get(node) or "?"
         detail = text_of(pairs.get("detail") or pairs.get("surface"))
-        if node in in_except:
+        declared = pairs.get("unverifiable")
+        if isinstance(declared, ast.Constant) and declared.value is True:
+            findings.append((node.lineno, "DECLARED",
+                             f"{where}(): green verdict that declares itself "
+                             f"unverifiable — not read is not ok, use None"))
+        elif node in in_except:
             findings.append((node.lineno, "EXCEPT",
                              f"{where}(): green verdict built inside an except "
                              f"handler — the call failed and the answer is ok"))

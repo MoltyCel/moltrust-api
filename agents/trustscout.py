@@ -9,6 +9,9 @@ import os, sys, json, re, logging, hashlib, secrets as _secrets, requests, time
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import social_release  # noqa: E402
+
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -241,6 +244,9 @@ def verify_post(verification, headers):
 def create_post(submolt, title, content):
     if not MOLTBOOK_KEY:
         log.error("MOLTBOOK_API_KEY_MOLTGUARD not set")
+        return None
+    if social_release.refusal("moltbook", social_release.moltbook_text(
+            {"title": title, "content": content})):
         return None
     headers = {"Authorization": f"Bearer {MOLTBOOK_KEY}"}
     payload = {

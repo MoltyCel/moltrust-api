@@ -3003,6 +3003,7 @@ def test_a_closed_x_breaker_holds_the_herald_digest():
 
 import pathlib as _pl
 import subprocess as _sp
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 _DEPLOY_SH = _pl.Path(__file__).resolve().parents[1] / "ops" / "deploy" / "deploy.sh"
 

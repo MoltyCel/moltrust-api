@@ -42,7 +42,7 @@ async def referrers(conn) -> list[str]:
 
 
 async def run(dry_run: bool) -> dict:
-    conn = await asyncpg.connect(host="localhost", user="moltstack",
+    conn = await asyncpg.connect(user="moltstack",
                                  database=os.getenv("DB_NAME", "moltstack"))
     now = datetime.datetime.now(datetime.timezone.utc)
     report = {"as_of": now.replace(microsecond=0).isoformat(),

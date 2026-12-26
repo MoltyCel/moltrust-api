@@ -10,6 +10,7 @@ import json
 import pytest
 
 from agents import syndicate as sy
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 # The real gate, on the fixture copy of its rules (conftest).
 pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")

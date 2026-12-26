@@ -1,0 +1,27 @@
+id: c-social-post-needs-release
+titel: Jede Stelle, die in einen sozialen Kanal schreibt, fragt vorher nach der Freigabe von Lars
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/check_social_release.py | tail -1
+erwartung:
+  operator: contains
+  wert: "without release 0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  26.12.2026 (ops SOCIAL-FREIGABE-1226). Entscheidung Lars, 09:37 MEZ: "kein
+  automatisches Posten ohne meine Zustimmung". Bis dahin veroeffentlichten
+  agents/syndicate.py (X, Bluesky), agents/herald_v3.py und
+  agents/proof_post.py (X) sowie ambassador.py, moltbook_poster.py,
+  board_digest.py und moltguard.py (Moltbook) selbst, aus der Crontab und ohne
+  Rueckfrage. Seitdem fragt jede schreibende Funktion unmittelbar vor ihrem
+  Aufruf app/social_release.py. Die Pruefung liest den Quelltext (AST, nichts
+  wird ausgefuehrt), sucht Aufrufe an Endpunkte, die veroeffentlichen, und
+  zaehlt die Funktionen, die nicht vorher fragen. Fehlt eine der bekannten
+  Schreibstellen im Ergebnis, endet sie mit UNREADABLE und Exit 2, weil eine
+  Null dann nichts belegt. Tests: tests/test_social_release.py,
+  tests/test_social_no_autopost.py.

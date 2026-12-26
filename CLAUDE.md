@@ -230,15 +230,19 @@ verglichen.
 - **Buchen ist keine Erinnerungssache.** `scripts/x402_self_payment.py` schreibt
   seine Zeile selbst. Wer ein neues Skript baut, das Geld bewegt, baut die
   Buchung mit ein.
-- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`: Rekonstruktion aus der
-  Kette gegen `pool_spend`. **Differenz = Alarm.**
-- **Nur eine Richtung ist ein Vorfall.** Kette vorn = Ausgabe ohne Buchung, exit
-  1. Buch vorn = Zahlung, die der Explorer noch nicht indexiert hat, löst sich
-  von selbst.
+- **Sonntags 06:30** läuft `scripts/wallet_reconcile.py`, täglich ruft ihn die
+  Invariante `f-abfluss-gebucht` auf. Er ordnet jede Buchung ihrem Transfer zu:
+  über den Hash, über die EIP-3009-Nonce oder über den Relay-Hash. **Ein
+  Transfer ohne eigene Buchung = Alarm, exit 1**, auch wenn die Summen
+  zueinander passen.
+- **Nur eine Richtung ist ein Vorfall.** Eine Buchung ohne Transfer ist meist
+  eine Zahlung, die der Index noch nicht kennt. Sie steht als Zeile in der
+  Ausgabe und löst keinen Alarm aus.
 - **Umbuchungen zwischen eigenen Wallets sind keine Ausgabe**, zählen aber gegen
   den Deckel der abgebenden Wallet.
 - **`tx_hash` darf ein Relay-Hash sein**, wenn die Auszahlung über einen Vertrag
-  lief. Der Abgleich vergleicht deshalb Beträge je Wallet, nicht nur Hashes.
+  lief, oder `nonce:0x…` bei einer x402-Zahlung ohne Hash in der Antwort. Eine
+  Zeile je Transfer: eine Sammelbuchung ohne Hash lässt sich nicht zuordnen.
 - **Niemals einen Hash erfinden.** Eine erfundene Zeile in einer Abgleichstabelle
   ist schlimmer als eine fehlende.
 
@@ -728,7 +732,7 @@ Nach jedem neuen Endpoint, jedem neuen Skill, jeder neuen API-Capability:
 
 - [ ] **Gate:** Ist der Endpoint internal-only / admin-only (nicht für externe Konsumenten-Agents gedacht)? Wenn ja: **nicht** in Agent-Card / öffentlicher OpenAPI-Spec eintragen, restliche Discovery-Schritte überspringen — internal-Entscheidung in `docs/BACKLOG.md` oder Audit-Eintrag dokumentieren.
 - [ ] Agent-Card (`/.well-known/agent-card.json`) — neuer Skill / Capability eingetragen, A2A v1.0-konform. **Quelle ist `.well-known/agent-card.json` in diesem Repo, nie die Datei im Webroot.** Ändern heißt: Repo-Datei bearbeiten → `python -m scripts.resign_agent_card --in .well-known/agent-card.json --in-place` (signiert neu und weigert sich, eine unverifizierbare Card zu schreiben) → committen → deployen. Ein Handgriff direkt in `/var/www/html/.well-known/agent-card.json` macht die Signatur ungültig; am 20.09.2026 lief die Card so einen Tag lang mit einer Signatur, die zu ihrem Rumpf nicht mehr passte.
-- [ ] **MCP-Katalog:** Neues MCP-Tool im Server? → offizielles MCP Registry und Glama nachziehen. Smithery nimmt seit 19.10.2026 keine neuen Server mehr an (API: HTTP 403 „Updating servers has been removed“); ein bestehender Eintrag lässt sich bis 31.10.2026 noch re-publishen, danach bleibt `@moltrust/moltrust-mcp-server` eingefroren. Kein Löschen. Die Skill-Liste der Agent-Card vergleicht der Watchdog seit 27.10.2026 (ops WD-1027) ID für ID mit `.well-known/agent-card.json` im Repo; eine feste Sollzahl gibt es nicht mehr. `watchdog.py::check_discovery_drift` meldet die Smithery-Zahl ab 31.10. als „frozen“ und alarmiert nur, wenn der Eintrag verschwindet oder leer ist; der wöchentliche `_check_smithery_record` alarmiert bei Delisting. **Paket und Origin zählen verschieden:** Glama indexiert das GitHub-Repo, also das Paket (48). Der Origin hat seit 20.10.2026 (#843) 61 Tools: das Paket plus fünf `molcheck_*`, deren fünf Alias-Namen `moltproof_*` und drei `ads_*`, alle aus `services/mcp_http.py` und nur am gehosteten Endpunkt. Paket gegen Origin ist kein Drift — wer die beiden Zahlen gegeneinander hält, alarmiert auf eine Architekturentscheidung.
+- [ ] **MCP-Katalog:** Neues MCP-Tool im Server? → offizielles MCP Registry und Glama nachziehen. Smithery entfällt: Unser Eintrag ist entfernt (404 am 23.12.2026), neue Server nimmt Smithery seit 19.10.2026 nicht mehr an. Die Skill-Liste der Agent-Card vergleicht der Watchdog seit 27.10.2026 (ops WD-1027) ID für ID mit `.well-known/agent-card.json` im Repo; eine feste Sollzahl gibt es nicht mehr. `watchdog.py::check_discovery_drift` prüft stündlich, ob der Origin auf `tools/list` antwortet, und vergleicht montags Glama mit dem Paket; `check_registry_matches_pypi` vergleicht montags die MCP Registry mit PyPI. Eine Quelle, die nicht antwortet, zählt als nicht gemessen (`ok: None`, ❔). **Paket und Origin zählen verschieden:** Glama indexiert das GitHub-Repo, also das Paket (48). Der Origin hat seit 20.10.2026 (#843) 61 Tools: das Paket plus fünf `molcheck_*`, deren fünf Alias-Namen `moltproof_*` und drei `ads_*`, alle aus `services/mcp_http.py` und nur am gehosteten Endpunkt. Paket gegen Origin ist kein Drift — wer die beiden Zahlen gegeneinander hält, alarmiert auf eine Architekturentscheidung.
 - [ ] Falls authentifizierte Erweiterung: Extended Agent Card (`/extendedAgentCard`) gepflegt
 - [ ] OpenAPI-Contract (`/docs`-Spec) — Pfad, Schema, Beispiele konsistent
 - [ ] `api.moltrust.ch/llms.txt` — Endpoint-Referenz für Agent-Konsumenten aktualisiert
