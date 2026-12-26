@@ -1,0 +1,24 @@
+id: c-mcp-protocol-versions
+titel: The hosted MCP endpoint speaks 2026-07-28, answers older clients in their version and names an unknown method as such
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Eight read-only requests to 127.0.0.1:8002: server/discover, initialize,
+  # tools/list, an unknown method and a tools/call without a name. No tool runs.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_protocol.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  26.12.2026 (ops MCP-V2-1225). On mcp 1.30 the endpoint refused MCP 2026-07-28 and
+  answered an unknown method with -32602, the code for wrong parameters, so a
+  client could not tell the two apart (ops AUFFINDBARKEIT-BOTERNITY-1224, measured
+  25.12.2026 08:44Z). Both are decided by the mcp library, and a requirements change
+  replaces it. The other half is that clients that do not know the new version keep
+  the one they speak. Trigger and silence: tests/test_check_mcp_protocol.py.

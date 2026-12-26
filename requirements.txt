@@ -72,7 +72,9 @@ aiosmtplib>=5.1.1
 # Floor is the fix for GHSA-jpw9-pfvf-9f58 / CVE-2026-52869 — below it the SSE and
 # Streamable-HTTP transports route a request into an existing session on the
 # session id alone, and streamable-http is the transport we serve at /mcp.
-mcp>=1.30.0,<2  # pip-audit 2026-10-25; <2: mcp 2 renamed FastMCP (ops/lockdrift-bekannt.txt)
+# 2.4.1 is what the services were ported to (ops MCP-V2-1225); <3: a major version
+# renames what they import, 2.0 did.
+mcp>=2.4.1,<3
 # services/mcp_http.py imports moltrust_mcp_server.server. Our own package
 # (MoltyCel/moltrust-mcp-server); 1.2.1 carries the request-scoped api_key fix,
 # 1.2.2 the mcp floor above, 1.2.7 the tool annotations and parameter
@@ -81,10 +83,11 @@ mcp>=1.30.0,<2  # pip-audit 2026-10-25; <2: mcp 2 renamed FastMCP (ops/lockdrift
 # switches it off as well, ops REGISTRY-MCP), 1.3.3 the next-step hints (watch on
 # verify/trust-score, free quota and 402 detail on the MoltGuard tools, ops
 # ADOPT-6-NUDGE), 1.3.5 refusals marked as errors, a withheld score shown as
-# withheld, two tools gone that worked for nobody (ops RELEASE-MCP-KATALOG-1224).
+# withheld, two tools gone that worked for nobody (ops RELEASE-MCP-KATALOG-1224),
+# 1.4.0 runs on mcp 2 and answers with fields (ops MCP-V2-1225).
 # Pinned: a change here is what makes deploy.sh restart moltrust-mcp-http, a hand
 # install alone leaves the old code running.
-moltrust-mcp-server==1.3.5
+moltrust-mcp-server @ git+https://github.com/MoltyCel/moltrust-mcp-server@ops/mcp-v2-1225
 
 # --- Security floors (pip-audit, 2026-06-14): patched transitive deps;
 # floors keep a fresh rebuild from regressing below the fixed versions. ---

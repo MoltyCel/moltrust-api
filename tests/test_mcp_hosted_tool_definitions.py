@@ -14,7 +14,7 @@ import sys
 
 import httpx
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "services"))
 
@@ -27,12 +27,16 @@ READ_ONLY = {f"{p}_{n}" for p in ("molcheck", "moltproof")
     "ads_onboard", "ads_mandate_template", "canary_list", "canary_events"}
 # ads_check counts one check against the plan, canary_issue costs two credits.
 WRITES = {"ads_check": False, "canary_issue": True}  # name -> destructiveHint
+# Computes the verdict from the chain. molcheck_verify works on its input, the ads
+# tools never call Amazon, and the canaries are records of ours.
+OPEN_WORLD = {f"{p}_{n}" for p in ("molcheck", "moltproof")
+              for n in ("verdict", "mandate", "evidence", "registry")}
 AGENT = "0x1111111111111111111111111111111111111111"
 
 
 @pytest.fixture
 def server():
-    s = FastMCP("test")
+    s = MCPServer("test")
     molcheck_mcp_tools.register_molcheck_tools(s)
     ads_mcp_tools.register_ads_tools(s)
     canary_mcp_tools.register_canary_tools(s)
@@ -52,14 +56,19 @@ async def test_every_hosted_tool_has_a_title_of_its_own(server):
 async def test_annotations_say_what_a_client_may_run_without_asking(server):
     for t in await server.list_tools():
         assert t.annotations is not None, t.name
-        assert t.annotations.readOnlyHint is (t.name in READ_ONLY), t.name
+        assert t.annotations.read_only_hint is (t.name in READ_ONLY), t.name
         if t.name in WRITES:
-            assert t.annotations.destructiveHint is WRITES[t.name], t.name
+            assert t.annotations.destructive_hint is WRITES[t.name], t.name
+
+
+async def test_open_world_names_the_tools_that_read_the_chain(server):
+    hints = {t.name: t.annotations.open_world_hint for t in await server.list_tools()}
+    assert hints == {name: name in OPEN_WORLD for name in READ_ONLY | set(WRITES)}
 
 
 async def test_every_parameter_is_described_in_the_schema(server):
     bare = [f"{t.name}.{p}" for t in await server.list_tools()
-            for p, schema in t.inputSchema.get("properties", {}).items()
+            for p, schema in t.input_schema.get("properties", {}).items()
             if len(schema.get("description", "")) < 20]
     assert bare == []
 
@@ -121,8 +130,7 @@ async def test_a_mandate_template_without_dates_is_valid_today(server):
     monkey_now = datetime.datetime.now(datetime.timezone.utc)
     content = await server.call_tool("ads_mandate_template",
                                      {"account_ids": ["ENTITY1"], "brands": ["Acme"]})
-    blocks = content[0] if isinstance(content, tuple) else content
-    profile = json.loads(blocks[0].text)["profile"]
+    profile = json.loads(content.content[0].text)["profile"]
 
     def at(v):
         return datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(

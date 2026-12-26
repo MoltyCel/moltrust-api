@@ -7,9 +7,9 @@ Deployed behind nginx at https://api.moltrust.ch/mcp
 Includes MoltGuard integrity tools (7 additional tools).
 """
 
+import logging
 import os
 import sys
-from importlib.metadata import version as _package_version
 
 # Use local REST API to avoid round-tripping through nginx
 os.environ.setdefault("MOLTRUST_API_URL", "http://127.0.0.1:8000")
@@ -31,7 +31,7 @@ from moltguard_mcp_tools import MOLTGUARD_URL, register_moltguard_tools  # noqa:
 # where nginx proxies to MoltGuard. Here the base is the API port, which has no
 # /guard route: every one of those calls answered 404 (82 in 30 days, 25 of them
 # mt_skill_audit; ops AR-1027). The same names in moltguard_mcp_tools do not
-# replace them, FastMCP keeps the first registration. An absolute prefix makes
+# replace them, the library keeps the first registration. An absolute prefix makes
 # httpx ignore the base and go where nginx would send the call.
 _package.GUARD_PREFIX = MOLTGUARD_URL
 
@@ -59,16 +59,10 @@ register_canary_tools(mcp)
 from caller_address import install as _name_the_caller  # noqa: E402
 _name_the_caller(mcp)
 
-# Override settings for HTTP deployment behind nginx
-# serverInfo.version in the initialize answer (ops REGISTRY-MCP, 01.12.2026).
-# FastMCP leaves it unset, and the low-level server then reports the version of
-# the mcp library (1.30.0). The server card and the MCP Registry carry the
-# package version, so the initialize answer does too.
-mcp._mcp_server.version = _package_version("moltrust-mcp-server")
-
-mcp.settings.host = "127.0.0.1"
-mcp.settings.port = 8002
-mcp.settings.streamable_http_path = "/mcp"
+# The library logs the text of every refusal at INFO, and that repeats what the
+# caller sent: a DID, an address. The journal gets crashes, with their traceback;
+# which tool was called and how it ended is in mcp_call_log.
+logging.getLogger("mcp.server.mcpserver.server").setLevel(logging.WARNING)
 
 # No session state (2026-10-09). Every client opened a session and almost
 # none closed it: ~34 new sessions an hour, ~1.640 per process lifetime against
@@ -76,22 +70,28 @@ mcp.settings.streamable_http_path = "/mcp"
 # every second night. No tool here uses session features (progress, sampling,
 # elicitation, server-initiated messages); they read the lifespan client and
 # the request headers, both available per request. What goes: Mcp-Session-Id
-# and the GET stream for server-to-client messages.
-mcp.settings.stateless_http = True
-
-# Allow nginx-proxied requests (default DNS rebinding protection
-# only allows localhost origins, but nginx sends Host: api.moltrust.ch)
-mcp.settings.transport_security = TransportSecuritySettings(
-    enable_dns_rebinding_protection=True,
-    allowed_hosts=["127.0.0.1:*", "localhost:*", "api.moltrust.ch"],
-    allowed_origins=[
-        "http://127.0.0.1:*",
-        "http://localhost:*",
-        "https://api.moltrust.ch",
-        "https://smithery.ai",
-        "https://server.smithery.ai",
-    ],
-)
+# and the GET stream for server-to-client messages. MCP 2026-07-28 has no
+# sessions; the switch is for the clients that speak an older version.
+#
+# transport_security: nginx sends Host: api.moltrust.ch, and without a list of its
+# own the library allows localhost only (DNS rebinding protection).
+HTTP_OPTIONS = {
+    "host": "127.0.0.1",
+    "port": 8002,
+    "streamable_http_path": "/mcp",
+    "stateless_http": True,
+    "transport_security": TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "api.moltrust.ch"],
+        allowed_origins=[
+            "http://127.0.0.1:*",
+            "http://localhost:*",
+            "https://api.moltrust.ch",
+            "https://smithery.ai",
+            "https://server.smithery.ai",
+        ],
+    ),
+}
 
 if __name__ == "__main__":
     # The access log must not carry ?api_key=...; see access_log_redaction.
@@ -101,4 +101,4 @@ if __name__ == "__main__":
     # mcp_call_log (ops ADOPT-7-MEASURE).
     from mcp_call_log import install as _count_calls  # noqa: E402
     _count_calls(mcp)
-    mcp.run(transport="streamable-http")
+    mcp.run(transport="streamable-http", **HTTP_OPTIONS)

@@ -9,13 +9,9 @@ import os
 from typing import Annotated, Any, Optional
 
 import httpx
+from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
-
-try:
-    from mcp.server.fastmcp import Context
-except ImportError:  # mcp 2.x renamed FastMCP; the hosted server runs 1.x (services/mcp_http.py)
-    Context = object
 
 from mcp_refusal import KEY_REQUIRED, Refused, next_step
 
@@ -26,7 +22,7 @@ _TRANSPORT: Optional[httpx.AsyncBaseTransport] = None
 
 
 class _Answer(BaseModel):
-    """FastMCP derives `outputSchema` from the subclasses and checks each answer
+    """The library derives `outputSchema` from the subclasses and checks each answer
     against it. Fields the API adds later pass through."""
     model_config = ConfigDict(extra="allow")
 
@@ -114,8 +110,10 @@ async def _call(method: str, path: str, key: str, *, params: Optional[dict] = No
 
 
 # Costs two credits, so a client should ask first (ops ARCADE-KATALOG-1223).
-COSTS_CREDITS = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False)
-READ_ONLY = ToolAnnotations(readOnlyHint=True)
+# open_world_hint is false: canaries and their events are records of ours.
+COSTS_CREDITS = ToolAnnotations(read_only_hint=False, destructive_hint=True,
+                                idempotent_hint=False, open_world_hint=False)
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 Limit = Annotated[int, Field(description="Entries per page, 1 to 200. Default 50.")]
 Offset = Annotated[int, Field(

@@ -1,13 +1,13 @@
 """MolTrust MCP Server - Trust Layer tools for AI assistants"""
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 import httpx
 
 API_URL = "https://api.moltrust.ch"
 import os
 API_KEY = os.environ.get("MOLTRUST_API_KEY", "")
 
-mcp = FastMCP("MolTrust", instructions="Trust Layer for the Agent Economy. Verify agent identities, check reputation, issue and verify W3C Verifiable Credentials.")
+mcp = MCPServer("MolTrust", instructions="Trust Layer for the Agent Economy. Verify agent identities, check reputation, issue and verify W3C Verifiable Credentials.")
 
 
 def _api(method, path, json=None):

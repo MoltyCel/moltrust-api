@@ -33,7 +33,7 @@ from moltrust_enforce.adapters.amazon_ads import (  # noqa: E402
     DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, GuardOutcome, build_mandate,
 )
 
-from mcp.server.fastmcp import Context  # noqa: E402
+from mcp.server.mcpserver import Context  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 from pydantic import Field  # noqa: E402
 
@@ -255,10 +255,12 @@ def _as_dict(outcome: GuardOutcome) -> dict:
     }
 
 
-READ_ONLY = ToolAnnotations(readOnlyHint=True)
+# open_world_hint is false for all three: none of them calls Amazon.
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 # Counts one check against the plan of the key. It moves no money and changes
 # nothing at Amazon.
-COUNTS_A_CHECK = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
+COUNTS_A_CHECK = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                 idempotent_hint=False, open_world_hint=False)
 
 # How long a mandate template without a date is valid. A fixed end date stood
 # here until 23.12.2026 and would have made every template expired from January.
