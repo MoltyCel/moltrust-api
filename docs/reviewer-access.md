@@ -37,7 +37,8 @@ free calls a month on the priced MoltGuard reads.
 |---|---|---|
 | Mail domain on the list, compared as a whole | `config/reviewer_domains.json` | 403 `domain_not_listed` |
 | Mails per address in 24 hours | 1 | 429 |
-| Mails per domain in 24 hours | 5 | 429 |
+| Mails per domain in 24 hours, from one caller network (IPv4 /24, IPv6 /48) | 3 | 429 |
+| Mails per domain in 24 hours, from all networks | 20 | 429 |
 | Accounts per domain at a time | 3 | 429 |
 | Validity of the code | 24 hours, works once | 404 |
 | Validity of the key | 30 days | 403 `Invalid API key` |
@@ -47,9 +48,10 @@ The most one domain can hold is 3 accounts with 6,000 credits. An ended key is
 switched off within ten minutes. Requests that were never claimed are deleted after
 two days.
 
-Anybody can use up the five mails a domain gets in a day, since the request carries no
-proof. The reviewer then writes to info@moltrust.ch. An address that asked for a test
-account can still sign up for its own free key.
+The request carries no proof, so the limit per network keeps one caller from using up
+the mails of a domain. Callers from seven networks together can still do it. The 429
+names info@moltrust.ch for that case. The network is stored as a hash and cleared after
+two days. An address that asked for a test account can still sign up for its own free key.
 
 ## Adding a catalog
 
