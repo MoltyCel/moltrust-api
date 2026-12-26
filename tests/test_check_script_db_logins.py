@@ -178,7 +178,7 @@ def test_unreadable_names_what_could_not_be_read(monkeypatch, capsys):
 
 
 def test_a_login_in_the_cron_line_itself_is_named(server, tmp_path, capsys):
-    """/etc/cron.d/moltrust-probe-gc until 26.12.2026: psql itself, no program to open."""
+    """Found in /etc/cron.d on 25.12.2026: psql itself, no program to open."""
     server["crontab"] = "0 1 * * * psql -h 127.0.0.1 -U moltstack -c 'select 1'\n"
     (tmp_path / "cron.d" / "probe-gc").write_text(
         "# psql -h localhost\n"
@@ -196,6 +196,14 @@ def test_a_cron_line_over_the_socket_is_silent(server, tmp_path, capsys):
     (tmp_path / "cron.d" / "probe-gc.bak").write_text("0 4 * * * moltstack psql -h localhost\n")
     assert scan.main([]) == 0
     assert capsys.readouterr().out.splitlines() == ["0"]
+
+
+def test_a_cron_file_that_cannot_be_read_is_a_finding(server, closed, tmp_path, capsys):
+    (tmp_path / "cron.d" / "root-only").write_text("0 4 * * * root true\n")
+    (tmp_path / "cron.d" / "root-only").chmod(0)
+    assert scan.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "~/cron.d/root-only: not readable (PermissionError)", "1"]
 
 
 def test_programs_the_system_cron_starts_are_read(server, tmp_path, capsys):
