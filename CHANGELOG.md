@@ -4,6 +4,50 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops KLASSEN-SWEEP-1219 — one spelling per wallet and DID, finite numbers, and a bridge signature that names the external DID
+
+Live since 27.12.2026:
+
+- `POST /identity/bridge`: the wallet signs a new message that names the
+  external DID. `GET /identity/nonce` returns it as `bridge_message_template`.
+  A signature over the binding message, which was used until now, gets `401`. A
+  `did:pkh` or `did:ethr` is bridged only by the address it names, another
+  wallet gets `403`.
+- `POST /identity/import-score`: `external_score` has to lie in the range of its
+  system, 0 to 1100 for `meeet` and 0 to 1 for the others. The answer names the
+  `weight` of the import, at most 0.3. Until now a self-reported score could
+  weigh up to 1.0.
+- One external DID is one bridge in every spelling: hex addresses of `did:ethr`
+  and `did:pkh` and the domain of `did:web` are stored in one form. A bridge
+  made before is still found under the spelling it was made with.
+- `POST /identity/bind` stores an EVM address in lower case, and the same wallet
+  in another spelling counts as the same wallet. `GET /wallet/{address}` and
+  `GET /identity/erc8004/{address}` find it in any spelling.
+- The number fields that the OpenAPI schema lists for a request body have to be
+  finite: `NaN`, `Infinity` and values too large for a double get `422`.
+- `PATCH /sports/fantasy/lineups/settle/{commitment_hash}`: `rank` and
+  `total_entries` start at 1, `rank` is not above `total_entries`, and score,
+  prize and percentile are bounded.
+- `POST /delegation/configure`: `delegation_permitted` has to be `true` or
+  `false` as JSON. A string such as `"false"` was read as permission until now
+  and gets `400`.
+- `POST /compliance/incident` converts an offset in `awareness_date` to UTC and
+  refuses a date in the future with `400`.
+
+Live since 25.12.2026:
+
+- `POST /skill/interaction-proof` answers `base_tx_hash: null`,
+  `anchored_at: null` and `anchor_status: "not_anchored"`. These proofs are not
+  anchored on Base, and the hash the route returned until then belonged to no
+  transaction. `evidence_hash` and its use in `/skill/endorse` are unchanged.
+- `POST /reseller/agents` binds a registered agent only when the request also
+  carries that agent's own key in `X-API-Key`, otherwise it answers `403`. A DID
+  that is not registered yet can be assigned ahead, as before.
+- `POST /identity/erc8004/register`, and `/identity/register` with
+  `erc8004: true`: the ERC-8004 entry counts against the daily limit of on-chain
+  writes. When the limit is used up, the DID is registered without the entry and
+  `erc8004.status` names the reason.
+
 ## Live with the deploy of ops MCP-V2-1225 — the MCP endpoint speaks 2026-07-28, and 45 of its 62 tools answer with fields
 
 - Live since 27.12.2026, at the hosted MCP endpoint
