@@ -53,10 +53,13 @@ async def anchor_did_public_key(did: str, public_key_hex: str) -> dict:
 async def main():
     conn = await asyncpg.connect(user="moltstack", database="moltstack")
     # platform=test agents are our own probes and never get an anchor from the
-    # productive key (app/anchor_guard.py); same normalisation as there.
+    # productive key (app/anchor_guard.py); same normalisation as there. For the
+    # agents of the basic version nothing is written to a blockchain at all
+    # (app/basic_version.py).
     agents = await conn.fetch(
         "SELECT did, public_key_hex FROM agents WHERE public_key_hex IS NOT NULL AND key_anchor_tx IS NULL "
-        "AND lower(btrim(coalesce(platform, ''))) <> 'test'"
+        "AND lower(btrim(coalesce(platform, ''))) <> 'test' "
+        "AND NOT EXISTS (SELECT 1 FROM basic_version_agents b WHERE b.did = agents.did)"
     )
     print(f"Anchoring {len(agents)} existing agent keys...")
     for agent in agents:

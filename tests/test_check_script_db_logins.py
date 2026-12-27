@@ -42,6 +42,8 @@ def test_the_scan_reads_the_programs_cron_starts():
 @pytest.mark.parametrize("suffix, source", [
     (".py", 'asyncpg.connect(host="localhost", user="x")'),
     (".py", 'psycopg2.connect(host=os.environ.get("DB_HOST", "127.0.0.1"))'),
+    (".py", 'DB = dict(host="localhost", database="x", user="x")'),
+    (".py", 'DB = {"host": "localhost", "user": "x"}'),
     (".py", 'run(["psql", "-h", "localhost", "-U", "x"])'),
     (".py", 'run(["pg_dump", "--host=localhost", "x"])'),
     (".py", 'run(["psql", "-h", os.environ.get("DB_HOST", "localhost"), "-U", "x"])'),
@@ -71,6 +73,8 @@ def test_a_network_or_password_login_is_found(suffix, source):
     (".py", 'DSN = "dbname=x user=x"'),
     (".py", 'httpx.get("http://localhost:8000/health")'),
     (".py", 'redis.connect(host="localhost")'),
+    (".py", 'SMTP = dict(host="localhost", port=25)'),
+    (".py", 'SMTP = {"host": "localhost", "port": 25}'),
     (".py", '"""Until 23.12.2026: psql -h localhost, with MOLTSTACK_DB_PW."""'),
     (".py", '# asyncpg.connect(host="localhost")'),
     (".sh", '# psql -h localhost\npsql -U x -d x -c "$1"'),
@@ -81,6 +85,33 @@ def test_a_network_or_password_login_is_found(suffix, source):
 ])
 def test_the_socket_and_other_services_are_silent(suffix, source):
     assert scan.logins(source, suffix) == []
+
+
+# ── tests the server runs ──
+
+def test_tests_an_invariant_starts_are_read_with_their_imports(tmp_path, monkeypatch):
+    """c-delegation-chain-ends-at-root, red since the role has no password: the
+    login stood in the module its test imports the fixture from."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "docs" / "invariants").mkdir(parents=True)
+    for name, source in {
+        "conftest": "", "test_a": "from tests.test_b import conn\n",
+        "test_b": "from tests import helper\n", "helper": "",
+        "test_ci_only": 'asyncpg.connect(host="localhost")\n',
+    }.items():
+        (tmp_path / "tests" / f"{name}.py").write_text(source)
+    (tmp_path / "docs" / "invariants" / "c-a.yaml").write_text(
+        "abfrage:\n  art: shell\n  wert: python -m pytest -q tests/test_a.py\n"
+        "herkunft: held by tests/test_ci_only.py in CI\n")
+    monkeypatch.setattr(scan, "REPO", tmp_path)
+    assert {p.stem for p in scan.selftest_tests()} == {"conftest", "test_a", "test_b", "helper"}
+
+
+def test_the_tests_the_server_runs_log_in_over_the_socket():
+    files = scan.selftest_tests()
+    assert REPO / "tests" / "test_delegation_chain.py" in files
+    assert [f"{p.name}:{line} {what}" for p in files
+            for line, what in scan.logins(p.read_text(encoding="utf-8"), ".py")] == []
 
 
 # ── programs outside the repo ──

@@ -4,6 +4,28 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops CHINA-BASIC-1226 — registration without a blockchain, and a plan covers the agent whose key bought it
+
+- Live since 26.12.2026. `POST /identity/register-pop` takes the field `anchor`.
+  `base` is the default and changes nothing. `none` selects the basic version:
+  the same DID and the same signed credential, and MolTrust never writes
+  anything about this agent to a blockchain. The choice is made once per key.
+- `GET /identity/register-challenge?anchor=none` names the next steps for it.
+- `GET /identity/verify/{did}`, `/identity/key/{did}`, `/skill/trust-score/{did}`,
+  `/trust/gate/{did}`, `/a2a/agent-card/{did}` and `POST /credentials/verify`
+  carry `basic_version` for such an agent, `/identity/resolve/{did}` carries
+  `metadata.basicVersion`. The answers for all other agents are unchanged.
+- The anchor of its credentials has the status `not_anchored`, with
+  `reason: basic_version`, and its interaction records show `not_anchored` as
+  well. `pending` still means that an anchor follows.
+- Such an agent has no hourly free calls, no monthly credits and no free further
+  credential. `403 not_in_basic_version` answers a call that needs an agent plan,
+  and a call that needs a blockchain, which no plan adds.
+- An agent registered with `POST /identity/register-pop` or
+  `/identity/register-usage` that bought Base or Scale with its own key was not
+  covered by that plan, and its calls went on costing credits. The plan covers
+  it now.
+
 ## Live with the deploy of ops FIX-API-WIEDERHOLUNG-1225 — a paid call sent again with the same Idempotency-Key is charged and run once
 
 - Live since 25.12.2026. The 21 routes that cost credits take the header
@@ -228,6 +250,20 @@ deprecated field goes away.
 - The other tools of the endpoint come from the `moltrust-mcp-server` package and
   change with a later release of it.
 
+## Live with the deploy of ops FIX-SIGNUP-MAIL-1224 — `/auth/signup` issues a key on every call
+
+- Live since 25.12.2026. `POST /auth/signup` no longer looks up the mail address.
+  Every call answers `status: created` with a new key and an account of its own.
+  Until now a second signup with the same address, also written as
+  `name+tag@`, answered `status: exists` without a key.
+- Existing keys keep working.
+- The notice at 80 % of the monthly receipt quota goes only to an address
+  confirmed for that account. An unconfirmed address gets a confirmation link in
+  its place; once the address is confirmed, the next counted receipt sends the
+  notice.
+- `POST /billing/checkout` answers `429` when one network has already had five
+  confirmation links sent to the same mail address within 24 hours.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first
@@ -257,6 +293,15 @@ deprecated field goes away.
 - At most 32 names are listed, each cut after 64 characters;
   `ignored_fields_total` gives the count when there were more. Values are never
   repeated.
+
+## Live with the deploy of ops ARCADE-KATALOG-1223 — test accounts for catalog reviewers
+
+- Live since 24.12.2026. `POST /auth/reviewer-access` with an address at the mail
+  domain of a listed MCP catalog sends a one-time code to that mailbox (202).
+  `POST /auth/reviewer-access/claim` with the code returns a DID, an API key for
+  30 days and 2,000 credits. Domains that are not listed get 403
+  `domain_not_listed`. Limits: `docs/reviewer-access.md`.
+- `POST /credits/transfer` refuses a transfer out of such an account with 402.
 
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 

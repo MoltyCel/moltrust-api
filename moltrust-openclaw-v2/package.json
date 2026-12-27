@@ -28,6 +28,7 @@
   "types": "dist/index.d.ts",
   "files": [
     "dist",
+    "assets/icon.png",
     "openclaw.plugin.json",
     "LICENSE",
     "README.md",

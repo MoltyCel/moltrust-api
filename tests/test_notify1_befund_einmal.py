@@ -87,6 +87,9 @@ def test_drosseln_false_delivers_the_same_text_again(monkeypatch, tmp_path):
     monkeypatch.setattr(n, "telegram_allowed", lambda *a, **k: True)
     monkeypatch.setattr(n, "_resolve", lambda name: "x")
     monkeypatch.setattr(n, "chat_id_for", lambda channel: "1")
+    # The unit job runs with --noconftest, without the fixed noon of
+    # tests/conftest.py. Quiet hours would hold the text from 22:00 to 07:00.
+    monkeypatch.setenv("MOLTRUST_NACHTRUHE_JETZT", "2026-12-24T11:00:00Z")
     posted = []
 
     class _R:

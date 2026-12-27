@@ -129,6 +129,26 @@ async def link_agent(conn, did, payer_ref):
     )
 
 
+async def link_buyer(conn, payer_ref) -> str | None:
+    """The agent whose key bought the plan belongs to the account that pays.
+
+    A keyed registration records its agent (app/slot_gate.py). An agent that
+    registered without an account (/identity/register-pop, register-usage) got
+    its account only at the checkout, and nothing tied the two together: the plan
+    was paid and active_payer_for_did found no payer, so the calls went on
+    costing credits (ops CHINA-BASIC-1226). Only for an account without an agent,
+    so no slot limit is passed. Returns the DID that was linked.
+    """
+    if not payer_ref or await count_agents(conn, payer_ref):
+        return None
+    did = await conn.fetchval(
+        "SELECT owner_did FROM api_keys WHERE payer_ref = $1 AND owner_did IS NOT NULL "
+        "AND active ORDER BY created_at LIMIT 1", payer_ref)
+    if did:
+        await link_agent(conn, did, payer_ref)
+    return did
+
+
 async def count_agents(conn, payer_ref):
     return await conn.fetchval(
         "SELECT count(*) FROM agent_payer WHERE payer_ref = $1", payer_ref
