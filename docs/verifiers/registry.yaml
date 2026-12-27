@@ -205,6 +205,18 @@ verifiers:
     trusted:
       credential: signed
       issuer_key: "compared:verify key and issuer DID document passed by the caller"
+  - id: api-data-integrity-proof
+    file: app/crypto/data_integrity.py
+    function: problem
+    primitive: nacl VerifyKey.verify
+    signed: [document, created, verificationMethod, proofPurpose, context]
+    trusted:
+      document: signed
+      created: signed
+      verificationMethod: "compared:key ids of the verify key, passed by the caller (equality)"
+      proofPurpose: "compared:assertionMethod"
+      context: "compared:@context of the document"
+      proofValue: "compared:its one accepted spelling (signature_bytes)"
   - id: api-credential-verify
     file: app/credentials.py
     function: verify_credential
