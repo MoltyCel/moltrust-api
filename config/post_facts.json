@@ -102,8 +102,12 @@
       "text": "Certificate Transparency uses Merkle trees to prove that a log contains everything an earlier state of it contained.",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "Merkle Trees, which can be used to efficiently prove that any particular instance of the log is a superset of any particular previous instance"}
     },
+    "log-limit": {
+      "text": "The logs of Certificate Transparency do not prevent a wrongly issued certificate by themselves.",
+      "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "The logs do not themselves prevent misissuance, but they ensure that interested parties (particularly those named in certificates) can detect such misissuance."}
+    },
     "log-detect": {
-      "text": "The logs of Certificate Transparency do not prevent a wrongly issued certificate, and they let the parties named in it detect the mistake.",
+      "text": "The logs of Certificate Transparency let the parties named in a certificate detect that it was wrongly issued.",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "The logs do not themselves prevent misissuance, but they ensure that interested parties (particularly those named in certificates) can detect such misissuance."}
     },
     "chain-links": {
@@ -149,7 +153,7 @@
     "what a registration proves about an agent": ["did-parts", "did-control", "register-challenge", "register-signature", "register-derived"],
     "a verified credential and the truth of its claims": ["vc-tamper", "vc-truth", "vc-direct-trust", "registration-8004", "capabilities-8004", "revocation-public"],
     "what to answer when there is no score yet": ["sybil-8004", "score-withheld", "gate-withheld", "gate-unknown", "gate-minimum"],
-    "how a changed record is found after anchoring": ["record-leaf", "record-proof", "record-mismatch", "log-append", "log-detect"],
+    "how a changed record is found after anchoring": ["record-leaf", "record-proof", "record-mismatch", "log-append", "log-limit", "log-detect"],
     "what is checked in a delegation chain": ["chain-size", "chain-links", "chain-record", "chain-depth", "chain-limit", "revocation-public"],
     "why agent keys use Ed25519": ["eddsa-size", "eddsa-deterministic", "register-signature", "register-derived"]
   }
