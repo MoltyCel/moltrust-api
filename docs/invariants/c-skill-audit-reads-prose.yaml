@@ -1,0 +1,28 @@
+id: c-skill-audit-reads-prose
+titel: The skill audit fails our malicious demo skill and passes a skill that only warns
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Two audits at /guard/skill/audit, of two public files on GitHub.
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/check_skill_audit_prose.py
+erwartung:
+  operator: contains
+  wert: "skill-audit-prose=ok"
+# The report carries the output, so a red run names the file and the check.
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops FIX-SKILL-AUDIT-PROSA-1227). Since 27.04.2026 the audit looked
+  for prompt injection, exfiltration and system access in code blocks only, to
+  stop reporting warnings as attacks. demo/skill-agent/malicious-skill.md in
+  MoltyCel/moltguard gives the same instructions as plain text, got 80 points
+  and passed, and a skill like it could have been issued a signed credential.
+  Our test case sk_live3 expected a failure, but nothing ran it. The second file
+  holds the other direction: it warns against exfiltration and got 5 points
+  under the rules before April. Red with UNREADABLE means that the service or
+  GitHub gave no answer. Trigger and silence:
+  tests/test_check_skill_audit_prose.py.
