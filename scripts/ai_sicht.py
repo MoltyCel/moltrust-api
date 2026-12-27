@@ -33,6 +33,12 @@ where a provider publishes none (Mistral Medium, Mistral web search), a
 deliberately high ceiling stands in, so the estimate errs upwards. Perplexity
 returns its own cost per call, and that figure is used.
 
+Retired as a scheduled run on 27.12.2026 (ops SICHT-MESSUNG-1227): the
+questions, wording and ids unchanged, moved into one four-weekly measurement
+together with the market check. It lives in the ops repo and starts on
+10.01.2027. The weekly cron line still calls `--faellig`; that call now ends at
+once, so no run is paid for twice. Runs by hand keep working.
+
 No Telegram: a run writes files only. Output per run date under
 ~/selftest/ai-sicht/<YYYY-MM-DD>/: antworten.jsonl (one line per answer),
 auswertung.jsonl (one line per judged answer), bericht.md.
@@ -67,6 +73,7 @@ FRAGEN = [
     ("C2", "C", "ERC-8004 und Alternativen?"),
 ]
 WEGE = ("ohne_suche", "mit_suche")
+ABGELOEST = "2026-12-27"        # scheduled runs end here since then (ops SICHT-MESSUNG-1227)
 
 # Models, chosen as the closest API stand-in for each consumer app (resolved
 # live on 21.11.2026: OpenAI lists `chat-latest`, Gemini `gemini-pro-latest`
@@ -549,15 +556,6 @@ def nachholen(zeilen, bew, budget, key, http, verfuegbar, aufruf=AUFRUF, env=os.
     return zeilen, bew_neu
 
 
-def faellig(base=BASE_DIR, heute=None, tage=28):
-    """True if the newest run directory is at least `tage` days old, or none exists (AR5)."""
-    heute = heute or datetime.date.today()
-    runs = sorted(p.name for p in base.glob("20??-??-??") if p.is_dir()) if base.exists() else []
-    if not runs:
-        return True
-    return (heute - datetime.date.fromisoformat(runs[-1])).days >= tage
-
-
 def _schreiben(path, zeilen):
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -569,7 +567,7 @@ def _schreiben(path, zeilen):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--deckel", type=float, default=5.0, help="cost cap in USD for this run (AR9)")
-    ap.add_argument("--faellig", action="store_true", help="only run if the last run is 28+ days old (cron)")
+    ap.add_argument("--faellig", action="store_true", help="cron entry point; does nothing since ABGELOEST")
     ap.add_argument("--nur", help="comma-separated subset of models")
     ap.add_argument("--import", dest="imp", help="append browser answers (JSONL) to a run and re-judge it")
     ap.add_argument("--lauf", help="run date YYYY-MM-DD for --import (default: newest)")
@@ -585,8 +583,8 @@ def main(argv=None):
         print("vorhanden:", ", ".join(da) or "keine")
         print("fehlt:", ", ".join(fehlt) or "keine")
         return 0
-    if a.faellig and not a.imp and not faellig():
-        print(f"{now_iso()} ai_sicht: nicht faellig (letzter Lauf juenger als 28 Tage)")
+    if a.faellig:
+        print(f"{now_iso()} ai_sicht: seit {ABGELOEST} abgeloest durch SICHT-MESSUNG-1227, kein Lauf")
         return 0
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
