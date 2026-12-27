@@ -25,6 +25,7 @@ for p in (str(REPO), str(REPO / "agents")):
 
 import ambassador  # noqa: E402
 from agents import watchdog as wd  # noqa: E402
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 10, 16, 13, 0, tzinfo=UTC)

@@ -10,6 +10,8 @@ import sys
 
 import httpx
 import pytest
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "services"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sdk", "python", "src"))
@@ -38,7 +40,7 @@ def tools():
 
 
 def run(coro):
-    return json.loads(asyncio.run(coro))
+    return asyncio.run(coro)
 
 
 def refused(coro):
@@ -140,12 +142,65 @@ def test_run_check_gives_the_kernel_verdict(tools, value, expected):
     assert d["checks"][0]["core_digest"].startswith("sha256:")
 
 
+@pytest.mark.parametrize("status,body,named", [
+    (402, {"error": "ads_plan_verdicts_exhausted",
+           "message": "The free plan includes 1000 ads verdicts per calendar month (UTC); "
+                      "2026-12 is used up."}, "The free plan includes 1000 ads verdicts"),
+    (503, {"detail": "database unavailable"}, "database unavailable"),
+])
+def test_run_check_names_the_http_error(tools, status, body, named):
+    """ops FIX-ADS-GRUND-1223: the plan limit read "server verdict DENY does not recompute"."""
+    refusing = EnforceClient("https://local", api_key="k", transport=httpx.MockTransport(
+        lambda _request: httpx.Response(status, json=body)))
+    d = ads.run_check("k", template(tools)["profile"],
+                      "campaign_management-update_campaign_budget", budget_args(150.0), CTX,
+                      client=refusing)
+    assert d["disposition"] == "forbid" and d["next"] == "do not send the call"
+    for reason in (d["reason"], d["checks"][0]["reason"]):
+        assert f"HTTP {status}" in reason and named in reason
+        assert "does not recompute" not in reason
+
+
 def test_run_check_forbids_access_tools(tools):
     profile = template(tools)["profile"]
     d = ads.run_check("k", profile, "user_permissions-update_user_permissions",
                       {"body": {"accessRequestedAccount": {"advertiserAccountId": "ENTITY1ABC"}}},
                       CTX, client=kernel_client())
     assert d["disposition"] == "forbid" and d["next"] == "do not send the call"
+
+
+async def test_the_tools_answer_with_the_fields_they_announce(tools, monkeypatch):
+    """ops MCP-V2-1225: the client session checks each answer against the announced schema."""
+    monkeypatch.setattr(ads, "_request_api_key", lambda ctx: "k")
+    monkeypatch.setattr(ads, "EnforceClient", lambda *a, **kw: kernel_client())
+    server = MCPServer("test")
+    ads.register_ads_tools(server)
+    async with Client(server) as client:
+        for t in (await client.list_tools()).tools:
+            fields = t.output_schema["properties"]
+            assert set(fields) != {"result"}, t.name
+            assert [f for f, s in fields.items() if not (
+                s.get("description") or "$ref" in s.get("items", {}))] == [], t.name
+        onboard = await client.call_tool("ads_onboard", {})
+        built = await client.call_tool("ads_mandate_template", template_args())
+        checked = await client.call_tool("ads_check", {
+            "profile": built.structured_content["profile"], "context": CTX,
+            "tool": "campaign_management-update_campaign_budget",
+            "arguments": budget_args(300.0)})
+        access = await client.call_tool("ads_check", {
+            "profile": built.structured_content["profile"], "context": CTX,
+            "tool": "user_permissions-update_user_permissions",
+            "arguments": {"body": {"accessRequestedAccount": {
+                "advertiserAccountId": "ENTITY1ABC"}}}})
+    assert onboard.structured_content == ads.ONBOARDING
+    assert built.structured_content == await tools["ads_mandate_template"](**template_args())
+    assert checked.structured_content["disposition"] == "hold"
+    assert checked.structured_content["checks"][0]["item"] == "C1"
+    assert access.structured_content["disposition"] == "forbid"
+    for r in (onboard, built, checked, access):
+        assert r.is_error is False
+        # The text block stays, for clients that read only that.
+        assert json.loads(r.content[0].text) == r.structured_content
 
 
 def test_plain_arguments_pass_the_gate():

@@ -23,9 +23,12 @@ from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger("moltrust")
 
-# Where genuine submissions are announced. Not the public info@ address: this
-# is the human who actually triages enquiries.
-CONTACT_RECIPIENT = "kersten.kroehl@cryptokri.ch"
+# Where genuine submissions are announced: the mailbox the reseller form uses as
+# well. The mail agent reads it and tells Lars the number of the submission, and
+# agents/form_mail_retention.py deletes the mail after twelve months. The former
+# recipient, a mailbox outside moltrust.ch, was out of reach for both
+# (ops FIX-FORMULAR-KOPIEN-1223).
+CONTACT_RECIPIENT = "info@moltrust.ch"
 
 # Mirrors the client-side rules in contact.html, with server-side upper bounds
 # the browser does not enforce.

@@ -6,11 +6,13 @@ audit (docs/pqc-rollout-audit.md, K2) found six consumers that fail on a
 hybrid credential and a verifier that needed the ML-DSA *private* key to check
 one. This file holds the tests for the acceptance criteria:
 
-- K5 Schweigeprobe: without the request the credential is byte-identical to
-  the one origin/main produced (tests/vectors/pqc_w2_ed25519_default.json,
-  generated from origin/main cc176dbe with oqs absent, as on production), even
-  with ML-DSA keys configured. With the request and no way to sign the ML-DSA
-  leg: HybridUnavailable with a reason, never an Ed25519-only credential.
+- K5 Schweigeprobe: without the request the credential is the same whether or
+  not ML-DSA keys are configured. Until ops FIX-NACHWEIS-FORMAT-1223 it was
+  byte-identical to tests/vectors/pqc_w2_ed25519_default.json, generated from
+  origin/main cc176dbe; since then it carries an eddsa-jcs-2022 proof, and the
+  file stands for the credentials issued before, which keep verifying. With
+  the request and no way to sign the ML-DSA leg: HybridUnavailable with a
+  reason, never an Ed25519-only credential.
 - K3 verify-only: the ML-DSA key comes from the issuer DID document. Audit
   configurations A (no DILITHIUM_* at all), B (public key only) and C
   (Ed25519-only verifier that drops the second proof).
@@ -112,20 +114,22 @@ def _hybrid_vc(monkeypatch):
 # K5: opt-in and Schweigeprobe
 # ---------------------------------------------------------------------------
 
-def test_default_is_byte_identical_to_main_without_keys():
-    from app.crypto import hybrid
-    out = hybrid.dual_sign(_golden_input(), _key())
-    assert json.dumps(out, separators=(",", ":")) + "\n" == GOLDEN.read_text()
-
-
-def test_default_is_byte_identical_to_main_with_keys_configured(monkeypatch):
+def test_default_is_the_same_with_and_without_keys_configured(monkeypatch):
     """Keys and backend present, no request: still the Ed25519 credential."""
     from app.crypto import hybrid
+    without_keys = hybrid.dual_sign(_golden_input(), _key())
+    assert without_keys["proof"]["cryptosuite"] == "eddsa-jcs-2022"
     _stub_backend(monkeypatch)
-    out = hybrid.dual_sign(_golden_input(), _key())
-    assert json.dumps(out, separators=(",", ":")) + "\n" == GOLDEN.read_text()
-    out = hybrid.dual_sign(_golden_input(), _key(), hybrid=False)
-    assert json.dumps(out, separators=(",", ":")) + "\n" == GOLDEN.read_text()
+    assert hybrid.dual_sign(_golden_input(), _key()) == without_keys
+    assert hybrid.dual_sign(_golden_input(), _key(), hybrid=False) == without_keys
+
+
+def test_the_ed25519_leg_of_a_hybrid_credential_is_unchanged(monkeypatch):
+    """Rebuilt here the way it was signed before FIX-NACHWEIS-FORMAT-1223."""
+    import jcs
+    vc = _hybrid_vc(monkeypatch)
+    skeleton = {**vc, "proof": [{**p, "proofValue": ""} for p in vc["proof"]]}
+    assert vc["proof"][0]["proofValue"] == _key().sign(jcs.canonicalize(skeleton)).signature.hex()
 
 
 def test_hybrid_on_request_carries_both_proofs(monkeypatch):
@@ -175,9 +179,11 @@ def test_issue_credential_threads_the_request(monkeypatch):
     _stub_backend(monkeypatch)
     plain = credentials.issue_credential("did:moltrust:0123456789abcdef", "AgentTrustCredential", {})
     assert isinstance(plain["proof"], dict)
+    assert plain["@context"][1].endswith("/contexts/trust/v2")
     both = credentials.issue_credential("did:moltrust:0123456789abcdef", "AgentTrustCredential", {},
                                         hybrid=True)
     assert isinstance(both["proof"], list) and len(both["proof"]) == 2
+    assert both["@context"][1].endswith("/contexts/trust/v1")
 
 
 def test_backend_check_never_imports_oqs_without_native_library(monkeypatch):

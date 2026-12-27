@@ -115,7 +115,8 @@ def _save_state(state: dict) -> None:
 def run_checks() -> list:
     """Validate every endpoint and classify each against the last known state.
 
-    Each result carries ``ok`` (False means alert), ``changed`` (the state
+    Each result carries ``ok`` (False means alert, None means the validator
+    gave no answer), ``changed`` (the state
     differs from the previous run) and a one-line ``detail``.
     """
     previous = _load_state()
@@ -126,7 +127,7 @@ def run_checks() -> list:
         res = validate(url)
         if "unverifiable" in res:
             results.append({
-                "name": name, "ok": True, "unverifiable": True, "changed": False,
+                "name": name, "ok": None, "unverifiable": True, "changed": False,
                 "detail": res["unverifiable"],
             })
             # Keep the previous state: an unreachable validator must not erase
@@ -177,7 +178,7 @@ def main() -> int:
                 mark = "ok" if r["ok"] else "DRIFT"
             print(f"[{mark:5}] {r['name']:13} {r['detail']}")
 
-    if any(not r["ok"] for r in results):
+    if any(r["ok"] is False for r in results):
         return 1
     if all(r.get("unverifiable") for r in results):
         return 2

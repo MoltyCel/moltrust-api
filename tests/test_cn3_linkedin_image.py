@@ -15,6 +15,7 @@ import pytest
 
 from agents import linkedin_post as lp
 from agents import reply_radar as rr
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 SOCIAL = pathlib.Path(__file__).resolve().parents[1] / "docs" / "assets-src" / "social"
 # sha256 of the files Lars handed over (ops CN3, Stand 2026-11-04).

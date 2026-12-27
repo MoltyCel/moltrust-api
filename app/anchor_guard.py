@@ -19,7 +19,8 @@ Two kinds of route reach the productive signer:
   app/main.py, which call `is_test_platform`.
 - routes acting for an agent that already exists (sports commits, signal
   provider registration, music credentials, /anchors/batch, ratings and
-  ERC-8004 validation feedback). The request carries no platform, so the doors
+  ERC-8004 validation feedback), and the scheduled anchors of the skill
+  credentials (app/skill_anchor.py). There is no platform in hand, so the doors
   for these (`anchor_for_agents`, `anchor_calldata_for_agents`,
   `reputation_feedback_for_agents`, `schedule_music_anchor`) look the platform
   up with `any_test_agent`: if any agent the transaction would be for is a test
@@ -29,6 +30,10 @@ Two signers have no route and so no door; each refuses a test agent itself:
 `erc8004_anchor.send_anchor` (platform passed in) and
 `erc8004_reputation.publish_verdict` (looks up the subject DID and the
 ERC-8004 ID with `any_test_agent` / `is_test_erc8004_agent`).
+
+An agent of the basic version (app/basic_version.py) never gets a transaction
+either. `skip_status` asks both questions, and every door for an existing agent
+goes through it.
 
 tests/test_test_platform_no_anchor.py pins that no function in the repo
 reaches a productive signer except through one of these doors (or a listed,
@@ -42,6 +47,7 @@ TEST_PLATFORM = "test"
 
 # The `status` a response carries when the anchor was skipped on purpose.
 ANCHOR_SKIPPED_TEST = "skipped: platform=test"
+ANCHOR_SKIPPED_BASIC = "skipped: basic version"
 ANCHOR_DONE = "anchored"
 # anchor_to_base answered None: key not configured, RPC down, budget exhausted.
 ANCHOR_NOT_DONE = "not_anchored"
@@ -101,6 +107,16 @@ async def any_test_agent(conn, dids) -> bool:
         if await is_test_agent(conn, did):
             return True
     return False
+
+
+async def skip_status(conn, dids) -> str | None:
+    """Why nothing is signed for `dids`, or None when a transaction may be sent."""
+    from app.basic_version import any_basic
+    if await any_test_agent(conn, dids):
+        return ANCHOR_SKIPPED_TEST
+    if await any_basic(conn, dids):
+        return ANCHOR_SKIPPED_BASIC
+    return None
 
 
 async def is_test_erc8004_agent(conn, agent_id) -> bool:

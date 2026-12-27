@@ -13,15 +13,15 @@ zusammenzufassen. Die Vorgabe dazu war am 26.09. um 19:14 erteilt worden.
 **Ein Fremdabruf innerhalb des Fensters:**
 
 ```
-104.28.203.246  27/Sep/2026:13:16:11 +0000  GET /registry-proof.html  200   43 570 B  "curl/8.5.0"
-104.28.235.246  27/Sep/2026:13:16:21 +0000  GET /registry-proof.json  200  234 029 B  "curl/8.5.0"
+[Adresse 1]  27/Sep/2026:13:16:11 +0000  GET /registry-proof.html  200   43 570 B  "curl/8.5.0"
+[Adresse 2]  27/Sep/2026:13:16:21 +0000  GET /registry-proof.json  200  234 029 B  "curl/8.5.0"
 ```
 
 Zehn Sekunden auseinander, kein Referrer, je genau ein Treffer dieser IPs im
-gesamten Log. `104.28.0.0/16` gehört Cloudflare. Die 234 029 Byte sind die
+gesamten Log. Beide Adressen gehören Cloudflare; hier stehen sie seit dem
+25.12.2026 nicht mehr (ops FIX-AUSWERTUNG-NETZE-1224). Die 234 029 Byte sind die
 exponierte Fassung; der Abruf hat sie vollständig erhalten. Die übrigen 16
-Treffer auf `registry-proof.*` stammen von `9.246.15.224`, unserem eigenen
-Anschluss.
+Treffer auf `registry-proof.*` stammen von unserem eigenen Anschluss.
 
 ## Ursache
 

@@ -1,0 +1,27 @@
+id: f-pots-match-the-rules
+titel: The monthly pots in wallet_reconcile.py carry the figures CLAUDE.md states
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    out=$(venv/bin/python -m scripts.check_pot_rules 2>/dev/null)
+    printf '%s\n' "${out:-UNREADABLE no answer}"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-TOPF-50-1225). The 2027 defect pot was raised from 20 to
+  50 USDC a month on 16.12.2026. Nine days later wallet_reconcile.py still had
+  20 and a cap of 60, and the January payouts would have stopped on 01.01.2027
+  with "Monatsbudget im Code 20.0 < 35.0". A dry run found it, no check did.
+  This one compares amount, period and cap of every monthly pot with its rule in
+  CLAUDE.md, and the cap with amount times months. It cannot see a decision that
+  reached neither file; whoever records one changes both in the same PR. Test:
+  tests/test_check_pot_rules.py.

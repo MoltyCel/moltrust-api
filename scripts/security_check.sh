@@ -405,6 +405,7 @@ fi
 
 # 8c. Callers who get ONLY 404s (>=5) and never a 200 in 24h — potential
 # discovery failures (they want an endpoint we don't serve). Info, not alert.
+# Own addresses are dropped by the rule of 8b (ops SEC-BERICHT-1227).
 DISC_FAIL=$(psql moltstack -t -A -F'|' -c "
 SELECT ip,
        COALESCE(MAX(user_agent), '?'),
@@ -416,8 +417,9 @@ WHERE ts > NOW() - INTERVAL '24 hours'
 GROUP BY ip
 HAVING COUNT(*) FILTER (WHERE status_code = 404) >= 5
    AND COUNT(*) FILTER (WHERE status_code = 200) = 0
-ORDER BY 3 DESC
-LIMIT 3;" 2>/dev/null || true)
+ORDER BY 3 DESC;" 2>/dev/null \
+  | python3 -I /home/moltstack/moltstack/scripts/security_http_errors.py --only-foreign \
+  | sed -n '1,3p' || true)
 
 if [ -n "$DISC_FAIL" ]; then
     log "[INFO]  Callers hitting only 404s (may not find us):"

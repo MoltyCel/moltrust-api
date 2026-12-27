@@ -26,6 +26,19 @@ request_log keeps addresses cut to /24, so "own" is the server's /24
 (RFC 1918) are own as well: no request from the internet arrives with one,
 and on 25.10. the docker bridge 172.17.0.0/24 sent 26 of the 52 probes of
 /identity/resolve/did:moltrust:0000000000000000.
+
+The networks reserved for documentation (RFC 5737, RFC 3849) are own for the
+same reason: nginx sets X-Real-IP from the connection, so only a check on this
+host can name one. On 27.12.2026 the report alerted on 25 answers 404 to
+scripts/check_base_history.py, which asks as 192.0.2.1 to see that a caller
+from outside is refused (ops SEC-BERICHT-1227).
+
+Two filters for the other readers of the same rule:
+
+    --own-checks    rows of calls with the User-Agent of our checks: the lines
+                    that would alert as foreign, then their number (invariant
+                    c-security-report-own-checks)
+    --only-foreign  rows that start with an address: the ones that are not own
 """
 from __future__ import annotations
 
@@ -38,7 +51,8 @@ NOT_ERRORS = {402}
 INFO_ONLY = {401, 429}
 OWN_NETS = [ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "::1/128", "46.225.175.0/24",
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")]
 MAX_LINES = 5
 
 
@@ -105,6 +119,35 @@ def report(rows, own=is_own) -> list[str]:
     return alerts[:MAX_LINES] + infos[:MAX_LINES]
 
 
-if __name__ == "__main__":
-    for line in report(parse(sys.stdin)):
+def own_checks_alerting(rows, own=is_own) -> list[str]:
+    """Lines the report would alert on although our own check made the calls.
+
+    A 5xx is left out: it alerts whoever asked, and it should.
+    """
+    return [line for line in report([r for r in rows if r[1] < 500], own)
+            if line.startswith("ALERT ")]
+
+
+def only_foreign(lines, own=is_own) -> list[str]:
+    return [line for line in (raw.rstrip("\n") for raw in lines)
+            if line and not own(line.split("|", 1)[0].strip())]
+
+
+def main(argv: list[str], stdin=sys.stdin) -> int:
+    if argv == ["--own-checks"]:
+        found = own_checks_alerting(parse(stdin))
+        out = [*found, str(len(found))]
+    elif argv == ["--only-foreign"]:
+        out = only_foreign(stdin)
+    elif not argv:
+        out = report(parse(stdin))
+    else:
+        print(f"unknown arguments: {argv}", file=sys.stderr)
+        return 2
+    for line in out:
         print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

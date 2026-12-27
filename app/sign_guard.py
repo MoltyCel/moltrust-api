@@ -36,7 +36,10 @@ def is_admin(request: Request) -> bool:
     """True when the request carries the configured admin key."""
     admin_key = request.headers.get("x-admin-key", "")
     expected = os.environ.get("ADMIN_KEY", "")
-    return bool(expected and admin_key and secrets.compare_digest(admin_key, expected))
+    # Bytes: compare_digest raises on a str outside ASCII, and a header may carry one.
+    return bool(expected and admin_key and secrets.compare_digest(
+        admin_key.encode("utf-8", "surrogateescape"),
+        expected.encode("utf-8", "surrogateescape")))
 
 
 async def caller_did(pool, api_key: str) -> str | None:

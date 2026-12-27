@@ -7,7 +7,7 @@ give. The tool has to name the reason MoltGuard gave.
 
 The whole server is loaded, not the one function, because two registrations
 carry this name: the moltrust-mcp-server package and moltguard_mcp_tools.py.
-FastMCP keeps the first and drops the second without an error, so a test of
+The library keeps the first and drops the second without an error, so a test of
 the function alone can pass while clients get the other one.
 
 No request leaves the machine and no port of the running service is used.
@@ -73,7 +73,7 @@ class _MoltGuard(BaseHTTPRequestHandler):
 
 
 def hosted_server(moltguard_url: str):
-    """The FastMCP instance services/mcp_http.py serves, pointed at `moltguard_url`."""
+    """The MCPServer instance services/mcp_http.py serves, pointed at `moltguard_url`."""
     sys.path.insert(0, str(SERVICES))
     import moltguard_mcp_tools
     # Before mcp_http is imported: it copies this value into the package.
@@ -83,9 +83,9 @@ def hosted_server(moltguard_url: str):
 
 
 async def _ask(server) -> dict[str, str]:
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp import Client
     out = {}
-    async with create_connected_server_and_client_session(server) as session:
+    async with Client(server) as session:
         for case in ANSWERS:
             result = await session.call_tool(TOOL, {"jws": case})
             out[case] = "\n".join(c.text for c in result.content)

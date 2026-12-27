@@ -197,8 +197,8 @@ Dokumenten stehen, die Lars gelesen hat.
 | Gespräch 06.10., Runden-Freigabe | 47 Gewinner aus Runde 3 | 10 Adressen auf 40 Plätzen | Die 47 ist `activated_counted` vom 05.10. Gewinner und aktivierte DIDs sind zwei Grundgesamtheiten |
 
 Der 32/29-Konflikt war nie ein Widerspruch in den Daten: **32** zählte DIDs mit
-Registrierungs-IP im `104.30.180.0/24`, **29** zählt aktivierte Agents über alle
-Eimer. Gleiche Zahlengröße, verschiedene Grundgesamtheiten. Beide Begriffe
+Registrierungs-IP in einem /24 von Cloudflare WARP, **29** zählt aktivierte
+Agents über alle Eimer. Gleiche Zahlengröße, verschiedene Grundgesamtheiten. Beide Begriffe
 stehen jetzt getrennt in `registry-proof.json` (`bucket` gegen
 `before_telemetry_cutoff`), damit die Verwechslung sich nicht wiederholt.
 

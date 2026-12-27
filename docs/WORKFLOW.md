@@ -22,17 +22,23 @@ Dieses Dokument definiert die Routinen, die solche Akkumulation verhindern. Es e
 **Konsequenz für Console-Diagnose:**
 - Posts vom MoltyCel-Account ≠ "Bot-Aktivität". Lars postet manuell via diesen Account.
 
-**Externe Posts (Stand 08.10.2026, ersetzt „Autonomes Bot-Posting ist seit 12.04.26 deaktiviert"):**
-Vier stehende Pipelines haben eine Dauerfreigabe von Lars (08.10.2026), sonst keine:
+**Externe Posts (Stand 26.12.2026, ops SOCIAL-FREIGABE-1226):**
+Keine Pipeline hat eine Dauerfreigabe. Jeder Beitrag, jede Antwort und jeder
+Artikel in einem sozialen Kanal braucht eine Freigabe von Lars zu genau diesem
+Kanal und Text (Lars, 26.12.2026: „kein automatisches Posten ohne meine
+Zustimmung"). Jede schreibende Funktion fragt vor dem Senden
+`app/social_release.py`; der Weg vom Entwurf zum Beitrag steht in
+`docs/social-release.md`. Die Dauerfreigabe vom 08.10.2026 ist aufgehoben. Sie
+galt für diese vier Pipelines, die seitdem nur noch Entwürfe vorlegen:
 
 - **Herald-Digest** — `agents/herald_v3.py digest`, täglich 12:00 UTC, X.
 - **Blog-Syndikation** — `agents/syndicate.py`, neuer Post (`*/30`) und Evergreen
-  (Di/Do 09:00 UTC), X und Bluesky. Postet nur mit `SYNDICATE_ARMED=1` in der
-  jeweiligen Cron-Zeile (nie in `~/.moltrust_secrets`).
+  (Di/Do 09:00 UTC), X und Bluesky. `SYNDICATE_ARMED` in der Cron-Zeile hat
+  seit dem 26.12.2026 keine Wirkung mehr.
 - **Weekly Proof** — `agents/proof_post.py`, sonntags, X.
 - **Ambassador** — `agents/ambassador.py`, alle 30 Minuten, Antworten auf Moltbook.
 
-Für alle vier gelten dieselben Bedingungen:
+Für ihre Entwürfe gelten weiter diese Bedingungen:
 
 | Bedingung | Herald | Syndikation | Weekly Proof | Ambassador |
 |---|---|---|---|---|
@@ -55,8 +61,8 @@ Syndikations-Posts vom 30.09. und 01.10. kamen genau so zustande.
 
 Die alte Zeile „seit 12.04.26 deaktiviert" stimmte ab dem 20.09.2026 nicht mehr
 (syndicate im Cron), und der Herald-Digest postet laut `data/x_posts.jsonl`
-mindestens seit dem 27.09.2026 täglich. Wer heute einen autonomen Post sieht,
-prüft zuerst, ob er aus einer der vier Pipelines stammt.
+mindestens seit dem 27.09.2026 täglich. Ein Beitrag ohne Freigabe von Lars ist
+seit dem 26.12.2026 ein Vorfall, gleich aus welchem Programm.
 
 Stand der letzten 30 Tage bei Aufnahme (08.10.2026): Weekly Proof 2 Posts
 (27.09., 04.10.), $0,40 laut `x_meter`; Ambassador 109 Antworten auf Moltbook
@@ -281,9 +287,9 @@ Wenn während des Sprints eine architektonische Mid-Course-Korrektur nötig ist 
 - [ ] STATUS.md update triggern
 - [ ] Sprint-Post-Deploy-Report in `docs/sprints/` schreiben (Stand, was funktioniert hat, was Backlog wurde)
 - [ ] **Discovery-Flächen synchron?** MCP-Tool oder A2A-Skill geändert → Listing nachziehen, sonst findet der Konsumenten-Agent die neue Capability nicht:
-    - **MCP-Katalog:** neues/entferntes Tool → Smithery-Listing **re-publishen** (`@moltrust/moltrust-mcp-server`, manuelle UI-Sequenz bzw. Schema-Re-Publish, siehe `docs/sprints/2026-05-12_smithery-v2-workflow.md`). Sonst listet Smithery weniger Tools als der Server exponiert (Fall 2026-07: Server 44 vs Smithery 39).
+    - **MCP-Katalog:** neues/entferntes Tool → offizielles MCP Registry und Glama nachziehen. Beide führen das Paket, die Registry über den Publish-Workflow von `moltrust-mcp-server`, Glama über das GitHub-Repo. Smithery entfällt, unser Eintrag dort ist entfernt (404 am 23.12.2026).
     - **Agent-Card:** neuer/entfernter Skill → `.well-known/agent-card.json` im Repo nachziehen, neu signieren, deployen. Der Watchdog vergleicht die Live-Karte ID für ID mit dieser Datei (ops WD-1027).
-    - **Erzwungen, nicht nur dokumentiert:** `agents/watchdog.py::check_discovery_drift` (täglich) gleicht `tools/list` (live Server) gegen die Smithery-Registry ab und die Card gegen die Baseline — Δ → Telegram.
+    - **Erzwungen, nicht nur dokumentiert:** `agents/watchdog.py::check_discovery_drift` vergleicht stündlich die Live-Card mit der Karte im Repo und montags Glama mit dem Paket; `check_registry_matches_pypi` vergleicht montags die MCP Registry mit PyPI. Abweichungen meldet der Watchdog.
 
 ### 4.2 Working-Tree-Hygiene
 
@@ -836,10 +842,13 @@ genannten Typ scheitert daran, prüfen konnte nur `verify_credential`.
   dem Signieren in das gespeicherte Credential. Ein so gespeichertes Credential
   besteht keinen Prüfer, auch `verify_credential` nicht.
 - **Korrektur:** Kontext in moltrust-web `contexts/trust/v1` (#308),
-  `eddsa-jcs-2022` für neue Credentials (moltrust-api #691, Spec
-  `docs/specs/2026-10-09_eddsa-jcs-2022-proof-SPEC.md`), Neuausstellung der
-  bestehenden danach (AQ3). Eine fremde Implementierung (Digital Bazaar) ist die
-  Gegenprobe, nicht `verify_credential` allein.
+  `eddsa-jcs-2022` für neue Credentials (ops FIX-NACHWEIS-FORMAT-1223, vorher
+  moltrust-api #691, Spec `docs/specs/2026-10-09_eddsa-jcs-2022-proof-SPEC.md`).
+  Sie nennen `contexts/trust/v2`, weil `trust/v1` neben dem neuen Proof nicht
+  als JSON-LD lesbar ist. Ältere und hybride Credentials bleiben gültig. Eine
+  fremde Implementierung (Digital Bazaar) ist die Gegenprobe, nicht
+  `verify_credential` allein; stündlich prüft
+  `docs/invariants/c-credential-proof-is-standard.yaml`.
 
 **Regel:** Ein Proof trägt den Typ des Verfahrens, mit dem er tatsächlich
 gerechnet wurde. Eine Änderung am Signierpfad gilt erst als fertig, wenn ein
@@ -899,6 +908,7 @@ Importieren oder Testen, darf damit nichts auslösen.
 - **2026-07-06 — V1.7**: **§15 defers an das kanonische Deploy-Runbook `moltrust-web/docs/website-deploy.md`** (neu adoptiert; Single Source of Truth). Dorthin gefaltet: §15.1 Host-Pinning-per-IP, exakter NOPASSWD-`install`-Scope, `deploy_page.sh --prebuilt`, §15.4 Content-Diff-Gate gegen `origin/main`, Per-Repo-PR-Mechanik (moltrust-web via gh; moltrust-api via GH_TOKEN/SSH). Neu dokumentiert: der **generierte-Index-Self-Heal-Contract** (Cron `/etc/cron.d/moltrust-blog-index` → `generate_blog_index.py`, */15 als root, regeneriert `blog/index.html` aus Post-Tags — `index.html` nie deployen, repo↔live-Index-Divergenz ist erwartet, kein Drift). GSC-Sitemap-Re-Submit = nicht-blockierender Report-Eintrag, kein Green-Path-Schritt. §15-Adoptionsnotiz korrigierte Ref §6.2→§15. Rein additiv/Pointer; keine bestehende §15-Regel entfernt.
 
 - **2026-06-30 — V1.6**: **§15 Web-Deploy (moltrust.ch / Blog)** — kanonisches Deploy-Runbook für die servierte Website. §15.1 Host-Mapping-Drift-Falle (`api.moltrust.ch` = `46.225.175.218` = `moltrust.ch`, EIN Server; `vcone` `178.104.48.73` ist eine andere VM mit **gleichem geklonten Hostname** `ubuntu-4gb-nbg1-1` — Host an IP/`sudo -n -l` festmachen, nie am Hostnamen; „Permission denied" → erst User prüfen). §15.2 Webroot `/var/www/html` (+ `/blog`) + **aktiver** NOPASSWD-`install`-Scope (bestätigt 30.06.26 — korrigiert die stale „nur vorgeschlagen"-Notiz). §15.3 4-Schritt-Ablauf (PR-Merge §11.1 → scp-Stage → install → Live-curl-Probe). §15.4 Diff-Gate gegen `origin/main` (nicht stale local). 30.06.26-Lehre: gemeldeter transparency.html-„Drift" war ein stale-local-main-Vergleichsartefakt, kein Server-Drift. Rein additiv; keine bestehende Regel geändert.
+- **2026-12-24 — V1.13**: **§16** Korrektur nachgetragen: neue Credentials mit `eddsa-jcs-2022` und `contexts/trust/v2`, Wächter c-credential-proof-is-standard.
 - **2026-10-10 — V1.12**: **§11.7** Nur `deploy.sh` fetcht im Checkout-Repository (auch nicht aus Arbeitsbäumen, sie teilen das `.git`); Reflog-Kennzeichen, 08:00-Zeile, eine Wiederholung bei „cannot lock ref“.
 - **2026-10-09 — V1.11**: **§18** Ein Modulrumpf definiert, er wirkt nicht; Prüfung `scripts/module_effects.py` in CI und 08:00-Meldung.
 - **2026-10-09 — V1.10**: **§17** Submit-Links: Titel ≤ 80 Zeichen (hart, mit Log-Vermerk), `%20` statt `+`, eine Meldung je Beitrag.

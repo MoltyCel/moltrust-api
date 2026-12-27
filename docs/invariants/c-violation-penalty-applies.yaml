@@ -1,5 +1,5 @@
 id: c-violation-penalty-applies
-titel: A confirmed violation costs its penalty, and a score import does not reduce it
+titel: A confirmed violation costs its penalty in every branch, and an unreadable one withholds the score
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -27,3 +27,10 @@ herkunft: >
   nothing was red since July. The probe runs the shipped code against the
   column types of the live tables. Behaviour per route:
   tests/test_score_import_is_no_rehab.py, in the whole-suite CI job.
+  25.12.2026 (ops FIX-STRAFE-RUECKFALL-1223). Three more ways a violation cost
+  nothing. The answer 0 for a failed query is gone: the score is withheld and
+  the gate denies. A seed without endorsers got its base_score before the
+  penalty was computed. identity-spoofing, sybil and clone-impersonation were
+  recorded and read by nothing; they mean score 0 until the record is reversed.
+  The probe asks the score itself for all three. Behaviour per route:
+  tests/test_violation_penalty_fails_closed.py.

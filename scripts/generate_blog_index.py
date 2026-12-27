@@ -87,6 +87,20 @@ def is_listed(html_path):
     return lang in ("", "en") or lang.startswith("en-")
 
 
+# A real <meta http-equiv="refresh"> tag, in any case, quoting and attribute order.
+REFRESH_RE = re.compile(r"""<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh\b""", re.I)
+
+
+def is_redirect(content):
+    """True for a page that only redirects: a refresh tag in its head.
+
+    The size says nothing. aip-comparison.html had grown to 948 bytes through
+    the favicon block and got a card with its file name as the title (ops
+    FIX-BLOG-STUB-KARTE-1224). The body is left out, so a post may show the tag."""
+    head = re.split(r"</head\s*>|<body\b", content, maxsplit=1, flags=re.I)[0]
+    return bool(REFRESH_RE.search(head))
+
+
 DESC_MAX = 180
 
 
@@ -112,8 +126,8 @@ def extract_meta(html_path):
     if filename == "index.html":
         return None
 
-    # Skip redirect stubs (meta-refresh or tiny files)
-    if len(content) < 500 and ("http-equiv" in content or "301 Moved" in content):
+    # Skip redirect pages, and tiny files holding a saved 301 answer
+    if is_redirect(content) or (len(content) < 500 and "301 Moved" in content):
         return None
 
     def find_meta(name):

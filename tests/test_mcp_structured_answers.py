@@ -12,8 +12,8 @@ import types
 
 import httpx
 import pytest
-from mcp.server.fastmcp import FastMCP
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "services"))
 
@@ -64,7 +64,7 @@ CANARY_ARGUMENTS = {"canary_issue": {"counterparty_did": AGENT}, "canary_list": 
 
 @pytest.fixture
 def server():
-    s = FastMCP("test")
+    s = MCPServer("test")
     molcheck_mcp_tools.register_molcheck_tools(s)
     canary_mcp_tools.register_canary_tools(s)
     return s
@@ -101,13 +101,13 @@ def canary(monkeypatch):
 
 
 async def call(server, name, arguments):
-    async with create_connected_server_and_client_session(server) as client:
+    async with Client(server) as client:
         return await client.call_tool(name, arguments)
 
 
 async def test_the_schema_names_and_describes_the_fields(server):
     for t in await server.list_tools():
-        fields = (t.outputSchema or {}).get("properties", {})
+        fields = (t.output_schema or {}).get("properties", {})
         assert set(fields) != {"result"}, f"{t.name} announces a text"
         assert len(fields) >= 3, t.name
         bare = [f for f, schema in fields.items() if not (
@@ -120,10 +120,10 @@ async def test_the_schema_names_and_describes_the_fields(server):
 @pytest.mark.parametrize("name", sorted(ANSWERS))
 async def test_molcheck_answers_with_the_fields_of_the_service(server, molcheck, prefix, name):
     r = await call(server, f"{prefix}_{name}", ARGUMENTS[name])
-    assert r.isError is False, r.content
-    assert r.structuredContent.items() >= ANSWERS[name].items()
+    assert r.is_error is False, r.content
+    assert r.structured_content.items() >= ANSWERS[name].items()
     # What the service did not send is null, never a value of its own.
-    assert not any(r.structuredContent[k] for k in set(r.structuredContent) - set(ANSWERS[name]))
+    assert not any(r.structured_content[k] for k in set(r.structured_content) - set(ANSWERS[name]))
     # The text block stays, for clients that read only that.
     assert json.loads(r.content[0].text) == ANSWERS[name]
 
@@ -132,25 +132,25 @@ async def test_no_mandate_is_an_answer(server, molcheck):
     body = {"agent": AGENT, "mandate": None, "verdict": "NO_MANDATE"}
     molcheck["mandate"] = (200, body)
     r = await call(server, "molcheck_mandate", {"agent": AGENT})
-    assert r.isError is False
-    assert r.structuredContent["verdict"] == "NO_MANDATE" and r.structuredContent["mandate"] is None
+    assert r.is_error is False
+    assert r.structured_content["verdict"] == "NO_MANDATE" and r.structured_content["mandate"] is None
 
 
 async def test_a_field_the_service_adds_passes_through(server, molcheck):
     molcheck["registry"] = (200, {**ANSWERS["registry"], "chains": ["base"]})
     r = await call(server, "molcheck_registry", {})
-    assert r.structuredContent["chains"] == ["base"]
+    assert r.structured_content["chains"] == ["base"]
 
 
 async def test_an_answer_without_its_verdict_is_an_error(server, molcheck):
     molcheck["verdict"] = (200, {k: v for k, v in ANSWERS["verdict"].items() if k != "verdict"})
     r = await call(server, "molcheck_verdict", {"agent": AGENT})
-    assert r.isError is True and r.structuredContent is None
+    assert r.is_error is True and r.structured_content is None
 
 
 async def test_a_refused_secret_is_an_error_and_not_repeated(server, molcheck):
     r = await call(server, "molcheck_verdict", {"agent": "sk_live_deadbeefcafe1234"})
-    assert r.isError is True and r.structuredContent is None
+    assert r.is_error is True and r.structured_content is None
     assert "secret_shaped_input_rejected" in r.content[0].text
     assert "deadbeef" not in r.content[0].text
 
@@ -158,19 +158,19 @@ async def test_a_refused_secret_is_an_error_and_not_repeated(server, molcheck):
 @pytest.mark.parametrize("name", sorted(CANARY_ANSWERS))
 async def test_canary_answers_with_the_fields_of_the_api(server, canary, name):
     r = await call(server, name, CANARY_ARGUMENTS[name])
-    assert r.isError is False, r.content
-    assert r.structuredContent == CANARY_ANSWERS[name]
+    assert r.is_error is False, r.content
+    assert r.structured_content == CANARY_ANSWERS[name]
     assert json.loads(r.content[0].text) == CANARY_ANSWERS[name]
 
 
 async def test_canary_without_a_key_is_an_error(server):
     r = await call(server, "canary_list", {})
-    assert r.isError is True and r.structuredContent is None
+    assert r.is_error is True and r.structured_content is None
     assert "api_key_required" in r.content[0].text
 
 
 async def test_canary_refused_by_the_api_is_an_error_with_its_status(server, canary):
     canary["canary_events"] = (404, {"detail": "Not found"})
     r = await call(server, "canary_events", {"canary_id": "x"})
-    assert r.isError is True
+    assert r.is_error is True
     assert '"status": 404' in r.content[0].text and "Not found" in r.content[0].text

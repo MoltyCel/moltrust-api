@@ -1,0 +1,24 @@
+id: e-mpp-readme-names-x402-api
+titel: The README of @moltrust/mpp names a function that @moltrust/x402 exports
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Reads the deployed source of both packages, loads neither of them.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    node --test packages/mpp/test/readme-companion.test.js >/dev/null 2>&1 \
+      && echo "MPP README NAMES THE X402 API" \
+      || echo "the entry for @moltrust/x402 in packages/mpp/README.md does not match its exports"
+erwartung:
+  operator: contains
+  wert: "MPP README NAMES THE X402 API"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-MPP-README-X402-1225, found by ops
+  FIX-BLOG-X402-REQUIRESCORE-1224). The README of @moltrust/mpp up to 1.0.5 said
+  @moltrust/x402 has the "same API". That package has had no requireScore since
+  2.0.0, so moving from one to the other ended in a TypeError at startup.
+  Trigger and silence: packages/mpp/test/readme-companion.test.js.
