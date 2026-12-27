@@ -1381,7 +1381,8 @@ def pflichtscan_befunde(text: str, kb: dict | None = None, scan=None,
     """The pre-send scan (agents/voice_gate.py, reply mode) over a draft.
 
     Returns (ok, scan line, blocking findings as (rule, reason)). Rules in
-    SCAN_NICHT_FUER_MAIL are run and shown but do not block. A scan that cannot run blocks: no scan line, no Senden.
+    SCAN_NICHT_FUER_MAIL are run and shown but do not block. A scan that
+    cannot run blocks: no scan line, no Senden.
     `faden` is the thread record (Fadenstand.als_dict) the draft was written
     after; voice_gate.faden_pruefen fails a draft without one (ops
     MAIL-ABGLEICH-1218). `entwurf` is the full draft with its signature,
@@ -1571,7 +1572,7 @@ def anbieten(vid: str, send=None) -> bool:
         v["vorgelegt"] = v.get("vorgelegt", 0) + 1
         text = nachricht(v)
         v["weg"] = weg(v.get("kategorie", ""))
-        markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")),        # Senden only without mit_chat
+        markup = _kb(vid, bool(v.get("entwurf")) and bool(v.get("scan_ok")),
                      mit_aendern=not (v.get("noreply") or v.get("formular")),
                      mit_chat=geht_an_chat(v))
         mid = send(text, channel=notify.STATS, parse_mode="HTML", reply_markup=markup,
@@ -2763,8 +2764,10 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
             v["status"] = "wartet"  # Lars sees it at once, without a draft
     elif e.antwort_noetig and e.kategorie not in OHNE_VORSCHLAG:
         # Written to us and waiting for a reply: list mail, forms and noreply
-        # senders are sorted out above, bulk mail here. See faellige_karten.
-        v["direkt"] = not regeln(mail)["werbung"]
+        # senders are sorted out above, bulk mail here. Without the model every
+        # mail counts as waiting for a reply; those stay with the digest.
+        # See faellige_karten.
+        v["direkt"] = not regeln(mail)["werbung"] and e.quelle != "regel (Modell aus)"
         # Thread check first: nothing is drafted before it ran (18.12.2026).
         stand = (faden(mail) if faden else fadenabgleich(mail, c=None, jetzt=jetzt)).als_dict()
         v["faden"] = stand
@@ -4306,9 +4309,12 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
     # Look-back mails have their own digest per mailbox (rueckblick_melden).
     neu_ohne = [v for v in d.values() if v.get("status") in ("ohne_vorschlag", "beantwortet", "ueberholt")
                 and not v.get("rueckblick") and v.get("erstellt_at", "") > seit]
-    # "sofort" is among them when Telegram took none of the run's tries.
+    # "sofort" only when Telegram took none of the run's tries, and not from
+    # before KARTE_FRIST: until 27.12.2026 such a card stayed "wartet" for good.
+    frist = _iso(jetzt - KARTE_FRIST)
     anzubieten = [vid for vid, v in d.items()
-                  if (v.get("status") == "wartet" and not v.get("rueckblick"))
+                  if (v.get("status") == "wartet" and not v.get("rueckblick")
+                      and (v.get("prioritaet") != "sofort" or v.get("erstellt_at", "") >= frist))
                   or v.get("status") == "spaeter"]
     if not neu_ohne and not anzubieten:
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})

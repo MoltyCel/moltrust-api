@@ -236,6 +236,23 @@ def test_a_card_telegram_did_not_take_is_tried_again_but_not_forever():
     assert angeboten == [v["id"]]
 
 
+def test_without_the_model_mails_wait_for_the_digest():
+    v = MA.verarbeiten(mail(text=FRAGE), modell=None, kb={}, vor=[], scan=scan_pass)
+    assert v["status"] == "wartet" and MA.faellige_karten() == []
+
+
+def test_an_old_undelivered_sofort_card_does_not_come_up_again():
+    v = MA.verarbeiten(mail(text=FRAGE), modell=Schreiber(GUT, prioritaet="sofort"), kb={}, vor=[],
+                       scan=scan_pass)
+    angeboten = []
+    for alter, soll in (("2026-12-17T10:00:00+00:00", []), (MA._iso(), [v["id"]])):
+        with MA._vorschlaege_gesperrt() as d:
+            d[v["id"]]["erstellt_at"] = alter
+        angeboten.clear()
+        MA.sammeln(send=lambda t, **k: 1, anbieten_fn=lambda vid: angeboten.append(vid) or True)
+        assert angeboten == soll and MA.faellige_karten() == soll
+
+
 # ── Addresses ──
 
 def test_a_test_mail_from_our_own_address_can_be_answered():
