@@ -1,0 +1,26 @@
+id: c-keys-need-database
+titel: Ohne Datenbank gilt kein Schluessel als falsch, und keine Route gibt einen aus
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_keys_need_database.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-SCHLUESSEL-503-1225, Vorschlaege 8053410148 und
+  8053694398). Fehlte die Datenbank beim Start der API, standen keine
+  Kundenschluessel im Speicher, und jeder bekam 403 "Invalid API key". Der
+  Inhaber musste seinen Schluessel fuer gesperrt halten. POST /auth/signup gab
+  im selben Zustand einen Schluessel aus, den niemand gespeichert hatte. Beide
+  antworten seitdem mit 503 und Grund. Die Pruefung liest den Code und nennt jede
+  Route, die einen Schluessel ausgibt und ohne Datenbank nicht zuerst ablehnt,
+  und jeden Schluesselvergleich neben _known_api_key. Das Verhalten pruefen
+  tests/test_keys_need_database.py und tests/test_start_without_database.py im CI.
