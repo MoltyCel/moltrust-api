@@ -100,6 +100,10 @@ def off_filter(items: list[tuple[str, dict]]) -> list[tuple[str, str, dict]]:
             if not ns.github_relevant(item):
                 bad.append(("github", section, item))
             continue
+        if section == ns.SERVICES_TOPIC:
+            if not ns.services.relevant(item):
+                bad.append(("services", section, item))
+            continue
         # Deals and DACH carry their own filter and skip the bare-agent rule
         # (ops NEWS-SCOUT-BREITE-1220); the check reads them the same way.
         if ns.non_ai_agent(item, bare_agent=section not in ns.OWN_FILTER_TOPICS):

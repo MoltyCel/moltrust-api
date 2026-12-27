@@ -46,12 +46,13 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator, model_validator
 
 from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
+from app.paid_calls import PaidRoute
 from app.signature import canonicalize
 from app.registry_keys import REGISTRY_KID, get_private_key, get_public_key_bytes
 
 log = logging.getLogger("moltrust.leak_canary")
 
-router = APIRouter(prefix="/canary", tags=["Leak Canary"])
+router = APIRouter(prefix="/canary", tags=["Leak Canary"], route_class=PaidRoute)
 
 SOURCE_ID = "did:web:api.moltrust.ch#leak-canary"
 EVENT_VERSION = 1

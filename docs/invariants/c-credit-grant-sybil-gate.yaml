@@ -19,7 +19,8 @@ herkunft: >
   FREE_REGISTRATION_CREDITS and says in its own comment that it therefore
   must not be a free DID/credit faucet: check_registration_rate per key, at
   most EMAIL_PATH_MAX_DIDS_PER_IP_24H new DIDs per anonymized network and at
-  most EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H per non-public email domain. POST
+  most EMAIL_PATH_MAX_DIDS_PER_DOMAIN_24H per non-public email domain (since
+  25.12.2026 per confirmed one, ops FIX-REGISTER-RENNEN-1225). POST
   /identity/erc8004/register granted the same 100 credits with none of the
   three and wrote no registration_ip, so even the network cap of the other
   route could not see its rows. POST /auth/signup issues a key for any new

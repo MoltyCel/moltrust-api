@@ -6,7 +6,6 @@ runs. Unit tests hold a rollback transaction; the registered agents disappear wi
 """
 import copy
 import json
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -17,13 +16,14 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from jwt.api_jws import PyJWS
 
+from app.db_login import db_login
 from app.enforcement import delegation_chain as dc
 from app.enforcement.acceptance_gate import AcceptanceError, _core_for_ancestor, verify_aae_jws
 from app.enforcement.delegation_chain import DelegationChainError, verify_delegation_chain
 from app.enforcement.subject_binding import RELYING_PARTY_AUD, issue_challenge
 from tests.rfc9421_client import signed_post
 
-DB = dict(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
+DB = db_login()
 
 WIDE = ("2026-01-01T00:00:00Z", "2028-01-01T00:00:00Z")
 
@@ -553,9 +553,10 @@ async def test_absent_constraints_member_is_refused_not_crashed(tx_conn):
 
 
 async def test_the_parent_side_constraints_block_is_checked_too(tx_conn):
-    """The monotonicity step reads both sides, so the parent can crash it as well."""
+    """The monotonicity step reads both sides, so the parent can crash it as well. The
+    core verification of the parent refuses it before the step runs."""
     chain = await _two_link(tx_conn, root_patch=lambda r: r["credentialSubject"]["aae"].update(constraints=None))
-    with pytest.raises(DelegationChainError) as exc:
+    with pytest.raises(AcceptanceError) as exc:
         await _walk(tx_conn, chain)
     assert "aae.constraints must be an array" in str(exc.value)
 

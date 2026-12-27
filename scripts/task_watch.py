@@ -346,7 +346,7 @@ def cli(*args, timeout=180):
 
 def psql(sql):
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-F", "\t", "-c", sql],
         capture_output=True, text=True, timeout=180)
     if out.returncode:

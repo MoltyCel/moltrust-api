@@ -1,5 +1,7 @@
 """Security report: which findings alert (ops SEC-1025-API, 25.10.2026)."""
 import importlib.util
+import io
+import ipaddress
 import pathlib
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -32,12 +34,12 @@ def test_429_from_our_own_probe_is_info_with_the_split():
 
 
 def test_401_from_one_foreign_net_is_info_with_its_24():
-    rows = [("/admin/me", 401, "13.212.123.10", 300),
-            ("/admin/me", 401, "13.212.123.11", 47),
-            ("/admin/me", 401, "169.155.235.5", 3)]
+    rows = [("/admin/me", 401, "8.8.8.10", 300),
+            ("/admin/me", 401, "8.8.8.11", 47),
+            ("/admin/me", 401, "8.8.4.5", 3)]
     out = he.report(rows)
     assert out == ["INFO /admin/me 350x HTTP 401 in 24h (own 0, foreign 350; "
-                   "top foreign: 13.212.123.0/24 347, 169.155.235.0/24 3)"]
+                   "top foreign: 8.8.8.0/24 347, 8.8.4.0/24 3)"]
 
 
 def test_a_500_still_alerts_with_the_split():
@@ -48,10 +50,10 @@ def test_a_500_still_alerts_with_the_split():
 
 def test_a_4xx_from_our_own_check_is_info():
     # 25.10.2026: moltrust-artefact-check, 50 GET/HEAD a day on a POST route.
-    rows = [("/delegation/create", 405, OWN, 50), ("/delegation/create", 405, "51.102.230.0", 2),
-            ("/delegation/create", 405, "43.166.253.0", 1)]
+    rows = [("/delegation/create", 405, OWN, 50), ("/delegation/create", 405, "8.8.8.0", 2),
+            ("/delegation/create", 405, "8.8.4.0", 1)]
     assert he.report(rows) == ["INFO /delegation/create 53x HTTP 405 in 24h (own 50, foreign 3; "
-                               "top foreign: 51.102.230.0/24 2, 43.166.253.0/24 1)"]
+                               "top foreign: 8.8.8.0/24 2, 8.8.4.0/24 1)"]
 
 
 def test_a_4xx_from_foreign_callers_alerts():
@@ -67,9 +69,66 @@ def test_the_docker_bridge_counts_as_own():
     # 25.10.2026: 26 of 52 probes of the zero DID came from 172.17.0.0/24.
     rows = [("/identity/resolve/did:moltrust:0000000000000000", 404, "172.17.0.0", 26),
             ("/identity/resolve/did:moltrust:0000000000000000", 404, OWN, 25),
-            ("/identity/resolve/did:moltrust:0000000000000000", 404, "134.33.79.0", 1)]
+            ("/identity/resolve/did:moltrust:0000000000000000", 404, "8.8.8.0", 1)]
     assert he.report(rows)[0].startswith("INFO ")
     assert "(own 51, foreign 1;" in he.report(rows)[0]
+
+
+# 27.12.2026 (ops SEC-BERICHT-1227): scripts/check_base_history.py asks once an
+# hour with X-Real-IP 192.0.2.1, to see that a caller from outside is refused.
+BASE_HISTORY = "/internal/base/transactions/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+
+
+def test_our_own_check_with_a_documentation_address_is_info():
+    assert he.report([(BASE_HISTORY, 404, "192.0.2.0", 25)]) == [
+        f"INFO {BASE_HISTORY} 25x HTTP 404 in 24h (own 25, foreign 0; top foreign: none)"]
+
+
+def test_a_stranger_on_the_same_route_still_alerts():
+    # The route is not exempt, only our own calls on it.
+    rows = [(BASE_HISTORY, 404, "192.0.2.0", 25), (BASE_HISTORY, 404, "8.8.8.0", 21)]
+    assert he.report(rows)[0].startswith(f"ALERT {BASE_HISTORY} 46x HTTP 404")
+    assert "foreign 21; top foreign: 8.8.8.0/24 21)" in he.report(rows)[0]
+
+
+def test_documentation_addresses_are_own_and_their_neighbours_are_not():
+    for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"):
+        n = ipaddress.ip_network(net)
+        assert he.is_own(str(n[0])) and he.is_own(str(n[-1])), net
+        assert not he.is_own(str(n[0] - 1)) and not he.is_own(str(n[-1] + 1)), net
+
+
+def _run(argv, text, capsys):
+    code = he.main(argv, io.StringIO(text))
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_the_invariant_names_a_check_that_reads_as_foreign(capsys):
+    # Trigger: a check of ours that names an address from outside.
+    code, out = _run(["--own-checks"], f"{BASE_HISTORY}|404|8.8.8.0|25\n", capsys)
+    assert code == 0 and out[-1] == "1" and out[0].startswith(f"ALERT {BASE_HISTORY} 25x")
+
+
+def test_the_invariant_is_silent_in_normal_operation(capsys):
+    # 27.12.2026: the hourly probe, its 402 and 429 neighbours, a daily check
+    # from a CI runner below the threshold, and a 5xx that alerts on its own.
+    rows = (f"{BASE_HISTORY}|404|192.0.2.0|25\n/x402/verify|429|8.8.8.0|400\n"
+            "/a|402|8.8.8.0|400\n/b|404|8.8.8.0|20\n/c|503|8.8.8.0|40\n")
+    assert _run(["--own-checks"], rows, capsys) == (0, ["0"])
+    assert _run(["--own-checks"], "\n", capsys) == (0, ["0"])
+
+
+def test_the_404_list_leaves_out_our_own_addresses(capsys):
+    rows = (f"192.0.2.0|MolTrust-Selftest/1.0|25|{BASE_HISTORY}\n"
+            "8.8.8.0|agent|9|/agents\nunknown|?|6|/x\n")
+    assert _run(["--only-foreign"], rows, capsys) == (
+        0, ["8.8.8.0|agent|9|/agents", "unknown|?|6|/x"])
+
+
+def test_without_arguments_the_report_comes_out_as_before(capsys):
+    assert _run([], "/x|422|8.8.8.0|21\n", capsys) == (
+        0, ["ALERT /x 21x HTTP 422 in 24h (own 0, foreign 21; top foreign: 8.8.8.0/24 21)"])
+    assert _run(["--typo"], "", capsys)[0] == 2
 
 
 def test_at_or_below_the_threshold_stays_silent():

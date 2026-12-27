@@ -2,8 +2,9 @@
 """A refused call at the hosted MCP endpoint is an error (ops FIX-MCP-ISERROR-1223).
 
 MCP marks a failed call with `isError`. A client that reads the mark and not the
-prose takes everything else for the answer. FastMCP sets the mark only when the
-tool raises, so a tool that returns its refusal as text hides it.
+prose takes everything else for the answer. The library sets the mark only when the
+tool raises, so a tool that returns its refusal as text hides it. And it passes on
+the text of a ToolError only, so any other exception hides the reason.
 
 Starts services/mcp_http.py as the service runs it, on a free port, with one
 stand-in behind it for the API, MoltGuard and MolCheck. The stand-in refuses
@@ -37,6 +38,10 @@ AGENT = "0x" + "11" * 20
 # A 403 is most often a key the API does not know, so its next step says where a
 # valid one comes from.
 WAY_TO_A_KEY = "https://api.moltrust.ch/auth/signup"
+# The one tool below that the package serves (since 1.3.5). The package names the
+# call that returns a DID and a key at once.
+FROM_PACKAGE = "moltguard_credential_verify"
+WAY_IN_THE_PACKAGE = "https://api.moltrust.ch/identity/register-usage"
 PACKAGE = "moltrust_mcp_server."
 
 # tool -> arguments. ads_check gets its profile from the server first.
@@ -60,8 +65,14 @@ UNUSABLE = {
     "ads_mandate_template": {"account_ids": ["E1"], "brands": ["A"], "hold_threshold_usd": 900},
     "molcheck_verdict": {"agent": "sk_live_deadbeefcafe1234"},
 }
-# A 200 with an empty object is an answer for these, not a refusal.
+# A 200 is an answer for these, not a refusal.
 ANSWERS = ("canary_list", "molcheck_registry", "moltguard_credential_verify")
+# The smallest 200 per path. A tool that names its fields refuses an answer that
+# lacks them (ops MCP-SPEC-1224); every other path gets an empty object.
+BODIES = {
+    "/canary/list": {"total": 0, "items": [], "next_offset": None},
+    "/proof/registry": {"count": 0, "agents": [], "computedAt": "2026-12-25T00:00:00Z"},
+}
 
 
 class _Service(BaseHTTPRequestHandler):
@@ -73,7 +84,8 @@ class _Service(BaseHTTPRequestHandler):
     def _answer(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.seen.append(self.path)
-        raw = json.dumps({} if self.status == 200 else {"detail": REASON}).encode()
+        answer = BODIES.get(self.path.split("?")[0], {})
+        raw = json.dumps(answer if self.status == 200 else {"detail": REASON}).encode()
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -128,7 +140,8 @@ def findings() -> list[str]:
             _Service.seen.clear()
             result = hosted.ask(port, name, arguments, {})
             what = f"{name} on {status}"
-            needles = (str(status), REASON) + ((WAY_TO_A_KEY,) if status == 403 else ())
+            way = WAY_IN_THE_PACKAGE if name == FROM_PACKAGE else WAY_TO_A_KEY
+            needles = (str(status), REASON) + ((way,) if status == 403 else ())
             out += judge(what, result, needles)
             if not _Service.seen:
                 out.append(f"{what}: no request arrived, the refusal was not checked")

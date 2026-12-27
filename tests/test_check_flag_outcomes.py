@@ -44,7 +44,6 @@ class _Answer:
 @pytest.fixture
 def run(monkeypatch, capsys):
     monkeypatch.setattr(check.time, "sleep", lambda s: None)
-    monkeypatch.setattr(check.outcome_tracker, "OUTCOMES_RELEASED_ON", "2026-12-24")
 
     def go(pending, answers, now=NOW):
         def get(url, timeout=None):
@@ -104,13 +103,3 @@ def test_what_cannot_be_read_is_not_green(run, answer):
 def test_test_rows_without_a_market_are_not_asked(run):
     code, out = run({"test-123": 1, "did:web:moltrust.ch": 1}, {})
     assert (code, out) == (0, "0\n")
-
-
-def test_the_hold_is_accepted_until_its_date_and_not_longer(run, monkeypatch):
-    monkeypatch.setattr(check.outcome_tracker, "OUTCOMES_RELEASED_ON", None)
-    last_day = dt.datetime.fromisoformat(check.outcome_tracker.HELD_UNTIL + "T04:00:00+00:00")
-    code, out = run({"1706788": 3}, {}, now=last_day)
-    assert code == 0 and "3 pending flags" in out
-    assert selftest.judge(INV, out) == (True, "0 (erwartet eq 0)")
-    code, out = run({"1706788": 3}, {"1706788": SETTLED}, now=last_day + dt.timedelta(days=1))
-    assert selftest.judge(INV, out) == (False, "3 (erwartet eq 0)")

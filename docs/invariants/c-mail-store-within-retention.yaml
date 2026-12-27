@@ -1,0 +1,26 @@
+id: c-mail-store-within-retention
+titel: No proposal of the mail agent is kept longer than twelve months after it was made or answered
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-speicherfrist
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-MAIL-EMPFAENGER-1224). data/mail_agent/vorschlaege.json
+  holds sender, subject, summary and draft of every mail to us since
+  17.12.2026, and no program removed an entry. Since then the --sammel run
+  removes a proposal twelve months after it was made or answered, and the
+  privacy notice names the period. The first entry is due in December 2027, so
+  a removal that stopped working would go unnoticed for a long time; this check
+  reads the store on its own and allows two days on top. An entry without a
+  time, one stuck in "sendet" past the period and an unreadable store are
+  findings as well. The output names proposal ids, never a sender or a subject.
+  Finding, silence and edge cases: tests/test_mail_store_retention.py.

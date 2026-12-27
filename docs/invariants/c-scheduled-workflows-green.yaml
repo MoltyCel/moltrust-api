@@ -1,0 +1,35 @@
+id: c-scheduled-workflows-green
+titel: Kein geplanter Workflow in einem öffentlichen MoltyCel-Repo steht länger als 12 Stunden rot
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_scheduled_workflows_green.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  Der tägliche Lauf "conformance" in MoltyCel/did-moltrust-conformance war vom
+  09.12.2026 (Lauf 48392892266) bis mindestens 23.12.2026 jeden Tag rot.
+  Ursache war #1126 in diesem Repo: did.json bekam #principal, und der
+  Schlüsselabgleich dort verlangte zu jedem Schlüssel einen Eintrag in
+  jwks.json. Aufgefallen ist die Serie nur als Nebenbefund eines anderen Jobs
+  (ops CONFORMANCE-ROT-1209). c-external-schedule-fires fragt, ob die Zeitpläne
+  dieses Repos gefeuert haben, c-scheduled-workflows-not-idle, ob GitHub einen
+  abschaltet; wie ein Lauf in einem anderen Repo ausging, las keine Prüfung.
+  Gemeldet wird ein Workflow, dessen rote Serie vor mehr als 12 Stunden begann.
+  Mit dem täglichen Takt liegt zwischen dem ersten roten Lauf und der Meldung
+  höchstens anderthalb Tage. Ein grüner Lauf von Hand (workflow_dispatch) auf
+  dem Standardzweig beendet die Serie, ein Push-Lauf nicht. supervise.yml in
+  diesem Repo ist ausgenommen: c-supervise-red-named nennt dort stündlich jede
+  Prüfung, die rot bleibt, und agents/watchdog.py meldet, wenn die Läufe den
+  Server nicht mehr erreichen. Ein Befund hier wäre derselbe noch einmal, ohne
+  den Namen der Prüfung. Gelesen werden die öffentlichen Repos; die Repo-Liste
+  der Prüfung nennt private nicht. warn, weil ein roter Lauf ein Befund des Laufs ist und kein Ausfall hier; fehlender Token,
+  unvollständige Liste oder null gefundene Zeitpläne ist UNREADABLE. Auslöser
+  und Schweigeprobe: tests/test_check_scheduled_workflows_green.py.

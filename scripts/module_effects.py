@@ -30,7 +30,8 @@ SEND = {"post", "send_telegram", "send_telegram_message", "sendMessage", "send_m
         "send_once", "send_email", "publish"}
 NET_PREFIX = ("requests", "httpx", "session", "client", "s", "http", "req_lib")
 WALLET = {"from_key", "sign_transaction", "send_raw_transaction", "build_transaction",
-          "transact", "sign", "dual_sign", "sign_payload", "sign_eddsa_jcs_2022", "sign_message"}
+          "transact", "sign", "dual_sign", "sign_payload", "sign_eddsa_jcs_2022",
+          "eddsa_jcs_2022_proof", "sign_message"}
 DELETE = {"remove", "unlink", "rmtree", "rmdir"}
 DB = {"execute", "executemany", "commit", "copy_records_to_table"}
 DB_CONNECT_PREFIX = ("psycopg2", "asyncpg", "sqlite3", "psycopg")

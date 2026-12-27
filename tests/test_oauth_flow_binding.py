@@ -14,6 +14,8 @@ import urllib.parse
 
 import pytest
 
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
+
 EXPECTED = "ExpectedMember1"
 STRANGER = "SomebodyElse99"
 ADMIN = "t-oauth-admin"

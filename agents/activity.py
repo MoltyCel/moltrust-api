@@ -4,7 +4,6 @@ Bumps agents.last_active_at/last_seen after a real action (Moltbook/X post).
 These agents post over HTTP and never traverse the FastAPI app, so the app's
 own update_last_active() never fires for them -> they show up as "ghosts".
 """
-import os
 import logging
 
 log = logging.getLogger("activity")
@@ -20,14 +19,9 @@ def mark_active(did: str) -> bool:
     if not did:
         log.warning("mark_active: empty DID — skipped")
         return False
-    pw = os.environ.get("MOLTSTACK_DB_PW")
-    if not pw:
-        log.warning("mark_active: MOLTSTACK_DB_PW not in env — skipped for %s", did)
-        return False
     try:
         import psycopg2
-        conn = psycopg2.connect(host="localhost", dbname="moltstack",
-                                user="moltstack", password=pw, connect_timeout=5)
+        conn = psycopg2.connect(dbname="moltstack", user="moltstack", connect_timeout=5)
         conn.autocommit = True
         try:
             with conn.cursor() as cur:

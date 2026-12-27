@@ -148,7 +148,7 @@ NESTED = ("trust", "moltrust_trust_score")
 
 def psql(sql: str) -> list[list[str]]:
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-F", "\x1f"],
         input=sql, capture_output=True, text=True, timeout=60)
     if out.returncode:

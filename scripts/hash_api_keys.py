@@ -42,6 +42,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from app.api_key_store import STORED_PREFIX, is_stored_form, stored_form  # noqa: E402
+from app.db_login import db_login  # noqa: E402
 
 HOME = pathlib.Path.home()
 RESCUE_FILE = HOME / ".local/state/api-key-rescue/keys.enc"
@@ -208,9 +209,7 @@ def main(argv=None) -> int:
 
     import psycopg2
 
-    conn = psycopg2.connect(host=os.environ.get("DB_HOST", "localhost"),
-                            dbname=os.environ.get("DB_NAME", "moltstack"),
-                            user="moltstack", password=os.environ.get("MOLTSTACK_DB_PW", ""))
+    conn = psycopg2.connect(**db_login())
     conn.set_session(readonly=not args.apply)
     try:
         counts = (restore if args.restore else convert)(conn, args.apply, args.rescue_file, args.rescue_key)

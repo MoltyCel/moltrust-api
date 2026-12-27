@@ -1,0 +1,42 @@
+id: c-write-routes-inventoried
+titel: Every write route of the API stands in config/write_routes.json with a class, and A and D routes reach the auth helpers they name
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Imports app.main under the test conftest (stand-in secrets, sandbox DB)
+  # and compares app.routes with the inventory. No request is sent.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_write_route_inventory.py >/tmp/inv-write-routes.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-write-routes.out; echo "write-routes-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "write-routes-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219, class K3: a route that writes state
+  authenticates the caller and ties the write to that caller. Earlier cases of
+  the class: moltguard POST /api/wallet/attest wrote without authentication
+  (EXT-1216-K4); SalesGuard POST /salesguard/brand/register hands a key to
+  anyone; POST /billing/checkout bound another customer's account
+  (BILLING-SLOT-1216, #1197); an X-MolTrust-DID header alone spent another
+  account's evidence quota (EVIDENCE-DID-QUOTA-1217, #1202). The sweep of that
+  day found POST /reseller/agents binding a registered agent to a reseller's
+  account without the agent's consent; since PR "reseller onboarding needs the
+  agent's key" the handler calls require_agent_consent. Existing guards looked
+  only at routes already listed (check_signing_routes_guarded.py, four routes)
+  or at routes whose docstring claims a guard (open PR #1094, not merged and not
+  used here), so a new route that claims nothing was never examined. This
+  check starts from app.routes: every POST, PUT, PATCH and DELETE needs an entry
+  in config/write_routes.json (A, C-public, D or R); an entry whose route is gone
+  is stale unless it says why it may be absent; A and D entries name their
+  helpers and each has to be reachable from the handler, two calls deep;
+  C-public and R need a reason; verify_api_key_or_did counts only on its four
+  self-identification routes. Judge: scripts/check_write_routes_inventoried.py.
+  Positive and negative cases: tests/test_write_route_inventory.py. It does not
+  prove the owner comparison itself; the behaviour tests of each route do
+  (for /reseller/agents: tests/test_reseller_onboard_consent.py).

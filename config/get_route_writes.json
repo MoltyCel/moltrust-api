@@ -47,11 +47,6 @@
     ]
   },
   {
-    "reason": "The link in the confirmation mail. It needs the mailed token, and a second call keeps the first confirmation time. The first call also gives back this month's quota notice, which the link stood in for.",
-    "writes": ["UPDATE billing_email_confirmations", "UPDATE evidence_meter"],
-    "routes": ["/billing/confirm-email"]
-  },
-  {
     "reason": "The provider sends the browser back with a GET. The flow is bound to the browser that started it (docs/invariants/c-oauth-flows-bound.yaml).",
     "writes": ["INSERT agents"],
     "routes": ["/auth/github/callback"]

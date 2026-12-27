@@ -9,10 +9,15 @@ which was flagged by the security review as a downgrade bug: a hardcoded
 the Ed25519 proof.
 
 Proof types referenced here:
-  - "Ed25519Signature2020"            -> Ed25519 leg
+  - "DataIntegrityProof", cryptosuite "eddsa-jcs-2022" -> the Ed25519 proof of
+    every credential issued since ops FIX-NACHWEIS-FORMAT-1223
+  - "Ed25519Signature2020"            -> Ed25519 proof of older credentials, and
+    the Ed25519 leg of a hybrid one
   - "DilithiumSignature2026"          -> ML-DSA-65 leg
 """
 from typing import Optional
+
+from app.crypto.data_integrity import is_eddsa_jcs_2022
 
 ED25519_PROOF_TYPE = "Ed25519Signature2020"
 DILITHIUM_PROOF_TYPE = "DilithiumSignature2026"
@@ -61,7 +66,10 @@ def find_proof(credential: dict, proof_type: str) -> Optional[dict]:
 
 
 def get_ed25519_proof(credential: dict) -> Optional[dict]:
-    """Return the Ed25519 proof, or None."""
+    """Return the Ed25519 proof in either format, or None."""
+    for p in get_proofs(credential):
+        if is_eddsa_jcs_2022(p):
+            return p
     return find_proof(credential, ED25519_PROOF_TYPE)
 
 

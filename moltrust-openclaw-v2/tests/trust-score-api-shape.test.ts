@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MolTrustClient } from "../src/client.js";
 import { makeBeforeToolCallHandler } from "../src/hooks/before-tool-call.js";
-import { makeInboundClaimHandler } from "../src/hooks/inbound-claim.js";
+import { makeBeforeDispatchHandler } from "../src/hooks/before-dispatch.js";
 import { DEFAULT_CONFIG } from "../src/openclaw-types.js";
 
 // GET https://api.moltrust.ch/skill/trust-score/<did>, 19.12.2026
@@ -91,7 +91,7 @@ async function toolCall(agentDid: string, to?: string, over = {}) {
 
 async function inbound(sender: string, over = {}) {
   const c = cfg(over);
-  const h = makeInboundClaimHandler({
+  const h = makeBeforeDispatchHandler({
     cfg: c,
     client: new MolTrustClient(c, { fetchImpl }),
     logger: logger(),
@@ -120,13 +120,13 @@ describe("trust gate against the /skill/trust-score answer", () => {
     expect(await toolCall(WITHHELD, undefined, { failOpen: true })).toBe(true);
     expect(await inbound(WITHHELD, { failOpen: true })).toBe(true);
   });
-  it("inbound_claim blocks a withheld sender", async () => {
+  it("before_dispatch blocks a withheld sender", async () => {
     expect(await inbound(WITHHELD)).toBe(true);
   });
-  it("inbound_claim blocks a sender with trust_score below the threshold", async () => {
+  it("before_dispatch blocks a sender with trust_score below the threshold", async () => {
     expect(await inbound(LOW)).toBe(true);
   });
-  it("inbound_claim blocks an answer without trust_score", async () => {
+  it("before_dispatch blocks an answer without trust_score", async () => {
     expect(await inbound(NOFIELD)).toBe(true);
   });
   it("control: trust_score 85 passes both hooks", async () => {
