@@ -372,6 +372,77 @@ def test_invariant_quiet_cases(root):
     assert MA.pruefe_vorlagen() == []
 
 
+# ── A new version that a later thread check stops (c-mail-entwurf-nach-fadenabgleich) ──
+# 27.12.2026, after the rerun of the old cases: three open drafts were closed as
+# overtaken, and the hourly check reported six findings for them. neue_fassung
+# had written the later thread check over the one the draft was written on and
+# had not stored that the chat was told.
+
+def _ueberholt(m, **kw):
+    s = faden_ruhig(m)
+    s.juengere = [MA.Fund("Postfach", MA._jetzt(), "x@example.org", "info/Sent UID 3", "<j@x>")]
+    return s
+
+
+def _unvollstaendig(m, **kw):
+    s = faden_ruhig(m)
+    s.fehler = ["Postfach: TimeoutError"]
+    return s
+
+
+def _neu_schreiben(vid, **kw):
+    return MA.neue_fassung(vid, "", env=ENV, modell=Schreiber(GUT), scan=scan_pass,
+                           imap=lambda k, pw: Imap(mails={7: roh(text=FRAGE)}), **kw)
+
+
+@pytest.mark.parametrize("gemeldet", [True, False])
+def test_a_draft_overtaken_after_it_was_written_keeps_the_thread_check_green(root, monkeypatch, gemeldet):
+    v, _ = _verarbeiten(GUT)
+    monkeypatch.setattr(MA, "_kb_laden", dict)
+    monkeypatch.setattr(MA, "fadenabgleich", _ueberholt)
+    posts = []
+    melden = MA.faden_melden
+    assert _neu_schreiben(v["id"], faden_melden_fn=lambda vv, s: melden(
+        vv, s, post=lambda t: posts.append(t) or gemeldet)) is None
+    d = MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]
+    assert d["status"] == "ueberholt" and d["faden"]["juenger"] == 1
+    assert d["faden_gemeldet"] is gemeldet and len(posts) == 1
+    assert MA.pruefe_faden() == []          # not told: queued in faden-offen.jsonl
+
+
+def test_an_incomplete_thread_check_leaves_the_old_draft_as_it_was(root, monkeypatch):
+    v, _ = _verarbeiten(GUT)
+    vorher = MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]
+    monkeypatch.setattr(MA, "_kb_laden", dict)
+    monkeypatch.setattr(MA, "fadenabgleich", _unvollstaendig)
+    assert _neu_schreiben(v["id"]) is None
+    assert MA._lesen_json(MA.VORSCHLAEGE)[v["id"]] == vorher
+    assert MA.pruefe_faden() == []
+
+
+def _speicher(root, vid, **felder):
+    v, _ = _verarbeiten(GUT)
+    basis = {k: x for k, x in v.items() if k != "id"}
+    basis["faden"] = dict(basis["faden"], juenger=1)
+    (root / "data" / "mail_agent" / "vorschlaege.json").write_text(json.dumps({vid: dict(basis, **felder)}))
+
+
+def test_the_three_the_rerun_closed_before_this_fix_count_as_reported(root):
+    from agents import mail_nachlauf as NL
+    vid = "a" * 32
+    _speicher(root, vid, status="ueberholt")
+    MA._schreiben_json(NL.DATEI, {"faelle": {vid: {"status_neu": "ueberholt"}}})
+    assert MA.pruefe_faden() == []
+
+
+def test_the_thread_check_still_finds_a_stale_draft_and_an_unreported_one(root):
+    vid = "b" * 32
+    _speicher(root, vid, status="offen")            # open although something younger is known
+    assert ["ohne gültigen" in b for b in MA.pruefe_faden()] == [True]
+    _speicher(root, vid, status="ueberholt")        # closed, but the chat was never told
+    assert ["nicht an den Chat" in b for b in MA.pruefe_faden()] == [True]
+
+
 def test_invariant_file_names_the_cli_flag():
     from pathlib import Path
     text = (Path(__file__).parent.parent / "docs" / "invariants" / "c-mail-vorlagen-kommen-an.yaml").read_text()
