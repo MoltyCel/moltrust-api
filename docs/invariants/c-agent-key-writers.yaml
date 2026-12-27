@@ -31,6 +31,14 @@ herkunft: >
   ohne registriert wurde, einmalig und mit Besitznachweis. Ein Tausch bleibt
   bei POST /identity/rotate-key.
 
+  Seit 25.12.2026 (ops FIX-ANKER-ROTATION-1225) prueft sie auch die Verankerung.
+  GET /identity/key nannte nach einem Tausch die Verankerung der Registrierung
+  oder die des alten Schluessels und antwortete anchor_verified: true fuer einen
+  Schluessel, den es bei dieser Transaktion noch nicht gab. rotate_key leert
+  jetzt key_anchor_tx, und die Route fragt agent_key_history und agent_first_key.
+  Den Wert der Antwort halten tests/test_key_anchor_after_rotation.py und
+  tests/test_first_key.py.
+
   Die Pruefung ist statisch. Einen Schreiber in moltguard meldet dort
   src/invariants/agent-key-one-writer.test.ts in der CI. Eine Aenderung von
   Hand auf dem Server sieht keine der beiden. Beide Proben fuer diesen

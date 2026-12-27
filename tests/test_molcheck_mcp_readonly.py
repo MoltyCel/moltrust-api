@@ -146,6 +146,7 @@ async def test_tools_reject_secret_before_forwarding(tools, calls, prefix):
             actions=[],
         )
     assert json.loads(str(e.value))["error"] == "secret_shaped_input_rejected"
+    assert "a" * 64 not in str(e.value)
     # NOTHING was forwarded
     assert calls["get"] == [] and calls["post"] == []
 

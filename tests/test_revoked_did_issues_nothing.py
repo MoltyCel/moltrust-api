@@ -37,7 +37,6 @@ def _rig(monkeypatch):
     from app.main import limiter
     import app.main as m
     import app.credentials as _cred
-    import app.swarm.interaction_proof as ip
     from nacl.signing import SigningKey
 
     previous = limiter.enabled
@@ -47,10 +46,6 @@ def _rig(monkeypatch):
     sk = SigningKey(bytes.fromhex("22" * 32))
     monkeypatch.setattr(_cred, "get_signing_key", lambda: sk)
     monkeypatch.setattr(m, "publish_to_ipfs", lambda vc: None)
-
-    async def _no_anchor(_h):
-        return None
-    monkeypatch.setattr(ip, "anchor_on_chain", _no_anchor)
     yield
     limiter.enabled = previous
 

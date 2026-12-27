@@ -8,8 +8,7 @@ from app.credentials import issue_credential, vc_valid_from, vc_valid_until
 from app.crypto.proof_utils import get_primary_proof_value
 
 async def main():
-    conn = await asyncpg.connect(host='localhost', database='moltstack',
-                                  user='moltstack', password=os.getenv('MOLTSTACK_DB_PW', ''))
+    conn = await asyncpg.connect(user='moltstack', database='moltstack')
 
     rows = await conn.fetch("""
         SELECT a.did, a.display_name

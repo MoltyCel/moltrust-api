@@ -16,6 +16,7 @@ import yaml
 
 from agents import reply_radar as rr
 from agents import watchdog
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 REGISTER = Path(__file__).resolve().parents[1] / "config" / "expectations.yaml"

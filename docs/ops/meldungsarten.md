@@ -9,55 +9,59 @@ the one decision message of the day (08:00 UTC). ABLAGE is not sent and is
 written to `~/reports/<date>.md`. A first line `Lars muss: nichts` makes
 any message ABLAGE.
 
+Between 22:00 and 07:00 local time (Zurich) only kinds marked `auch nachts`
+go out. The rest waits for 08:00 (app/nachtruhe.py).
+
 | Art | Klasse | Zustellung | Grund |
 |---|---|---|---|
-| `alte-wallet-eingang` | HANDELN | sofort, Ausnahme sicherheit | Auf der abgeloesten, offengelegten Wallet ist etwas eingegangen. |
+| `alte-wallet-eingang` | HANDELN | sofort, Ausnahme sicherheit, auch nachts | Auf der abgeloesten, offengelegten Wallet ist etwas eingegangen. |
 | `ambassador-ablesung` | HANDELN | buendel | Die Ablesung ist die Grundlage fuer Lars' Entscheidung ueber den Botschafter. |
-| `auszahlung-stoerung` | HANDELN | sofort, Ausnahme geld | Eine Auszahlung ist begonnen und nicht abgeschlossen oder der Bestand reicht nicht; nachladen oder pruefen muss Lars. |
-| `auszahlung-vorschlag` | HANDELN | sofort, Ausnahme geld | Eine Auszahlung wartet auf Lars' Freigabe; die Antwort laeuft ueber die Nachricht. |
-| `befehl-antwort` | HANDELN | sofort | Antwort auf einen Befehl oder eine Antwort, die Lars eben geschickt hat; ohne sie weiss er nicht, ob sie gewirkt hat. |
+| `auszahlung-stoerung` | HANDELN | sofort, Ausnahme geld, auch nachts | Eine Auszahlung ist begonnen und nicht abgeschlossen oder der Bestand reicht nicht; nachladen oder pruefen muss Lars. |
+| `auszahlung-vorschlag` | HANDELN | sofort, Ausnahme geld, auch nachts | Eine Auszahlung wartet auf Lars' Freigabe; die Antwort laeuft ueber die Nachricht. |
+| `befehl-antwort` | HANDELN | sofort, auch nachts | Antwort auf einen Befehl oder eine Antwort, die Lars eben geschickt hat; ohne sie weiss er nicht, ob sie gewirkt hat. |
 | `content-scout-lead` | HANDELN | buendel | Ein Anknuepfungspunkt in einem fremden Thread; Lars entscheidet, ob wir antworten. |
 | `discovery-thread` | HANDELN | buendel | Ein fremder Thread mit Empfehlung; Lars entscheidet, ob wir antworten. |
-| `endpunkt-ausfall` | HANDELN | sofort, Ausnahme ausfall | Ein oeffentlicher Endpunkt antwortet nicht. |
+| `endpunkt-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Ein oeffentlicher Endpunkt antwortet nicht. |
 | `entscheidungs-buendel` | HANDELN | sofort, ungekuerzt | Die eine Entscheidungsnachricht des Tages; je Punkt eine Zeile (app/entscheidungen.py). |
 | `entwurfsweg-aus` | HANDELN | buendel | Der Radar-Entwurfsschritt ist nach CQ1/CQ2 Kriterium 7 abgeschaltet; Lars hat die Meldung verlangt, wieder einschalten entscheidet er. |
 | `fehlerpfad-wache` | HANDELN | sofort, Ausnahme ausfall | Ein deklarierter Alarm feuert nicht mehr; ohne ihn bleibt ein Ausfall stumm. |
-| `finanz-ausloeser` | HANDELN | sofort, Ausnahme geld | Ein Finanz-Ausloeser ist erreicht; der Schritt gehoert Lars. |
+| `finanz-ausloeser` | HANDELN | sofort, Ausnahme geld, auch nachts | Ein Finanz-Ausloeser ist erreicht; der Schritt gehoert Lars. |
 | `frist-vorwarnung` | HANDELN | sofort | Eine Frist laeuft binnen 24 Stunden ab und verlangt eine Entscheidung von Lars. |
-| `geld-bewegung` | HANDELN | sofort, Ausnahme geld | Geld ist auf einer verwalteten Wallet eingetroffen und verlangt einen naechsten Schritt. |
-| `guthaben-niedrig` | HANDELN | sofort, Ausnahme geld | Ein bezahlter Dienst laeuft leer oder antwortet nicht mehr; aufladen kann nur Lars. |
+| `geld-bewegung` | HANDELN | sofort, Ausnahme geld, auch nachts | Geld ist auf einer verwalteten Wallet eingetroffen und verlangt einen naechsten Schritt. |
+| `guthaben-niedrig` | HANDELN | sofort, Ausnahme geld, auch nachts | Ein bezahlter Dienst laeuft leer oder antwortet nicht mehr; aufladen kann nur Lars. |
 | `handlauf` | HANDELN | sofort | Eine Console meldet aus einem Handlauf einen Schritt fuer Lars. |
 | `inhalt-entscheidung` | HANDELN | buendel | Ein Beitrag haengt fest (zurueckgestellt, ohne Aufhaenger, nicht im Feed); Lars entscheidet, ob er bleibt. |
-| `integritaet-abweichung` | HANDELN | sofort, Ausnahme sicherheit | Ein verankerter Datensatz weicht von der Kette ab; das kann ein Eingriff sein. |
+| `integritaet-abweichung` | HANDELN | sofort, Ausnahme sicherheit, auch nachts | Ein verankerter Datensatz weicht von der Kette ab; das kann ein Eingriff sein. |
 | `journal-erinnerung` | HANDELN | sofort | Das Wochenjournal fasst Lars' eigene Chats zusammen; das kann nur er. |
 | `linkedin-entwurf` | HANDELN | sofort | Lars postet den Beitrag auf LinkedIn selbst, die API darf es nicht. |
 | `linkedin-keine-quelle` | HANDELN | buendel | Kein LinkedIn-Entwurf, weil keine Quelle aus den letzten 7 Tagen vorlag; Lars hat diese Meldung einmal je Tag verlangt (ops CO5). |
 | `linkedin-zahlen` | HANDELN | sofort | Die Zahlen stehen nur in Lars' LinkedIn-Analyse; er traegt sie nach. |
 | `listwatch-leseliste` | HANDELN | buendel | Die Listenbeitraege des Tages als ein Punkt, hochgestufte zuerst; Lars entscheidet, ob er auf einen antwortet (MELD-LIST). |
 | `listwatch-treffer` | HANDELN | sofort | Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST). |
-| `llm-gateway-ausfall` | HANDELN | sofort, Ausnahme ausfall | Claude antwortet nicht; Status oder Zahlungsstand pruefen kann nur Lars. |
+| `llm-gateway-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Claude antwortet nicht; Status oder Zahlungsstand pruefen kann nur Lars. |
 | `mail-entwurf` | HANDELN | sofort | Eine eingegangene Mail mit Antwortentwurf und den Knoepfen Senden, Aendern, Verwerfen, Spaeter; ohne Lars' Druck geht nichts raus (ops MAIL-AGENT-1216). Vier Zeilen, der Entwurf steht als ein pre-Block. |
 | `mail-sammel` | HANDELN | sofort | Die Mail-Sammelmeldung 08:00 und 20:00 UTC; Lars sieht, was ohne Antwort einging, und entscheidet, ob etwas davon doch eine braucht (ops MAIL-AGENT-1216). |
 | `milestone-entwurf` | HANDELN | sofort | Ein Meilenstein-Post geht nicht mehr autonom raus; Lars postet ihn von Hand. |
 | `moltbook-entwurf` | HANDELN | sofort | Ein Moltbook-Antwortentwurf mit Senden und Verwerfen; Lars entscheidet in der Nachricht. |
 | `moltbook-konto-gesperrt` | HANDELN | sofort | Ein Moltbook-Konto ist gesperrt oder Moltbook lehnt seinen Schluessel ab; freischalten oder neu ausstellen kann nur Lars (ops MB-1107). |
-| `rechtsbuendel` | HANDELN | sofort, Ausnahme geld | Vor der naechsten Einzahlung muss Lars entscheiden, ob die Bedingungen angenommen werden. |
+| `nachtpost` | HANDELN | sofort, ungekuerzt | Was ueber Nacht zurueckgehalten wurde, um 08:00 Ortszeit in einer Nachricht (app/nachtruhe.py). |
+| `rechtsbuendel` | HANDELN | sofort, Ausnahme geld, auch nachts | Vor der naechsten Einzahlung muss Lars entscheiden, ob die Bedingungen angenommen werden. |
 | `reply-entwurf` | HANDELN | sofort | Lars postet die Antwort auf X selbst, der Entwurf verfaellt nach Stunden. |
 | `reply-leseliste` | HANDELN | sofort | Die Leseliste, aus der Lars von Hand antwortet. |
-| `reply-rueckfrage` | HANDELN | sofort | Der Radar fragt Lars nach dem Grund einer Ablehnung; die Antwort laeuft ueber die Nachricht. |
+| `reply-rueckfrage` | HANDELN | sofort, auch nachts | Der Radar fragt Lars nach dem Grund einer Ablehnung; die Antwort laeuft ueber die Nachricht. |
 | `reseller-antrag` | HANDELN | buendel | Ein Reseller-Antrag wartet auf Annahme oder Ablehnung. |
 | `root-einzeiler` | HANDELN | sofort, Ausnahme root | Ein Befehl braucht sudo oder root; ausfuehren kann nur Lars. |
 | `scout-bericht` | HANDELN | sofort, ungekuerzt | Ein Bericht, den Lars bestellt hat (Market Watch, News Scout, Content-Scout); er liest ihn bei jedem Lauf und entscheidet, ob er etwas aufgreift. Geht ungekuerzt raus (ops MELD-BERICHT, 12.11.2026). Listenwachen, ThreadWatch und Review-Laeufe melden als pipeline-bericht. |
-| `selftest-ausnahme` | HANDELN | sofort | Ein Befund unter Geld, Sicherheitsvorfall oder Ausfall (agents/supervision.py). |
+| `selftest-ausnahme` | HANDELN | sofort, auch nachts | Ein Befund unter Geld, Sicherheitsvorfall oder Ausfall (agents/supervision.py). |
 | `selftest-sammelmeldung` | HANDELN | sofort | Nur wenn ihre erste Zeile einen Handgriff nennt; sonst ist sie ABLAGE. |
-| `sicherheit-handgriff` | HANDELN | sofort, Ausnahme sicherheit | Der Sicherheitsbericht nennt einen Punkt, den nur Lars entscheiden oder tun kann (SEC-1101). |
+| `sicherheit-handgriff` | HANDELN | sofort, Ausnahme sicherheit, auch nachts | Der Sicherheitsbericht nennt einen Punkt, den nur Lars entscheiden oder tun kann (SEC-1101). |
 | `social-entwurf` | HANDELN | sofort | Ein Beitrag ist nicht automatisch rausgegangen und liegt bei Lars zum Posten. |
 | `tagesbericht` | HANDELN | sofort | Nur wenn seine erste Zeile einen Handgriff nennt; sonst ist er ABLAGE. |
-| `testwallet-tx` | HANDELN | sofort, Ausnahme geld | Pflicht aus CLAUDE.md: jede Transaktion der Testwallet mit Hash, Betrag und Zweck. |
+| `testwallet-tx` | HANDELN | sofort, Ausnahme geld, auch nachts | Pflicht aus CLAUDE.md: jede Transaktion der Testwallet mit Hash, Betrag und Zweck. |
 | `threadwatch-stillstand` | HANDELN | sofort | Der Moltbook-Botschafter steht; Lars bittet einen Console-Tab, ihn anzusehen. |
-| `usdc-poller-ausfall` | HANDELN | sofort, Ausnahme ausfall | Zahlungseingaenge werden nicht gutgeschrieben, solange der Poller steht. |
+| `usdc-poller-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Zahlungseingaenge werden nicht gutgeschrieben, solange der Poller steht. |
 | `zugang-abgelaufen` | HANDELN | sofort | Ein Zugang laeuft ab oder ist abgelaufen; erneuern kann nur Lars im Browser. |
-| `zustellprobe` | HANDELN | sofort | Die Wache c-notify-kann-melden geht den Sendeweg bis vor den Transport; gesendet wird nichts. |
+| `zustellprobe` | HANDELN | sofort, auch nachts | Die Wache c-notify-kann-melden geht den Sendeweg bis vor den Transport; gesendet wird nichts. |
 | `auto-repair` | ABLAGE |  | Kandidaten fuer Weiterleitungen; die Reparatur ist Console-Arbeit. |
 | `beobachtung` | ABLAGE |  | Eine Wache hat etwas gesehen, das niemand ausloesen muss (Web-Root-Schreibvorgang, abgewiesene Anfragen, Escrow-Lage). |
 | `budget-meldung` | ABLAGE |  | Ein Agent eines Betreibers naehert sich seinem Ausgabendeckel; den Rest regelt der Deckel. |

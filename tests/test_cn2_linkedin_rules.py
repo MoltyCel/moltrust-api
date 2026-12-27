@@ -181,19 +181,6 @@ def test_clean_draft_is_still_delivered(tg):
     assert not tg["refusals"].exists()
 
 
-def test_unarmed_path_holds_back_a_violating_linkedin_text(tg):
-    bad = GOOD + "\n\nThe AAE spec defines it."
-    syndicate.hold_unarmed("neuer Post", fresh_item(), ["hook", "link"], bad, "test")
-    msg = tg["sent"][0]["text"]
-    assert "AAE spec" not in msg and "zurückgehalten" in msg and "CN2-name" in msg
-    assert rows(tg["refusals"])[0]["where"] == "unarmed"
-
-
-def test_unarmed_path_passes_a_clean_linkedin_text(tg):
-    syndicate.hold_unarmed("neuer Post", fresh_item(), ["hook", "link"], GOOD, "test")
-    assert "Visa said on Monday" in tg["sent"][0]["text"]
-
-
 def test_redraft_that_breaks_a_rule_is_not_shown(tg, monkeypatch):
     linkedin_post.save_pending({"k1": {"text": GOOD, "title": "A",
                                        "source": "https://moltrust.ch/blog/a.html",

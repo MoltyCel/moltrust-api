@@ -1,0 +1,24 @@
+id: c-admin-key-constant-time
+titel: The admin key is never compared with == or !=
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Reads the source with the AST. No secret, no network.
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m scripts.check_admin_key_compare
+erwartung:
+  operator: contains
+  wert: "ADMIN KEY COMPARED IN CONSTANT TIME"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-ADMINKEY-VERGLEICH-1225, found while reading for
+  ADMIN-STUFEN-UNGENUTZT-1224). POST /delegation/create compared the admin key
+  with ==, which stops at the first difference; every other route used
+  secrets.compare_digest. The test for this looked for two fixed spellings, the
+  route used a third, and the test stayed green. This check follows the key from
+  ADMIN_KEY and x-admin-key through the local names. Over the network the
+  difference is hardly measurable, therefore warn.

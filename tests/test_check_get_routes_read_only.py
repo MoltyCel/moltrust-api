@@ -143,6 +143,20 @@ def test_the_list_of_reasons_is_held_to_the_code():
     assert "no reason" in problems[0] and "not listed" in problems[1]
 
 
+def test_a_link_sent_by_mail_takes_no_reason():
+    """GET /billing/confirm-email as it was until 25.12.2026, with its entry in the list."""
+    path, write = "/billing/confirm-email", "UPDATE billing_email_confirmations"
+    hits = {path: {write: "app.subscriptions.confirm_token"}}
+    assert len(check.compare(hits, [])) == 1
+    problems = check.compare(hits, [{"reason": "why", "writes": [write], "routes": [path]}])
+    assert problems == [f"{check.EXCEPTIONS}: GET {path} is a link sent by mail and may not write"]
+
+
+def test_every_mailed_link_is_a_get_route_that_is_read():
+    paths = {path for m in check.load(_ROOT).values() for path, _ in check.get_routes(m)}
+    assert check.MAILED <= paths
+
+
 @pytest.mark.parametrize("get, post, problems", [
     (405, 403, 0), (200, 403, 1), (405, 200, 1), (200, 405, 2), (404, 404, 2)])
 def test_the_live_probe(get, post, problems):

@@ -129,7 +129,8 @@ class _Conn:
         if "FROM billing_email_confirmations" in sql and "WHERE token_hash = $1" in sql:
             for (p, e), row in d.confirmations.items():
                 if row["token_hash"] == a[0]:
-                    return {"payer_ref": p, "email_norm": e, "sent_at": row["sent_at"]}
+                    return {"payer_ref": p, "email_norm": e, "sent_at": row["sent_at"],
+                            "confirmed_at": row["confirmed_at"]}
             return None
         if "SELECT stripe_subscription_id, tier FROM billing_subscriptions" in sql:
             for r in d.subs.values():

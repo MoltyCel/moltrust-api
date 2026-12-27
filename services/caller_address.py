@@ -20,6 +20,9 @@ as before.
 The address goes to this machine only. A request to any other host is sent
 without the two headers (docs/invariants/c-no-caller-ip-egress.yaml).
 
+A middleware of the MCP library keeps the request while its message is handled.
+The context variable reaches the tools that run in a worker thread too.
+
 It hooks into httpx instead of the tool modules: the clients are created in the
 moltrust-mcp-server package, in four modules here and in the SDK, and one that
 forgets the headers would go unnoticed. This process runs nothing but the MCP
@@ -27,6 +30,7 @@ server. scripts/check_mcp_caller_address.py asks the assembled server.
 """
 from __future__ import annotations
 
+import contextvars
 import functools
 import ipaddress
 
@@ -36,13 +40,21 @@ OWN_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 HEADERS = ("X-Real-IP", "X-Forwarded-For")
 
 
-def caller_of(mcp) -> str | None:
-    """The address behind the tool call that is running, None without one."""
+_request: contextvars.ContextVar = contextvars.ContextVar("mcp_request", default=None)
+
+
+async def keep_request(ctx, call_next):
+    """Middleware of the MCP server: `ctx.request` is the HTTP request of the message."""
+    token = _request.set(ctx.request)
     try:
-        request = mcp._mcp_server.request_context.request
-    except LookupError:  # no call is running
-        return None
-    client = getattr(request, "client", None)
+        return await call_next(ctx)
+    finally:
+        _request.reset(token)
+
+
+def caller() -> str | None:
+    """The address behind the tool call that is running, None without one."""
+    client = getattr(_request.get(), "client", None)
     try:
         address = ipaddress.ip_address(client.host if client else "")
     except ValueError:
@@ -59,11 +71,13 @@ def stamp(request: httpx.Request, address: str | None) -> None:
 
 def install(mcp) -> None:
     """Stamp every request an httpx client in this process sends."""
+    mcp.middleware.append(keep_request)
+
     def stamped(send):
         # Returns what `send` returns, for the asynchronous client a coroutine.
         @functools.wraps(send)
         def wrapper(self, request, **kwargs):
-            stamp(request, caller_of(mcp))
+            stamp(request, caller())
             return send(self, request, **kwargs)
         wrapper.stamps_caller = True
         return wrapper

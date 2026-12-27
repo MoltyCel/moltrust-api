@@ -14,10 +14,15 @@ never runs. A handler that answers >= 400 or raises gets the charge back as a
 separate ledger row, because credit_transactions is append-only: failed calls
 stay free, as they were.
 
+Since 25.12.2026 (ops FIX-API-WIEDERHOLUNG-1225) the charge also writes the
+credit_calls row that says which call it belongs to, in the same transaction.
+app/paid_calls.py gives that row its outcome and calls `refund`.
+
 `resolve_endpoint_key` is looked up on app.credits at call time on purpose, so
 a test can replace it there (tests/test_credit_middleware.py, DB-error case).
 
-Invariant: docs/invariants/c-no-write-without-charge.yaml.
+Invariants: docs/invariants/c-no-write-without-charge.yaml and
+docs/invariants/c-charge-has-an-outcome.yaml.
 """
 from __future__ import annotations
 
@@ -36,8 +41,9 @@ def endpoint_ref(method: str, path: str) -> str:
     return _credits.resolve_endpoint_key(method, path)
 
 
-async def charge(pool, did: str, cost: int, ref: str) -> int | None:
-    """Take `cost` credits from `did` and write the api_call ledger row.
+async def charge(pool, did: str, cost: int, ref: str, call_id, runner: str) -> int | None:
+    """Take `cost` credits from `did`, write the api_call ledger row and link it
+    to the call in credit_calls.
 
     Returns the balance after the charge, or None if the balance did not cover
     it (or the DID has no balance row). Nothing is written in that case. A
@@ -45,6 +51,9 @@ async def charge(pool, did: str, cost: int, ref: str) -> int | None:
     """
     async with pool.acquire() as conn:
         async with conn.transaction():
+            # The call before the balance, the order app/paid_calls.py locks in.
+            await conn.execute(
+                "SELECT 1 FROM credit_calls WHERE call_id = $1 FOR UPDATE", call_id)
             new_balance = await conn.fetchval(
                 "UPDATE credit_balances "
                 "SET balance = balance - $1, updated_at = NOW() "
@@ -54,48 +63,49 @@ async def charge(pool, did: str, cost: int, ref: str) -> int | None:
             )
             if new_balance is None:
                 return None
-            await conn.execute(
+            charge_tx = await conn.fetchval(
                 "INSERT INTO credit_transactions "
                 "(from_did, to_did, amount, tx_type, reference, "
                 "description, balance_after) "
-                "VALUES ($1, NULL, $2, 'api_call', $3, $4, $5)",
+                "VALUES ($1, NULL, $2, 'api_call', $3, $4, $5) RETURNING id",
                 did, cost, ref, f"API call: {ref}", new_balance,
             )
+            linked = await conn.fetchval(
+                "INSERT INTO credit_calls (call_id, did, ref, cost, charge_tx, runner) "
+                "VALUES ($1, $2, $3, $4, $5, $6) "
+                "ON CONFLICT (call_id) DO UPDATE "
+                "SET cost = EXCLUDED.cost, charge_tx = EXCLUDED.charge_tx "
+                "WHERE credit_calls.state = 'open' AND credit_calls.charge_tx IS NULL "
+                "RETURNING 1",
+                call_id, did, ref, cost, charge_tx, runner,
+            )
+            if linked is None:
+                raise RuntimeError("the call is closed already, nothing is charged for it")
     return new_balance
 
 
-async def refund(pool, did: str, cost: int, ref: str, reason: str) -> int | None:
+async def refund(conn, did: str, cost: int, ref: str, reason: str) -> int | None:
     """Return a charge taken by `charge` and write the api_refund ledger row.
 
-    Returns the balance after the refund, or None if it could not be booked.
-    Never raises: the caller is already answering a failure, and a refund that
-    could not be booked leaves the caller charged, which is the stricter side.
-    It is logged as an error so it can be booked by hand.
+    Runs in the transaction of the caller, which closes the call in the same
+    one. Returns the id of the ledger row, or None if the DID has no balance row
+    any more; that is logged as an error so it can be booked by hand.
     """
-    try:
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                new_balance = await conn.fetchval(
-                    "UPDATE credit_balances "
-                    "SET balance = balance + $1, updated_at = NOW() "
-                    "WHERE did = $2 "
-                    "RETURNING balance",
-                    cost, did,
-                )
-                if new_balance is None:
-                    logger.error("credit refund: no balance row for %s (cost=%s, ref=%s)",
-                                 did, cost, ref)
-                    return None
-                await conn.execute(
-                    "INSERT INTO credit_transactions "
-                    "(from_did, to_did, amount, tx_type, reference, "
-                    "description, balance_after) "
-                    "VALUES (NULL, $1, $2, $3, $4, $5, $6)",
-                    did, cost, REFUND_TX_TYPE, ref,
-                    f"Refund: API call {reason}: {ref}", new_balance,
-                )
-        return new_balance
-    except Exception as e:  # noqa: BLE001 - see docstring; class only, no message
-        logger.error("credit refund failed for %s (cost=%s, ref=%s): %s",
-                     did, cost, ref, type(e).__name__)
+    new_balance = await conn.fetchval(
+        "UPDATE credit_balances "
+        "SET balance = balance + $1, updated_at = NOW() "
+        "WHERE did = $2 "
+        "RETURNING balance",
+        cost, did,
+    )
+    if new_balance is None:
+        logger.error("credit refund: no balance row for %s (cost=%s, ref=%s)", did, cost, ref)
         return None
+    return await conn.fetchval(
+        "INSERT INTO credit_transactions "
+        "(from_did, to_did, amount, tx_type, reference, "
+        "description, balance_after) "
+        "VALUES (NULL, $1, $2, $3, $4, $5, $6) RETURNING id",
+        did, cost, REFUND_TX_TYPE, ref,
+        f"Refund: API call {reason}: {ref}", new_balance,
+    )

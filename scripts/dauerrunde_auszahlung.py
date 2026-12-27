@@ -462,7 +462,7 @@ def ausgezahlt(live: dict, f: dict, txs: list[dict]) -> dict:
 # --- 4. Book ------------------------------------------------------------------
 
 def psql(sql: str, *vars_) -> str:
-    args = ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+    args = ["psql", "-U", "moltstack", "-d", "moltstack",
             "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1"]
     for i, v in enumerate(vars_):
         args += ["-v", f"p{i}={v}"]

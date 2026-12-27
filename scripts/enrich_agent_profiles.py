@@ -123,7 +123,7 @@ async def main() -> int:
     # Same default as app/main.py. The service reads its DSN from the
     # environment and falls back to this; a cron entry that had to export it
     # separately would drift from the app the first time either moved.
-    dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@localhost/moltstack")
+    dsn = os.environ.get("DATABASE_URL", "postgresql://moltstack@/moltstack")
 
     conn = await asyncpg.connect(dsn)
     try:

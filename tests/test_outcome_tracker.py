@@ -15,7 +15,6 @@ import datetime as dt
 import json
 import os
 import pathlib
-from decimal import Decimal
 
 import psycopg2
 import pytest
@@ -99,12 +98,12 @@ class _Flags:
         return dict(self.rows("SELECT flag_id, status FROM flag_records"))
 
     def outcomes(self):
-        return self.rows("SELECT flag_id, settlement_outcome, price_at_settlement, verdict, settled_at "
+        return self.rows("SELECT flag_id, settlement_outcome, price_at_settlement, settled_at "
                          "FROM outcome_records ORDER BY flag_id")
 
 
 @pytest.fixture
-def flags(monkeypatch, tmp_path):
+def flags(monkeypatch):
     """The two tables as migrations/add_outcome_tracker.sql made them in production."""
     try:
         conn = psycopg2.connect(host=os.environ.get("DB_HOST", "localhost"), user="moltstack",
@@ -117,15 +116,8 @@ def flags(monkeypatch, tmp_path):
         cur.execute((ROOT / "migrations" / "add_outcome_tracker.sql").read_text(encoding="utf-8"))
     conn.commit()
     monkeypatch.setattr(ot.psycopg2, "connect", lambda *a, **k: _KeepOpen(conn))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / "moltstack" / "data").mkdir(parents=True)
     yield _Flags(conn)
     conn.close()
-
-
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(ot, "OUTCOMES_RELEASED_ON", "2026-12-24", raising=False)
 
 
 # ── the three defects, one by one ───────────────────────────────────────────
@@ -143,7 +135,7 @@ def test_the_outcome_is_the_winner_and_not_the_question(polymarket):
     assert ot.get_polymarket_settlement("1706788")["outcome"] == "Yes"
 
 
-def test_the_market_is_asked_by_id_when_a_slug_is_stored(polymarket, flags, released):
+def test_the_market_is_asked_by_id_when_a_slug_is_stored(polymarket, flags):
     flags.add("f1", "1706788", "0.0500", slug="us-x-iran-ceasefire-by-april-7")
     ot.check_pending_flags()
     assert polymarket["asked"] == ["1706788"]
@@ -160,7 +152,7 @@ def test_the_question_never_fitted_the_column(flags):
 
 # ── a run against the database ──────────────────────────────────────────────
 
-def test_a_run_settles_the_flags_on_closed_markets_only(polymarket, flags, released):
+def test_a_run_settles_the_flags_on_closed_markets_only(polymarket, flags):
     flags.add("a-yes", "1706788", "0.0500", slug="us-x-iran-ceasefire-by-april-7")
     flags.add("b-name", "3720883", "0.9500")
     flags.add("c-split", "6886462", "0.5000")
@@ -168,22 +160,38 @@ def test_a_run_settles_the_flags_on_closed_markets_only(polymarket, flags, relea
     ot.check_pending_flags()
     assert flags.status() == {"a-yes": "settled", "b-name": "settled",
                               "c-split": "settled", "d-open": "pending"}
-    assert [(f, o, float(p), v) for f, o, p, v, _ in flags.outcomes()] == [
-        ("a-yes", "Yes", 1.0, "CONFIRMED"),
-        ("b-name", "Arizona Diamondbacks", 0.0, "CONFIRMED"),
-        ("c-split", "50-50", 0.5, "INCORRECT"),
+    assert [(f, o, float(p)) for f, o, p, _ in flags.outcomes()] == [
+        ("a-yes", "Yes", 1.0),
+        ("b-name", "Arizona Diamondbacks", 0.0),
+        ("c-split", "50-50", 0.5),
     ]
-    assert ot.get_track_record()["total_flags"] == 3
 
 
-def test_settled_at_is_when_the_market_closed(polymarket, flags, released):
+def test_a_settled_flag_gets_no_verdict_and_no_score(polymarket, flags):
+    """Lars, 24.12.2026: store the outcomes, publish no hit rate."""
+    flags.add("a", "1706788", "0.0500")
+    flags.add("b", "3720883", "0.9500")
+    ot.check_pending_flags()
+    assert flags.rows("SELECT DISTINCT verdict, flag_score_contribution, price_movement_pct "
+                      "FROM outcome_records") == [(None, None, None)]
+
+
+def test_a_second_run_changes_nothing(polymarket, flags):
+    flags.add("a", "1706788", "0.0500")
+    assert ot.check_pending_flags()["settled"] == 1
+    before = flags.rows("SELECT * FROM outcome_records")
+    assert ot.check_pending_flags()["settled"] == 0
+    assert flags.rows("SELECT * FROM outcome_records") == before
+
+
+def test_settled_at_is_when_the_market_closed(polymarket, flags):
     """The backfill must not date an April market to the day of the backfill."""
     flags.add("a", "1706788", "0.0500")
     ot.check_pending_flags()
-    assert flags.outcomes()[0][4] == dt.datetime(2026, 4, 11, 0, 28, 39, tzinfo=dt.timezone.utc)
+    assert flags.outcomes()[0][3] == dt.datetime(2026, 4, 11, 0, 28, 39, tzinfo=dt.timezone.utc)
 
 
-def test_two_flags_on_one_market_ask_once(polymarket, flags, released):
+def test_two_flags_on_one_market_ask_once(polymarket, flags):
     flags.add("a", "1706788", "0.0500")
     flags.add("b", "1706788", "0.6000")
     ot.check_pending_flags()
@@ -191,15 +199,14 @@ def test_two_flags_on_one_market_ask_once(polymarket, flags, released):
     assert flags.status() == {"a": "settled", "b": "settled"}
 
 
-def test_a_flag_without_a_price_gets_no_verdict(polymarket, flags, released):
-    """The old code took 0.5 for a missing price and judged against it."""
+def test_a_flag_without_a_price_is_settled_too(polymarket, flags):
+    """The outcome belongs to the market and needs no price at the flag."""
     flags.add("a", "1706788", None)
     ot.check_pending_flags()
-    assert flags.status() == {"a": "unscored"}
-    assert flags.outcomes() == []
+    assert flags.status() == {"a": "settled"}
 
 
-def test_a_market_id_that_is_no_number_is_never_requested(polymarket, flags, released):
+def test_a_market_id_that_is_no_number_is_never_requested(polymarket, flags):
     flags.add("a", "../events/1", "0.5")
     ot.check_pending_flags()
     assert polymarket["asked"] == []
@@ -212,7 +219,7 @@ def test_a_market_id_that_is_no_number_is_never_requested(polymarket, flags, rel
     recorded("1706788") | {"closedTime": "soon"},
 ])
 def test_an_answer_that_cannot_be_read_settles_nothing_and_stops_nothing(
-        polymarket, flags, released, broken):
+        polymarket, flags, broken):
     polymarket["changed"]["1706788"] = broken
     flags.add("a", "1706788", "0.0500")
     flags.add("b", "3720883", "0.9500")
@@ -223,45 +230,3 @@ def test_an_answer_that_cannot_be_read_settles_nothing_and_stops_nothing(
 def test_a_closed_market_without_a_final_price_stays_open(polymarket):
     polymarket["changed"]["1706788"] = recorded("1706788") | {"outcomePrices": '["0.97", "0.03"]'}
     assert ot.get_polymarket_settlement("1706788") is None
-
-
-def test_no_follow_up_is_queued_for_an_old_market(polymarket, flags, released, tmp_path):
-    flags.add("old", "1706788", "0.0500")
-    fresh = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)
-    polymarket["changed"]["3720883"] = recorded("3720883") | {"closedTime": fresh.isoformat(sep=" ")}
-    flags.add("new", "3720883", "0.9500")
-    ot.check_pending_flags()
-    queue = (tmp_path / "moltstack" / "data" / "herald_outcome_queue.json").read_text().splitlines()
-    assert [json.loads(line)["flag_id"] for line in queue] == ["new"]
-
-
-# ── nothing is written before the release ───────────────────────────────────
-
-def test_the_first_run_after_the_deploy_writes_nothing():
-    """Hundreds of outcomes and a public hit rate wait for Lars. Setting the date is his go."""
-    assert ot.OUTCOMES_RELEASED_ON is None
-
-
-def test_a_held_run_counts_and_writes_nothing(polymarket, flags, capsys, tmp_path):
-    flags.add("a", "1706788", "0.0500")
-    flags.add("b", "3720883", None)
-    ot.check_pending_flags()
-    assert flags.status() == {"a": "pending", "b": "pending"}
-    assert flags.outcomes() == []
-    assert not (tmp_path / "moltstack" / "data" / "herald_outcome_queue.json").exists()
-    out = capsys.readouterr().out
-    assert "HELD" in out and "'CONFIRMED': 1" in out and "'unscored': 1" in out
-
-
-def test_the_score_of_the_preview_is_the_score_of_the_record(polymarket, flags, released):
-    flags.add("a", "1706788", "0.0500")
-    flags.add("b", "6886462", "0.5000")
-    result = ot.check_pending_flags()
-    assert ot.flag_score(result["verdicts"]) == ot.get_track_record()["flag_score"] == 0.5
-
-
-def test_verdict_thresholds_are_unchanged():
-    assert ot.calculate_verdict(-1.0, Decimal("0.04")) == ("CONFIRMED", 1.0)
-    assert ot.calculate_verdict(0.08, 0.92) == ("PARTIAL", 0.5)
-    assert ot.calculate_verdict(0.02, 0.98) == ("INCONCLUSIVE", 0.25)
-    assert ot.calculate_verdict(0.001, 0.999) == ("INCORRECT", 0.0)
