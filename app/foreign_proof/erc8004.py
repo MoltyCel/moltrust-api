@@ -46,8 +46,8 @@ LIMITS = [
     "reputation and validation records are out of scope of this check",
 ]
 REG_TYPE = "https://eips.ethereum.org/EIPS/eip-8004#registration-v1"
-_REGISTRY = re.compile(r"^eip155:([1-9][0-9]{0,18}):(0x[0-9a-fA-F]{40})$")
-_ADDR = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_REGISTRY = re.compile(r"^eip155:([1-9][0-9]{0,18}):(0x[0-9a-fA-F]{40})\Z")
+_ADDR = re.compile(r"^0x[0-9a-fA-F]{40}\Z")
 WALLET_DEADLINE_MAX = 300  # IdentityRegistry: deadline <= block.timestamp + 300 s
 
 EIP712_TYPES = {
