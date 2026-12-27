@@ -1,0 +1,28 @@
+id: c-flag-outcomes-without-verdict
+titel: No settled flag carries a verdict that was made without a comparison group
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # The tracker stores how the market ended and leaves these three columns empty.
+  wert: |
+    SELECT count(*) FROM outcome_records
+     WHERE verdict IS NOT NULL
+        OR flag_score_contribution IS NOT NULL
+        OR price_movement_pct IS NOT NULL
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops FIX-TREFFERQUOTE-MASS-1224). The verdict per flag compared the
+  price at the flag with the final price. On the 667 settled flags it said
+  CONFIRMED 527 times, and it would have said so 660 times had every market
+  ended the other way: it measured the starting price. Randomly drawn markets
+  that nobody flagged pass it as well. scripts/flag_advantage.py measures
+  flagged against unflagged markets at the same price instead. That comparison
+  exists for a set of flags and never for a single one, so no row can carry a
+  verdict. Red means that a writer fills the old columns again.
+  Trigger and silence: tests/test_flag_advantage.py.
