@@ -24,6 +24,8 @@ from app.enforcement.verdict_sign import verify_verdict
 
 DB = dict(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
 AGENT = "did:moltrust:test_v5_agent"
+# validity needs both bounds (draft -03 §2.4); a test names only what it is about.
+WINDOW = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}
 RL_ONE = [{"type": "rate_limit", "value": 1, "window": "PT1H", "required": True}]
 
 
@@ -46,7 +48,8 @@ async def _envelope(conn, *, constraints, validity):
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
         "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
         "RETURNING aae_ref",
-        f"test:vc:v5{uuid.uuid4().hex[:10]}", json.dumps(constraints), json.dumps(validity),
+        f"test:vc:v5{uuid.uuid4().hex[:10]}", json.dumps(constraints),
+        json.dumps({**WINDOW, **validity}),
         b"scope-" + raw, raw)
 
 

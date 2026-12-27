@@ -18,6 +18,8 @@ from app.enforcement.evaluator import evaluate_envelope
 from app.enforcement.verdict_sign import verify_verdict
 
 DB = dict(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
+# validity needs both bounds (draft -03 §2.4); a test names only what it is about.
+WINDOW = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}
 
 
 @pytest_asyncio.fixture
@@ -40,7 +42,7 @@ async def _insert_envelope(conn, *, constraints, validity, aae_id=None):
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
         "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
         "RETURNING aae_ref",
-        aae_id, json.dumps(constraints), json.dumps(validity), b"scope-" + raw, raw)
+        aae_id, json.dumps(constraints), json.dumps({**WINDOW, **validity}), b"scope-" + raw, raw)
     return row["aae_ref"]
 
 
