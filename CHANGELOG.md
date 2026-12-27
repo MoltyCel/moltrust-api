@@ -4,12 +4,14 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
-## Live with the deploy of ops MCP-V2-1225 — the MCP endpoint speaks 2026-07-28, and every reading tool answers with fields
+## Live with the deploy of ops MCP-V2-1225 — the MCP endpoint speaks 2026-07-28, and 45 of its 62 tools answer with fields
 
 - Live since 27.12.2026, at the hosted MCP endpoint
   `https://api.moltrust.ch/mcp`, which now runs `moltrust-mcp-server` 1.4.0. A
-  client that speaks MCP 2026-07-28 is answered in it, `server/discover`
-  included. A client of 2025-11-25 or 2025-06-18 keeps its version.
+  request that names MCP 2026-07-28 in the `MCP-Protocol-Version` header and in
+  `_meta` is answered in that version, and `server/discover` lists it. That
+  version has no `initialize`: a client that still sends one gets 2025-11-25 at
+  most, and a client of 2025-11-25 or 2025-06-18 keeps its version.
 - An unknown method is answered with `-32601` (method not found). Until now it
   was `-32602`, which still means wrong parameters.
 - 45 of the 62 tools list their fields in `outputSchema` and return them in
