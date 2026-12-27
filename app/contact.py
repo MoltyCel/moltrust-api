@@ -19,7 +19,9 @@ import logging
 import re
 import uuid
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 logger = logging.getLogger("moltrust")
 
