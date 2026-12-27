@@ -24,5 +24,10 @@ herkunft: >
   independently of that path: every draft from 2026-12-19 on must carry a
   thread record that agents/voice_gate.faden_pruefen passes, and every
   proposal stopped as "ueberholt" must have been reported (or be queued in
-  data/mail_agent/faden-offen.jsonl). Exit 1 lists the finding. External
+  data/mail_agent/faden-offen.jsonl). 27.12.2026 (ops MAIL-VORLAGEN-1227): a
+  new version of a draft found its thread overtaken, wrote the later record
+  over the one the old draft was written on and did not store the report; three
+  old drafts gave six findings. A draft closed as "ueberholt" by a later check
+  now carries that check, and neue_fassung stores faden_gemeldet. Exit 1 lists
+  the finding. External
   communication under Lars' name is red class: no autofix.

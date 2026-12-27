@@ -4389,12 +4389,18 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     if not roh or stand is None or formular_mail(mail):
         return None
     if stand["juenger"] or not stand["geprueft"]:
-        with _vorschlaege_gesperrt() as dd:
-            if dd.get(vid, {}).get("status") in ("offen", "wartet", "spaeter"):
-                dd[vid].update({"faden": stand, "status": "ueberholt" if stand["juenger"]
-                                else dd[vid]["status"]})
+        # The record the old draft was written on is replaced only when something
+        # younger was found, which is why the proposal is closed. An incomplete
+        # check changes nothing (c-mail-entwurf-nach-fadenabgleich).
         if stand["juenger"]:
-            (faden_melden_fn or faden_melden)(dict(alt, id=vid), stand)
+            with _vorschlaege_gesperrt() as dd:
+                geschlossen = dd.get(vid, {}).get("status") in ("offen", "wartet", "spaeter")
+                if geschlossen:
+                    dd[vid].update({"faden": stand, "status": "ueberholt"})
+            gemeldet = (faden_melden_fn or faden_melden)(dict(alt, id=vid), stand)
+            if geschlossen:
+                with _vorschlaege_gesperrt() as dd:
+                    dd[vid]["faden_gemeldet"] = gemeldet
         return None
     e = Einordnung(alt["prioritaet"], alt["kategorie"], alt["begruendung"], alt["kurzfassung"],
                    alt["sprache"], True, alt["quelle"])
@@ -4797,20 +4803,27 @@ def pruefe_faden() -> list[str]:
 
     Every stored draft from FADEN_AB on carries a complete thread record with
     nothing younger in the thread, and every proposal stopped as "ueberholt"
-    was reported to the chat or is queued in faden-offen.jsonl.
+    was reported to the chat or is queued in faden-offen.jsonl. A draft that a
+    later check closed as "ueberholt" carries that later record instead.
     """
     from agents import voice_gate
     d = _lesen_json(VORSCHLAEGE)
     offen = {z.get("vorschlag") for z in _zeilen("faden-offen.jsonl")}
+    # The rerun of MAIL-VORLAGEN-1227 closed three drafts through neue_fassung,
+    # which told the chat but did not store that yet.
+    nachlauf = _lesen_json("nachlauf-1227.json").get("faelle") or {}
     befunde = []
     for vid, v in d.items():
         if (v.get("erstellt_at") or "") < FADEN_AB:
             continue
-        if v.get("entwurf") and not v.get("probe"):   # a probe draft answers no thread
+        ueberholt = v.get("status") == "ueberholt"
+        nachtraeglich = ueberholt and (v.get("faden") or {}).get("juenger")
+        if v.get("entwurf") and not v.get("probe") and not nachtraeglich:   # a probe draft answers no thread
             ergebnis, grund = voice_gate.faden_pruefen(v.get("faden"))
             if ergebnis != "pass":
                 befunde.append(f"Entwurf {vid[:12]} ohne gültigen Fadenabgleich: {grund}")
-        if v.get("status") == "ueberholt" and not v.get("faden_gemeldet") and vid not in offen:
+        if ueberholt and not (v.get("faden_gemeldet") or vid in offen
+                              or (nachlauf.get(vid) or {}).get("status_neu") == "ueberholt"):
             befunde.append(f"Vorschlag {vid[:12]} überholt, aber nicht an den Chat gemeldet")
     return befunde
 
