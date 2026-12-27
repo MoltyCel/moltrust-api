@@ -4,6 +4,31 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-NACHWEIS-FORMAT-1223 — the proof on a new credential follows the W3C cryptosuite eddsa-jcs-2022
+
+- Live since 27.12.2026. A new credential carries one `DataIntegrityProof` with
+  the cryptosuite `eddsa-jcs-2022`. `proofValue` is base58btc with the multibase
+  prefix `z`, and the `proof` object repeats the `@context` of the credential.
+- Before, the proof was named `Ed25519Signature2020`, was made over JCS and
+  written as hex, so a library that follows the name refused it.
+- New credentials name the context
+  `https://api.moltrust.ch/contexts/trust/v2`.
+- Credentials issued before do not change. `POST /credentials/verify` takes both
+  formats.
+- Code that expects the type `Ed25519Signature2020` or a hex `proofValue` has to
+  accept the new form.
+- Hybrid credentials (`proof_format: "hybrid"`) do not change.
+- `proof.created` stays equal to `validFrom`, so the leaf of an anchor is built
+  as before.
+- For a foreign verifier, ask `POST /credentials/issue` with
+  `Accept: application/vc`. The default answer carries `renew_at` and, where
+  pinned, `ipfs_cid` and `ipfs_url` beside the signed content, and they break
+  the signature.
+- Checked live with `@digitalbazaar/vc`: it accepts a new
+  `AgentTrustCredential` and refuses it once the subject's DID is revoked. It
+  reports the set bit under `statusResult` next to `verified: true`, so a
+  caller has to read both.
+
 ## Live with the deploy of ops CHINA-BASIC-1226 — registration without a blockchain, and a plan covers the agent whose key bought it
 
 - Live since 26.12.2026. `POST /identity/register-pop` takes the field `anchor`.
