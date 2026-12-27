@@ -1,5 +1,6 @@
 """Security report: which findings alert (ops SEC-1025-API, 25.10.2026)."""
 import importlib.util
+import io
 import ipaddress
 import pathlib
 
@@ -95,6 +96,39 @@ def test_documentation_addresses_are_own_and_their_neighbours_are_not():
         n = ipaddress.ip_network(net)
         assert he.is_own(str(n[0])) and he.is_own(str(n[-1])), net
         assert not he.is_own(str(n[0] - 1)) and not he.is_own(str(n[-1] + 1)), net
+
+
+def _run(argv, text, capsys):
+    code = he.main(argv, io.StringIO(text))
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_the_invariant_names_a_check_that_reads_as_foreign(capsys):
+    # Trigger: a check of ours that names an address from outside.
+    code, out = _run(["--own-checks"], f"{BASE_HISTORY}|404|8.8.8.0|25\n", capsys)
+    assert code == 0 and out[-1] == "1" and out[0].startswith(f"ALERT {BASE_HISTORY} 25x")
+
+
+def test_the_invariant_is_silent_in_normal_operation(capsys):
+    # 27.12.2026: the hourly probe, its 402 and 429 neighbours, a daily check
+    # from a CI runner below the threshold, and a 5xx that alerts on its own.
+    rows = (f"{BASE_HISTORY}|404|192.0.2.0|25\n/x402/verify|429|8.8.8.0|400\n"
+            "/a|402|8.8.8.0|400\n/b|404|8.8.8.0|20\n/c|503|8.8.8.0|40\n")
+    assert _run(["--own-checks"], rows, capsys) == (0, ["0"])
+    assert _run(["--own-checks"], "\n", capsys) == (0, ["0"])
+
+
+def test_the_404_list_leaves_out_our_own_addresses(capsys):
+    rows = (f"192.0.2.0|MolTrust-Selftest/1.0|25|{BASE_HISTORY}\n"
+            "8.8.8.0|agent|9|/agents\nunknown|?|6|/x\n")
+    assert _run(["--only-foreign"], rows, capsys) == (
+        0, ["8.8.8.0|agent|9|/agents", "unknown|?|6|/x"])
+
+
+def test_without_arguments_the_report_comes_out_as_before(capsys):
+    assert _run([], "/x|422|8.8.8.0|21\n", capsys) == (
+        0, ["ALERT /x 21x HTTP 422 in 24h (own 0, foreign 21; top foreign: 8.8.8.0/24 21)"])
+    assert _run(["--typo"], "", capsys)[0] == 2
 
 
 def test_at_or_below_the_threshold_stays_silent():

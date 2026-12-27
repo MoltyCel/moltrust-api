@@ -1,0 +1,35 @@
+id: c-security-report-own-checks
+titel: The security report does not alert on calls our own checks make
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The rows section 8b of security_check.sh judges, cut to the User-Agent of
+  # our checks. The last line is the number of alerts, the lines before name them.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    rows=$(psql moltstack -X -t -A -F'|' -c "
+      SELECT endpoint, status_code, ip, COUNT(*)
+      FROM request_log
+      WHERE status_code >= 400
+        AND ts > NOW() - INTERVAL '24 hours'
+        AND user_agent LIKE 'MolTrust-Selftest/%'
+      GROUP BY endpoint, status_code, ip;" 2>/dev/null) || { echo "UNREADABLE request_log"; exit 0; }
+    printf '%s\n' "$rows" | python3 -I scripts/security_http_errors.py --own-checks
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops SEC-BERICHT-1227). The security report alerted on 25 answers
+  404 on /internal/base/transactions/…, all counted as foreign. They were the
+  hourly calls of scripts/check_base_history.py, which names the address
+  192.0.2.1 to see that a caller from outside is refused. The report now counts
+  the networks reserved for documentation as own; this check finds the next
+  probe of ours that names an address the report takes for a stranger's. Anyone
+  can send our User-Agent, so more than 20 refused calls a day by a stranger
+  who does show up here as well; the line names their /24. Trigger and
+  silence: tests/test_security_report_split.py.
