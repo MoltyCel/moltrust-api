@@ -8,8 +8,10 @@ the socket directory as its host. A script that names localhost goes over TCP,
 where the server asks for a password, and then the password has to stay valid.
 
   --repo      every tracked script of this repo, without app/, tests/ and
-              .github/. app/ has its own rule (tests/test_db_login.py). Runs
-              in CI through tests/test_check_script_db_logins.py.
+              .github/. app/ has its own rule (tests/test_db_login.py). Of
+              tests/ it reads what the invariants start on the server, with
+              conftest.py and the test modules those import. Runs in CI
+              through tests/test_check_script_db_logins.py.
   (default)   on the server: our crontab, /etc/crontab, /etc/cron.d, at and
               systemd, both the command lines themselves and the programs they
               start from outside this repo, and ~/bin. No CI sees those files.
@@ -37,6 +39,7 @@ DRIVERS = {"asyncpg", "psycopg2", "psycopg"}
 CLIENTS = "psql|pg_dump|pg_restore|pg_isready"
 PASSWORD_NAMES = {"MOLTSTACK_DB_PW", "PGPASSWORD"}
 HOST_NAMES = {"DB_HOST", "PGHOST"}
+LOGIN_KEYS = {"user", "database", "dbname"}
 
 _HOST = r"(?:localhost|127\.0\.0\.1|\[?::1\]?)"
 URL = re.compile(rf"postgres(?:ql)?://(?:[^@/\s\"']*@)?{_HOST}(?=[:/?\s\"']|$)")
@@ -72,6 +75,9 @@ def _python(source: str) -> list[tuple[int, str]]:
         if isinstance(n, ast.Call):
             f = n.func
             driver = isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in DRIVERS
+            # DB = dict(host=..., user=...), handed to a driver as **DB
+            driver = driver or (isinstance(f, ast.Name) and f.id == "dict"
+                                and any(k.arg in LOGIN_KEYS for k in n.keywords))
             for k in n.keywords:
                 if driver and k.arg == "host" and _names_local(k.value):
                     out.append((n.lineno, "names a network host for the database"))
@@ -80,6 +86,10 @@ def _python(source: str) -> list[tuple[int, str]]:
             # os.getenv("DB_HOST", "localhost") goes over TCP wherever DB_HOST is unset.
             if (len(n.args) == 2 and isinstance(n.args[0], ast.Constant)
                     and n.args[0].value in HOST_NAMES and _names_local(n.args[1])):
+                out.append((n.lineno, "names a network host for the database"))
+        elif isinstance(n, ast.Dict):
+            entries = {k.value: v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)}
+            if "host" in entries and LOGIN_KEYS & entries.keys() and _names_local(entries["host"]):
                 out.append((n.lineno, "names a network host for the database"))
         elif isinstance(n, (ast.List, ast.Tuple)):
             words = [e.value if isinstance(e, ast.Constant) else None for e in n.elts]
@@ -126,11 +136,38 @@ def logins(source: str, suffix: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
+def selftest_tests() -> list[pathlib.Path]:
+    """The tests an invariant starts on the server, and what they import from tests/.
+
+    There they log in like any other program. From 26.12.2026, when the role lost
+    its password, c-delegation-chain-ends-at-root was red for that reason alone.
+    """
+    import yaml  # here only: the server run of this script has the bare python3
+
+    todo = [REPO / "tests" / "conftest.py"]
+    for f in sorted((REPO / "docs" / "invariants").glob("*.yaml")):
+        query = str(((yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("abfrage") or {}).get("wert", ""))
+        if "pytest" in query:
+            todo += [REPO / t for t in re.findall(r"\btests/\w+\.py\b", query)]
+    found: list[pathlib.Path] = []
+    while todo:
+        path = todo.pop(0)
+        if path in found or not path.is_file():
+            continue
+        found.append(path)
+        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.ImportFrom) and n.module == "tests":
+                todo += [REPO / "tests" / f"{a.name}.py" for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith("tests."):
+                todo.append(REPO / (n.module.replace(".", "/") + ".py"))
+    return found
+
+
 def repo_files() -> list[pathlib.Path]:
     out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"],
                          capture_output=True, text=True, check=True).stdout
     return [REPO / f for f in out.split("\0")
-            if pathlib.Path(f).suffix in SUFFIXES and not f.startswith(SKIPPED)]
+            if pathlib.Path(f).suffix in SUFFIXES and not f.startswith(SKIPPED)] + selftest_tests()
 
 
 SYSTEM_CRON = (pathlib.Path("/etc/crontab"), pathlib.Path("/etc/cron.d"))
