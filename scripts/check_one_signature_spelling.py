@@ -2,7 +2,8 @@
 """Do the verifiers accept a signature in the spelling we issued, and no other.
 
 Ops DEFEKT-API-1222, 2026-12-22. A signature is bytes; a credential carries it
-as hex, a delegation token as base64url. Revocation and the leak canary look
+as base58 (since ops FIX-NACHWEIS-FORMAT-1223, before that and in a hybrid one
+as hex), a delegation token as base64url. Revocation and the leak canary look
 the presented text up in the database (credentials.proof_value,
 leak_canaries.proof_value, leak_canaries.token_hash). A verifier that decodes
 more spellings than the one stored calls a document valid that the lookups do
@@ -15,7 +16,8 @@ What this checks on the running code, without signing or writing anything:
 - token: app.delegation decodes the base64url text our encoder produces, and
   none of its respellings.
 - stored: no proof_value in credentials or leak_canaries is anything but
-  lower-case hex, so the accepted spelling is the one the lookups compare.
+  lower-case hex or multibase base58, so the accepted spelling is the one the
+  lookups compare.
 
 Output: one line. "geschlossen 3 von 3" when all three hold, "OFFEN <cases>"
 otherwise, UNREADABLE when the database or the credential cannot be read.
@@ -32,6 +34,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
+#: Every form credentials were issued in, as PostgreSQL and Python read it.
+STORED_FORM = "^(([0-9a-f]{2})+|z[1-9A-HJ-NP-Za-km-z]{64,88})$"
+
 
 def hex_respellings(pv: str) -> dict[str, str]:
     """Other texts bytes.fromhex reads as the same bytes."""
@@ -41,6 +46,19 @@ def hex_respellings(pv: str) -> dict[str, str]:
         out["upper"] = pv.upper()
         out["mixed"] = pv[:letter] + pv[letter].upper() + pv[letter + 1:]
     return out
+
+
+def base58_respellings(pv: str) -> dict[str, str]:
+    """Other texts a lenient decoder reads as the same 64 bytes."""
+    from app.foreign_proof.common import b58decode
+    raw = b58decode(pv[1:])
+    return {"space": pv + " ", "newline": pv + "\n", "leading-tab": "\t" + pv,
+            "no-prefix": pv[1:], "leading-zero": "z1" + pv[1:], "hex": raw.hex(),
+            "base64url": "u" + base64.urlsafe_b64encode(raw).rstrip(b"=").decode()}
+
+
+def credential_respellings(pv: str) -> dict[str, str]:
+    return base58_respellings(pv) if pv.startswith("z") else hex_respellings(pv)
 
 
 def b64url_respellings(segment: str) -> dict[str, str]:
@@ -68,7 +86,7 @@ def respelled_credential(vc: dict, change) -> list[tuple[str, dict]]:
 
 def check_credential(vc: dict, verify) -> list[str]:
     """Respellings of `vc` that `verify` calls valid."""
-    return ["credential-" + name for name, c in respelled_credential(vc, hex_respellings)
+    return ["credential-" + name for name, c in respelled_credential(vc, credential_respellings)
             if verify(c).get("valid")]
 
 
@@ -98,7 +116,7 @@ def check_token(decode) -> list[str]:
 
 
 def _read() -> tuple[dict, int]:
-    """(newest stored credential, stored proof values that are not lower-case hex)"""
+    """(newest stored credential, stored proof values in no form we issue)"""
     import psycopg2
 
     conn = psycopg2.connect(dbname="moltstack", user="moltstack",
@@ -108,8 +126,9 @@ def _read() -> tuple[dict, int]:
         cur.execute("SELECT raw_vc FROM credentials WHERE raw_vc IS NOT NULL ORDER BY id DESC LIMIT 1")
         row = cur.fetchone()
         cur.execute(
-            "SELECT (SELECT count(*) FROM credentials WHERE proof_value !~ '^([0-9a-f]{2})+$')"
-            " + (SELECT count(*) FROM leak_canaries WHERE proof_value !~ '^([0-9a-f]{2})+$')")
+            "SELECT (SELECT count(*) FROM credentials WHERE proof_value !~ %(form)s)"
+            " + (SELECT count(*) FROM leak_canaries WHERE proof_value !~ %(form)s)",
+            {"form": STORED_FORM})
         stored = cur.fetchone()[0]
     finally:
         conn.close()
@@ -132,7 +151,7 @@ def main() -> int:
         return 0
     bad = check_credential(vc, verify_credential) + check_token(_decode_token)
     if stored:
-        bad.append(f"stored-{stored}-not-lower-hex")
+        bad.append(f"stored-{stored}-in-no-issued-form")
     print("OFFEN " + ",".join(bad) if bad else "geschlossen 3 von 3")
     return 0
 

@@ -168,7 +168,7 @@ async def test_issue_without_proof_format_is_one_ed25519_proof(async_client, cre
     did, key = await credit_test_agent()
     answer = await _issue(async_client, key, did)
     assert isinstance(answer["proof"], dict)
-    assert answer["proof"]["type"] == "Ed25519Signature2020"
+    assert answer["proof"]["cryptosuite"] == "eddsa-jcs-2022"
 
 
 @pytest.mark.asyncio
