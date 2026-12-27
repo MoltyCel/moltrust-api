@@ -87,6 +87,7 @@ columns:
       - api_keys.owner_did
       - agent_first_key.did
       - reviewer_access.did
+      - basic_version_agents.did
     reason: >-
       did:moltrust has one spelling by construction (sixteen lower-case hex
       digits, anchored with \Z since 19.12.2026).
@@ -102,6 +103,7 @@ columns:
         - app/referral.py
         - app/agent_watch.py
         - app/reviewer_access.py
+        - app/basic_version.py
         - app/swarm/trust_score.py
         - app/swarm/endorsement.py
         - app/enforcement/envelope_store.py
@@ -124,6 +126,15 @@ columns:
       canonicalisers:
         - {file: app/enforcement/request_signature.py, function: verify_request}
       writers: [app/enforcement/request_signature.py]
+
+  - columns: [credit_calls.idem_hash]
+    reason: >-
+      sha256 hexdigest over caller, route and Idempotency-Key (Call.idem_hash), used on
+      every write and lookup. The header itself is case sensitive on purpose.
+    canonical:
+      canonicalisers:
+        - {file: app/paid_calls.py, function: Call}
+      writers: [app/paid_calls.py]
 
   # Two writers since #1229: a deposit claims the transfer here in the same
   # spelling as moltguard (claimTxHash lower-cases in src/services/x402-verify.ts).
