@@ -343,9 +343,15 @@ def plan_fuer(kw: str, f: dict, zeilen: list[dict]) -> dict:
 
 def node_zahler(plan_pfad: pathlib.Path, nachweis: pathlib.Path) -> int:
     """The real payer. Called by `zahle` only, after every check."""
-    p = subprocess.run(["node", str(ZAHLER_SKRIPT), str(plan_pfad),
-                        str(nachweis), "--echt"],
-                       capture_output=True, text=True, timeout=1800)
+    try:
+        p = subprocess.run(["node", str(ZAHLER_SKRIPT), str(plan_pfad),
+                            str(nachweis), "--echt"],
+                           capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        # Not raised: what it sent until then is in the proof file and has to
+        # be booked by the caller.
+        print("Zahler nach 1800 s abgebrochen")
+        return 124
     print(p.stdout[-4000:])
     if p.returncode:
         print(p.stderr[-2000:])
@@ -353,18 +359,20 @@ def node_zahler(plan_pfad: pathlib.Path, nachweis: pathlib.Path) -> int:
 
 
 def nachweise(d: pathlib.Path) -> list[dict]:
+    """One row per tx, its last line. A tx that was sent and never confirmed
+    is a payment to book; a reverted one moved nothing and is none."""
     p = d / "auszahlung.jsonl"
     if not p.exists():
         return []
-    out = []
+    out = {}
     for z in p.read_text(encoding="utf-8").splitlines():
         try:
             r = json.loads(z)
         except ValueError:
             continue
         if r.get("tx"):
-            out.append(r)
-    return out
+            out[r["tx"].lower()] = r
+    return [r for r in out.values() if r.get("status") != "reverted"]
 
 
 def zahle(kw: str, d: pathlib.Path, ausgang: pathlib.Path, jetzt: datetime, *,

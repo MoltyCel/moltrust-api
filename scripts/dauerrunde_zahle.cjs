@@ -20,8 +20,9 @@
 // Exit codes: 0 done, 1 error (a transfer may have gone out; the proof file
 // says which), 2 plan refused, 3 balance too low (nothing sent).
 //
-// Order per row: simulate, send, await the receipt, append one proof line
-// with the tx hash. A row whose (kw, adresse) already carries a tx in the
+// Order per row: simulate, send, append a proof line with the tx hash and
+// status "gesendet", await the receipt, append the same line with its result.
+// The last line of a tx counts. A row whose (kw, adresse) already carries a tx in the
 // proof file is skipped, never repeated. The balance is checked against the
 // sum of the open rows before the first transfer, so a short wallet sends
 // nothing at all instead of paying half a week.
@@ -131,13 +132,17 @@ function pruefePlan(plan) {
     await pub.simulateContract({ account: acct, address: USDC, abi: ABI, functionName: "transfer", args: [to, wert] });
     if (!echt) { console.log(JSON.stringify({ kw: plan.kw, adresse: to, betrag_mikro: z.betrag_mikro, probe: "ok" })); continue; }
     const tx = await wal.writeContract({ address: USDC, abi: ABI, functionName: "transfer", args: [to, wert] });
-    const rc = await pub.waitForTransactionReceipt({ hash: tx, timeout: 120000 });
+    // The hash goes into the proof file before anybody waits for the receipt.
+    // Once it is broadcast the money can move, and a receipt that stays out
+    // for 120 s used to leave a transfer nobody had written down.
     const zeile = {
       ts: new Date().toISOString(), kw: plan.kw, version: plan.version, zweck: plan.zweck, adresse: to,
       betrag_mikro: z.betrag_mikro, betrag: (Number(wert) / 1e6).toFixed(6), weg: "direkt",
-      tx, block: Number(rc.blockNumber), status: rc.status, gas_used: rc.gasUsed.toString(),
-      freigabe_update_id: plan.freigabe.update_id, grundlage: z.grundlage || null,
+      tx, status: "gesendet", freigabe_update_id: plan.freigabe.update_id, grundlage: z.grundlage || null,
     };
+    fs.appendFileSync(nachweis, JSON.stringify(zeile) + "\n");
+    const rc = await pub.waitForTransactionReceipt({ hash: tx, timeout: 120000 });
+    Object.assign(zeile, { block: Number(rc.blockNumber), status: rc.status, gas_used: rc.gasUsed.toString() });
     fs.appendFileSync(nachweis, JSON.stringify(zeile) + "\n");
     console.log(JSON.stringify(zeile));
     if (rc.status !== "success") throw new Error("tx nicht erfolgreich, Abbruch");
