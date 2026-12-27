@@ -1,0 +1,30 @@
+id: c-base-history-readable
+titel: The wallet history MoltGuard scores from is readable, and only from this host
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them.
+  timeout: 200
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_base_history.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops DEFEKT-BLOCKSCOUT-403-1225). MoltGuard read the history of a
+  wallet from base.blockscout.com. Since at least 11.12.2026 that host answers
+  scripts with a browser check (403). MoltGuard went on with empty data: active
+  wallets got the score 0, and the paid Sybil scan called them HIGH RISK with
+  zero_transactions. Nobody noticed for two weeks, because every answer was a
+  200. The history now comes from app/base_history.py (Ankr, key in BASE_RPC),
+  and MoltGuard answers 503 without a charge when it cannot be read. This check
+  asks that source once an hour, so the next outage is an alarm and not a drop in
+  sales. It also asks as a caller from outside would: every read costs credits
+  at Ankr, so the routes answer this host only. Three to four Ankr requests per
+  run. Trigger and silence: tests/test_base_history.py.

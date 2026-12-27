@@ -214,14 +214,7 @@ awesome-x402: https://github.com/xpaysh/awesome-x402/pull/219
 
 ## Origin analysis
 
-**SSH login history** (last 20 sessions, 2026-04-15 → 2026-05-09):
-
-| IP | ISP | Inferred actor |
-|---|---|---|
-| `82.135.70.55`, `82.135.79.117` | Swisscom (CH) | **Lars from Zürich** |
-| `62.36.37.27` | Telefónica (ES) | Lars traveling? |
-| `45.149.228.30` | Known VPN range | Lars on VPN |
-| `217.65.137.106` | Aruba S.p.A. (IT) | VPS bastion or older session |
+**SSH login history** (last 20 sessions, 2026-04-15 → 2026-05-09): five addresses, all attributed to Lars, one of them possibly an older session from a VPS. The addresses were removed from this file on 2026-12-25 (ops FIX-AUSWERTUNG-NETZE-1224).
 
 **No OVH-prefix IPs in recent history.** If Harald has been working, it's not via SSH-on-this-server in the last 25 days — would be via git push (no evidence in reflog of recent pulls from a Harald branch). Working assumption: **all 13-file content is Lars-authored across overlapping sessions**.
 

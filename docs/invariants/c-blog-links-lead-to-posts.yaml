@@ -1,0 +1,25 @@
+id: c-blog-links-lead-to-posts
+titel: Every blog card and feed item leads to the post it names, without a redirect
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_blog_links.py
+erwartung:
+  operator: contains
+  wert: "BLOG LINKS LEAD TO THEIR POSTS"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-BLOG-UMLEITUNG-KARTE-1224, found while closing ops
+  FIX-BLOG-UEBERSICHT-1223). The card "Two of Three: MolTrust Closes RSAC 2026's
+  Open Agent Security Gaps" and its feed item linked rsac-2026-gaps.html. nginx
+  had answered 301 to rsac-2026-three-gaps.html since April, and that page
+  carried the article of hardening-the-moltrust-trust-stack.html under a title
+  of its own. c-blog-text-matches-pages compares files in the web root and sees
+  neither. This check asks the public addresses. A redirect set in nginx is
+  changed by root; a page is changed in moltrust-web. Trigger and silence:
+  tests/test_check_blog_links.py.

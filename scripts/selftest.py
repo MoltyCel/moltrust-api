@@ -107,7 +107,7 @@ def run_query(inv: dict) -> tuple[str | None, str | None]:
     try:
         if art == "sql":
             p = subprocess.run(
-                ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+                ["psql", "-U", "moltstack", "-d", "moltstack",
                  "-X", "-A", "-t", "-c", q],
                 capture_output=True, text=True, timeout=180)
         elif art == "shell":
@@ -590,8 +590,16 @@ def send_digest() -> int:
     except Exception as exc:  # noqa: BLE001 - lieber eine Zeile mit Fehler
         eingang = []
         eingang_zeilen = [f"Eingang des Tagesberichts nicht lesbar: {type(exc).__name__}: {exc}"]
+    # Berichte und Logs mit Netzadressen gehen nach 30 Tagen, wie das
+    # Anfrageprotokoll (seit 25.12.2026, ops FIX-AUSWERTUNG-NETZE-1224).
+    try:
+        from app import report_retention
+        berichte_weg = report_retention.clear_expired(now)
+        frist = [f"Berichte und Logs über der Frist gelöscht: {berichte_weg}"] if berichte_weg else []
+    except Exception as exc:  # noqa: BLE001 - lieber eine Zeile mit Fehler
+        frist = [f"Löschfrist der Berichte nicht angewandt: {type(exc).__name__}"]
     rest = [*deploy, *webroot, *repeats, *modul, *hand, *ngx, *refs, *claude,
-            *radar, *koh, *retention]
+            *radar, *koh, *retention, *frist]
     voll = "\n".join(["MolTrust — " + line, *stehend_notify, *rest, *eingang_zeilen])
     # Die volle Fassung mit Kennungen und Fingerabdruecken kommt in die
     # Detaildatei, Telegram bekommt die Kurzfassung (Lars, 24.10.2026).

@@ -230,17 +230,8 @@ async def _one(raw: Any, conn, entries: list) -> tuple[dict, str]:
     except (AcceptanceError, NotImplementedError) as e:
         raise Refused(ENVELOPE_INVALID, f"envelope refused: {e}")
 
-    aae = _aae(vc)
-    mandate = aae["mandate"]
     if not (_id_ok(vc["id"]) and _id_ok(vc["credentialSubject"]["id"])):
         raise Refused(ENVELOPE_INVALID, "envelope id or subject id is not a plain identifier")
-    if not (isinstance(mandate, dict) and isinstance(aae["constraints"], list)
-            and isinstance(aae["validity"], dict)):
-        raise Refused(ENVELOPE_INVALID,
-                      "mandate and validity must be objects, constraints an array")
-    if "delegation" in mandate and not isinstance(mandate["delegation"], dict):
-        # delegation_chain.py reads anything but an object as "not delegated".
-        raise Refused(ENVELOPE_INVALID, "mandate.delegation is not an object")
     entry["aae_id"] = vc["id"]
     return vc, signing_did
 

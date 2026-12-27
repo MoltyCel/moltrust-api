@@ -4,13 +4,23 @@
 
 Until 23.12.2026 /trust/gate/{did} and /wallet/{address} sent a caller without a
 DID to https://moltrust.ch/register, a page that answers 404. The test asked only
-that the address begins with https://moltrust.ch, so it stayed green.
+that the address begins with https://moltrust.ch, so it stayed green. The 403
+answers of @moltrust/mpp named the same page (ops FIX-MPP-REGISTER-LINK-1223).
 
-Read from the source with the AST, and from the agent card:
+Read from the source of app/ with the AST, and from the agent card:
 
   route  the value of every `register_url` and `register_endpoint` is
          https://api.moltrust.ch plus a path that app/ declares with @app.post
   page   no string in app/ names moltrust.ch/register, whatever its field
+
+Read from packages/ as text, without tests and changelogs (a changelog may name
+the address that was wrong):
+
+  field    the value of every `register`, `register_url` and `register_endpoint`
+           in JavaScript is such a POST route, given as a string or as a constant
+           of the same file; Python files go through the check for app/
+  address  every /identity/register... and every register address on moltrust.ch
+           is a GET or POST route of the API, on api.moltrust.ch if it has a host
 
 A value that cannot be followed to a string is a problem, not a pass. None is
 allowed: it means there is nothing to register.
@@ -32,9 +42,18 @@ CARD = ".well-known/agent-card.json"
 FIELDS = ("register_url", "register_endpoint")
 PAGE = re.compile(r"(?<![\w.-])(?:www\.)?moltrust\.ch/register(?![\w-])")
 
+PACKAGE_FILES = {".js", ".mjs", ".cjs", ".ts", ".py", ".md", ".json"}
+JS_FILES = {".js", ".mjs", ".cjs", ".ts"}
+NOT_SHIPPED = {"test", "tests", "node_modules"}
+ADDRESS = re.compile(r"(?P<host>(?:[\w-]+\.)*moltrust\.ch)?(?P<path>/(?:identity/)?register[\w-]*)")
+JS_FIELD = re.compile(r"""^(?!\s*(?://|\*|/\*)).*?(?<![\w.$-])['"]?(register|register_url|register_endpoint)['"]?"""
+                      r"""\s*:\s*(.*)$""", re.M)
+JS_STRING = re.compile(r"""(['"`])([^'"`]*)\1\s*(?:[,;}]|$)""")
+JS_NAME = re.compile(r"([A-Za-z_$][\w$]*)\s*(?:[,;}]|$)")
 
-def post_routes(tree: ast.AST) -> set[str]:
-    """Paths declared with @app.post. Routers carry a prefix the decorator does
+
+def post_routes(tree: ast.AST, methods: tuple[str, ...] = ("post",)) -> set[str]:
+    """Paths declared with @app.post, or with the given methods. Routers carry a prefix the decorator does
     not show, so they are left out: a route there is reported, never assumed."""
     found = set()
     for node in ast.walk(tree):
@@ -42,7 +61,7 @@ def post_routes(tree: ast.AST) -> set[str]:
             continue
         for call in node.decorator_list:
             if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                    and call.func.attr == "post" and getattr(call.func.value, "id", "") == "app"
+                    and call.func.attr in methods and getattr(call.func.value, "id", "") == "app"
                     and call.args and isinstance(call.args[0], ast.Constant)):
                 found.add(call.args[0].value)
     return found
@@ -127,14 +146,58 @@ def check_card(card: object, routes: set[str]) -> tuple[list[str], int]:
     return problems, seen
 
 
-def check_tree(root: pathlib.Path) -> tuple[list[str], int, int]:
-    """Problems, addresses seen in app/, addresses seen in the agent card."""
+def _js_value(text: str, source: str) -> str | None:
+    """The string a JavaScript value is, or None if it is anything else."""
+    literal = JS_STRING.match(text)
+    if literal:
+        return literal[2]
+    name = JS_NAME.match(text)
+    if name:
+        const = re.search(r"^\s*const\s+" + re.escape(name[1]) + r"""\s*=\s*(['"`])([^'"`]*)\1\s*;""",
+                          source, re.M)
+        return const[2] if const else None
+    return None
+
+
+def check_package_file(rel: str, source: str, posts: set[str], routes: set[str]) -> tuple[list[str], int]:
+    """Problems, and how many registration addresses were seen, in one file."""
+    problems, seen = [], 0
+    if rel.endswith(".py"):
+        problems, seen = check_source(rel, source, posts)
+    elif pathlib.PurePath(rel).suffix in JS_FILES and not rel.endswith(".d.ts"):
+        for m in JS_FIELD.finditer(source):
+            seen += 1
+            wrong = judge(_js_value(m[2], source), posts)
+            if wrong:
+                line = source.count("\n", 0, m.start(1)) + 1
+                problems.append(f"{rel}:{line}: {m[1]} {wrong}")
+    for m in ADDRESS.finditer(source):
+        host, path = m["host"], m["path"]
+        if not host and not path.startswith("/identity/"):
+            continue
+        seen += 1
+        if host not in (None, "api.moltrust.ch") or path not in routes:
+            line = source.count("\n", 0, m.start()) + 1
+            problems.append(f"{rel}:{line}: names {host or ''}{path}, which is no route of this API")
+    return problems, seen
+
+
+def package_files(root: pathlib.Path) -> list[pathlib.Path]:
+    return [p for p in sorted((root / "packages").rglob("*"))
+            if p.suffix in PACKAGE_FILES and p.name != "CHANGELOG.md" and p.is_file()
+            and not NOT_SHIPPED & set(p.relative_to(root).parts)]
+
+
+def check_tree(root: pathlib.Path) -> tuple[list[str], int, int, int]:
+    """Problems, and the addresses seen in app/, the agent card and packages/."""
     sources = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
                for p in sorted((root / "app").rglob("*.py"))}
-    routes = set()
+    routes, any_method = set(), set()
     for source in sources.values():
-        if "@app.post" in source:
-            routes |= post_routes(ast.parse(source))
+        if "@app." in source:
+            tree = ast.parse(source)
+            routes |= post_routes(tree)
+            any_method |= post_routes(tree, ("get", "post"))
     problems, in_app = [], 0
     for rel, source in sources.items():
         if "register" in source:
@@ -142,21 +205,29 @@ def check_tree(root: pathlib.Path) -> tuple[list[str], int, int]:
             problems += found
             in_app += seen
     found, in_card = check_card(json.loads((root / CARD).read_text(encoding="utf-8")), routes)
-    return problems + found, in_app, in_card
+    problems += found
+    in_packages = 0
+    for path in package_files(root):
+        found, seen = check_package_file(path.relative_to(root).as_posix(),
+                                         path.read_text(encoding="utf-8"), routes, any_method)
+        problems += found
+        in_packages += seen
+    return problems, in_app, in_card, in_packages
 
 
 def main() -> int:
     try:
-        problems, in_app, in_card = check_tree(ROOT)
+        problems, in_app, in_card, in_packages = check_tree(ROOT)
     except (OSError, SyntaxError, ValueError) as exc:
         print(f"UNREADABLE: {type(exc).__name__}: {exc}")
         return 2
-    if not in_app or not in_card:
-        print(f"UNREADABLE: registration addresses found: {in_app} in app/, {in_card} in the agent card")
+    counts = f"{in_app} in app/, {in_card} in the agent card, {in_packages} in packages/"
+    if not in_app or not in_card or not in_packages:
+        print(f"UNREADABLE: registration addresses found: {counts}")
         return 2
     for p in problems:
         print(f"  {p}")
-    print(f"registration addresses: {in_app} in app/, {in_card} in the agent card")
+    print(f"registration addresses: {counts}")
     print(len(problems) if problems else "REGISTER URLS LEAD TO A ROUTE")
     return 1 if problems else 0
 

@@ -1,0 +1,24 @@
+id: c-moltguard-env-without-wallet-key
+titel: Neither MoltGuard's .env nor a copy of it holds the wallet key
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name the files.
+  wert: |
+    python3 -I /home/moltstack/moltstack/scripts/check_moltguard_env_key.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-MOLTGUARD-ANKERSCHLUESSEL-1224). MoltGuard's .env.example
+  says the signing key never stands in .env, and nothing compared the server with
+  that sentence. secrets_value_scan.py leaves this file out on purpose, because
+  other keys belong there. The files live on the host, so only the host can
+  answer. At first the key was accepted in .env while SKILL_ANCHOR_ENABLED was
+  on. Since ops FIX-SKILL-ANKER-SCHLUESSEL-1225 the API sends the anchor of a
+  skill credential, and MoltGuard has no use for the key at all.

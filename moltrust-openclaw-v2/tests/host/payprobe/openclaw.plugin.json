@@ -1,0 +1,9 @@
+{
+  "id": "payprobe",
+  "name": "Pay probe",
+  "description": "Lab only: tools without side effects that show whether a call or a message reached its target.",
+  "version": "0.0.1",
+  "contracts": { "tools": ["pay_send", "probe_inbound"] },
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

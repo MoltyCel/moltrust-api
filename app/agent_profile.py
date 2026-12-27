@@ -201,6 +201,11 @@ async def enrich_agent(conn, did: str) -> dict | None:
     )
     if agent is None:
         return None
+    # The basic version stores as little as possible about whoever runs the
+    # agent, so no network, country or first calls (app/basic_version.py).
+    from app.basic_version import is_basic
+    if await is_basic(conn, did):
+        return None
 
     rows = await conn.fetch(_OBSERVE_BY_DID, did)
     observed_from = "did"

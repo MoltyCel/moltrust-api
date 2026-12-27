@@ -3,9 +3,8 @@ Interaction Proof — Whitepaper v4, Section 4.1
 
 Vor jedem Endorsement muss ein Interaction Proof erstellt werden:
 1. SHA-256 Hash des Interaction Payloads
-2. Ankern auf Base L2 (via bestehenden on-chain Anchor)
-3. Rückgabe von evidence_hash + base_tx_hash
-4. Gültig für Endorsement innerhalb von 72h
+2. Rückgabe von evidence_hash; geankert wird der Beleg nicht (base_tx_hash null)
+3. Gültig für Endorsement innerhalb von 72h
 
 Endorsements OHNE gültigen Interaction Proof sind ungültig.
 """
@@ -13,9 +12,9 @@ import hashlib
 import json
 import os
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 import asyncpg
 
+from app.anchor_guard import ANCHOR_NOT_DONE
 from app.api_key_store import lookup_forms
 
 PROOF_VALIDITY_HOURS = 72
@@ -70,26 +69,6 @@ def compute_evidence_hash(interaction_payload: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-async def anchor_on_chain(evidence_hash: str) -> Optional[str]:
-    """
-    Base L2 Anchoring via bestehenden anchor_to_base() Mechanismus.
-    Falls nicht verfügbar: mock tx_hash für Sandbox.
-    Returns base_tx_hash oder None bei Fehler.
-    """
-    try:
-        import sys
-        sys.path.insert(0, '/home/moltstack/moltstack')
-        from app.main import anchor_to_base
-        tx_hash = await anchor_to_base(evidence_hash)
-        return tx_hash
-    except Exception:
-        # Sandbox-Fallback: deterministischer Mock-Hash
-        mock = hashlib.sha256(
-            f"mock_base_{evidence_hash}".encode()
-        ).hexdigest()
-        return f"0x{mock[:40]}"
-
-
 async def create_interaction_proof(
     api_key: str,
     interaction_payload: dict,
@@ -100,8 +79,7 @@ async def create_interaction_proof(
     1. Agent via API Key auflösen
     2. Payload validieren
     3. SHA-256 hashen
-    4. Base L2 ankern
-    5. Ergebnis zurückgeben
+    4. Ergebnis zurückgeben
     """
     # Agent DID aus API Key auflösen (api_keys.key -> api_keys.owner_did)
     agent = await conn.fetchrow(
@@ -148,16 +126,16 @@ async def create_interaction_proof(
         evidence_hash,
     )
 
-    # Auf Base L2 ankern
-    base_tx_hash = await anchor_on_chain(evidence_hash)
-
     now = datetime.now(timezone.utc)
     valid_until = now + timedelta(hours=PROOF_VALIDITY_HOURS)
 
     return {
         "evidence_hash": f"sha256:{evidence_hash}",
-        "base_tx_hash": base_tx_hash,
-        "anchored_at": now.isoformat(),
+        # Nothing is sent to Base for a proof. Until 25.12.2026 a value made up
+        # here stood in base_tx_hash (docs/invariants/c-no-made-up-tx-hash.yaml).
+        "base_tx_hash": None,
+        "anchored_at": None,
+        "anchor_status": ANCHOR_NOT_DONE,
         "valid_for_endorsement_until": valid_until.isoformat(),
         "agent_did": agent["did"],
         "counterparty_did": counterparty,

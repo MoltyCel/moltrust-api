@@ -24,7 +24,7 @@ PyPI `moltrust` → signup by email → 100 credits → `POST /credentials/issue
 
 ### K2 — MCP client
 
-Smithery listing → `tools/list` → `identity.register` → score → `mt_skill_audit`.
+MCP registry entry → `tools/list` → `identity.register` → score → `mt_skill_audit`.
 
 ### K3 — A2A agent
 

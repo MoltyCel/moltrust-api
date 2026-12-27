@@ -7,8 +7,9 @@ ancestor. Two halves, neither needs a database or the network:
 
 - Behaviour: the function POST /vc/aae/evaluate runs over a stored chain, with the
   status endpoint and the database row replaced. Revoked, HTTP 503, an answer about
-  another AAE and a chain without recorded ancestors must DENY, each with its code;
-  a live parent must ALLOW, and an envelope without delegation must get no verdict.
+  another AAE, a parent whose issuer is revoked in the registry (ops DEFEKT-API-1224)
+  and a chain without recorded ancestors must DENY, each with its code; a live parent
+  must ALLOW, and an envelope without delegation must get no verdict.
 - Wiring, read from the source (AST): POST /vc/aae/submit asks for the ancestors and
   acts on the denial before persist_envelope, and hands the ancestors to it;
   evaluate_envelope runs the function above.
@@ -22,6 +23,7 @@ import ast
 import asyncio
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,7 +33,7 @@ if str(ROOT) not in sys.path:
 PARENT = "urn:uuid:00000000-0000-4000-8000-000000000001"
 RECORD = [{"aae_id": PARENT, "issuer_did": "did:moltrust:0000000000000001",
            "subject_did": "did:moltrust:0000000000000002",
-           "revocation_check": "https://status.example/{id}"}]
+           "revocation_check": "https://status.example/{id}", "valid_from": None}]
 DELEGATED = {"actions": ["read"], "delegation": {"delegator_aae_id": PARENT}}
 
 
@@ -39,8 +41,11 @@ def _answer(aae_id: str, revoked: bool) -> bytes:
     return json.dumps({"id": aae_id, "revoked": revoked}).encode()
 
 
+ISSUER_REVOKED = "issuer of the parent revoked"
 # (case, mandate, recorded ancestors, HTTP answer, expected [(verdict, code)])
 CASES = (
+    (ISSUER_REVOKED, DELEGATED, RECORD, (200, _answer(PARENT, False)),
+     [("DENY", "ancestor_issuer_revoked")]),
     ("parent revoked", DELEGATED, RECORD, (200, _answer(PARENT, True)),
      [("DENY", "ancestor_revoked")]),
     ("status endpoint answers 503", DELEGATED, RECORD, (503, b""),
@@ -55,13 +60,18 @@ CASES = (
 
 
 class _Row:
-    """Stands in for the connection: one row of aae_envelope_ancestors, or none."""
+    """Stands in for the connection: one row of aae_envelope_ancestors, or none, and
+    the agents rows of the DIDs in `revoked`."""
 
-    def __init__(self, ancestors):
-        self.ancestors = ancestors
+    def __init__(self, ancestors, revoked=()):
+        self.ancestors, self.revoked = ancestors, revoked
 
     async def fetchval(self, _sql, _aae_ref):
         return None if self.ancestors is None else json.dumps(self.ancestors)
+
+    async def fetch(self, _sql, dids):
+        return [{"did": d, "revoked_at": "2026-12-24T00:00:00+00:00", "revocation_reason": None}
+                for d in dids if d in self.revoked]
 
 
 def behaviour() -> list[str]:
@@ -76,8 +86,10 @@ def behaviour() -> list[str]:
                     raise egress.EgressRefused("no lookup expected")
                 return egress.Response(status=_answer[0], body=_answer[1], url=url)
             egress.afetch = afetch
+            revoked = [a["issuer_did"] for a in RECORD] if name == ISSUER_REVOKED else []
             verdicts = asyncio.run(evaluator._eval_stored_ancestors(
-                mandate, "sha256:" + "0" * 64, _Row(ancestors)))
+                mandate, "sha256:" + "0" * 64, _Row(ancestors, revoked),
+                datetime.now(timezone.utc)))
             got = [(v["verdict"], v["code"]) for v in verdicts]
             if got != expected:
                 out.append(f"{name}: {got}, expected {expected}")
@@ -98,15 +110,15 @@ def _calls(node: ast.AST, name: str) -> list[ast.Call]:
                   key=lambda c: c.lineno)
 
 
-def _refuses_before(fn: ast.AST, line: int) -> bool:
-    """`x = ancestor_denial(await eval_ancestor_revocation(...))`, `if x: return ...`."""
+def _refuses_before(fn: ast.AST, line: int, names: tuple[str, ...] = (
+        "ancestor_denial", "eval_ancestor_revocation")) -> bool:
+    """`x = <a call to each of names>`, `if x: return ...`, both above `line`."""
     for block in ast.walk(fn):
         body = getattr(block, "body", None)
         if not isinstance(body, list):
             continue
         for first, second in zip(body, body[1:]):
-            if (isinstance(first, ast.Assign) and _calls(first, "ancestor_denial")
-                    and _calls(first, "eval_ancestor_revocation")
+            if (isinstance(first, ast.Assign) and all(_calls(first, n) for n in names)
                     and isinstance(second, ast.If) and isinstance(second.test, ast.Name)
                     and second.test.id == getattr(first.targets[0], "id", None)
                     and isinstance(second.body[-1], (ast.Return, ast.Raise))

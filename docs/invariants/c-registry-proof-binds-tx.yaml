@@ -1,0 +1,32 @@
+id: c-registry-proof-binds-tx
+titel: Der oeffentliche Registry-Proof-Pruefer liest jede Transaktion, vergleicht anchor_block mit der Kette und meldet doppelte Blaetter
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: eine zweite
+  # Transaktion zu einer Wurzel, ein falscher oder fehlender anchor_block und
+  # ein Blatt unter zwei Zeilen muessen auffallen; eine Datei, die zur Kette
+  # passt, bleibt still (Schweigeprobe).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_registry_proof_binds_tx.py >/tmp/inv-registry-proof-binds-tx.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-registry-proof-binds-tx.out; echo "registry-proof-binds-tx-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "registry-proof-binds-tx-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K6-17 (der Teil ohne
+  Entscheidung). scripts/registry_proof.py, auf moltrust.ch als
+  registry-proof.py veroeffentlicht, las je Wurzel nur die Transaktion der
+  ersten Zeile, verglich anchor_block nie mit dem Block der Transaktion, obwohl
+  der Schlusssatz "at the stated blocks" sagt, und liess dasselbe Blatt unter
+  zwei Zeilen durch. Gemessen am Live-Dokument vom 19.12.: 684 Anker, 187
+  Transaktionen, je Wurzel eine Transaktion, alle Bloecke passend, keine
+  doppelten Blaetter. Offen und als Rueckfrage gestellt: Blatt aus der Zeile
+  nachrechnen (proof_value ist nicht veroeffentlicht) und Absender pruefen.
+  Test: tests/test_registry_proof_binds_tx.py.

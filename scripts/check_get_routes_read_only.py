@@ -14,6 +14,11 @@ Each statement found has to be listed for that route in
 config/get_route_writes.json as "VERB table", with a reason. An entry the
 source no longer needs is a problem too, so the list cannot outlive its cause.
 
+A route in MAILED takes no entry at all: its link goes out by mail, and some mail
+servers open every link of a mail to check it. Until 25.12.2026 GET
+/billing/confirm-email confirmed the address that way, with an entry in the list
+(ops FIX-MAILLINK-KLICK-1225).
+
 Not seen: a write behind a method of an object, a callable handed over as a
 value, a table name put together at run time (reported as "?"), or middleware.
 
@@ -34,6 +39,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXCEPTIONS = "config/get_route_writes.json"
+MAILED = frozenset({"/billing/confirm-email"})
 PROBE = "/swarm/propagate/did:moltrust:0000000000000000"
 WRITE = re.compile(
     r"\b(?:(INSERT)\s+INTO|(DELETE)\s+FROM|(TRUNCATE)(?:\s+TABLE)?|(UPDATE)(?=\s+(?:ONLY\s+)?[\w.\"{}]+"
@@ -250,6 +256,8 @@ def compare(found: dict[str, dict[str, str]], entries: list[dict]) -> list[str]:
         if not str(e.get("reason", "")).strip():
             problems.append(f"{EXCEPTIONS}: no reason for {', '.join(e['routes'])}")
             continue
+        for path in sorted(MAILED & set(e["routes"])):
+            problems.append(f"{EXCEPTIONS}: GET {path} is a link sent by mail and may not write")
         allowed |= {(path, w) for path in e["routes"] for w in e["writes"]}
     present = {(path, w): where for path, hits in found.items() for w, where in hits.items()}
     for path, w in sorted(set(present) - allowed):
