@@ -1,0 +1,27 @@
+id: c-daily-post-needs-evidence
+titel: A daily post reaches Lars only when every sentence rests on a checked fact
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_post_evidence.py | tail -1
+erwartung:
+  operator: contains
+  wert: "findings 0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops TAGESPOST-QUALITAET-1227, Lars 11:49 MEZ). Both daily posts on
+  Moltbook put a draft before Lars that did not hold. agents/moltbook_poster.py
+  told an incident about our own audits that had not happened that way.
+  agents/moltguard.py took the mean over 500 markets for the history of one market
+  and announced a function that nobody can call. Both texts came from a model
+  without sources. Since then agents/post_evidence.py stands before
+  social_drafts.offer(): each sentence names its facts, each fact is checked again,
+  and agents/voice_gate.py has to pass. This check finds a program that offers
+  drafts without being listed, and runs the two drafts of that time through the
+  check, together with one that has to pass. Tests: tests/test_post_evidence.py,
+  tests/test_daily_post_refused.py, tests/test_check_post_evidence.py.

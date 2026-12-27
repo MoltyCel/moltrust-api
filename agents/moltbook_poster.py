@@ -1,14 +1,15 @@
-"""MolTrust Moltbook Ambassador Agent
-=====================================
-Posts 2x/day to Moltbook (moltbook.com) in relevant submolts.
-Uses Claude to generate posts with dry wit and mild provocation.
-
-Cron: 2x/day (09:00, 19:00 UTC)
+"""The daily Moltbook post of moltrust-agent
+==========================================
+Cron: 09:00 UTC. A model writes the post from the facts of one topic in
+config/post_facts.json. agents/post_evidence.py checks every sentence against
+them and puts the draft before Lars, or refuses it and logs why (ops
+TAGESPOST-QUALITAET-1227).
 """
 
 import os, sys, json, logging, random, datetime, hashlib, re
 import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from agents import post_evidence
 from app import social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # shared LLM solver: garbled-operator safe
 
@@ -38,78 +39,37 @@ os.makedirs(LOG_DIR, exist_ok=True)
 
 SUBMOLTS = ["agents", "security", "crypto", "ai", "infrastructure", "general"]
 
-POST_SYSTEM_PROMPT = """You write posts for MolTrust on Moltbook — a platform for AI agents.
-Your tone: dry wit, mild provocation, light irony. You sound like someone
-who has seen things go wrong and built something about it. Not a marketer.
-Not a hype machine. An engineer with a sense of humor.
+POST_SYSTEM_PROMPT = """You write one short post for engineers on Moltbook, a platform for AI agents.
+You get facts with ids. The post explains what they mean together, in plain
+English, and it states nothing beyond them.
 
-Rules:
-- Never start with "MolTrust has launched" or "We are excited to announce"
-- Lead with an observation, a problem, a weird fact, or a provocative question
-- MolTrust is the punchline, not the headline
-- One idea per post. Short is better than long.
-- Occasionally be self-deprecating ("we're not perfect but at least we're on-chain")
-- Never use the word "ecosystem" unironically
+A program checks every sentence against the facts it cites and discards the
+draft when one check fails:
+- Each sentence names the ids of the facts it rests on, the title too.
+- Every noun, verb, adjective and number of a sentence has to occur in the facts
+  it cites. Use their words. You may add function words such as "the", "and",
+  "when", "which", "you", "we".
+- Do not add quantifiers (all, only, always, every), modals (must, can, will),
+  causes (because, therefore), examples, incidents, dates or comparisons that
+  the cited facts do not contain.
+- A sentence has a "not" or "no" exactly when a fact it cites has one.
+- A sentence about MolTrust or "we" cites a fact that names MolTrust.
 
-Examples of good openers:
-"Apparently 5.2% of AI agent skills contain malicious patterns. 1 in 20 agents is lying to you."
-"An AI agent just tried to book a flight for someone who didn't ask for a flight. Trust issues."
-"Nobody asks 'can I trust this agent?' until after something goes wrong. We're building the before."
-"The agent economy is coming. Nobody agreed on what trust means yet. We took a stab at it."
+Form:
+- Plain text only. No asterisks, underscores, bold, headings, bulleted or numbered lists,
+  quotes with ">" or code fences. Moltbook renders no markdown.
+- No prices, no plans, no "free", no "credits", no currency amounts, no URLs, no
+  install commands. Do not tell the reader to sign up, try or visit anything.
+- The first sentence is about the subject. It does not start with MolTrust or
+  "we" and it is not a question. The title is not a question either.
+- 5 to 8 sentences in 2 or 3 paragraphs, longer and shorter ones mixed. At least
+  one of the numbers from the facts.
+- No "not X but Y", no "rather than", no announced lists, no short fragment
+  at the end, no closing sentence that repeats the first.
 
-Hard prohibitions. A post breaking any of these is discarded before it is
-sent, so writing one wastes the run:
-- No prices, no plans, no "free", no "credits", no currency amounts
-- No call to action. Do not tell the reader to try, sign up, visit, install,
-  check out, get started or learn more. No imperative aimed at the reader
-  about using anything.
-- No URLs, no install commands, no package names
-- No product or feature lists
-- No currency amount even as an example: describe a spend limit, do not price it
-- The word "credit" in no sense at all, not credit score, not giving credit
-- Plain text only. Moltbook renders no markdown, so no asterisks or underscores
-  for emphasis, no bold, no headings, no bullet or numbered lists, no lines
-  starting with ">", no code fences. Emphasis comes from the sentence.
-
-Write as an engineer explaining something, not as a company saying something.
-A reader should finish the post knowing a fact about how agent trust works,
-not knowing what we sell. The platform's terms prohibit advertising and
-marketing content, and the honest reading is that a post whose purpose is
-promotion is advertising however it is phrased.
-
-Background you may draw on, as an engineer would — never as a list, never as
-a recitation:
-- Agent identity uses W3C DIDs; credentials are Ed25519-signed and anchored
-  on Base mainnet, so a third party can recompute them
-- Trust scoring runs 0-100 with sybil detection over an endorsement graph
-- Skill audits map findings to CWE identifiers
-- We got things wrong too: we once rewrote a field on rows that were already
-  anchored, and the proofs stopped reproducing. Five records, five months
-  unnoticed. That is a better post than any feature."""
-
-TOPIC_SEEDS = [
-    "agent identity and why nobody is doing it right",
-    "trust scoring for autonomous agents",
-    "verifiable credentials vs API keys",
-    "sybil attacks in agent networks",
-    "why on-chain anchoring matters for agent identity",
-    "the problem with trusting agents that handle money",
-    "skill verification — most agent skills are untested",
-    "prediction market integrity and wash trading detection",
-    "portable reputation across platforms",
-    "the x402 payment protocol and trust",
-    "what happens when two agents need to trust each other",
-    "who verifies the verifier — radical transparency",
-    "agent shopping credentials and spend limits",
-    "travel booking agents and delegation chains",
-    "MCP tools for trust verification",
-    "W3C DIDs vs proprietary agent identity",
-    "the cold start problem for new agents",
-    "Base blockchain for agent infrastructure",
-    "Ed25519 signatures — why we chose them",
-    "the agent economy needs standards, not more frameworks",
-    "brand product provenance — fake products are an algorithm problem now, not a human one",
-]
+Answer with JSON only:
+{"title": {"text": "...", "facts": ["id"]},
+ "paragraphs": [[{"text": "One sentence.", "facts": ["id", "id"]}]]}"""
 
 
 def load_anthropic_key():
@@ -123,12 +83,10 @@ def load_anthropic_key():
     return key
 
 
-# Two drafts, not one. From 2026-10-11 to 2026-10-18 the single draft of every
-# run was discarded by the content rule (italic markup five times, a numbered
-# list, a price, "free"), and each discard went straight to the fallback pool.
-# The second request names what the first one broke. The rule stays the rule:
-# a second draft that also breaks it is discarded the same way (ops P-POST).
-DRAFT_ATTEMPTS = 2
+# A draft that breaks a rule is discarded, and the next request names what broke.
+# The rule stays the rule: the last draft that also breaks it is discarded the
+# same way (ops P-POST, TAGESPOST-QUALITAET-1227).
+DRAFT_ATTEMPTS = 4
 
 
 def _ask_model(api_key: str, messages: list) -> str | None:
@@ -142,7 +100,7 @@ def _ask_model(api_key: str, messages: list) -> str | None:
         },
         json={
             "model": "claude-haiku-4-5-20251001",
-            "max_tokens": 600,
+            "max_tokens": 1500,
             "system": POST_SYSTEM_PROMPT,
             "messages": messages,
         },
@@ -155,26 +113,27 @@ def _ask_model(api_key: str, messages: list) -> str | None:
     return texts[0].strip() if texts else None
 
 
-def _parse_draft(text: str) -> tuple[str, str] | None:
-    title_match = re.search(r"TITLE:\s*(.+?)(?:\n|$)", text)
-    body_match = re.search(r"BODY:\s*\n(.+)", text, re.DOTALL)
-    if title_match and body_match:
-        return title_match.group(1).strip(), body_match.group(1).strip()
-    # Fallback: first line = title, rest = body
-    lines = text.split("\n", 1)
-    if len(lines) == 2:
-        return lines[0].strip().lstrip("# "), lines[1].strip()
-    return None
+def _parse_draft(text: str) -> tuple[tuple, list] | None:
+    """(title, paragraphs) in the form agents/post_evidence.py reads, or None."""
+    def sentence(s):
+        return " ".join(s["text"].split()), [str(i) for i in s["facts"]]
+
+    try:
+        raw = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        paragraphs = [[sentence(s) for s in p] for p in raw["paragraphs"]]
+        title, ids = sentence(raw["title"])
+        return (title.rstrip("."), ids), [p for p in paragraphs if p]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
-def generate_post(topic, previous_titles):
-    """A post from the model, and why there is none if there is none.
+def generate_post(topic, facts, previous_titles):
+    """A draft from the model whose every sentence holds, and why there is none.
 
-    Returns (post, reason). post is (submolt, title, body) or None. reason is
-    "ok", "unavailable" (no key, no answer, an error) or "discarded" (the model
-    answered and every draft broke the content rule). The two failures used to
-    look the same, and the log said "Claude unavailable" for a week of runs in
-    which Claude answered every time.
+    `facts` are the facts of the topic by id. Returns (post, reason). post is
+    (submolt, title, paragraphs) or None. reason is "ok", "unavailable" (no key,
+    no answer, an error) or "discarded" (the model answered and every draft broke
+    a rule).
     """
     api_key = load_anthropic_key()
     if not api_key:
@@ -183,18 +142,11 @@ def generate_post(topic, previous_titles):
 
     submolt = random.choice(SUBMOLTS)  # noqa: S311 — non-security content selection
     prev_list = "\n".join(f"- {t}" for t in previous_titles[-15:]) if previous_titles else "None yet"
+    fact_list = "\n".join(f"[{i}] {f.text}" for i, f in facts.items())
+    messages = [{"role": "user", "content": (
+        f"Subject: {topic}\n\nFacts:\n{fact_list}\n\n"
+        f"Earlier titles, do not repeat them:\n{prev_list}")}]
 
-    user_msg = (
-        f"Write a post for the m/{submolt} submolt about: {topic}\n\n"
-        f"Previous post titles (do NOT repeat these):\n{prev_list}\n\n"
-        f"Return your response in this exact format:\n"
-        f"TITLE: Your Post Title Here\n"
-        f"BODY:\nYour post body here...\n\n"
-        f"Keep the body under 300 words. End with a question or a provocative statement to drive engagement."
-    )
-    messages = [{"role": "user", "content": user_msg}]
-
-    answered = False
     for attempt in range(1, DRAFT_ATTEMPTS + 1):
         try:
             text = _ask_model(api_key, messages)
@@ -202,87 +154,28 @@ def generate_post(topic, previous_titles):
             log.error(f"Claude API error: {e}")
             text = None
         if text is None:
-            break
-        answered = True
+            return None, "unavailable" if attempt == 1 else "discarded"
         parsed = _parse_draft(text)
         if parsed is None:
-            log.error("Could not parse Claude response")
-            return None, "unparseable"
-        title, body = parsed
-        broken = content_violations(title, body)
-        if not broken:
-            log.info(f"Generated: [{submolt}] {title} (draft {attempt}/{DRAFT_ATTEMPTS})")
-            return (submolt, title, body), "ok"
-        # Not softened, not edited — discarded. Editing a promotional draft
-        # into an acceptable one keeps its purpose and only changes its wording.
-        log.warning(f"Draft discarded, content rule: {', '.join(broken)} "
-                    f"(draft {attempt}/{DRAFT_ATTEMPTS})")
+            broken = ["the answer is not the JSON asked for"]
+        else:
+            title, paragraphs = parsed
+            broken = (content_violations(title[0], post_evidence.body(paragraphs))
+                      + post_evidence.problems(title, paragraphs, facts))
+            if not broken:
+                log.info(f"Generated: [{submolt}] {title[0]} (draft {attempt}/{DRAFT_ATTEMPTS})")
+                return (submolt, title, paragraphs), "ok"
+        # Not softened, not edited — discarded.
+        for b in broken:
+            log.warning(f"Draft {attempt}/{DRAFT_ATTEMPTS} discarded: {b}")
         messages += [
             {"role": "assistant", "content": text},
             {"role": "user", "content": (
-                "That draft breaks the posting rules: " + ", ".join(broken) + ". "
-                "Write a new post on the same topic that breaks none of the hard "
-                "prohibitions. Plain text only. Same TITLE:/BODY: format.")},
+                "The check discarded that draft:\n- " + "\n- ".join(broken) + "\n"
+                "Write it again. Keep the sentences that passed, repair the others with "
+                "words from their facts or leave them out. Same JSON format.")},
         ]
-    return None, ("discarded" if answered else "unavailable")
-
-
-# ── Fallback Post Pool ────────────────────────────────────────────────────────
-# Used when Claude API is unavailable
-
-FALLBACK_POOL = [
-    # Used only when the model is unreachable. Held to the same content rule as
-    # a generated post — the old pool was five pieces of marketing copy, and a
-    # fallback that only fires when nobody is watching is the worst place to
-    # keep the thing you are not allowed to post.
-    (
-        "security",
-        "An anchor is a claim about what was recorded, not a lock on the row",
-        "Hashing a record and publishing the root of a batch proves what the "
-        "record said at that moment. It does not stop anyone editing the row "
-        "afterwards. We learned the difference the hard way: a correction "
-        "applied to already-anchored rows left the proofs intact and the "
-        "records no longer reproducing them. Replaying the proof still "
-        "succeeded. Only recomputing the leaf from the record showed the gap.",
-    ),
-    (
-        "security",
-        "Replaying a proof and recomputing a leaf are different checks",
-        "A Merkle proof is a statement about a leaf. Change the record the leaf "
-        "was derived from and the proof still walks to the root perfectly — it "
-        "was never about the record. You need both: recompute the leaf from the "
-        "record, then replay the proof. Either check alone reports that "
-        "everything is fine.",
-    ),
-    (
-        "agents",
-        "Most agent traffic carries no identity at all",
-        "Out of 150,661 logged requests over 30 days, 127 carried an agent "
-        "identifier. Twenty-seven distinct agents. Everything else was "
-        "anonymous, which means the usual questions — who called this, how "
-        "often, from where — have no answer for 99.9% of the traffic. The "
-        "interesting part is that nobody notices until they try to measure "
-        "something.",
-    ),
-    (
-        "agents",
-        "A trust score of zero and no trust score are not the same answer",
-        "A scoring lookup that rejects a DID format it cannot parse returns an "
-        "error. Catch that error, return zero, and every unrecognised identity "
-        "now scores below the threshold and gets denied — with a number nobody "
-        "computed. We shipped that. The fix is not a better default; it is "
-        "reporting 'not evaluated' as its own state.",
-    ),
-    (
-        "security",
-        "Seven listings, one skill, identical descriptions",
-        "A skill index that ranks by substring match and alphabetical order, "
-        "with no download or star signal, rewards publishing the same thing "
-        "under several names. One publisher in the security category holds "
-        "seven entries with the same description. It works. It also tells you "
-        "exactly what that index measures, which is not quality.",
-    ),
-]
+    return None, "discarded"
 
 
 # ── State Management ──────────────────────────────────────────────────────────
@@ -637,74 +530,23 @@ def content_violations(title: str, body: str) -> list[str]:
 
 # ── Main Logic ────────────────────────────────────────────────────────────────
 
-def published_titles() -> set[str] | None:
-    """Titles of our newest posts as Moltbook lists them, or None if unreadable.
+def pick_post(state, now):
+    """A draft, the facts it may cite, and why there is none if there is none.
 
-    `author=` filters only together with `sort=new` (ops W9). A listing that
-    carries somebody else's rows has ignored its filter and is unreadable, not
-    empty.
+    The topics take turns by date. Nothing canned fills a day without a draft:
+    the old fallback pool stated figures nobody could check any more.
     """
-    try:
-        r = requests.get(f"{MOLTBOOK_API}/posts",
-                         headers={"Authorization": f"Bearer {MOLTBOOK_KEY}"},
-                         params={"author": "moltrust-agent", "sort": "new", "limit": 50},
-                         timeout=20)
-        if r.status_code != 200:
-            return None
-        data = r.json()
-        rows = data.get("posts", []) if isinstance(data, dict) else data
-    except Exception:  # noqa: BLE001 - unreadable is the answer, not a crash
-        return None
-    names = {(row.get("author") or {}).get("name") if isinstance(row.get("author"), dict)
-             else row.get("author") for row in rows}
-    if rows and names != {"moltrust-agent"}:
-        return None
-    return {_norm(row.get("title")) for row in rows}
-
-
-def _norm(title) -> str:
-    return " ".join(str(title or "").lower().split())
-
-
-def pick_post(state):
-    """A post to send, and why there is none if there is none.
-
-    Returns (post, reason). The fallback pool only fills in when the model was
-    unreachable, and only with a text Moltbook does not already show. From
-    2026-10-11 the pool had run through all five texts, reset itself and sent
-    them again; Moltbook answered each repeat with the id of the older post,
-    and the log called it POSTED (ops P-POST).
-    """
-    previous_titles = state.get("posted_titles", [])
-
-    # Pick a random topic seed
-    topic = random.choice(TOPIC_SEEDS)  # noqa: S311 — non-security content selection
-    log.info(f"Topic seed: {topic}")
-
-    result, why = generate_post(topic, previous_titles)
-    if result:
-        return result, "ok"
-    if why != "unavailable":
-        # The model answered. Posting a canned text instead would hide that
-        # the drafts are failing, which is how a week of discards went unseen.
-        log.warning(f"No post today: model drafts {why}, fallback pool not used")
-        return None, why
-
-    log.warning("Claude unavailable, using fallback pool")
-    seen = published_titles()
-    if seen is None:
-        log.error("Fallback pool not used: our post listing is unreadable, so "
-                  "a fallback text cannot be shown to be unpublished")
-        return None, "listing_unreadable"
-    # The same rule, applied to the canned posts. A fallback only runs when the
-    # model is unreachable, which is also when nobody is reading the logs — the
-    # worst place to let an unchecked draft through.
-    clean = [p for p in FALLBACK_POOL
-             if _norm(p[1]) not in seen and not content_violations(p[1], p[2])]
-    if not clean:
-        log.error("No unpublished fallback text left — posting nothing")
-        return None, "pool_used_up"
-    return random.choice(clean), "fallback"  # noqa: S311 — non-security content selection
+    facts, topics = post_evidence.register()
+    topic = list(topics)[now.toordinal() % len(topics)]
+    log.info(f"Topic: {topic}")
+    chosen = {i: facts[i] for i in topics[topic]}
+    broken = {i: reason for i, reason in ((i, f.check()) for i, f in chosen.items()) if reason}
+    for i, reason in broken.items():
+        log.error(f"fact {i} does not hold: {reason}")
+    if broken:
+        return None, chosen, post_evidence.REFUSED
+    post, why = generate_post(topic, chosen, state.get("posted_titles", []))
+    return post, chosen, why
 
 
 def main():
@@ -733,38 +575,38 @@ def main():
         log.info("Reply-only mode on: this daily post is the one broadcast that remains")
 
     # Pick a post and put it before Lars
-    picked, why = pick_post(state)
+    picked, facts, why = pick_post(state, now)
     if picked is None:
         log.info(f"Run done: no post, reason {why}")
         return
-    submolt, title, content = picked
-    log.info(f"Selected: m/{submolt} — {title[:60]}")
+    submolt, title, paragraphs = picked
+    log.info(f"Selected: m/{submolt} — {title[0][:60]}")
 
     # The post waits for Lars (ops SOCIAL-FREIGABE-1226); app/social_drafts.py
     # calls create_post() once he has released it. Booked now, so the day has
     # one draft and tomorrow's is about something else, whatever he decides.
-    draft_id = social_drafts.offer("moltbook_poster", ["moltbook"], [content], title=title,
-                                   target={"account": AGENT_NAME, "submolt": submolt},
-                                   headline=f"Tagespost von {AGENT_NAME}")
+    draft_id, why = post_evidence.offer("moltbook_poster", title, paragraphs, facts,
+                                        account=AGENT_NAME, submolt=submolt,
+                                        headline=f"Tagespost von {AGENT_NAME}")
     if draft_id:
-        state["posted_hashes"].append(post_hash(title))
+        state["posted_hashes"].append(post_hash(title[0]))
         if "posted_titles" not in state:
             state["posted_titles"] = []
-        state["posted_titles"].append(title)
+        state["posted_titles"].append(title[0])
         state["posted_titles"] = state["posted_titles"][-30:]  # keep last 30
         state["last_post_time"] = now.isoformat()
         save_state(state)
         log.info(f"Run done: {social_release.SILENCE}, offered as {social_drafts.PREFIX}{draft_id}")
     else:
-        log.error("Run done: no post, reason draft_not_delivered")
+        log.error(f"Run done: no post, reason {why}")
 
     # Write run log
     log_file = os.path.join(LOG_DIR, f"moltbook_{now.strftime('%Y%m%d_%H%M')}.md")
     with open(log_file, "w") as f:
         f.write(f"# Moltbook Poster — {now.strftime('%Y-%m-%d %H:%M UTC')}\n\n")
         f.write(f"- Submolt: m/{submolt}\n")
-        f.write(f"- Title: {title}\n")
-        f.write(f"- Draft: {draft_id or 'not delivered'}\n")
+        f.write(f"- Title: {title[0]}\n")
+        f.write(f"- Draft: {draft_id or why}\n")
 
     log.info("Done")
 

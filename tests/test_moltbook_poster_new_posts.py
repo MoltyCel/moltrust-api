@@ -8,11 +8,12 @@ answered with that post's id, and the log said "POSTED".
 
 Each part has a firing test and a silence test:
   * a second draft is requested, naming what the first broke
-  * a model that answers is never replaced by a canned text
-  * the pool only sends a text Moltbook does not already show
+  * no canned text stands in for a draft (the pool went with ops
+    TAGESPOST-QUALITAET-1227, its figures had no source)
   * a returned post dated before the request is NOT NEW and not counted
 """
 import datetime
+import json
 import sys
 import types
 from pathlib import Path
@@ -27,11 +28,29 @@ for p in (str(REPO), str(REPO / "agents")):
         sys.path.insert(0, p)
 
 import moltbook_poster as mp  # noqa: E402
+from agents import post_evidence  # noqa: E402
 from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
-CLEAN = "TITLE: A score of zero is a measurement\nBODY:\nNo score means nobody looked. Which one did you check?"
-ITALIC = "TITLE: Trust is *hard*\nBODY:\nWe think it is *very* hard."
+FACT = "The gate compares a score with a minimum of 50, and an agent with no score is denied."
+FACTS = {"gate": post_evidence.Fact(FACT, "app/x.py:gate", lambda: None)}
+
+
+def _answer(title, *sentences):
+    def cited(text):
+        return {"text": text, "facts": ["gate"]}
+    return "Here it is:\n" + json.dumps({"title": cited(title), "paragraphs": [[cited(s) for s in sentences]]})
+
+
+CLEAN = _answer("The gate denies an agent with no score", FACT)
+ITALIC = _answer("The gate denies an agent with no *score*", FACT)
+INVENTED = _answer("The gate denies an agent with no score",
+                   "The gate denied 400 agents with no score in May.")
+
+
+@pytest.fixture(autouse=True)
+def _voice_rules(voice_gate_fixture_rules):
+    """The drafts run through the real gate."""
 
 
 class FakeResponse:
@@ -70,83 +89,65 @@ def test_the_prompt_forbids_the_markup_the_rule_discards():
 
 def test_a_clean_first_draft_is_used_without_a_second_call(monkeypatch):
     calls = _model(monkeypatch, [CLEAN])
-    post, why = mp.generate_post("topic", [])
-    assert why == "ok" and post[1] == "A score of zero is a measurement"
+    post, why = mp.generate_post("topic", FACTS, [])
+    assert why == "ok" and post[1] == ("The gate denies an agent with no score", ["gate"])
     assert len(calls) == 1
 
 
 def test_a_broken_first_draft_gets_a_second_that_names_the_breach(monkeypatch):
     calls = _model(monkeypatch, [ITALIC, CLEAN])
-    post, why = mp.generate_post("topic", [])
+    post, why = mp.generate_post("topic", FACTS, [])
     assert why == "ok"
     assert len(calls) == 2
     feedback = calls[1][-1]["content"]
     assert "italic markup" in feedback
 
 
-def test_two_broken_drafts_are_discarded_not_edited(monkeypatch):
-    calls = _model(monkeypatch, [ITALIC, ITALIC])
-    post, why = mp.generate_post("topic", [])
+def test_a_sentence_without_a_source_is_named_and_the_draft_discarded(monkeypatch):
+    calls = _model(monkeypatch, [INVENTED, CLEAN])
+    post, why = mp.generate_post("topic", FACTS, [])
+    assert why == "ok" and len(calls) == 2
+    assert "says more than its facts: 400" in calls[1][-1]["content"]
+
+
+def test_broken_drafts_are_discarded_not_edited(monkeypatch):
+    calls = _model(monkeypatch, [ITALIC, INVENTED, "no JSON at all", ITALIC])
+    post, why = mp.generate_post("topic", FACTS, [])
     assert post is None and why == "discarded"
     assert len(calls) == mp.DRAFT_ATTEMPTS
 
 
 def test_no_answer_is_unavailable(monkeypatch):
     _model(monkeypatch, [None])
-    assert mp.generate_post("topic", []) == (None, "unavailable")
+    assert mp.generate_post("topic", FACTS, []) == (None, "unavailable")
 
 
-# --- pick_post and the pool -------------------------------------------------
+# --- pick_post --------------------------------------------------------------
 
-def _no_listing(*a, **k):
-    raise AssertionError("the listing must not be read when the model answered")
-
-
-def test_a_model_that_answered_is_never_replaced_by_a_canned_text(monkeypatch):
-    monkeypatch.setattr(mp, "generate_post", lambda t, p: (None, "discarded"))
-    monkeypatch.setattr(mp, "published_titles", _no_listing)
-    assert mp.pick_post({}) == (None, "discarded")
+DAY = datetime.datetime(2026, 12, 28, 9, tzinfo=UTC)
 
 
-def test_the_pool_skips_texts_moltbook_already_shows(monkeypatch):
-    monkeypatch.setattr(mp, "generate_post", lambda t, p: (None, "unavailable"))
-    shown = {mp._norm(p[1]) for p in mp.FALLBACK_POOL[1:]}
-    monkeypatch.setattr(mp, "published_titles", lambda: shown)
-    post, why = mp.pick_post({})
-    assert why == "fallback" and post == mp.FALLBACK_POOL[0]
+def _register(monkeypatch, reason=None):
+    fact = FACTS["gate"]._replace(check=lambda: reason)
+    monkeypatch.setattr(post_evidence, "register",
+                        lambda: ({"gate": fact}, {"a": ["gate"], "b": ["gate"]}))
 
 
-def test_a_used_up_pool_posts_nothing_instead_of_resetting(monkeypatch):
-    monkeypatch.setattr(mp, "generate_post", lambda t, p: (None, "unavailable"))
-    monkeypatch.setattr(mp, "published_titles",
-                        lambda: {mp._norm(p[1]) for p in mp.FALLBACK_POOL})
-    assert mp.pick_post({}) == (None, "pool_used_up")
+def test_the_topics_take_turns(monkeypatch):
+    _register(monkeypatch)
+    seen = []
+    monkeypatch.setattr(mp, "generate_post", lambda t, f, p: seen.append(t) or (None, "discarded"))
+    for i in range(4):
+        assert mp.pick_post({}, DAY + datetime.timedelta(days=i))[0] is None
+    assert seen in (["a", "b", "a", "b"], ["b", "a", "b", "a"])
 
 
-def test_an_unreadable_listing_keeps_the_pool_shut(monkeypatch):
-    monkeypatch.setattr(mp, "generate_post", lambda t, p: (None, "unavailable"))
-    monkeypatch.setattr(mp, "published_titles", lambda: None)
-    assert mp.pick_post({}) == (None, "listing_unreadable")
-
-
-def test_a_listing_that_ignores_its_filter_is_unreadable(monkeypatch):
-    rows = [{"author": {"name": "moltrust-agent"}, "title": "ours"},
-            {"author": {"name": "someone-else"}, "title": "theirs"}]
-    monkeypatch.setattr(mp.requests, "get", lambda *a, **k: FakeResponse(200, {"posts": rows}))
-    assert mp.published_titles() is None
-
-
-def test_the_listing_asks_for_newest_first(monkeypatch):
-    seen = {}
-
-    def get(url, headers=None, params=None, timeout=None):
-        seen.update(params or {})
-        return FakeResponse(200, {"posts": [{"author": {"name": "moltrust-agent"},
-                                             "title": "Ours  Here"}]})
-
-    monkeypatch.setattr(mp.requests, "get", get)
-    assert mp.published_titles() == {"ours here"}
-    assert seen["sort"] == "new" and seen["author"] == "moltrust-agent"
+def test_a_fact_that_does_not_hold_ends_the_run_before_the_model_is_asked(monkeypatch, caplog):
+    _register(monkeypatch, "GET /trust/gate/{did} is not live")
+    monkeypatch.setattr(mp, "generate_post", lambda *a: pytest.fail("asked for a draft"))
+    post, _, why = mp.pick_post({}, DAY)
+    assert (post, why) == (None, "evidence_missing")
+    assert "fact gate does not hold: GET /trust/gate/{did} is not live" in caplog.text
 
 
 # --- create_post: a folded post is not new ----------------------------------
@@ -202,7 +203,9 @@ def _run_main(monkeypatch, tmp_path, draft_id):
     offered = []
     monkeypatch.setattr(mp, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mp, "LOG_DIR", str(tmp_path))
-    monkeypatch.setattr(mp, "pick_post", lambda state: (("agents", "t", "b"), "ok"))
+    title, paragraphs = mp._parse_draft(CLEAN)
+    monkeypatch.setattr(mp, "pick_post",
+                        lambda state, now: (("agents", title, paragraphs), FACTS, "ok"))
     monkeypatch.setattr(mp, "create_post", lambda *a: pytest.fail("posted without a release"))
     monkeypatch.setattr(mp.social_drafts, "offer",
                         lambda *a, **k: offered.append((a, k)) or draft_id)
@@ -216,9 +219,10 @@ def test_the_run_offers_one_draft_and_books_the_day(monkeypatch, tmp_path, caplo
         mp.main()
     assert len(offered) == 1, "a second run on the same day offered a second draft"
     args, kw = offered[0]
-    assert args == ("moltbook_poster", ["moltbook"], ["b"])
-    assert kw["title"] == "t" and kw["target"] == {"account": "moltrust-agent", "submolt": "agents"}
-    assert state["posted_titles"] == ["t"] and state["last_post_time"]
+    title = "The gate denies an agent with no score"
+    assert args == ("moltbook_poster", ["moltbook"], [FACT])
+    assert kw["title"] == title and kw["target"] == {"account": "moltrust-agent", "submolt": "agents"}
+    assert state["posted_titles"] == [title] and state["last_post_time"]
     assert "Run done: social_release_missing, offered as BEITRAG-3F9A0C71DE" in caplog.text
 
 
