@@ -774,8 +774,9 @@ pipelines:
     # Telegram. It sends only on Lars' Senden button; during the three-day
     # trial (17.12. to 20.12.2026) VERSAND_FREIGESCHALTET was False and nothing
     # was sent at all. Opened after Lars' go on the trial report.
-    # --sammel at 08:00 and 20:00 UTC is the digest for everything below
-    # "sofort". Both write the same heartbeat; `fehler` is a finding.
+    # Since 27.12.2026 (ops MAIL-VORLAGEN-1227) the run offers every mail that
+    # needs a reply by day. --sammel at 08:00 and 20:00 UTC is the digest for
+    # the rest. Both write the same heartbeat; `fehler` is a finding.
     cron:
       - "*/15 * * * *"
       - "0 8,20 * * *"
