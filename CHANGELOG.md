@@ -48,6 +48,18 @@ Live since 25.12.2026:
   writes. When the limit is used up, the DID is registered without the entry and
   `erc8004.status` names the reason.
 
+## Live with the deploy of ops FIX-SCHLUESSEL-503-1225 — 503 instead of "Invalid API key" while the keys are not loaded
+
+- Live since 27.12.2026. An API that started without its database has not read
+  the keys yet. In that state a call with a key it cannot confirm is answered
+  with `503` and `Retry-After`. The `detail` says that the keys are not loaded
+  and that this says nothing about your key: keep it and try again. Until now
+  the answer was `403` or `401` "Invalid API key", for a valid key too.
+- With the keys loaded nothing changes: an unknown key is still refused with
+  `403` or `401`, as before.
+- `POST /auth/signup` answers `503` when there is no database connection. Until
+  now it answered `created` with a key that nobody had stored.
+
 ## Live with the deploy of ops MCP-V2-1225 — the MCP endpoint speaks 2026-07-28, and 45 of its 62 tools answer with fields
 
 - Live since 27.12.2026, at the hosted MCP endpoint
