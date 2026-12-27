@@ -29,11 +29,9 @@ from scripts.gen_mcp_server_card import DEFAULT_URL, _rpc, live_tools  # noqa: E
 
 HOSTED_PREFIXES = ("molcheck_", "moltproof_", "ads_", "canary_")
 # Tools whose output schema names the fields even though they write (ops
-# MCP-SPEC-1224). Of the reading ones every tool does, except TEXT_ONLY. The others
+# MCP-SPEC-1224, MCP-V2-1225). Of the reading ones every tool does. The others
 # announce {"result": string}, which is what a tool declared `-> str` gets.
-STRUCTURED_PREFIXES = ("molcheck_", "moltproof_", "canary_")
-# Reading tools that still answer with a text; ops MCP-V2-1225 names what for.
-TEXT_ONLY = ("ads_onboard", "ads_mandate_template")
+STRUCTURED_PREFIXES = HOSTED_PREFIXES
 INTERNAL = re.compile(r"127\.0\.0\.1|localhost|://10\.|:\d{4}/")
 REFUSED_CALL = {"name": "molcheck_verify", "arguments": {
     "agent": "0x0000000000000000000000000000000000000001", "mandate": {}, "actions": []}}
@@ -51,8 +49,7 @@ def definition_findings(tools: list[dict]) -> list[str]:
         if not t.get("title"):
             out.append(f"title: {name}")
         fields = set((t.get("outputSchema") or {}).get("properties", {}))
-        promised = (hints.get("readOnlyHint") and name not in TEXT_ONLY
-                    or name.startswith(STRUCTURED_PREFIXES))
+        promised = hints.get("readOnlyHint") or name.startswith(STRUCTURED_PREFIXES)
         if promised and fields <= {"result"}:
             out.append(f"output: {name}")
         if name.startswith(HOSTED_PREFIXES):

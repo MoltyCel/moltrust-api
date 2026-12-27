@@ -30,7 +30,9 @@ def test_a_text_as_output_is_found_where_fields_were_promised():
     assert c.definition_findings([_with(outputSchema=TEXT_ONLY)]) == ["output: molcheck_x"]
     assert c.definition_findings([_with(outputSchema=None)]) == ["output: molcheck_x"]
     assert c.definition_findings([_with(name="mt_x", outputSchema=TEXT_ONLY)]) == ["output: mt_x"]
-    assert c.definition_findings([_with(name="ads_onboard", outputSchema=TEXT_ONLY)]) == []
+    assert c.definition_findings([_with(
+        name="ads_check", outputSchema=TEXT_ONLY,
+        annotations={"readOnlyHint": False, "openWorldHint": False})]) == ["output: ads_check"]
 
 
 @pytest.mark.parametrize("answer, finding", [

@@ -27,4 +27,5 @@ herkunft: >
   it also finds a molcheck_*, moltproof_* or canary_* tool that announces only a
   text as its output, as all 64 did until then; the answers themselves:
   tests/test_mcp_structured_answers.py. Since 26.12.2026 (ops MCP-V2-1225) it asks
-  every tool for a title and openWorldHint, and every reading one for its fields.
+  every tool for a title and openWorldHint, and every reading one and ads_check for
+  its fields.

@@ -91,7 +91,7 @@ truststore==0.10.5
 # 1.4.0 runs on mcp 2 and answers with fields (ops MCP-V2-1225).
 # Pinned: a change here is what makes deploy.sh restart moltrust-mcp-http, a hand
 # install alone leaves the old code running.
-moltrust-mcp-server @ git+https://github.com/MoltyCel/moltrust-mcp-server@ops/mcp-v2-1225
+moltrust-mcp-server==1.4.0
 
 # --- Security floors (pip-audit, 2026-06-14): patched transitive deps;
 # floors keep a fresh rebuild from regressing below the fixed versions. ---
