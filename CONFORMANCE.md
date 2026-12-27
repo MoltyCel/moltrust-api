@@ -22,7 +22,7 @@ This report documents that **MolTrust implements all five features** as a live, 
 
 | IBCT Feature | MolTrust Implementation | TechSpec Reference |
 |---|---|---|
-| **F1 — Public-key verifiable delegation** | AAE `validity.holderBinding` + Ed25519Signature2020 over RFC 8785 canonical JSON. Each delegation step independently verifiable without a trusted intermediary. | §2.8, §3.2 |
+| **F1 — Public-key verifiable delegation** | AAE `validity.holderBinding` + `DataIntegrityProof` with cryptosuite `eddsa-jcs-2022` (Ed25519 over RFC 8785 canonical JSON; credentials issued before 27 December 2026 carry `Ed25519Signature2020`). Each delegation step independently verifiable without a trusted intermediary. | §2.8, §3.2 |
 | **F2 — Holder-side attenuation** | AAE `mandate.deniedActions` + `delegation.attenuationOnly: true`. Sub-agent AAEs enforced as strict subsets of parent AAEs. Validated by TV-005. | §2.8.1, §2.8.4 Rule 6 |
 | **F3 — Expressive chained policy** — *open item* | AAE `mandate` (action URI patterns, resource ABAC, depth cap 8 hops) + `constraints` (spend limits, jurisdiction, time windows, counterparty score gate). URI-pattern matching is implemented as a **lower bound** — it covers simple single-axis cases. Multi-condition / context-dependent policy (Datalog / Biscuit / Cedar class) is **not implemented**; the direction is tracked but not scheduled. | §2.8, §3.3 |
 | **F4 — Transport bindings MCP/A2A/HTTP** | `@moltrust/sdk` v1.1.0 middleware for HTTP. `@moltrust/mpp` v1.0.3 for MPP/x402. MCP server with 48 tools. A2A governance thread active (a2aproject/A2A#1628). | §8.4 |

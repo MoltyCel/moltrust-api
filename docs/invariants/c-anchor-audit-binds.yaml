@@ -1,0 +1,33 @@
+id: c-anchor-audit-binds
+titel: Der Anker-Audit rechnet VC-Blaetter aus den Spalten nach und nimmt nur Selbstsendungen des zustaendigen Ankerschluessels
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: ein nach der
+  # Verankerung geaenderter Credential-Datensatz, eine fehlende Zeile, ein
+  # fremder Absender und ein fehlendes BASE_RPC muessen auffallen; ein
+  # unveraenderter eigener Anker bleibt still (Schweigeprobe).
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_anchor_audit_binds.py >/tmp/inv-anchor-audit-binds.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-anchor-audit-binds.out; echo "anchor-audit-binds-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "anchor-audit-binds-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  19.12.2026, ops KLASSEN-SWEEP-1219 Fundstelle K6-18. scripts/anchor_audit.py
+  las fuer Credentials subject_did, credential_type, issued_at und proof_value
+  und benutzte sie nicht: geprueft wurde nur, ob das gespeicherte Blatt zur
+  Wurzel auf der Kette fuehrt. Ein nach der Verankerung geaenderter Datensatz
+  blieb damit unsichtbar. Keiner der beiden Audits pruefte den Absender der
+  Transaktion, und ohne BASE_RPC fragte das Skript den oeffentlichen Knoten.
+  Seit dem Fix: VC-Blatt aus den fuenf Spalten, Wurzel aus allen Blaettern des
+  Batches, Absender gleich Empfaenger und aus der Signerliste des Namensraums
+  (VC: config/key_purposes.json vc-anker; IPR: IPR_ANCHOR_SENDERS in
+  app/provenance/reconcile.py), sonst wrong_sender. Test:
+  tests/test_anchor_audit_binds.py.

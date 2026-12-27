@@ -30,6 +30,7 @@ async def run(month, skip_agents) -> int:
     import stripe
 
     from app import subscriptions as subs
+    from app.db_login import db_login
 
     key = os.environ.get("STRIPE_SECRET_KEY", "")
     if not key:
@@ -37,10 +38,7 @@ async def run(month, skip_agents) -> int:
         return 1
     stripe.api_key = key
     cfg = subs.CatalogConfig.from_env()
-    conn = await asyncpg.connect(host=os.getenv("DB_HOST", "localhost"),
-                                 database=os.getenv("DB_NAME", "moltstack"),
-                                 user=os.getenv("DB_USER", "moltstack"),
-                                 password=os.getenv("MOLTSTACK_DB_PW") or None)
+    conn = await asyncpg.connect(**db_login())
     try:
         try:
             pro_items = await subs.sync_overage_items(conn, cfg)

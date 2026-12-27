@@ -23,6 +23,8 @@ for p in (str(ROOT), str(ROOT / "agents"), str(ROOT / "scripts")):
 
 import ambassador  # noqa: E402
 import ambassador_outcome_check as check  # noqa: E402
+from tests.fixtures.social_open import (  # noqa: E402,F401  (autouse)
+    drafts_released_at_once, social_writers_open)
 
 MENTION_A = "50ebfec7-cca1-4758-aae0-eb4905d3076e"
 MENTION_B = "0318d4a1-518b-4e54-bef6-ca009fcfa8b2"

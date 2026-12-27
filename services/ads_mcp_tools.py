@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-import json
 import os
 import re
 import sys
@@ -33,9 +32,9 @@ from moltrust_enforce.adapters.amazon_ads import (  # noqa: E402
     DOCUMENTED_TOOLS, AdsProfile, AmazonAdsGuard, GuardOutcome, build_mandate,
 )
 
-from mcp.server.fastmcp import Context  # noqa: E402
+from mcp.server.mcpserver import Context  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
-from pydantic import Field  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
 
 from mcp_refusal import KEY_REQUIRED, Refused, next_step  # noqa: E402
 from molcheck_mcp_tools import _scan, SecretShapedInput  # noqa: E402
@@ -255,10 +254,12 @@ def _as_dict(outcome: GuardOutcome) -> dict:
     }
 
 
-READ_ONLY = ToolAnnotations(readOnlyHint=True)
+# open_world_hint is false for all three: none of them calls Amazon.
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 # Counts one check against the plan of the key. It moves no money and changes
 # nothing at Amazon.
-COUNTS_A_CHECK = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
+COUNTS_A_CHECK = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                 idempotent_hint=False, open_world_hint=False)
 
 # How long a mandate template without a date is valid. A fixed end date stood
 # here until 23.12.2026 and would have made every template expired from January.
@@ -274,16 +275,65 @@ def _template_dates(valid_from: Optional[str], valid_until: Optional[str]) -> tu
     return start, (begin + datetime.timedelta(days=TEMPLATE_DAYS)).strftime(fmt)
 
 
+# --- what the tools return (ops MCP-V2-1225) ----------------------------------
+# The library derives `outputSchema` from these and checks every answer against them,
+# as in molcheck_mcp_tools.py.
+
+class _Answer(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+_DISPOSITION = "allow, hold (a named person has to approve) or forbid."
+
+
+class Onboarding(_Answer):
+    what: str = Field(description="What MolTrust Ads does.")
+    steps: list[dict[str, Any]] = Field(description="The steps to start, in order.")
+    plans: dict[str, Any] = Field(description="Plans by name, with limits and price in USD.")
+    endpoints: dict[str, str] = Field(description="HTTP endpoints by purpose.")
+    sdk: str = Field(description="Command that installs the Python SDK.")
+    example: str = Field(description="URL of an example project.")
+    spec: str = Field(description="URL of the specification.")
+    docs: str = Field(description="URL of the documentation.")
+    documented_tools: list[str] = Field(
+        description="Amazon Ads MCP tools a mandate can grant.")
+    never_grantable: list[str] = Field(description="Tool name patterns no mandate can grant.")
+    notice: str = Field(description="Relation to Amazon, and the state of the tool names.")
+
+
+class MandateTemplate(_Answer):
+    profile: dict[str, Any] = Field(description="Pass it to ads_check unchanged.")
+    mandate: dict[str, Any] = Field(description="The AAE mandate built from the profile.")
+    grants: int = Field(description="Number of grants in the mandate.")
+    note: str = Field(description="Units of the profile.")
+
+
+class SingleCheck(_Answer):
+    change: str = Field(description="Kind of change this check is about.")
+    item: Optional[str] = Field(description="ID of the changed item; null when there is none.")
+    disposition: str = Field(description=_DISPOSITION)
+    reason: str
+    core_digest: Optional[str] = Field(description="Digest of the verdict's record; null without one.")
+
+
+class CheckAnswer(_Answer):
+    disposition: str = Field(description=_DISPOSITION)
+    reason: str = Field(description="Why, taken from the strictest single check.")
+    tool: str = Field(description="The tool that was checked.")
+    checks: list[SingleCheck]
+    next: str = Field(description="What to do now.")
+
+
 def register_ads_tools(mcp) -> None:
     """Register ads_onboard, ads_mandate_template and ads_check on the shared server."""
 
     @mcp.tool(title="Amazon Ads: how to start", annotations=READ_ONLY)
-    async def ads_onboard() -> str:
+    async def ads_onboard() -> Onboarding:
         """How an agent starts with MolTrust Ads: verdicts (allow / hold / forbid) on Amazon
         Ads MCP tool calls before they run. Plans, key sign-up, SDK, endpoints. No input,
         no account needed.
         """
-        return json.dumps(ONBOARDING, indent=2)
+        return ONBOARDING
 
     @mcp.tool(title="Amazon Ads: build a mandate", annotations=READ_ONLY)
     async def ads_mandate_template(
@@ -325,7 +375,7 @@ def register_ads_tools(mcp) -> None:
                             "Never the private key.")] = "<ed25519 public key, hex>",
             approvers: Annotated[Optional[list], Field(
                 description="Who may approve a hold: objects with did, public_key and "
-                            "role.")] = None) -> str:
+                            "role.")] = None) -> MandateTemplate:
         """Build an ads profile and its AAE mandate for one or more Amazon Ads accounts.
 
         Nothing is stored. Returns JSON with `profile` (pass it to ads_check) and `mandate`
@@ -349,10 +399,9 @@ def register_ads_tools(mcp) -> None:
         except (ValueError, TypeError) as e:
             raise Refused("invalid_profile", str(e),
                           "Correct what the detail names and call again.") from None
-        return json.dumps({"profile": profile_to_dict(p), "mandate": mandate,
-                           "grants": len(mandate["grants"]),
-                           "note": "Money values in the profile are cents; percent values "
-                                   "basis points."}, indent=2)
+        return {"profile": profile_to_dict(p), "mandate": mandate,
+                "grants": len(mandate["grants"]),
+                "note": "Money values in the profile are cents; percent values basis points."}
 
     @mcp.tool(title="Amazon Ads: check a call before it runs", annotations=COUNTS_A_CHECK)
     async def ads_check(
@@ -369,7 +418,7 @@ def register_ads_tools(mcp) -> None:
                             "targets {id: {brand, bid}}, ad_groups, account_daily_total, money "
                             "in cents. What the check cannot derive counts as unknown and ends "
                             "in forbid.")] = None,
-            ctx: Optional[Context] = None) -> str:
+            ctx: Optional[Context] = None) -> CheckAnswer:
         """Allow / hold / forbid for one intended Amazon Ads MCP tool call, before it runs.
 
         Returns JSON with `disposition`, `reason`, one entry per single check and `next`, the
@@ -392,4 +441,4 @@ def register_ads_tools(mcp) -> None:
         refused = _no_verdict(outcome)
         if refused:
             raise refused
-        return json.dumps(_as_dict(outcome), indent=2)
+        return _as_dict(outcome)

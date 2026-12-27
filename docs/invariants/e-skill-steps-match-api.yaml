@@ -1,0 +1,25 @@
+id: e-skill-steps-match-api
+titel: The steps in the served moltrust-identity skill fit the running API, and its linked script is pinned
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    # Reads the served SKILL.md, /openapi.json, one nonce for a DID nobody holds
+    # (stores nothing) and the pinned script on GitHub.
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/check_skill_steps.py
+erwartung:
+  operator: contains
+  wert: "skill-steps=ok"
+# The report carries the output, so a red run names the step.
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-CLAWHUB-SKILLS-1225). The skill was on ClawHub since
+  September with a bind that failed for everybody who followed it: the nonce was
+  asked for without did (422), the nonce alone was signed instead of the whole
+  message, and the API key was not mentioned (401). It also took private keys as
+  arguments and ran gate_probe.py from main, which the ClawHub review flagged.
+  Nothing compared the skill with the API.

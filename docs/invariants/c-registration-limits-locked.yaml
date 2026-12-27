@@ -1,0 +1,28 @@
+id: c-registration-limits-locked
+titel: Every registration limit is counted under a lock that lasts until the agent is written
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_registration_lock.py
+erwartung:
+  operator: contains
+  wert: "REGISTRATION LIMITS LOCKED"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-REGISTER-RENNEN-1225, found by X402-SELBSTTEST-API-1224).
+  POST /identity/register, /identity/erc8004/register and /identity/register-pop
+  counted the agents with the same name, and the first two also those of the
+  network and the mail domain, and inserted the new agent in a second step. Calls
+  sent at the same moment all read the count from before any of them: one name
+  was registered twice, and one network got more agents with free credits than
+  the limit allows. Each count now takes a lock that lasts until the transaction
+  with the INSERT ends. The check reads the deployed source with the AST: no
+  count of these limits without the lock above it, no call of such a gate outside
+  the transaction that inserts the agent, and the three routes call their gates.
+  Trigger and silence: tests/test_check_registration_lock.py; the behaviour
+  against Postgres with calls sent together: tests/test_register_race.py.

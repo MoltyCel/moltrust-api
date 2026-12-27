@@ -116,9 +116,7 @@ async def _scored(client, did):
 
 
 def _penalty(body):
-    b = body["breakdown"]
-    assert "error" not in b["violation_breakdown"], b["violation_breakdown"]
-    return b["violation_penalty"]
+    return body["breakdown"]["violation_penalty"]
 
 
 async def _agent_with_violation(client, credit_test_agent, world, kind="behavioral-fraud"):
@@ -237,7 +235,9 @@ async def checker(app_with_lifespan):
 async def test_invariant_is_quiet_and_leaves_no_row(checker):
     script, conn = checker
     assert await script.probe(conn) == []
-    for table, column in (("violation_records", "agent_did"), ("endorsements", "endorsed_did")):
+    assert await script.probe_score(conn) == []
+    for table, column in (("violation_records", "agent_did"), ("endorsements", "endorsed_did"),
+                          ("swarm_seeds", "did"), ("trust_score_cache", "did")):
         assert await conn.fetchval(
             f"SELECT count(*) FROM public.{table} WHERE {column} = $1", script.PROBE_DID) == 0
 
@@ -256,6 +256,52 @@ async def test_invariant_finds_a_penalty_that_is_never_applied(checker, monkeypa
     monkeypatch.setattr("app.swarm.violation_penalty._confirmed_at", lambda value: value)
     found = await script.probe(conn)
     assert len(found) == 3 and all("query failed" in f for f in found), found
+
+
+async def test_invariant_finds_a_failed_query_that_counts_as_no_violation(checker, monkeypatch):
+    """compute_violation_penalty as it was until ops FIX-STRAFE-RUECKFALL-1223."""
+    from app.swarm import violation_penalty as vp
+    script, conn = checker
+    real = vp.compute_violation_penalty
+
+    async def permissive(conn, did):
+        try:
+            return await real(conn, did)
+        except vp.ViolationsUnreadable:
+            return 0.0, {"error": True}
+
+    monkeypatch.setattr("app.swarm.trust_score.compute_violation_penalty", permissive)
+    found = await script.probe_score(conn)
+    assert found == [
+        "violations not readable: the score was computed on after a failed query"], found
+
+
+async def test_invariant_finds_a_seed_that_keeps_its_score(checker, monkeypatch):
+    async def none(conn, did):
+        return 0.0, {}
+
+    script, conn = checker
+    monkeypatch.setattr("app.swarm.trust_score.compute_violation_penalty", none)
+    found = await script.probe_score(conn)
+    assert [f.split(":")[0] for f in found] == [
+        "seed with authorization-abuse", "seed with behavioral-fraud",
+        "seed with clone-impersonation", "seed with identity-spoofing", "seed with sybil",
+        "violations not readable"], found
+
+
+async def test_invariant_finds_a_kind_that_costs_nothing(checker, monkeypatch):
+    """The three zero-score kinds as they were: recorded, and never read."""
+    from app.swarm import violation_penalty as vp
+    script, conn = checker
+    real = vp._adjudicated_breaches
+
+    async def graded_only(conn, did):
+        return [b for b in await real(conn, did) if b["type"] in vp.GRADED_ADJUDICATED]
+
+    monkeypatch.setattr(vp, "_adjudicated_breaches", graded_only)
+    found = await script.probe_score(conn)
+    assert [f.split(":")[0] for f in found] == [
+        "seed with clone-impersonation", "seed with identity-spoofing", "seed with sybil"], found
 
 
 async def test_invariant_reads_the_records(async_client, credit_test_agent, world, checker):

@@ -19,6 +19,7 @@ import requests
 from requests_oauthlib import OAuth1
 
 from agents import x_meter
+from app import social_release
 
 TWEET_URL = "https://api.twitter.com/2/tweets"
 MEDIA_UPLOAD_URL = "https://api.x.com/2/media/upload"
@@ -225,6 +226,8 @@ def post(text: str, reply_to: str | None = None, media_ids: list[str] | None = N
     `kind` is what this post is — digest, proof, syndication, reply. It is the
     only thing the timeline cannot tell us afterwards.
     """
+    if social_release.refusal("x", text):
+        return None
     auth = auth or get_auth()
     if not auth:
         log.error("X credentials not available")

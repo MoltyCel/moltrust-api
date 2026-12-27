@@ -30,4 +30,7 @@ herkunft: >
   Namen und Adressen. Seit 24.12.2026 (ops MG-SCHLUESSELFRIST-1223) meldet sie
   faellige Rotationen auch fuer die Schluessel von MoltGuard, ab 30 Tagen vor
   dem Termin, aus dem Register im ausgerollten Checkout. Vorher stand dort eine
-  Frist, und niemand wurde erinnert.
+  Frist, und niemand wurde erinnert. Seit 25.12.2026 (ops
+  API-SCHLUESSELFRIST-1224) ist auch ein Schluessel dieses Registers ohne Datum
+  und ohne Grund ein Befund. Bis dahin wurden neun von zehn Zwecken
+  uebergangen, darunter der Agent-Card-Schluessel mit Termin Januar 2027.

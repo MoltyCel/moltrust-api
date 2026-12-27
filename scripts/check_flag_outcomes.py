@@ -8,10 +8,6 @@ because it waited for a field Polymarket does not send, and a check that shared
 its reader would have been blind with it. Only `closed` decides here; when
 closedTime is missing or unreadable, a closed market counts as overdue.
 
-Until the outcomes are released (OUTCOMES_RELEASED_ON in agents/outcome_tracker.py)
-open flags are expected and not counted, up to HELD_UNTIL. After that day they
-count, released or not.
-
 Prints one line per overdue market, then the number of flags. Read-only.
 """
 from __future__ import annotations
@@ -85,12 +81,6 @@ def main(now: dt.datetime | None = None) -> int:
         pending = pending_by_market()
         # Rows written by tests through POST /api/flags/record name no market.
         markets = {m: n for m, n in pending.items() if m.isascii() and m.isdigit()}
-        held_until = dt.date.fromisoformat(outcome_tracker.HELD_UNTIL)
-        if not outcome_tracker.OUTCOMES_RELEASED_ON and now.date() <= held_until:
-            print(f"held until {held_until}: {sum(markets.values())} pending flags on "
-                  f"{len(markets)} markets wait for the release")
-            print(0)
-            return 0
         found, unknown = 0, 0
         for market_id, flags in sorted(markets.items()):
             market = ask(market_id)

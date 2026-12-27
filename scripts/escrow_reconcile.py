@@ -151,7 +151,7 @@ def markt_aufgabe(task_id):
 
 def psql(sql):
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-F", "\t", "-c", sql],
         capture_output=True, text=True, timeout=120)
     if out.returncode:
@@ -175,7 +175,7 @@ def fortschreiben(zeile_id, neu):
     if neu not in SCHREIBBAR:
         raise SystemExit(f"Zustand {neu!r} wird hier nicht geschrieben")
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1",
          "-v", "neu=" + neu, "-v", "zid=" + str(int(zeile_id)), "-f", "-"],
         input=UPDATE_SQL, capture_output=True, text=True, timeout=120)

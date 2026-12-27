@@ -33,10 +33,10 @@ def runner(rows, payers):
 
 
 def test_rate_counts_only_callers():
-    rows = [["x402station/0.1 uptime-probe", "45.93.136.1"],
-            ["python-requests/2.34.2", "156.146.2.3"],
+    rows = [["x402station/0.1 uptime-probe", "192.0.2.1"],
+            ["python-requests/2.34.2", "198.51.100.3"],
             ["node", "1.2.3.4"],
-            ["CoinbaseBazaarDiscovery/1.0", "44.199.17.9"]]
+            ["CoinbaseBazaarDiscovery/1.0", "203.0.113.9"]]
     line = x.conversion_line(runner(rows, 1))
     assert "1 paying wallets / 2 callers = 50.0%" in line
     assert "excluded 2 of 4 IPs" in line

@@ -1,0 +1,26 @@
+id: c-mail-pdf-within-limits
+titel: The mail agent reads a PDF attachment in a process of its own, within size, memory and time limits
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mail_pdf_limits.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops SEC-BERICHT-1227). agents/mail_agent.py opened the PDF
+  attachments of incoming mail with pypdf 6.21.4 in its own process, without a
+  limit on size, memory or time. GHSA-vxwm-8m4v-3m2w lets a small crafted file
+  use gigabytes there, on the host the API runs on. Since then
+  agents/pdf_text.py reads the file in a child process with limits set in the
+  kernel, whatever the next advisory is. This check hands made-up PDFs to the
+  function the agent uses, in the venv it runs in. Trigger and silence:
+  tests/test_mail_pdf_limits.py.
