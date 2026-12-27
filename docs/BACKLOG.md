@@ -271,7 +271,8 @@ MoltGuard `npm audit fix`, moltguard #10). Was hier steht, ist der Rest: nichts
 davon ist ein erreichbarer Pfad, jedes ist ein Struktur- oder Hygiene-Problem,
 das ein Versions-Bump nicht löst.
 
-- **pypdf aus `requirements.txt` streichen** (Z. 47, `pypdf>=6.13.3`) · tote Dependency ·
+- **HINFÄLLIG seit 27.12.2026 (ops SEC-BERICHT-1227): `agents/pdf_text.py` liest damit PDF-Anhänge.**
+  pypdf aus `requirements.txt` streichen (Z. 47, `pypdf>=6.13.3`) · tote Dependency ·
   4 Advisories offen (2 HIGH), aber `pypdf` und `PdfReader` kommen im gesamten
   eigenen Code nicht vor und `pip show` meldet `Required-by:` leer. Entfernen statt
   hochziehen — der Fix wäre sonst Pflege für Code, den niemand aufruft.

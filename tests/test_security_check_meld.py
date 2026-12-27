@@ -56,14 +56,14 @@ PIP_AUDIT_0111 = (
 )
 
 # The five high-error endpoints of 01.11.2026, as request_log rows from one
-# foreign /24 (documentation range here); security_http_errors.py turns them
-# into the ALERT lines, as on the box.
+# foreign /24 (a public resolver's here; the documentation ranges count as own);
+# security_http_errors.py turns them into the ALERT lines, as on the box.
 ROWS_0111 = "\n".join([
-    "/x402/verify|405|203.0.113.0|66",
-    "/join|405|203.0.113.0|48",
-    "/auth/signup-did|422|203.0.113.0|41",
-    "/identity/nonce|405|203.0.113.0|41",
-    "/credentials/verify|422|203.0.113.0|41",
+    "/x402/verify|405|8.8.8.0|66",
+    "/join|405|8.8.8.0|48",
+    "/auth/signup-did|422|8.8.8.0|41",
+    "/identity/nonce|405|8.8.8.0|41",
+    "/credentials/verify|422|8.8.8.0|41",
 ]) + "\n"
 
 

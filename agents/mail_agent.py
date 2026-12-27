@@ -58,7 +58,6 @@ import fnmatch
 import hashlib
 import html
 import imaplib
-import io
 import json
 import logging
 import os
@@ -468,13 +467,16 @@ def _html_zu_text(s: str) -> str:
 
 
 def _pdf_text(daten: bytes) -> str:
-    """Text of a PDF, extracted locally. Nothing in it is followed or run."""
+    """Text of a PDF, extracted locally. Nothing in it is followed or run.
+
+    Read by a child process with limits on size, memory and time: the file
+    comes from a stranger (ops SEC-BERICHT-1227).
+    """
+    from agents import pdf_text
     try:
-        from pypdf import PdfReader
-        r = PdfReader(io.BytesIO(daten))
-        return "\n".join((p.extract_text() or "") for p in r.pages[:20])
-    except Exception as e:  # a broken PDF costs its text, not the mail
-        log.warning(f"pdf not extracted: {type(e).__name__}")
+        return pdf_text.text(daten)
+    except (pdf_text.NotRead, OSError) as e:  # a broken PDF costs its text, not the mail
+        log.warning(f"pdf not extracted: {e}")
         return ""
 
 
