@@ -440,7 +440,7 @@ IMPORTS = ("SELECT count(*) FROM endorsements WHERE endorsed_did = $1 "
 
 def _import(did):
     return {"moltrust_did": did, "external_did": "did:key:z6MkTestRevokedIssuesNothing",
-            "external_score": 80, "external_system": "generic"}
+            "external_score": 0.8, "external_system": "generic"}
 
 
 async def test_import_score_refuses_revoked_did(async_client, agents):
