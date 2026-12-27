@@ -29,7 +29,7 @@ MAX_AGE = timedelta(days=9)
 # A missed run is named once a week, not in every daily digest.
 STALE_WEEKDAY = 1  # Tuesday
 
-_FIELDS = ("dienst", "betreiber", "preis", "pruefung", "link", "quelle", "neu_am")
+_FIELDS = ("dienst", "betreiber", "preis", "pruefung", "bezug", "link", "quelle", "neu_am")
 _LINK = re.compile(r"^https?://[^\s\"'<>]+$")
 
 
@@ -84,7 +84,8 @@ def lines(item: dict) -> list[str]:
     """Facts under the title, unescaped."""
     s = item["service"]
     return [f"  Betreiber: {s['betreiber']} · Land: {s.get('land') or 'nicht genannt'} · Preis: {s['preis']}",
-            f"  Prüft Aufrufer heute: {s['pruefung']} · Quelle: {s['quelle']}, neu am {s['neu_am']}"]
+            f"  Prüft Aufrufer heute: {s['pruefung']} · Passt zu: {s['bezug']}"
+            f" · Quelle: {s['quelle']}, neu am {s['neu_am']}"]
 
 
 def notice(errors: list[str]) -> str | None:

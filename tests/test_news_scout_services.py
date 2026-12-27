@@ -17,7 +17,7 @@ MONDAY = datetime(2026, 12, 28, 17, 0, tzinfo=timezone.utc)
 
 def entry(i: int, **changes) -> dict:
     return {"dienst": f"Parts & Bids {i}", "betreiber": "Example Parts Ltd", "land": "UK",
-            "preis": "$49/mo", "pruefung": "API-Schlüssel", "angebot": "auskunft", "punkte": 9 - i,
+            "preis": "$49/mo", "pruefung": "API-Schlüssel", "bezug": "@moltrust/x402", "punkte": 9 - i,
             "link": f"https://parts{i}.example.com/", "quelle": "MCP Registry",
             "neu_am": "2026-12-26", **changes}
 
@@ -73,7 +73,7 @@ def test_five_services_in_the_order_of_the_list(scout):
         f"https://parts{i}.example.com/" for i in range(5)]
     assert "Parts &amp; Bids 0</a>" in section
     assert "Betreiber: Example Parts Ltd · Land: UK · Preis: $49/mo" in section
-    assert "Prüft Aufrufer heute: API-Schlüssel" in section
+    assert "Prüft Aufrufer heute: API-Schlüssel · Passt zu: @moltrust/x402 · Quelle: MCP Registry" in section
     assert scout["asked"][0]["Authorization"] == "Bearer test-token"
 
 
