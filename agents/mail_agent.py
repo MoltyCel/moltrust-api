@@ -4379,8 +4379,9 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
                                   ordner_liste=list(konto.ordner) + [o for o in gordner
                                                                      if o not in konto.ordner]
                                   ).als_dict()
-            _sel(c, "INBOX")
-            vor = vormails(c, "INBOX", mail, konto)
+            if not formular_mail(mail):
+                _sel(c, "INBOX")
+                vor = vormails(c, "INBOX", mail, konto)
     finally:
         with contextlib.suppress(Exception):
             c.logout()
