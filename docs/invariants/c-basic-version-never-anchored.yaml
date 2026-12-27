@@ -1,0 +1,59 @@
+id: c-basic-version-never-anchored
+titel: No DID of the basic version has a transaction in any table
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # basic_version_agents holds the DIDs registered with "anchor": "none"
+  # (app/basic_version.py). For them nothing is ever written to a blockchain, so
+  # there is no time window: one row counted here is one broken promise. Each
+  # count is a table that takes a transaction hash or an on-chain identity:
+  #   agents                     registration, key anchor, ERC-8004 ID, wallet
+  #   credential_anchors         the two-hourly credential batch
+  #   interaction_proof_records  the record batch
+  #   skill_credentials          app/skill_anchor.py
+  #   sports_predictions, signal_providers, fantasy_lineups, music_credentials
+  # The total comes first and ends in ';', so "=0;" cannot match "=10;".
+  wert: |
+    WITH b AS (SELECT did FROM basic_version_agents), c AS (
+      SELECT
+        (SELECT count(*) FROM agents a JOIN b ON b.did = a.did
+          WHERE coalesce(a.base_tx_hash, '') <> '' OR coalesce(a.key_anchor_tx, '') <> ''
+             OR a.erc8004_agent_id IS NOT NULL
+             OR coalesce(a.wallet_address, '') <> '') AS agents,
+        (SELECT count(*) FROM credential_anchors k JOIN credentials v ON v.id = k.credential_id
+           JOIN b ON b.did = v.subject_did) AS credentials,
+        (SELECT count(*) FROM interaction_proof_records r JOIN b ON b.did = r.agent_did
+          WHERE coalesce(r.anchor_tx, '') <> '') AS records,
+        (SELECT count(*) FROM skill_credentials s JOIN b ON b.did = s.agent_did
+          WHERE coalesce(s.anchor_tx, '') <> '') AS skills,
+        (SELECT count(*) FROM sports_predictions p JOIN b ON b.did = p.agent_did
+          WHERE coalesce(p.base_tx_hash, '') <> '') AS sports,
+        (SELECT count(*) FROM signal_providers g JOIN b ON b.did = g.agent_did
+          WHERE coalesce(g.credential_tx_hash, '') <> '') AS signals,
+        (SELECT count(*) FROM fantasy_lineups f JOIN b ON b.did = f.agent_did
+          WHERE coalesce(f.tx_hash, '') <> '') AS fantasy,
+        (SELECT count(*) FROM music_credentials m JOIN b ON b.did = m.agent_did
+          WHERE coalesce(m.anchor_tx, '') <> '') AS music
+    )
+    SELECT 'basic-anchored=' || (agents + credentials + records + skills + sports
+                                 + signals + fantasy + music) || ';'
+           || ' agents=' || agents || ' credentials=' || credentials
+           || ' records=' || records || ' skills=' || skills || ' sports=' || sports
+           || ' signals=' || signals || ' fantasy=' || fantasy || ' music=' || music
+           || ' of=' || (SELECT count(*) FROM b)
+      FROM c;
+erwartung:
+  operator: contains
+  wert: "basic-anchored=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  26.12.2026 (ops CHINA-BASIC-1226, decision Lars). Agents in China register
+  without a blockchain and without a stablecoin, and every check of such an
+  agent tells third parties that no anchor exists. Until then an anchor could
+  not be declined: the registration sent one, and two hours later the batch took
+  every credential without one. The website had promised a mode without a chain
+  since April 2026 that no code provided. Finding and silence:
+  tests/test_basic_version.py.

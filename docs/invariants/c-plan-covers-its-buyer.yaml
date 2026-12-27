@@ -1,0 +1,28 @@
+id: c-plan-covers-its-buyer
+titel: Every active agent plan covers at least the agent whose key bought it
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # A plan reaches an agent through agent_payer (app/accounts.py
+  # active_payer_for_did). Counted: active Base and Scale subscriptions whose
+  # account has a key with a DID and no agent at all.
+  wert: |
+    SELECT count(*) FROM billing_subscriptions s
+     WHERE s.active AND s.tier IN ('base', 'scale') AND s.payer_ref IS NOT NULL
+       AND EXISTS (SELECT 1 FROM api_keys k WHERE k.payer_ref = s.payer_ref
+                      AND k.owner_did IS NOT NULL AND k.active)
+       AND NOT EXISTS (SELECT 1 FROM agent_payer p WHERE p.payer_ref = s.payer_ref)
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  26.12.2026 (ops CHINA-BASIC-1226), read in the code and reproduced against the
+  test database. An agent registered with its own key gets an account only at the
+  checkout, and nothing linked the two: the subscription was active and the calls
+  of the agent were still answered 402. The next event of the subscription links
+  it since then (app/accounts.py link_buyer). Finding and silence:
+  tests/test_basic_version.py.

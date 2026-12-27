@@ -20,8 +20,12 @@ Abuse limits, in the order they bind:
    lookalike does not match.
 2. The code goes to the mailbox and is not in the answer. Only its SHA-256 is
    stored, it works once and for CODE_HOURS.
-3. MAILS_PER_ADDRESS mail per address and MAILS_PER_DOMAIN per domain in 24
-   hours, so the route cannot be used to fill somebody's mailbox.
+3. In 24 hours MAILS_PER_ADDRESS mail per address, MAILS_PER_NETWORK per domain
+   from one caller network and MAILS_PER_DOMAIN per domain from all of them. The
+   request carries no proof, so what one caller asks for must not use up the
+   mails of the domain: until 25.12.2026 five made-up addresses did (ops
+   FIX-REVIEWER-SPERRE-1225). The domain limit is what remains against a flood
+   from many networks; the 429 names the mailbox that helps then.
 4. ACCOUNTS_PER_DOMAIN accounts per domain at a time.
 5. The key ends after KEY_DAYS. `expire_due` deactivates it, at start and every
    SWEEP_SECONDS.
@@ -38,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import pathlib
@@ -52,6 +57,7 @@ from slowapi import Limiter
 
 from app import ignored_fields
 from app.api_key_store import stored_form
+from app.ip_anon import anonymize_ip
 
 logger = logging.getLogger("moltrust.reviewer_access")
 
@@ -62,7 +68,13 @@ KEY_DAYS = 30
 CODE_HOURS = 24
 ACCOUNTS_PER_DOMAIN = 3
 MAILS_PER_ADDRESS = 1
-MAILS_PER_DOMAIN = 5
+# As many as a domain can hold accounts. Seven networks have to work together to
+# reach the domain limit.
+MAILS_PER_NETWORK = 3
+MAILS_PER_DOMAIN = 20
+# IPv6 is counted per /48, the size a site gets. Whoever has one can change the
+# /64 with every call.
+V6_PREFIX = 48
 SWEEP_SECONDS = 600
 RATE_LIMIT = "5/minute"
 
@@ -80,6 +92,21 @@ def _client_key(request) -> str:
 
 
 _limiter = Limiter(key_func=_client_key)
+
+
+def _ip_hash(request) -> str:
+    """sha256 over the /24 (IPv4) or /48 (IPv6) the call came from. Only good for
+    counting; `expire_due` removes it after two days. A caller without a readable
+    address counts as one network with all others of that kind."""
+    net = anonymize_ip(_client_key(request)) or "unknown"
+    try:
+        addr = ipaddress.ip_address(net)
+    except ValueError:
+        pass
+    else:
+        if addr.version == 6:
+            net = str(ipaddress.ip_network(f"{addr}/{V6_PREFIX}", strict=False).network_address)
+    return "sha256:" + hashlib.sha256(f"reviewer-access|{net}".encode()).hexdigest()
 
 
 # The address becomes a mail header: one ASCII address, no space, no line break and
@@ -119,7 +146,8 @@ def _digest(code: str) -> str:
 
 
 async def ensure_tables(conn) -> None:
-    """Mirrors migrations/2026-12-23_reviewer_access.sql."""
+    """Mirrors migrations/2026-12-23_reviewer_access.sql and
+    migrations/2026-12-25_reviewer_access_network.sql."""
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS reviewer_access (
             id              BIGSERIAL   PRIMARY KEY,
@@ -137,6 +165,7 @@ async def ensure_tables(conn) -> None:
     await conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_reviewer_access_domain "
         "ON reviewer_access (email_domain, requested_at)")
+    await conn.execute("ALTER TABLE reviewer_access ADD COLUMN IF NOT EXISTS ip_hash TEXT")
 
 
 async def is_reviewer_did(conn, did: str) -> bool:
@@ -171,6 +200,10 @@ async def expire_due(conn) -> list[str]:
     # limits count.
     await conn.execute(
         "DELETE FROM reviewer_access WHERE claimed_at IS NULL "
+        "AND requested_at < now() - interval '2 days'")
+    # A claimed row stays with the account, the network it was asked from does not.
+    await conn.execute(
+        "UPDATE reviewer_access SET ip_hash = NULL WHERE ip_hash IS NOT NULL "
         "AND requested_at < now() - interval '2 days'")
     rows = await conn.fetch(
         "SELECT key_digest FROM reviewer_access WHERE key_expires_at <= now()")
@@ -265,26 +298,31 @@ async def request_reviewer_access(request: Request, body: ReviewerRequest):
             "free_key": "POST https://api.moltrust.ch/identity/register-usage with an empty body "
                         "returns a DID and a free API key, for everybody.",
         })
-    code = secrets.token_hex(32)
+    code, ip_hash = secrets.token_hex(32), _ip_hash(request)
     async with _pool().acquire() as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))",
                                "reviewer_access:" + domain)
             if await _open_accounts(conn, domain) >= ACCOUNTS_PER_DOMAIN:
                 raise HTTPException(429, f"This domain already has {ACCOUNTS_PER_DOMAIN} reviewer "
-                                         f"accounts. One frees up when its {KEY_DAYS} days end.")
+                                         f"accounts. One frees up when its {KEY_DAYS} days end. "
+                                         f"If you need one earlier, write to {CONTACT}.")
             sent = await conn.fetchrow(
-                "SELECT count(*) AS domain, count(*) FILTER (WHERE email = $2) AS address "
+                "SELECT count(*) AS domain, count(*) FILTER (WHERE email = $2) AS address, "
+                "count(*) FILTER (WHERE ip_hash = $3) AS network "
                 "FROM reviewer_access WHERE email_domain = $1 "
-                "AND requested_at > now() - interval '24 hours'", domain, body.email)
-            if sent["address"] >= MAILS_PER_ADDRESS or sent["domain"] >= MAILS_PER_DOMAIN:
-                raise HTTPException(429, "A code was already sent. The limit is "
-                                         f"{MAILS_PER_ADDRESS} mail per address and "
-                                         f"{MAILS_PER_DOMAIN} per domain in 24 hours.")
+                "AND requested_at > now() - interval '24 hours'", domain, body.email, ip_hash)
+            if (sent["address"] >= MAILS_PER_ADDRESS or sent["network"] >= MAILS_PER_NETWORK
+                    or sent["domain"] >= MAILS_PER_DOMAIN):
+                raise HTTPException(429, "No further code today. The limit in 24 hours is "
+                                         f"{MAILS_PER_ADDRESS} mail per address, "
+                                         f"{MAILS_PER_NETWORK} per domain from one network and "
+                                         f"{MAILS_PER_DOMAIN} per domain. If no code is in your "
+                                         f"mailbox, write to {CONTACT}.")
             row_id = await conn.fetchval(
-                "INSERT INTO reviewer_access (email, email_domain, code_sha256, code_expires_at) "
-                "VALUES ($1, $2, $3, now() + make_interval(hours => $4)) RETURNING id",
-                body.email, domain, _digest(code), CODE_HOURS)
+                "INSERT INTO reviewer_access (email, email_domain, code_sha256, code_expires_at, ip_hash) "
+                "VALUES ($1, $2, $3, now() + make_interval(hours => $4), $5) RETURNING id",
+                body.email, domain, _digest(code), CODE_HOURS, ip_hash)
     from app.subscriptions import deliver_mail
     if not await deliver_mail(body.email, *_mail(code)):
         # A code nobody received must not use up the address's mail for the day.
@@ -317,7 +355,7 @@ async def claim_reviewer_access(request: Request, body: ReviewerClaim):
                                "reviewer_access:" + row["email_domain"])
             if await _open_accounts(conn, row["email_domain"]) >= ACCOUNTS_PER_DOMAIN:
                 raise HTTPException(429, f"This domain already has {ACCOUNTS_PER_DOMAIN} reviewer "
-                                         "accounts.")
+                                         f"accounts. Write to {CONTACT}.")
             await conn.execute(
                 "INSERT INTO agents (did, display_name, platform, agent_type, created_at) "
                 "VALUES ($1, $2, $3, 'external', now() AT TIME ZONE 'utc')",

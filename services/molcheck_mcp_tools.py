@@ -25,6 +25,7 @@ from typing import Annotated, Any, Optional
 from urllib.parse import quote
 
 import httpx
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,7 +34,10 @@ from mcp_refusal import next_step
 MOLCHECK_URL = "http://127.0.0.1:3006"
 
 # What a client may run without asking its user (ops ARCADE-KATALOG-1223).
-READ_ONLY = ToolAnnotations(readOnlyHint=True)
+# Every tool but verify computes the verdict from the chain (src/engine/index.ts in
+# MoltyCel/molcheck); verify works on the input alone.
+READS_THE_CHAIN = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+OFFLINE = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 TITLES = {
     "verdict": "MolCheck: verdict on an agent's mandate",
@@ -49,7 +53,7 @@ Agent = Annotated[str, Field(
 
 
 # --- what the tools return (ops MCP-SPEC-1224) --------------------------------
-# FastMCP derives `outputSchema` from these and checks every answer against them,
+# The library derives `outputSchema` from these and checks every answer against them,
 # so a client gets the fields themselves in `structuredContent`; the text block
 # carries the same JSON as before. Fields MolCheck adds later pass through. The
 # shapes are those of src/service.ts and src/types.ts in MoltyCel/molcheck.
@@ -213,8 +217,8 @@ def reject_if_secret(**inputs: Any) -> Optional[str]:
         })
 
 
-class MolCheckError(Exception):
-    """A call MolCheck refused or did not answer, in words for the caller. FastMCP
+class MolCheckError(ToolError):
+    """A call MolCheck refused or did not answer, in words for the caller. The library
     turns it into a tool result with isError=true. It never carries the internal
     address: raise_for_status put that into the text until 23.12.2026, and left
     the reason out."""
@@ -340,8 +344,9 @@ def register_molcheck_tools(mcp) -> None:
 
     for fn in (verdict, mandate, evidence, registry, verify):
         doc, title = fn.__doc__, TITLES[fn.__name__]
+        hints = OFFLINE if fn is verify else READS_THE_CHAIN
         mcp.tool(name=f"molcheck_{fn.__name__}", title=title, description=doc,
-                 annotations=READ_ONLY)(fn)
+                 annotations=hints)(fn)
         mcp.tool(name=f"moltproof_{fn.__name__}", title=f"{title} (old name)",
                  description=f"Deprecated alias of molcheck_{fn.__name__}; use that name. "
-                             + doc, annotations=READ_ONLY)(fn)
+                             + doc, annotations=hints)(fn)

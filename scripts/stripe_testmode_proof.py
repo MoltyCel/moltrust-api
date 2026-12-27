@@ -54,7 +54,7 @@ def _env_for_app(key: str, whsec: str) -> None:
     os.environ["STRIPE_SECRET_KEY"] = key
     os.environ["STRIPE_WEBHOOK_SECRET"] = whsec
     for k, v in {"MOLTRUST_API_KEYS": "mt_proof_placeholder_key", "NONCE_SECRET": "proof-nonce",
-                 "MOLTSTACK_DB_PW": "proof", "BASESCAN_WEBHOOK_SECRET": "proof",
+                 "BASESCAN_WEBHOOK_SECRET": "proof",
                  "MOLTRUST_ADMIN_USERS": "proof:admin:$2b$12$proofplaceholderhashthatnevermatchesanything.proofhash",
                  "MOLTRUST_ENV": "ci", "MOLTRUST_NOTIFY": "off", "SMTP_PASS": "proof"}.items():
         os.environ.setdefault(k, v)

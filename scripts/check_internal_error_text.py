@@ -68,6 +68,7 @@ REVIEWED = {
     ("app/enforcement/envelope_proof.py", "_one", "ValueError | RecursionError"): "header of the caller's JWS",
     ("app/enforcement/json_intake.py", "parse", "ValueError"): "JSONDecodeError.msg, a fixed phrase",
     ("app/crypto/hybrid.py", "verify_proof", "ValueError"): "canonical form of the caller's credential",
+    ("app/crypto/data_integrity.py", "problem", "ValueError"): "proofValue and canonical form of the caller's credential",
     ("app/foreign_proof/x401.py", "check_sd_jwt", "ProofError | ValueError"): "x5c of the caller's token",
     ("app/main.py", "ads_demo_endpoint", "ValidationError"): "pydantic, without input and context",
     # No answer of the API.

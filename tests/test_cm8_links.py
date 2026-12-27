@@ -15,6 +15,7 @@ import pytest
 
 from agents import reply_radar as rr
 from agents import x_meter
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 
 # The four forms, one per shape X turns into a link.

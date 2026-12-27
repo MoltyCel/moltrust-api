@@ -5,7 +5,7 @@
 -- this database can answer, so the winner list is a query rather than a
 -- judgement, and a worker can predict the outcome before submitting.
 --
---   psql -h localhost -U moltstack -d moltstack \
+--   psql -U moltstack -d moltstack \
 --        -v include_a2a=true -f app/sql/bounty_round2.sql
 --
 -- Three knobs, all deliberate, none of them a default anyone should change

@@ -1,0 +1,25 @@
+id: c-reports-within-retention
+titel: No report or rotated log that names callers is older than 30 days
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of files, the lines before name them. One day on
+  # top of the limit, for the time between two digests.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python -m app.report_retention
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-AUSWERTUNG-NETZE-1224). The privacy policy says that request log
+  entries are deleted after 30 days. On the server the daily reports in ~/reports and the
+  selftest digests copied networks from it and were never deleted, 49 and 118 files, the
+  oldest from October; logrotate kept four logs with networks for about nine weeks. The
+  digest now clears them (app/report_retention.py). This check catches a digest that
+  stopped, or a file it cannot delete.

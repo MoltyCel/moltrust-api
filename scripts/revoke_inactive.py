@@ -104,7 +104,7 @@ def _summary(report: dict, days: int) -> str:
 
 
 async def main(apply_changes: bool, days: int) -> int:
-    conn = await asyncpg.connect(host="localhost", user="moltstack", database="moltstack")
+    conn = await asyncpg.connect(user="moltstack", database="moltstack")
     rows = await candidates(conn, days)
     armed = _armed()
     will_revoke = apply_changes and armed and bool(rows)

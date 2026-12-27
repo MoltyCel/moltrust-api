@@ -6,10 +6,10 @@ connection, so neither other tests' rows nor these rows reach the shared
 schema. Every exclusion has a case that must stay out and a neighbour that
 must stay in.
 """
-import asyncio
 import datetime as dt
 import os
 import re
+import time
 from pathlib import Path
 
 import asyncpg
@@ -219,11 +219,12 @@ class _Pool:
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     pool = _Pool()
     monkeypatch.setattr(P, "_pool", lambda: pool)
     monkeypatch.setattr(P, "_cache", {"at": 0.0, "body": None})
-    monkeypatch.setattr(P, "_lock", asyncio.Lock())
+    monkeypatch.setattr(P, "_running", None)
+    monkeypatch.setattr(P, "KEPT", tmp_path / "public_usage.json")
     app = FastAPI()
     app.include_router(P.router)
     return TestClient(app), pool
@@ -261,16 +262,20 @@ def test_cache_is_at_most_five_minutes(client):
 
 def test_cache_expires(client, monkeypatch):
     c, pool = client
-    c.get("/stats/usage")
-    P._cache["at"] -= P.CACHE_SECONDS + 1
-    c.get("/stats/usage")
+    with c:                          # one event loop, and the start computes once
+        c.get("/stats/usage")
+        assert len(pool.calls) == 2
+        P._cache["at"] -= P.CACHE_SECONDS + 1
+        c.get("/stats/usage")
+        deadline = time.monotonic() + 5
+        while len(pool.calls) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
     assert len(pool.calls) == 4
 
 
 def test_no_database_is_503(monkeypatch):
     monkeypatch.setattr(P, "_pool", lambda: None)
     monkeypatch.setattr(P, "_cache", {"at": 0.0, "body": None})
-    monkeypatch.setattr(P, "_lock", asyncio.Lock())
     app = FastAPI()
     app.include_router(P.router)
     assert TestClient(app).get("/stats/usage").status_code == 503

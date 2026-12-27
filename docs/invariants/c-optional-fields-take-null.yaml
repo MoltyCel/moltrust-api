@@ -1,0 +1,26 @@
+id: c-optional-fields-take-null
+titel: Every body field that may be left out also takes null
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_optional_fields_take_null.py | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  Found on 26.12.2026 during ops ARCADE-KATALOG-1223 and fixed in ops
+  FIX-MUSIK-FELDER-1226. mt_issue_music_credential lists description, genre and
+  ISRC as optional and sends null when they are left out; POST
+  /music/credential/issue declared them as `str = Field(default=None)`, which
+  accepts a missing field and refuses null, and answered 422. The check reads
+  app/ with the AST and turns red on every class field whose default is None and
+  whose type does not admit None. JournalAppendRequest.date had the same shape
+  and was corrected in the same PR.
+  Trigger and silence are in tests/test_check_optional_fields_take_null.py; that
+  the route issues with null is in tests/test_music_optional_fields.py.
