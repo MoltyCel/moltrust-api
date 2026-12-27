@@ -20,10 +20,15 @@ Sicherheitsvorfall), for senders outside the repository, and an answer to
 something Lars just did (reply_to): he is awake, and a bot that keeps silent
 after a button press looks broken.
 
+An image (the one of a social draft) follows the same rule as a text and is
+held in the queue with its bytes: image and text belong together. While it has
+not gone out, the text that names its draft waits too.
+
 A queue that cannot be written holds nothing back: the message goes out at once.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import datetime as dt
 import fcntl
@@ -109,13 +114,16 @@ def lesen() -> list[dict]:
 
 
 def halten(*, kanal: str, art: str, text: str, parse_mode: str | None,
-           reply_markup: dict | None) -> int | None:
-    """Queue one message. Returns a negative stand-in for the message id, None
-    when the queue cannot be written. Telegram ids are positive, so a caller that
-    keeps the id can never edit a foreign message with it."""
+           reply_markup: dict | None, bild: bytes | None = None) -> int | None:
+    """Queue one message; with `bild` it is an image and `text` its caption.
+    Returns a negative stand-in for the message id, None when the queue cannot
+    be written. Telegram ids are positive, so a caller that keeps the id can
+    never edit a foreign message with it."""
     d = {"id": -time.time_ns() // 1000, "ts": jetzt().isoformat(timespec="seconds"),
          "kanal": kanal, "art": art, "text": text, "parse_mode": parse_mode,
          "reply_markup": reply_markup}
+    if bild is not None:
+        d["bild"] = base64.b64encode(bild).decode("ascii")
     try:
         with _sperre():
             with open(pfad(), "a", encoding="utf-8") as fh:
@@ -199,7 +207,7 @@ def _uhr(d: dict) -> str:
 
 
 def _einzeln(d: dict) -> bool:
-    return bool(d.get("reply_markup")) or d.get("art") in EINZELN
+    return bool(d.get("reply_markup") or d.get("bild")) or d.get("art") in EINZELN
 
 
 def uebersicht(eintraege: list[dict]) -> str:
@@ -234,13 +242,19 @@ def zustellen(now: dt.datetime | None = None) -> int:
         if notify.nachtpost_senden(uebersicht(gruppe), channel=gruppe[0]["kanal"], art="nachtpost",
                                    parse_mode="HTML")[0]:
             weg += gruppe
+    ohne_bild: list[str] = []      # drafts whose image did not go out in this run
     for d in offen:
-        if _einzeln(d):
-            ok, mid = notify.nachtpost_senden(d["text"], channel=d["kanal"], art="nachtpost",
-                                              parse_mode=d.get("parse_mode"), reply_markup=d.get("reply_markup"))
-            if ok:
-                weg.append(d)
-                _nummer_nachtragen(d, mid)
+        if not _einzeln(d) or any(nummer in d["text"] for nummer in ohne_bild):
+            continue
+        bild = base64.b64decode(d["bild"]) if d.get("bild") else None
+        ok, mid = notify.nachtpost_senden(d["text"], channel=d["kanal"], art="nachtpost",
+                                          parse_mode=d.get("parse_mode"), reply_markup=d.get("reply_markup"),
+                                          bild=bild)
+        if ok:
+            weg.append(d)
+            _nummer_nachtragen(d, mid)
+        elif bild is not None:
+            ohne_bild.append(d["text"].split()[-1])     # "Bild zu BEITRAG-..."
     if weg:
         _entfernen(weg)
     return len(weg)

@@ -17,6 +17,7 @@ from scripts import check_nachtruhe
 NACHT = "2026-12-24T23:00:00Z"      # 00:00 MEZ
 ACHT = "2026-12-25T07:00:00Z"       # 08:00 MEZ
 TAG = "2026-12-24T11:00:00Z"
+PNG = b"\x89PNG\r\n\x1a\n0000"
 
 
 def z(s: str) -> dt.datetime:
@@ -56,7 +57,9 @@ def tg(monkeypatch, tmp_path):
         def json(self):
             return {"result": {"message_id": 40 + len(calls)}}
 
-    def post(url, data=None, timeout=None):
+    def post(url, data=None, timeout=None, files=None):
+        if files:
+            data = dict(data, png=files["photo"][1])
         calls.append(data)
         return R()
 
@@ -172,6 +175,49 @@ def test_a_social_draft_arrives_on_its_own_and_stays_releasable(tg, monkeypatch,
     assert f"<code>BEITRAG-{nummer} FREI</code>" in text
     assert text.count("<pre>") == text.count("</pre>") == 1
     assert tg[1]["parse_mode"] == "HTML" and "reply_markup" not in tg[1]
+
+
+def test_the_image_of_a_draft_waits_with_its_text(tg, monkeypatch, tmp_path):
+    """Acceptance 8099123684: image and text belong together. An image on its own
+    at night reads like a fault, and a draft without it cannot be released."""
+    from app import social_drafts
+    monkeypatch.setattr(social_drafts, "folder", lambda: str(tmp_path / "drafts"))
+    tg.um(NACHT)
+    nummer = social_drafts.offer("moltguard", ["moltbook"], ["Satz."], headline="Beitrag", title="Titel",
+                                 image=PNG)
+    assert nummer and social_drafts.load(nummer)["status"] == social_drafts.OPEN and tg == []
+    assert tg.log()[0]["grund"] == "nachtruhe"
+    assert nachtruhe.zustellen(z(ACHT)) == 2
+    assert tg[0]["png"] == PNG and tg[0]["caption"] == f"Bild zu BEITRAG-{nummer}"
+    assert f"BEITRAG-{nummer} FREI" in tg[1]["text"] and nachtruhe.lesen() == []
+
+
+def test_an_urgent_image_goes_out_at_night_like_its_text(tg):
+    tg.um(NACHT)
+    assert notify.send_telegram_photo(PNG, channel=notify.STATS, art="social-entwurf",
+                                      caption="DRINGEND Ausfall: Bild") > 0
+    assert len(tg) == 1 and nachtruhe.lesen() == []
+    assert tg.log()[-1]["nachts"] == "Ausfall"
+
+
+def test_a_draft_stays_back_until_its_image_is_out(tg, monkeypatch):
+    tg.um(NACHT)
+    notify.send_telegram_photo(PNG, channel=notify.STATS, art="social-entwurf", caption="Bild zu BEITRAG-AB")
+    notify.send_telegram_message("BEITRAG-AB FREI", channel=notify.STATS, art="social-entwurf")
+    notify.send_telegram_message("BEITRAG-CD FREI", channel=notify.STATS, art="social-entwurf")
+    echt = notify.requests.post
+
+    def ohne_foto(url, **k):
+        if url.endswith("/sendPhoto"):
+            raise OSError("down")
+        return echt(url, **k)
+
+    monkeypatch.setattr(notify.requests, "post", ohne_foto)
+    assert nachtruhe.zustellen(z(ACHT)) == 1
+    assert [c["text"] for c in tg] == ["BEITRAG-CD FREI"]
+    monkeypatch.setattr(notify.requests, "post", echt)
+    assert nachtruhe.zustellen(z(ACHT)) == 2
+    assert tg[1]["png"] == PNG and tg[2]["text"] == "BEITRAG-AB FREI"
 
 
 def test_linkedin_draft_gets_its_real_id(tg, monkeypatch):

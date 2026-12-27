@@ -586,7 +586,8 @@ def _deliver_telegram(text: str, *, channel: str, parse_mode: str | None,
 
 
 def nachtpost_senden(text: str, *, channel: str, art: str, parse_mode: str | None,
-                     reply_markup: dict | None = None) -> tuple[bool, int | None]:
+                     reply_markup: dict | None = None,
+                     bild: bytes | None = None) -> tuple[bool, int | None]:
     """Deliver what app/nachtruhe.py held back. Class, throttle and cut were
     decided when the message was held; only gate, token and transport are left."""
     if not telegram_allowed(f"notify.nachtpost_senden[{channel}]"):
@@ -595,9 +596,14 @@ def nachtpost_senden(text: str, *, channel: str, art: str, parse_mode: str | Non
     if not token or not chat:
         _vermerke_stumm(channel)
         return False, None
-    ok, message_id, status = _transport(
-        text, token=token, chat=chat, channel=channel, parse_mode=parse_mode, chunk=True,
-        timeout=15, reply_markup=reply_markup, reply_to=None)
+    if bild is not None:
+        message_id, status = _foto(bild, token=token, chat=chat, channel=channel,
+                                   caption=text, timeout=30)
+        ok = message_id is not None
+    else:
+        ok, message_id, status = _transport(
+            text, token=token, chat=chat, channel=channel, parse_mode=parse_mode, chunk=True,
+            timeout=15, reply_markup=reply_markup, reply_to=None)
     _record_sent(channel, ok, status, fingerprint(text), text,
                  ein=_meldungsarten().einordnen(art, text))
     return ok, message_id
@@ -652,15 +658,16 @@ def send_telegram_photo(png: bytes, *, channel: str, caption: str, art: str,
                         timeout: int = 30) -> int | None:
     """Send one image, return its message_id or None. Never raises.
 
+    Held during quiet hours the return value is the negative stand-in of
+    app/nachtruhe.py, as for a text.
+
     Bot API sendPhoto (core.telegram.org/bots/api#sendphoto, read 26.12.2026):
     multipart upload in `photo`, at most 10 MB, caption 0-1024 characters.
 
     For the image of a social draft (ops SOCIAL-FREIGABE-1226): Lars releases a
     draft only after he has seen what would be posted, image included. Same
-    gate, token, chat, throttle and send log as the text senders. The quiet
-    hours of ops VORSCHLAG-BREMSE-1224 do not hold an image back, on purpose:
-    it belongs to a draft that waits for him anyway, and a draft without its
-    image could not be released.
+    gate, token, chat, throttle, send log and quiet hours as the text senders
+    (ops VORSCHLAG-BREMSE-1224): image and text of a draft arrive together.
     """
     ma = _meldungsarten()
     ein = ma.einordnen(art, caption)
@@ -683,6 +690,25 @@ def send_telegram_photo(png: bytes, *, channel: str, caption: str, art: str,
     if not senden:
         _record_sent(channel, False, None, fp, text, grund="gedrosselt", ein=ein)
         return None
+    from app import nachtruhe
+    nachts = None
+    if nachtruhe.ist_nacht():
+        nachts = nachtruhe.grund(ein.art, caption)
+        if not nachts:
+            stellvertreter = nachtruhe.halten(kanal=channel, art=ein.art, text=caption,
+                                              parse_mode=None, reply_markup=None, bild=png)
+            if stellvertreter is not None:
+                _record_sent(channel, False, None, fp, text, grund="nachtruhe", ein=ein)
+                return stellvertreter
+    message_id, status = _foto(png, token=token, chat=chat, channel=channel,
+                               caption=caption, timeout=timeout)
+    _record_sent(channel, message_id is not None, status, fp, text, ein=ein, nachts=nachts)
+    return message_id
+
+
+def _foto(png: bytes, *, token: str, chat: str, channel: str, caption: str,
+          timeout: int) -> tuple[int | None, int | None]:
+    """(message_id, HTTP status) of one sendPhoto."""
     status = message_id = None
     try:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
@@ -693,8 +719,7 @@ def send_telegram_photo(png: bytes, *, channel: str, caption: str, art: str,
             message_id = (r.json().get("result") or {}).get("message_id")
     except Exception as e:
         _logger.warning("notify.send_telegram_photo[%s] failed: %s", channel, type(e).__name__)
-    _record_sent(channel, message_id is not None, status, fp, text, ein=ein)
-    return message_id
+    return message_id, status
 
 
 
