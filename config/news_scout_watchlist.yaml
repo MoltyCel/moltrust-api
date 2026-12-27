@@ -260,6 +260,7 @@ limits:
   Deals: 8
   DACH: 4
   GitHub: 6
+  Services: 5
   Research: 3
 
 # The "Einordnung" line under each deal. One sentence, built only from what the
