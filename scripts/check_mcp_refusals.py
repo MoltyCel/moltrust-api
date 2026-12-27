@@ -2,8 +2,9 @@
 """A refused call at the hosted MCP endpoint is an error (ops FIX-MCP-ISERROR-1223).
 
 MCP marks a failed call with `isError`. A client that reads the mark and not the
-prose takes everything else for the answer. FastMCP sets the mark only when the
-tool raises, so a tool that returns its refusal as text hides it.
+prose takes everything else for the answer. The library sets the mark only when the
+tool raises, so a tool that returns its refusal as text hides it. And it passes on
+the text of a ToolError only, so any other exception hides the reason.
 
 Starts services/mcp_http.py as the service runs it, on a free port, with one
 stand-in behind it for the API, MoltGuard and MolCheck. The stand-in refuses

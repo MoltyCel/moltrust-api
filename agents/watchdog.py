@@ -1467,14 +1467,11 @@ def check_heartbeat(agent: dict, now: datetime.datetime) -> dict:
 def _live_mcp_tool_count() -> "int | None":
     """tools/list from the running MCP server (local :8002, no auth needed)."""
     import asyncio
-    from mcp.client.streamable_http import streamablehttp_client
-    from mcp import ClientSession
+    from mcp import Client
 
     async def _q() -> int:
-        async with streamablehttp_client(MCP_LOCAL_URL) as (r, w, _):
-            async with ClientSession(r, w) as s:
-                await s.initialize()
-                return len((await s.list_tools()).tools)
+        async with Client(MCP_LOCAL_URL) as client:
+            return len((await client.list_tools()).tools)
 
     try:
         return asyncio.run(_q())

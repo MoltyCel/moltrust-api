@@ -183,10 +183,10 @@ class CountCalls:
 
 
 def install(mcp) -> None:
-    """Wrap the Starlette app FastMCP builds for the streamable-http transport."""
+    """Wrap the Starlette app the library builds for the streamable-http transport."""
     build = mcp.streamable_http_app
 
-    def wrapped():
-        return CountCalls(build())
+    def wrapped(**options):
+        return CountCalls(build(**options))
 
     mcp.streamable_http_app = wrapped

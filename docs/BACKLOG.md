@@ -225,28 +225,9 @@ Was hier steht, wurde bewusst **nicht** gebaut.
   Der Burst am 29.08. (971 Anfragen aus einem /24) lief vollständig gegen
   Input-Validierung und Rate-Limit auf, nicht gegen den PoW.
 
-- **mcp-2.x-Migration** (`moltrust-mcp-server`) · **zurückgestellt, Stand 2026-09-04.**
-  Produktion läuft gepinnt auf v1 (`mcp>=1.28.1,<2`, #17); der Umstieg bringt
-  aktuell keinen Nutzen. **Auslöser: v1 erreicht EOL, oder ein 2.x-Feature wird
-  gebraucht.** Vorher nicht anfassen.
-
-  Machbarkeit read-only geprüft gegen `mcp 2.1.1`: `mcp.server.mcpserver`
-  exportiert `MCPServer` und `Context`, die Dekorator-API
-  (`tool`/`resource`/`prompt`/`run`) ist unverändert, die verwendeten
-  Konstruktor-Argumente existieren, `ServerSession` liegt weiter unter
-  `mcp.server.session`. Umfang etwa 53 Zeilen.
-
-  Der nicht-triviale Teil sind die Generics: 1.x hat
-  `Context[ServerSessionT, LifespanContextT, RequestT]`, 2.x nur noch
-  `Context[LifespanContextT, RequestT]` — `ServerSessionT` fällt weg. Die 49
-  Annotationen müssen umgestellt werden, nicht nur umbenannt. Fehler dort sind
-  typebene und werden vom vorhandenen pyright-Job gefangen.
-
-  Restrisiko, das ein Rename nicht abdeckt: 2.x ist ein Major-Release mit neuen
-  Submodulen (`caching`, `subscriptions`, `request_state`,
-  `_streamable_http_modern`). Der Server fährt streamable-http, also genau diese
-  Fläche. Vor einem Merge braucht das einen echten Client-Testlauf, nicht nur
-  grünes pyright.
+- **mcp-2.x-Migration** · **erledigt mit ops MCP-V2-1225 (Dezember 2026):**
+  `moltrust-mcp-server` 1.4.0 und `/mcp` laufen auf `mcp` 2.4.1. Was der Umstieg
+  geändert hat, steht in `ops/mcp-spec-1224/bericht.md` in `MoltyCel/moltrust-security`.
 
 Baustufe 1 und 4 der Feature-Spec sind im SDK gebaut: Bündelformat, `f_ext`, offline-
 Verifizierer V1–V4, CLI `moltrust-verify` (`sdk/python`, 114 neue Tests). Entscheidungen und
