@@ -3,26 +3,25 @@
 
 A weekly run outside this repository reads public listings (MCP Registry,
 x402 and A2A directories, npm, PyPI), keeps paid services that a company runs
-for agents, and writes at most five of them to one JSON file in the private
-operations repository. This module reads that file through GitHub's contents
-API (https://docs.github.com/en/rest/repos/contents, media type
-application/vnd.github.raw+json, read 27.12.2026) and hands the entries to the
-digest. Nothing is ranked or filtered here a second time.
+for agents, and writes at most five of them to one JSON file. That file lives
+in a private repository the server's GitHub token cannot see, and the token
+stays that narrow. The Mac therefore copies the file to the server inbox every
+three hours (~/ops-inbox/dienste-radar.json). This module reads it there and
+hands the entries to the digest. Nothing is ranked or filtered a second time.
 
 The cache of sent links shows each entry once, so the section appears on the
-first day after a run. A file that cannot be read, or that is older than a
-week, is returned as an error next to the items and never as an empty list.
+first day after a run. A file that cannot be read is named in every digest, a
+list older than nine days on Tuesdays only; the invariant
+c-news-scout-services-inbox checks both every day.
 """
 from __future__ import annotations
 
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-import httpx
-
-URL = ("https://api.github.com/repos/MoltyCel/moltrust-security/contents/"
-       "ops/dienste-radar/woche.json")
+INBOX = Path.home() / "ops-inbox" / "dienste-radar.json"
 MAX_ITEMS = 5
 # One weekly run may start late; after nine days one has been missed.
 MAX_AGE = timedelta(days=9)
@@ -38,17 +37,14 @@ def relevant(item: dict) -> bool:
     return bool((item.get("title") or "").strip()) and bool(_LINK.match(item.get("link", "")))
 
 
-def parse(text: str, now: datetime) -> tuple[list[dict], str | None]:
-    """(items in the order of the file, error). A malformed file raises ValueError."""
+def parse(text: str) -> tuple[list[dict], datetime]:
+    """(items in the order of the file, end of the run). A malformed file raises ValueError."""
     data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.get("treffer"), list):
         raise ValueError("no list of services")
     until = datetime.fromisoformat(str(data.get("bis", "")).replace("Z", "+00:00"))
     if until.tzinfo is None:
         until = until.replace(tzinfo=timezone.utc)
-    if now - until > MAX_AGE:
-        stale = f"services:stale:{until.date().isoformat()}"
-        return [], stale if now.weekday() == STALE_WEEKDAY else None
     items = []
     for entry in data["treffer"][:MAX_ITEMS]:
         if not isinstance(entry, dict) or not all(entry.get(k) for k in _FIELDS):
@@ -59,25 +55,28 @@ def parse(text: str, now: datetime) -> tuple[list[dict], str | None]:
         if not relevant(item):
             raise ValueError("service entry without a web link")
         items.append(item)
+    return items, until
+
+
+def read(now: datetime) -> tuple[list[dict], str | None]:
+    """(items, error). The error is services:unread:<reason> or services:stale:<date>,
+    and then there are no items."""
+    try:
+        items, until = parse(INBOX.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], "services:unread:Datei fehlt in der Server-Inbox"
+    except (OSError, ValueError, TypeError) as e:
+        return [], f"services:unread:{type(e).__name__}"
+    if now - until > MAX_AGE:
+        return [], f"services:stale:{until.date().isoformat()}"
     return items, None
 
 
-def fetch(token: str, now: datetime, user_agent: str) -> tuple[list[dict], list[str]]:
-    if not token:
-        return [], ["services:unread:no token"]
-    try:
-        resp = httpx.get(URL, timeout=20.0, headers={
-            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github.raw+json",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": user_agent})
-    except httpx.HTTPError as e:
-        return [], [f"services:unread:{type(e).__name__}"]
-    if resp.status_code != 200:
-        return [], [f"services:unread:HTTP {resp.status_code}"]
-    try:
-        items, error = parse(resp.text, now)
-    except (ValueError, TypeError) as e:
-        return [], [f"services:unread:{type(e).__name__}"]
-    return items, [error] if error else []
+def fetch(now: datetime) -> tuple[list[dict], list[str]]:
+    items, error = read(now)
+    if error is None or (error.startswith("services:stale:") and now.weekday() != STALE_WEEKDAY):
+        return items, []
+    return items, [error]
 
 
 def lines(item: dict) -> list[str]:

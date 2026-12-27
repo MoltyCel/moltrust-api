@@ -1122,7 +1122,7 @@ def fetch_topic(topic: dict) -> list[dict]:
         FETCH_ERRORS.extend(errors)
         return items
     if topic["name"] == SERVICES_TOPIC:
-        items, errors = services.fetch(gh.token(), datetime.now(timezone.utc), USER_AGENT)
+        items, errors = services.fetch(datetime.now(timezone.utc))
         FETCH_ERRORS.extend(errors)
         return items
     feeds, queries = topic_sources(topic)

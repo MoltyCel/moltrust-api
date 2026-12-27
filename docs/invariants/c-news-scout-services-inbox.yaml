@@ -1,0 +1,25 @@
+id: c-news-scout-services-inbox
+titel: The weekly list of new paid services is in the server inbox and not older than nine days
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_news_scout_services.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  27.12.2026 (ops DIENSTE-RADAR-1227). On its first day the section "Services"
+  of the News Scout was empty: "Dienste-Radar: Liste nicht gelesen (HTTP 404)".
+  The scout asked GitHub for a file in a private repository that the server's
+  token cannot see, and GitHub answers 404 for that as well as for a missing
+  file. The token keeps its scope. The Mac copies the list to
+  ~/ops-inbox/dienste-radar.json every three hours. If the Mac's job or the
+  weekly run on GitHub stops, the file grows old and nobody on either side
+  would notice. The weekly run may start late, so nine days is one missed run.
+  Trigger and silence probe: tests/test_news_scout_services.py.
