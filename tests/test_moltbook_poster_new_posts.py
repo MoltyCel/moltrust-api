@@ -49,8 +49,16 @@ INVENTED = _answer("The gate denies an agent with no score",
 
 
 @pytest.fixture(autouse=True)
-def _voice_rules(voice_gate_fixture_rules):
-    """The drafts run through the real gate."""
+def _voice_rules(monkeypatch):
+    """The drafts run through the real gate. Set here and not in conftest: CI also
+    runs this file without it."""
+    from agents import voice_gate
+    voice_gate._CACHE.clear()
+    monkeypatch.setattr(voice_gate, "DOC_SCAN", REPO / "tests/fixtures/pre-send-scan.md")
+    monkeypatch.setattr(voice_gate, "DOC_ANTI_KI", REPO / "tests/fixtures/anti-KI-Sprech.md")
+    monkeypatch.setattr(voice_gate, "refresh_docs", lambda: None)
+    yield
+    voice_gate._CACHE.clear()
 
 
 class FakeResponse:

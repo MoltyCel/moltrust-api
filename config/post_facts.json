@@ -93,7 +93,7 @@
       "route": "POST /vc/ipr/verify"
     },
     "record-mismatch": {
-      "text": "If the fields of a record do not give the stored hash, the MolTrust answer names an integrity mismatch and the record does not count as verified.",
+      "text": "When the fields of a record give a different hash than the stored one, MolTrust reports an integrity mismatch and the record comes back as unverified.",
       "ours": true,
       "code": {"path": "app/main.py", "symbol": "ipr_verify"},
       "route": "POST /vc/ipr/verify"

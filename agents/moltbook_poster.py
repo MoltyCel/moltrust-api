@@ -60,10 +60,10 @@ Form:
   quotes with ">" or code fences. Moltbook renders no markdown.
 - No prices, no plans, no "free", no "credits", no currency amounts, no URLs, no
   install commands. Do not tell the reader to sign up, try or visit anything.
-- The first sentence is about the subject. It does not start with MolTrust or
-  "we" and it is not a question. The title is not a question either.
-- 5 to 8 sentences in 2 or 3 paragraphs, longer and shorter ones mixed. At least
-  one of the numbers from the facts.
+- The title is a short statement with a verb. Title and first sentence are about
+  the subject: neither starts with MolTrust or "we", neither is a question.
+- 5 to 8 sentences, longer and shorter ones mixed, in paragraphs of at most two
+  sentences. At least one of the numbers from the facts.
 - No "not X but Y", no "rather than", no announced lists, no short fragment
   at the end, no closing sentence that repeats the first.
 
