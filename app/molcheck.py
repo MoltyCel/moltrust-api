@@ -110,3 +110,8 @@ router.include_router(_foreign_proof_router)
 from app.foreign_proof.decision_routes import router as _foreign_decision_router  # noqa: E402
 
 router.include_router(_foreign_decision_router)
+
+# Not MolCheck: the wallet history MoltGuard scores from, for this host only.
+from app.base_history import router as _base_history_router  # noqa: E402
+
+router.include_router(_base_history_router)

@@ -36,12 +36,35 @@ DOCUMENT_VERSION = 1
 # Same selection as MoltGuard's integrity check, plus a tie-break on every
 # selected column so the row order, and with it the hash, cannot vary between
 # two reads of the same data.
+#
+# The score is the one MoltGuard serves on the leaderboard and the profile: from
+# the four stored parts, with the weights of currentScore() in moltguard
+# src/services/prediction-scoring.ts. The column alone still counts an invented
+# win rate for a wallet last synced before 2026-11-11. It stands in only for a
+# wallet that was never synced and has no parts. ORDER BY names the computed
+# score, not the column.
+#
+# A DID counts only with a proven binding. Until 2026-12-16 MoltGuard's
+# POST /prediction/wallet-link stored any DID for any wallet; 2026-12-17 is the
+# first full day on which it asked both the wallet and the DID for a signature.
+# An older binding is served like a missing one, by the rule of provenBinding()
+# in moltguard src/services/prediction-binding.ts.
+#
+# c-prediction-score-same-in-both compares score and DID of both sides daily.
 _QUERY = """
-SELECT pw.address, pw.prediction_score, pw.linked_did, pme.position, pme.amount_in
+SELECT pw.address,
+       COALESCE(ROUND((
+           (pw.score_breakdown->>'roi')::numeric * 25
+         + (pw.score_breakdown->>'volume')::numeric * 15
+         + (pw.score_breakdown->>'sampleSize')::numeric * 20
+         + (pw.score_breakdown->>'recency')::numeric * 10
+       ) / 70), pw.prediction_score)::int AS prediction_score,
+       CASE WHEN pw.linked_at >= '2026-12-17T00:00:00Z' THEN pw.linked_did END AS linked_did,
+       pme.position, pme.amount_in
   FROM prediction_market_events pme
   JOIN prediction_wallets pw ON pw.address = pme.wallet_address
  WHERE pme.market_id = $1 AND pw.platform = $2
- ORDER BY pw.prediction_score DESC, pw.address ASC,
+ ORDER BY prediction_score DESC, pw.address ASC,
           pme.position ASC NULLS LAST, pme.amount_in ASC NULLS LAST
  LIMIT $3
 """
@@ -63,7 +86,8 @@ def build_document(market_id: str, rows: list[dict]) -> dict:
     total = len(rows)
     yes = sum(1 for r in rows if r["position"] in ("yes", "buy"))
     no = sum(1 for r in rows if r["position"] in ("no", "sell"))
-    avg = round(sum(int(r["prediction_score"] or 0) for r in rows) / total) if total else 0
+    # A half rounds up, as Math.round does in MoltGuard; round() would take the even number.
+    avg = (2 * sum(int(r["prediction_score"] or 0) for r in rows) + total) // (2 * total) if total else 0
     return {
         "documentVersion": DOCUMENT_VERSION,
         "marketId": market_id,

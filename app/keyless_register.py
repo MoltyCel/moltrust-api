@@ -102,7 +102,10 @@ def verify_challenge(challenge: str, now: int | None = None) -> tuple[bool, str]
     """Validate a challenge's HMAC and TTL. Returns (ok, error)."""
     now = int(time.time()) if now is None else now
     parts = challenge.split(".")
-    if len(parts) != 3:
+    # An issued challenge is hex, digits and dots. _tag and compare_digest both
+    # raise on anything outside ASCII, which was a 500 for the caller until
+    # 2026-12-25 (ops FIX-CHALLENGE-ASCII-1225).
+    if len(parts) != 3 or not challenge.isascii():
         return False, "malformed challenge"
     body = f"{parts[0]}.{parts[1]}"
     if not hmac.compare_digest(_tag(body), parts[2]):
@@ -225,8 +228,8 @@ def _leading_zero_bits(digest: bytes) -> int:
 
 def verify_pow(seed: str, nonce: str, bits: int = POW_DIFFICULTY_BITS) -> tuple[bool, str]:
     """True iff sha256(seed || nonce) has >= `bits` leading zero bits."""
-    if not isinstance(nonce, str) or not nonce or len(nonce) > 64:
-        return False, "pow_nonce must be a 1-64 char string"
+    if not isinstance(nonce, str) or not nonce or len(nonce) > 64 or not nonce.isascii():
+        return False, "pow_nonce must be a string of 1-64 ASCII characters"
     digest = hashlib.sha256(f"{seed}{nonce}".encode("ascii")).digest()
     if _leading_zero_bits(digest) >= bits:
         return True, ""

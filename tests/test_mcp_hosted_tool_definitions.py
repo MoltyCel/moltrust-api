@@ -96,7 +96,11 @@ async def test_the_agent_stays_one_path_segment(server, monkeypatch, agent):
 
     def answer(req):
         seen.append(req.url.raw_path.decode())
-        return httpx.Response(200, json={})
+        return httpx.Response(200, json={
+            "agent": agent, "verdict": "NO_MANDATE", "mandate": None, "tightness": None,
+            "counts": {"evaluated": 0, "adherent": 0, "breached": 0, "inconclusive": 0},
+            "breaches": [], "inconclusiveActions": [], "window": None, "recompute": {},
+            "computedAt": "2026-12-25T00:00:00Z"})
 
     _molcheck_answers(monkeypatch, answer)
     await server.call_tool("molcheck_verdict", {"agent": agent})

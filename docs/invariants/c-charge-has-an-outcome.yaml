@@ -1,0 +1,58 @@
+id: c-charge-has-an-outcome
+titel: Jede Abbuchung gehoert zu einem Aufruf und hat einen Ausgang, keine bleibt ohne Aufruf stehen
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: sql
+  # app/paid_calls.py. Vier Zahlen, jede muss 0 sein:
+  #   unlinked    Abbuchung im Ledger ohne Zeile in credit_calls. Gezaehlt ab der
+  #               ersten verknuepften Abbuchung; aeltere haben keine Zeile.
+  #   open        abgebucht und nach 20 Minuten noch ohne Ausgang. sweep laeuft
+  #               alle 5 Minuten und schliesst, was kein Prozess mehr ausfuehrt.
+  #   unreturned  Aufruf abgelehnt, gescheitert oder nie gelaufen, Geld behalten.
+  #   overdue     Antwort oder Kennung laenger als 25 Stunden gespeichert, zugesagt
+  #               sind 24.
+  # Jede Zahl endet mit ';', sonst passte "=0" auch auf "=05".
+  # calls-24h steht dahinter, damit "0 Befunde" von "0 Aufrufe" zu unterscheiden ist.
+  wert: |
+    SELECT 'unlinked=' || (
+             SELECT count(*) FROM credit_transactions t
+              WHERE t.tx_type = 'api_call'
+                AND t.id >= (SELECT min(charge_tx) FROM credit_calls)
+                AND NOT EXISTS (SELECT 1 FROM credit_calls c WHERE c.charge_tx = t.id))
+           || '; open=' || (
+             SELECT count(*) FROM credit_calls
+              WHERE state = 'open' AND charge_tx IS NOT NULL
+                AND created_at < now() - interval '20 minutes')
+           || '; unreturned=' || (
+             SELECT count(*) FROM credit_calls
+              WHERE state = 'void' AND charge_tx IS NOT NULL AND refund_tx IS NULL)
+           || '; overdue=' || (
+             SELECT count(*) FROM credit_calls
+              WHERE (idem_hash IS NOT NULL OR answer IS NOT NULL)
+                AND created_at < now() - interval '25 hours')
+           || '; calls-24h=' || (
+             SELECT count(*) FROM credit_calls WHERE created_at > now() - interval '24 hours');
+erwartung:
+  operator: contains
+  wert: "unlinked=0; open=0; unreturned=0; overdue=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026, Selbsttest X402-SELBSTTEST-API-1224, behoben mit
+  FIX-API-WIEDERHOLUNG-1225. Ging die Commit-Quittung der Abbuchung verloren oder
+  starb der Prozess zwischen Abbuchung und Handler, blieb die Abbuchung stehen und
+  die Wiederholung buchte ein zweites Mal, auf allen 21 bezahlten Routen. Nach
+  einer verlorenen Antwort buchten und liefen 17 Routen doppelt.
+  c-no-write-without-charge prueft nur die Gegenrichtung.
+
+  Seitdem schreibt jede Abbuchung in derselben Transaktion eine Zeile in
+  credit_calls, und jede Zeile bekommt einen Ausgang: done, void mit Erstattung
+  oder unknown (ein schreibender Handler lief beim Abbruch). Mit der Kopfzeile
+  Idempotency-Key bekommt eine Wiederholung die gespeicherte Antwort, eine
+  geaenderte Anfrage 409.
+
+  Dass eine Kennung nur einen Lauf hat, haelt der eindeutige Index
+  uq_credit_calls_idem. Verhalten je Route und beide Proben fuer diese Abfrage:
+  tests/test_paid_calls.py.

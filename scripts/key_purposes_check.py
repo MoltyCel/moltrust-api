@@ -5,7 +5,7 @@ Ops-Job S5. Die Liste ist `config/key_purposes.json`; sie nennt für jede
 Schlüsselvariable die Dateien, die sie roh lesen dürfen, und für jeden Zweck
 die Lesestelle, über die alle anderen gehen.
 
-Geprüft wird dreierlei:
+Geprüft wird viererlei:
 
 1. **Kein neuer Leser.** Ein Rohzugriff aus einer Datei, die nicht in der Liste
    steht, ist ein Befund. So bleibt die Antwort auf „wer liest diesen
@@ -17,6 +17,9 @@ Geprüft wird dreierlei:
 3. **Die Lesestelle existiert.** Wer `app/chain_keys.py:ipr_anchor_signer`
    umbenennt, ohne die Liste nachzuziehen, lässt eine Dokumentation zurück, die
    auf eine Funktion zeigt, die es nicht gibt.
+4. **An interval or a reason.** Each variable of a purpose is covered by
+   `gesetzt_am` with `rotation_tage`, or `ohne_frist` says why none applies.
+   Until 2026-12-25 a purpose without a date was skipped without a word.
 
 Mit `--live` kommt die Messung gegen die laufende Umgebung dazu: ist die
 Variable je Zweck gesetzt, und leitet der Kettenschlüssel die Adresse ab, die
@@ -139,6 +142,51 @@ def findings(root: str, config: dict) -> list[str]:
         for path in sorted(stale):
             out.append(f"{var}: {path} steht in der Liste und liest nicht mehr")
     out.extend(accessor_findings(root, config))
+    out.extend(interval_findings(config, datetime.date.today()))
+    return out
+
+
+def _due_date(purpose: dict) -> datetime.date | None:
+    """`gesetzt_am` plus `rotation_tage`, None when the two give no date."""
+    try:
+        days = int(purpose["rotation_tage"])
+        if days < 1:
+            return None
+        return (datetime.date.fromisoformat(purpose["gesetzt_am"])
+                + datetime.timedelta(days=days))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def interval_findings(config: dict, today: datetime.date) -> list[str]:
+    """Variables with neither a usable rotation date nor a reason.
+
+    Says nothing about a date that has passed: that is `rotation_findings`, in
+    the daily run only. A finding here comes from the register, not from the
+    calendar, so it can stand in the check of every pull request.
+    """
+    out = []
+    for name, purpose in config["zwecke"].items():
+        reasons = purpose.get("ohne_frist", {})
+        if not isinstance(reasons, dict):
+            out.append(f"{name}: ohne_frist must give a reason per variable")
+            continue
+        for var in sorted(set(reasons) - set(purpose["variablen"])):
+            out.append(f"{name}: ohne_frist names {var}, which is not a variable of this purpose")
+        dated = "gesetzt_am" in purpose or "rotation_tage" in purpose
+        if dated:
+            if _due_date(purpose) is None:
+                out.append(f"{name}: gesetzt_am and rotation_tage give no date")
+            elif datetime.date.fromisoformat(purpose["gesetzt_am"]) > today:
+                out.append(f"{name}: gesetzt_am {purpose['gesetzt_am']} is in the future")
+        for var in purpose["variablen"]:
+            if str(reasons.get(var) or "").strip():
+                continue
+            if var in reasons:
+                out.append(f"{name}: the reason for {var} in ohne_frist is empty")
+            elif not dated:
+                out.append(f"{name}: {var} has neither gesetzt_am with rotation_tage "
+                           "nor a reason in ohne_frist")
     return out
 
 
@@ -152,18 +200,16 @@ def _due_findings(name: str, due: datetime.date, today: datetime.date) -> list[s
 
 
 def rotation_findings(config: dict, today: datetime.date) -> list[str]:
-    """Purposes whose rotation is due within ROTATION_NOTICE_DAYS or overdue."""
+    """Purposes whose rotation is due within ROTATION_NOTICE_DAYS or overdue.
+
+    A purpose without a usable date is a finding of `interval_findings`, which
+    runs before this one.
+    """
     out = []
     for name, purpose in config["zwecke"].items():
-        if "gesetzt_am" not in purpose and "rotation_tage" not in purpose:
-            continue
-        try:
-            due = (datetime.date.fromisoformat(purpose["gesetzt_am"])
-                   + datetime.timedelta(days=int(purpose["rotation_tage"])))
-        except (KeyError, TypeError, ValueError):
-            out.append(f"{name}: gesetzt_am and rotation_tage must both be readable")
-            continue
-        out.extend(_due_findings(name, due, today))
+        due = _due_date(purpose)
+        if due is not None:
+            out.extend(_due_findings(name, due, today))
     return out
 
 

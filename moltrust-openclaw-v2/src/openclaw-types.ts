@@ -1,14 +1,12 @@
 /**
- * Vendored subset of openclaw/src/plugins/hook-types.ts and the plugin SDK
- * surface. Kept small and stable so the plugin doesn't break when upstream
- * tightens private fields. Track upstream in the close-comment of
- * openclaw/openclaw#49971 (commit 45146913007d).
+ * Vendored subset of the OpenClaw plugin SDK types, read from the openclaw
+ * package 2026.12.18 (dist/config-contracts-*.d.ts, docs/plugins/hooks).
+ * Vendored so that the plugin has no runtime dependency on the host package.
  *
- * Tested OpenClaw version range: 0.9.x — 1.0.x (commit 45146913007d baseline).
- * If you load this plugin into an OpenClaw build outside this range, the
- * vendored hook signatures may diverge from the host's runtime expectations.
- * On upstream-breaking changes, bump the plugin's minor version and update
- * this anchor — do not silently expand the range.
+ * Types cannot show whether a host still calls a hook. That is what
+ * tests/host/host-lab.mjs is for; .github/workflows/openclaw-host.yml runs it
+ * on the oldest declared host (package.json, openclaw.compat.pluginApi) and on
+ * npm's latest. Set the floor only to a version that run has passed on.
  */
 
 // ─── Logger ──────────────────────────────────────────────────────────────────
@@ -23,10 +21,12 @@ export interface OpenClawLogger {
 // ─── Hook event/context shapes (subset of upstream) ──────────────────────────
 
 export interface BeforeInstallEvent {
-  plugin?: { packageName?: string; id?: string; version?: string };
-  requestedSpecifier?: string;
-  mode?: "install" | "update";
-  kind?: string;
+  targetType?: string;
+  /** Plugin id or skill name. */
+  targetName?: string;
+  request?: { kind?: string; mode?: "install" | "update"; requestedSpecifier?: string };
+  plugin?: { pluginId?: string; packageName?: string; manifestId?: string; version?: string };
+  skill?: { installId?: string };
 }
 export type BeforeInstallContext = Record<string, unknown>;
 export type BeforeInstallResult =
@@ -51,24 +51,23 @@ export type BeforeToolCallResult =
   | void
   | { block?: boolean; blockReason?: string };
 
-export interface InboundClaimEvent {
+export interface BeforeDispatchEvent {
+  content?: string;
   channel?: string;
+  sessionKey?: string;
   senderId?: string;
-  metadata?: { did?: string; [k: string]: unknown };
   isGroup?: boolean;
-  accountId?: string;
-  isAuthorizedSender?: boolean;
-  commandAuthorized?: boolean;
 }
-export interface InboundClaimContext {
+export interface BeforeDispatchContext {
   channelId?: string;
   accountId?: string;
   conversationId?: string;
   senderId?: string;
 }
-export interface InboundClaimResult {
+/** `handled: true` ends the turn before the model; `text` goes to the sender. */
+export interface BeforeDispatchResult {
   handled: boolean;
-  reply?: { content: string };
+  text?: string;
 }
 
 export interface GatewayStartEvent {
@@ -88,10 +87,10 @@ export interface OpenClawHooks {
     event: BeforeToolCallEvent,
     ctx: BeforeToolCallContext,
   ) => BeforeToolCallResult | Promise<BeforeToolCallResult>;
-  inbound_claim: (
-    event: InboundClaimEvent,
-    ctx: InboundClaimContext,
-  ) => InboundClaimResult | undefined | Promise<InboundClaimResult | undefined>;
+  before_dispatch: (
+    event: BeforeDispatchEvent,
+    ctx: BeforeDispatchContext,
+  ) => BeforeDispatchResult | undefined | Promise<BeforeDispatchResult | undefined>;
   gateway_start: (
     event: GatewayStartEvent,
     ctx: GatewayStartContext,
@@ -101,11 +100,16 @@ export interface OpenClawHooks {
 
 // ─── v1 surface kept (tools, commands, services, RPC, CLI) ───────────────────
 
+export interface ToolResult {
+  content: Array<{ type: "text"; text: string }>;
+  details: unknown;
+}
+
 export interface ToolSpec {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  handler: (args: Record<string, unknown>) => Promise<unknown> | unknown;
+  execute: (toolCallId: string, params: Record<string, unknown>) => Promise<ToolResult>;
 }
 
 export interface CommandSpec {

@@ -36,13 +36,14 @@ def state_path() -> str:
 
 
 def record(*, ok: bool, request_log: int = 0, contact_inbox: int = 0,
-           days: int = 0, error: str = "", now: dt.datetime | None = None,
-           path: str | None = None) -> None:
+           reseller_applications: int | None = 0, days: int = 0, error: str = "",
+           now: dt.datetime | None = None, path: str | None = None) -> None:
     """Das Ergebnis eines Laufs festhalten. Ueberschreibt den vorigen Stand."""
     now = now or dt.datetime.now(dt.timezone.utc)
     path = path or state_path()
     doc = {"ts": now.isoformat(timespec="seconds"), "ok": bool(ok),
            "request_log": int(request_log), "contact_inbox": int(contact_inbox),
+           "reseller_applications": reseller_applications,
            "days": int(days), "error": error}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -72,7 +73,16 @@ def lines(now: dt.datetime | None = None, path: str | None = None) -> list[str]:
                 f"request_log nicht bereinigt (Lauf {ts:%d.%m. %H:%M}Z)"]
     return [f"DSGVO Retention: {doc.get('request_log', 0)} request_log, "
             f"{doc.get('contact_inbox', 0)} contact_inbox gelöscht, "
-            f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"]
+            f"{doc.get('days', 0)} Tage verdichtet (Lauf {ts:%d.%m. %H:%M}Z)"
+            f"{_applications(doc.get('reseller_applications', 0))}"]
+
+
+def _applications(n: int | None) -> str:
+    """Antraege von Wiederverkaeufern. Die Zeile nennt sie nur, wenn etwas
+    geloescht wurde oder das Loeschen scheiterte (None)."""
+    if n is None:
+        return "; reseller_applications NICHT bereinigt"
+    return f"; {n} reseller_applications gelöscht" if n else ""
 
 
 if __name__ == "__main__":

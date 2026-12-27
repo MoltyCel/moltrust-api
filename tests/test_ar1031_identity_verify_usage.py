@@ -70,7 +70,7 @@ def test_other_methods_are_405_with_allow_and_usage(method, path):
 def test_openapi_names_the_path_form_with_an_example():
     op = main.app.openapi()["paths"]["/identity/verify/{did}"]["get"]
     assert "/identity/verify/did:moltrust:" in op["description"]
-    (param,) = op["parameters"]
+    (param,) = [p for p in op["parameters"] if p["in"] == "path"]
     assert param["schema"]["examples"] == ["did:moltrust:d34ed796a4dc4698"]
     assert "did_required" in op["description"]
     # The no-DID helpers are not separate operations.

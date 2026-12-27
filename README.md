@@ -49,7 +49,7 @@ Live at: `https://api.moltrust.ch` · [API Docs](https://api.moltrust.ch/docs)
 - [@moltrust/verify v1.1.0](https://github.com/MoltyCel/moltrust-verify) — Full offline VC + IPR verification
 - [@moltrust/sdk](https://www.npmjs.com/package/@moltrust/sdk) — Agent verification middleware
 - [@moltrust/aae](https://www.npmjs.com/package/@moltrust/aae) — Authorization Envelope
-- [moltrust-mcp-server](https://github.com/MoltyCel/moltrust-mcp-server) — MCP server (48 tools)
+- [moltrust-mcp-server](https://github.com/MoltyCel/moltrust-mcp-server) — MCP server (46 tools)
 
 ## Run it yourself
 Python 3.12 and PostgreSQL 16. `pip install -r requirements.txt`, set the

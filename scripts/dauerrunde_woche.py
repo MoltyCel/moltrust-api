@@ -122,7 +122,7 @@ def faelle_aus_zeilen(zeilen: list[dict]) -> list[dict]:
 def faelle(kw: str) -> list[dict]:
     von, bis = D.wochenfenster(kw)
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-P", "pager=off", "-v", "ON_ERROR_STOP=1",
          "-v", f"VON={von.isoformat()}", "-v", f"BIS={bis.isoformat()}",
          "-f", str(SQL)],

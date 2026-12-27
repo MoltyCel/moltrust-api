@@ -53,6 +53,7 @@ from app import board as _board            # noqa: E402
 from app import notify                     # noqa: E402
 from app import tagesbericht_eingang  # noqa: E402 - ops NOTIFY-3c
 from app import paths                      # noqa: E402
+from app import social_drafts, social_release  # noqa: E402
 
 # DB_NAME is what the test suite redirects (tests/conftest.py points it at the
 # sandbox), DATABASE_URL is what the other cron agents read. Honouring both
@@ -123,9 +124,12 @@ def read_board(now: datetime.datetime) -> list[dict]:
         conn.close()
 
 
-def post_to_moltbook(title: str, body: str) -> str | None:
-    """Post the line, after the content rule that guards every Moltbook write."""
-    from moltbook_poster import content_violations, create_post
+def put_before_lars(title: str, body: str) -> str | None:
+    """File the line as a draft, after the content rule that guards every Moltbook write.
+
+    app/social_drafts.py posts it once Lars has released it (ops SOCIAL-FREIGABE-1226).
+    """
+    from moltbook_poster import AGENT_NAME, content_violations
 
     violations = content_violations(title, body)
     if violations:
@@ -133,7 +137,9 @@ def post_to_moltbook(title: str, body: str) -> str | None:
         # that breaks them is a defect in the text.
         log.error("content rule refused the digest: %s", "; ".join(violations))
         return None
-    return create_post(SUBMOLT, title, body)
+    return social_drafts.offer("board_digest", ["moltbook"], [body], title=title,
+                               target={"account": AGENT_NAME, "submolt": SUBMOLT},
+                               headline="Brett-Tageszeile")
 
 
 def run(dry_run: bool = False) -> int:
@@ -165,18 +171,21 @@ def run(dry_run: bool = False) -> int:
         write_heartbeat("ok", f"dry run, {len(entries)} entries")
         return 0
 
-    post_id = post_to_moltbook(title, body)
-    if post_id is None:
-        write_heartbeat("error", "moltbook post failed")
-        notify.send_telegram("board digest: Moltbook post failed", channel=notify.ALERTS, art="pipeline-fehler")
+    draft_id = put_before_lars(title, body)
+    if draft_id is None:
+        write_heartbeat("error", "board line not offered")
+        notify.send_telegram("board digest: draft refused or not delivered",
+                             channel=notify.ALERTS, art="pipeline-fehler")
         return 1
 
-    log.info("board digest posted: %s", post_id)
-    write_heartbeat("ok", f"posted {len(entries)} entries as {post_id}")
+    log.info("board digest offered: %s", draft_id)
+    write_heartbeat("ok", f"{social_release.SILENCE}: {len(entries)} entries offered as "
+                          f"{social_drafts.PREFIX}{draft_id}")
     # A measurement, not a finding: it goes into the daily report (ops NOTIFY-3c).
     tagesbericht_eingang.ablegen(
         "board_digest",
-        f"Brett: {len(entries)} Eintraege, Moltbook-Post {post_id}. {TASKMARKET_BLOCKED}")
+        f"Brett: {len(entries)} Eintraege, Entwurf {social_drafts.PREFIX}{draft_id} wartet auf "
+        f"Freigabe. {TASKMARKET_BLOCKED}")
     return 0
 
 

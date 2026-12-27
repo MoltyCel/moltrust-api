@@ -14,6 +14,7 @@ abfrage:
   #   fantasy_lineups.tx_hash              /sports/fantasy/lineups/commit
   #   interaction_proof_records.anchor_tx  /vc/ipr/admin/anchor (anchor_batch)
   #   music_credentials.anchor_tx          /music/credential/issue (cast send)
+  #   skill_credentials.anchor_tx          app/skill_anchor.py (scheduler)
   # Columns read from the live schema on 20.10.2026 (information_schema).
   # The total comes first and ends in ';', so "=0;" cannot match "=05;".
   wert: |
@@ -38,11 +39,15 @@ abfrage:
             AND r.created_at > now() - interval '24 hours') AS ipr,
         (SELECT count(*) FROM music_credentials mc JOIN t ON t.did = mc.agent_did
           WHERE coalesce(mc.anchor_tx, '') <> ''
-            AND mc.issued_at > now() - interval '24 hours') AS music
+            AND mc.issued_at > now() - interval '24 hours') AS music,
+        (SELECT count(*) FROM skill_credentials sc JOIN t ON t.did = sc.agent_did
+          WHERE coalesce(sc.anchor_tx, '') <> ''
+            AND sc.issued_at > now() - interval '24 hours') AS skill
     )
-    SELECT 'test-anchored-24h=' || (agents + sports + signals + fantasy + ipr + music) || ';'
+    SELECT 'test-anchored-24h=' || (agents + sports + signals + fantasy + ipr + music + skill) || ';'
            || ' agents=' || agents || ' sports=' || sports || ' signals=' || signals
            || ' fantasy=' || fantasy || ' ipr=' || ipr || ' music=' || music
+           || ' skill=' || skill
       FROM c;
 erwartung:
   operator: contains

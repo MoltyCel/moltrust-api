@@ -1,0 +1,24 @@
+id: c-glama-listing-readable
+titel: The watchdog can read our tool list on the Glama listing page
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_glama_listing.py
+erwartung:
+  operator: contains
+  wert: "GLAMA LISTING READABLE"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  24.12.2026 (ops FIX-GLAMA-LESER-1224, found by WATCHDOG-BLIND-DAUER-1223).
+  agents/watchdog.py read the tool names from "<name>Arguments" blocks, Glama
+  stopped rendering them, and on six Mondays from 16.11. to 21.12.2026 nobody
+  compared the listing with the package. The watchdog looks once a week and
+  reports a blind check after 48 hours, so for this one on the second Monday.
+  This check runs the same reader every day and names a changed page the next
+  morning. A difference between listing and package is not judged here.

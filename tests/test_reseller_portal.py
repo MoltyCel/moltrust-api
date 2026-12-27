@@ -13,6 +13,7 @@ import pytest_asyncio
 import app.main as _m
 from app import reseller
 from app.reseller import ensure_reseller_tables, onboard_agent
+from tests.reseller_login import TOTP_KEY, with_code
 
 # Pin the whole module to ONE event loop. The app's startup (run once by the
 # module-scoped `app_module` fixture) allocates the global db_pool and starts
@@ -36,12 +37,14 @@ async def app_module():
 
 
 @pytest_asyncio.fixture(loop_scope="module")
-async def reseller_env(app_module):
+async def reseller_env(app_module, monkeypatch):
     """Factory for resellers + a raw client. Tracks and cleans every row it makes."""
     from httpx import AsyncClient, ASGITransport
 
+    monkeypatch.setenv("RESELLER_ADMIN_TOTP_KEY", TOTP_KEY)
     payers, logins, dids, tokens = [], [], [], []
     agents_created = []
+    agent_keys = {}
 
     async with _pool().acquire() as conn:
         await ensure_reseller_tables(conn)
@@ -87,7 +90,7 @@ async def reseller_env(app_module):
         # Retry past the transport artifact until a plausible token comes back
         # (a real token is ~43 chars; a corrupted response yields a short one).
         for _ in range(6):
-            r = await req("POST", "/reseller/login", json={"login": login, "password": password})
+            r = await with_code(lambda path, body: req("POST", path, json=body), login, password)
             if r is not None and r.status_code == 200:
                 tok = r.json().get("token")
                 if tok and len(tok) >= 40:
@@ -100,21 +103,37 @@ async def reseller_env(app_module):
         return did
 
     async def register_agent(did):
-        # Make a DID resolve as a real agent (active for billing). Cleaned up.
+        # Make a DID resolve as a real agent (active for billing), with its own
+        # API key, as a registered agent has. Cleaned up.
+        key = f"mt_tcres_{uuid.uuid4().hex}"
         async with _pool().acquire() as conn:
             await conn.execute(
                 "INSERT INTO agents (did, display_name, platform, agent_type) "
                 "VALUES ($1, $2, 'test', 'external') ON CONFLICT (did) DO NOTHING",
                 did, f"tc-{did[-8:]}",
             )
+            await conn.execute(
+                "INSERT INTO api_keys (key, email, owner_did) VALUES ($1, $2, $3)",
+                key, f"test+{did[-8:]}@test.local", did,
+            )
         agents_created.append(did)
+        agent_keys[did] = key
         return did
+
+    def onboard_headers(token, did):
+        # A registered agent is bound with its own key alongside the reseller token.
+        h = {"Authorization": f"Bearer {token}"}
+        if did in agent_keys:
+            h["X-API-Key"] = agent_keys[did]
+        return h
 
     env = type("Env", (), {
         "mk_reseller": staticmethod(mk_reseller),
         "login_token": staticmethod(login_token),
         "track_did": staticmethod(track_did),
         "register_agent": staticmethod(register_agent),
+        "onboard_headers": staticmethod(onboard_headers),
+        "agent_keys": agent_keys,
         "req": staticmethod(req),
         "client": client,
     })
@@ -130,6 +149,7 @@ async def reseller_env(app_module):
                 await conn.execute("DELETE FROM agent_payer WHERE did = $1", d)
                 await conn.execute("DELETE FROM payer_usage_meter WHERE did = $1", d)
             for d in agents_created:
+                await conn.execute("DELETE FROM api_keys WHERE owner_did = $1", d)
                 await conn.execute("DELETE FROM agents WHERE did = $1", d)
             for pr in payers:
                 await conn.execute("DELETE FROM reseller_accounts WHERE payer_ref = $1", pr)
@@ -184,10 +204,10 @@ async def test_tenant_isolation(reseller_env):
     a_dids = [await reseller_env.register_agent(reseller_env.track_did(_did())) for _ in range(3)]
     b_dids = [await reseller_env.register_agent(reseller_env.track_did(_did())) for _ in range(2)]
     for d in a_dids:
-        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers={"Authorization": f"Bearer {ta}"})
+        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers=reseller_env.onboard_headers(ta, d))
         assert r.status_code == 200, r.text
     for d in b_dids:
-        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers={"Authorization": f"Bearer {tb}"})
+        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers=reseller_env.onboard_headers(tb, d))
         assert r.status_code == 200, r.text
 
     ra = await reseller_env.req("GET", "/reseller/agents", headers={"Authorization": f"Bearer {ta}"})
@@ -409,7 +429,7 @@ async def test_suspend_keeps_all_data(reseller_env):
     dids = [await reseller_env.register_agent(reseller_env.track_did(_did())) for _ in range(2)]
     dids.append(reseller_env.track_did(_did()))  # one pending
     for d in dids:
-        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers={"Authorization": f"Bearer {ta}"})
+        r = await reseller_env.req("POST", "/reseller/agents", json={"did": d}, headers=reseller_env.onboard_headers(ta, d))
         assert r.status_code == 200, r.text
     pr = a["payer_ref"]
     snap_sql = {
@@ -460,7 +480,8 @@ async def test_reactivate_and_guards(reseller_env):
         actions = [x["action"] for x in await conn.fetch(
             "SELECT action FROM reseller_admin_audit WHERE target_payer_ref=$1 ORDER BY id", a["payer_ref"])]
     assert row["status"] == "active" and row["suspended_at"] is None and row["suspend_reason"] is None
-    assert actions == ["suspend", "reactivate"]
+    # The login above set up the second factor, which leaves a row of its own.
+    assert actions == ["suspend", "reactivate", "reseller_2fa_confirmed"]
     with pytest.raises(reseller.ResellerNotFound):
         await _suspend("pyr_does_not_exist_" + uuid.uuid4().hex[:6])
 

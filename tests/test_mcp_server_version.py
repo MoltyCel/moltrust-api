@@ -43,4 +43,4 @@ def test_mcp_http_switches_off_auto_registration_before_the_package_import():
 def test_requirements_and_lock_pin_the_same_package_version():
     req = _pin((ROOT / "requirements.txt").read_text())
     lock = _pin((ROOT / "requirements.lock").read_text())
-    assert req == lock == "1.3.3"
+    assert req == lock == "1.3.5"

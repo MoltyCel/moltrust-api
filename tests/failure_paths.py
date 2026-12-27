@@ -1831,7 +1831,8 @@ def test_an_accepted_draft_is_offered_with_both_buttons(monkeypatch, tmp_path):
     buttons = offered["reply_markup"]["inline_keyboard"][0]
     assert [b["text"] for b in buttons] == ["✅ Posten", "🗑 Verwerfen"]
     key = sy.linkedin_key(item)
-    assert buttons[0]["callback_data"] == f"li|post|{key}"
+    mark = sy.social_release.mark("linkedin", "a share with a figure: 17,000 events")
+    assert buttons[0]["callback_data"] == f"li|post|{key}|{mark}"
     assert len(buttons[0]["callback_data"]) <= 64
     assert lp.load_pending()[key]["text"].startswith("a share")
 
@@ -2875,8 +2876,6 @@ def _syn(monkeypatch, tmp_path, *, seen, items, counter=None, state_file=True):
         counter_path.write_text(json.dumps(counter))
     monkeypatch.setattr(sy, "STATE_FILE", str(state_path))
     monkeypatch.setattr(sy, "COUNTER_FILE", str(counter_path))
-    monkeypatch.setattr(sy, "SECRETS_FILE", str(tmp_path / "no-secrets"))
-    monkeypatch.setenv("SYNDICATE_ARMED", "1")
     monkeypatch.setattr(sy, "_RUN_POSTS", 0)
     monkeypatch.setattr(sy, "fetch_feed", lambda: items)
     monkeypatch.setattr(sy, "fetch_article_text", lambda u, limit=6000: "42 things")
@@ -2887,11 +2886,11 @@ def _syn(monkeypatch, tmp_path, *, seen, items, counter=None, state_file=True):
     monkeypatch.setattr(sy.voice_gate, "format_report", lambda r: "")
     monkeypatch.setattr(sy.x_meter, "reads_paused", lambda now=None: None)
     monkeypatch.setattr(sy, "write_heartbeat", lambda *a, **k: None)
-    monkeypatch.setattr(sy, "bluesky_mirror", lambda parts: [])
+    monkeypatch.setattr(sy.x_meter, "posting_paused", lambda: None)
     said, posted = [], []
     monkeypatch.setattr(sy, "send_telegram", lambda m, **k: said.append(m) or True)
-    monkeypatch.setattr(sy.x_post, "post_thread",
-                        lambda parts, **k: posted.append(parts) or ["1", "2"])
+    monkeypatch.setattr(sy.social_drafts, "offer", lambda source, channels, parts, **k:
+                        posted.append(parts) or "3F9A0C71DE")
     return sy, said, posted
 
 
@@ -2912,7 +2911,7 @@ def test_a_feed_item_older_than_48h_is_archive_not_news(monkeypatch, tmp_path):
     assert state["items"][old["guid"]]["status"] == "legacy_not_posted"
 
 
-def test_a_fresh_item_still_posts(monkeypatch, tmp_path):
+def test_a_fresh_item_goes_before_lars(monkeypatch, tmp_path):
     new = _feed_item("https://moltrust.ch/blog/new.html", 2)
     sy, said, posted = _syn(monkeypatch, tmp_path, seen=[], items=[new])
     assert sy.run() == 0
@@ -2966,33 +2965,26 @@ def test_a_closed_x_breaker_stops_syndication(monkeypatch, tmp_path):
 
 
 def test_syndication_writes_are_booked_on_the_meter():
-    """x_post books every write under its kind; syndication posts as kind=syndication."""
+    """x_post books every write under its kind; a released draft posts as its source."""
     import inspect
     from agents import syndicate as sy, x_post
+    from app import social_drafts
     assert "x_meter.record_write(tid, text, source=kind)" in inspect.getsource(x_post.post)
-    assert 'post_thread(parts, kind="syndication")' in inspect.getsource(sy)
+    assert 'kind=record["source"]' in inspect.getsource(social_drafts._publish_x)
+    assert 'social_drafts.offer("syndication"' in inspect.getsource(sy)
 
 
-def test_a_closed_x_breaker_holds_the_weekly_proof_post(monkeypatch, tmp_path):
-    """2026-10-08: proof_post is a standing pipeline under the same conditions
-    as syndication, the breaker included."""
+@pytest.mark.parametrize("modul,quelle", [("proof_post", "proof"), ("herald_v3", "digest")])
+def test_the_x_pipelines_reach_x_only_through_a_released_draft(modul, quelle):
+    """2026-10-08: proof and digest waited for the X breaker before they posted.
+    Since ops SOCIAL-FREIGABE-1226 they post nothing themselves; the breaker is
+    asked where the released draft goes out (tests/test_social_drafts.py)."""
+    import importlib
     import inspect
-    from agents import proof_post as pp
-    src = inspect.getsource(pp.run)
-    i_break, i_post = src.index("x_meter.reads_paused()"), src.index("x_post.post(")
-    assert i_break < i_post, "the breaker check has to come before the post"
-    assert "not posting" in src[i_break:i_post]
-
-
-def test_a_closed_x_breaker_holds_the_herald_digest():
-    """2026-10-08: the digest is a standing pipeline under the same conditions
-    as syndication and the weekly proof, the breaker included."""
-    import inspect
-    from agents import herald_v3 as h
-    src = inspect.getsource(h.run_digest)
-    i_break, i_post = src.index("x_meter.reads_paused()"), src.index("x_post.post_thread(")
-    assert i_break < i_post, "the breaker check has to come before the post"
-    assert "not posting" in src[i_break:i_post]
+    import re
+    src = inspect.getsource(importlib.import_module(f"agents.{modul}"))
+    assert "x_post.post" not in src and "x_post.upload" not in src
+    assert re.search(rf'social_drafts\.offer\(\s*"{quelle}"', src)
 
 
 # ── 17. deploy.sh checks itself against the repository (2026-10-08) ──
@@ -3003,6 +2995,7 @@ def test_a_closed_x_breaker_holds_the_herald_digest():
 
 import pathlib as _pl
 import subprocess as _sp
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 _DEPLOY_SH = _pl.Path(__file__).resolve().parents[1] / "ops" / "deploy" / "deploy.sh"
 

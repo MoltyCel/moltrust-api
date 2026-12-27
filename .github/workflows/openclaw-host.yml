@@ -1,0 +1,73 @@
+# @moltrust/openclaw-plugin inside a real OpenClaw gateway.
+#
+# Origin: 23.12.2026, ops DEFEKT-OPENCLAW-HOST-1223. 2.0.0-alpha.3 was green in
+# its own suite and in e-openclaw-gate-blocks-withheld, and gated nothing: the
+# host had changed which plugins it starts and which tools it accepts, and no
+# check of ours ever started a host. This job packs the plugin, installs it the
+# way a user does (`openclaw plugins install`), starts one gateway on 127.0.0.1
+# and calls a payment tool and an inbound message against a stub of
+# GET /skill/trust-score. See moltrust-openclaw-v2/tests/host/host-lab.mjs.
+#
+# Two hosts: the oldest version the package declares (openclaw.compat.pluginApi)
+# and npm's `latest`. Weekly as well as per pull request, because the defect
+# came from a host release and not from a change in this repository.
+#
+# Read-only token, no secrets, no call to api.moltrust.ch.
+
+name: openclaw-host
+
+on:
+  pull_request:
+    paths:
+      - moltrust-openclaw-v2/**
+      - .github/workflows/openclaw-host.yml
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-host-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gateway:
+    name: gate holds in the gateway (${{ matrix.host }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [oldest-declared, latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: build and pack the plugin
+        working-directory: moltrust-openclaw-v2
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack"
+      - name: install the host
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          version=latest
+          if [ "$HOST" = oldest-declared ]; then
+            version=$(node -p '(require("./moltrust-openclaw-v2/package.json").openclaw.compat?.pluginApi ?? ">=latest").slice(2)')
+          fi
+          mkdir -p "$RUNNER_TEMP/host" && cd "$RUNNER_TEMP/host"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "openclaw@$version"
+      - name: run the gate inside the gateway
+        run: |
+          tgz=$(ls "$RUNNER_TEMP"/pack/*.tgz)
+          node moltrust-openclaw-v2/tests/host/host-lab.mjs \
+            "$RUNNER_TEMP/host/node_modules/openclaw" "npm-pack:$tgz" "$RUNNER_TEMP/state"

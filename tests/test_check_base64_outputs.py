@@ -95,10 +95,32 @@ def test_the_exemption_an_entry_names_exists(place):
         assert name in main._PUBLIC_ENVELOPE_TYPES
     elif kind == "verbatim":
         assert name in main._VERBATIM_PATHS
-    elif kind == "live":
-        assert name in check.PUBLISHED
     else:
         assert kind == "none"
+
+
+def test_a_published_key_that_goes_through_the_filter_is_found():
+    """Without its path in _VERBATIM_PATHS the registry key depends on a lucky draw."""
+    path, place = "/.well-known/registry-key.json", "app/registry_keys.py::get_public_jwk"
+    src = (_ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert check.check_verbatim(DECLARED, check.verbatim_paths(src)) == []
+    assert src.count(f'    "{path}",\n') == 1
+    # A path that is only commented out does not count.
+    without = src.replace(f'    "{path}",\n', f'    # "{path}",\n')
+    problems = check.check_verbatim(DECLARED, check.verbatim_paths(without))
+    assert len(problems) == 1 and problems[0].startswith(f"{place}: {path} ")
+
+
+def test_a_reach_that_relies_on_the_key_in_use_is_refused():
+    place = "app/registry_keys.py::get_public_jwk"
+    entry = {**DECLARED[place], "reach": "live:/.well-known/registry-key.json"}
+    problems = check.compare(check.find(SOURCES), {**DECLARED, place: entry})
+    assert problems == [f"{place}: reach or why is missing"]
+
+
+def test_a_main_without_the_set_is_no_pass():
+    with pytest.raises(ValueError):
+        check.verbatim_paths("_OTHER = frozenset({'/x'})\n")
 
 
 def _answers(text="{}", status=200):
