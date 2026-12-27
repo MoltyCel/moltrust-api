@@ -1,4 +1,4 @@
-"""Test fixtures — load secrets from .moltrust_secrets, provide DB connection."""
+"""Test fixtures — stand-ins for secrets, a DB connection."""
 import asyncio
 import os
 import pytest
@@ -9,21 +9,10 @@ import sys
 # --- Secrets -------------------------------------------------------------------
 # Until 2026-10-08 this loaded every line of ~/.moltrust_secrets into the test
 # process: 103 entries, the Base wallet key, the registry signing key, Stripe
-# live, the X and Telegram tokens among them, although the suite needs one real
-# value. Now only the allowlist below is read from the file, and everything the
-# app requires at import gets a stand-in that cannot reach anything real.
-SECRETS = "/home/moltstack/.moltrust_secrets"
-SECRETS_ALLOWLIST = (
-    "MOLTSTACK_DB_PW",  # the sandbox database authenticates with it
-)
-if os.path.exists(SECRETS):
-    for line in open(SECRETS):
-        line = line.strip()
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            k = k.strip()
-            if k in SECRETS_ALLOWLIST:
-                os.environ.setdefault(k, v.strip('"').strip("'"))
+# live, the X and Telegram tokens among them. Until 2026-12-27 it still read the
+# database password; the role has none any more, the sandbox recognises our
+# account on the local socket. Now the file is not read at all, and everything
+# the app requires at import gets a stand-in that cannot reach anything real.
 
 # The registry signs credentials and agent cards. Tests sign with a key made for
 # this process, so no test output can carry a signature by the real registry key.
@@ -85,8 +74,7 @@ os.environ["MOLTRUST_NACHTRUHE_JETZT"] = "2026-12-24T11:00:00Z"
 # pool (app.main startup) and the per-module test connections read DB_NAME, so
 # setting it here — before any of them import — redirects everything. The 402 /
 # insufficient-credit INSERTs in the credit middleware would otherwise land in
-# the live audit table (paid for: ~20 leaked rows on 2026-06-17). Requires a
-# `localhost:5432:moltstack_sandbox:moltstack:*` line in ~/.pgpass.
+# the live audit table (paid for: ~20 leaked rows on 2026-06-17).
 os.environ.setdefault("DB_NAME", "moltstack_sandbox")
 
 # Hard guard: refuse to run against the live DB unless explicitly acknowledged,
@@ -189,11 +177,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 @pytest_asyncio.fixture
 async def test_db():
     """Live DB connection, cleaned up after test (deletes any caep_events with did starting did:moltrust:test_)."""
-    conn = await asyncpg.connect(
-        host="localhost",
-        database=os.getenv("DB_NAME", "moltstack"),
-        user="moltstack",
-    )
+    from app.db_login import db_login
+    conn = await asyncpg.connect(**db_login())
     # Pre-clean (in case prior failed test left rows)
     await conn.execute(
         "DELETE FROM caep_events WHERE did LIKE 'did:moltrust:test_%'"
