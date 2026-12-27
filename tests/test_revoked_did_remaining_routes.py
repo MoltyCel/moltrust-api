@@ -160,9 +160,10 @@ async def _stored_envelope(issuer):
         "fetchrow",
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
-        "VALUES ($1, $2, 'sig', '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, $3, '1.0', '1.0', $4) "
+        "VALUES ($1, $2, 'sig', '{}'::jsonb, '[]'::jsonb, $5::jsonb, $3, '1.0', '1.0', $4) "
         "RETURNING aae_ref, aae_id",
-        f"test:vc:rr{uuid.uuid4().hex[:10]}", issuer, b"sc-" + raw, raw)
+        f"test:vc:rr{uuid.uuid4().hex[:10]}", issuer, b"sc-" + raw, raw,
+        json.dumps({"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}))
 
 
 def _evaluate_body(did, env):

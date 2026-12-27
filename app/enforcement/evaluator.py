@@ -193,21 +193,36 @@ async def _eval_single_use(validity: dict, mandate_ref: str | None, conn) -> Opt
     return _verdict(t, DENY, "single_use already consumed", 1, cnt, 1 - cnt)
 
 
-def _eval_validity_window(validity: dict, now: datetime) -> Optional[dict]:
+VALIDITY_BOUND_MISSING = "validity_bound_missing"
+
+
+def _eval_validity_window(validity: dict, now: datetime) -> dict:
+    """§5 step 3 over validity.not_before and validity.not_after, both REQUIRED (-03 §2.4).
+
+    Submit refuses an AAE without one of them since ops FIX-AAE-VALIDITY-END-1227; until
+    then it stored one that was not delegated. Such an envelope is denied here: the signed
+    bytes name no bound and nobody but the issuer can add one. Class O through
+    "fail-closed", because the agent did not leave it out.
+    """
     nb, na = validity.get("not_before"), validity.get("not_after")
     t = "validity"
+    window = {"not_before": nb, "not_after": na}
+    missing = " and ".join(f"validity.{name}" for name, value in window.items() if value is None)
+    if missing:
+        return _verdict(t, DENY, f"{missing} missing, but required -> fail-closed; have the AAE "
+                        "issued again under a new id with a complete validity window",
+                        window, now.isoformat(), code=VALIDITY_BOUND_MISSING)
     def _parse(x):
         return datetime.fromisoformat(x.replace("Z", "+00:00"))
     try:
-        if nb is not None and now < _parse(nb) - CLOCK_SKEW:
+        # The skew goes to the clock: added to a bound in year 9999 it leaves the calendar.
+        if now + CLOCK_SKEW < _parse(nb):
             return _verdict(t, DENY, "not yet valid (not_before)", nb, now.isoformat())
-        if na is not None and now > _parse(na) + CLOCK_SKEW:
+        if now - CLOCK_SKEW > _parse(na):
             return _verdict(t, DENY, "expired (not_after)", na, now.isoformat())
     except Exception:
-        return _verdict(t, DENY, "validity window unparseable", {"not_before": nb, "not_after": na})
-    if nb is None and na is None:
-        return None
-    return _verdict(t, ALLOW, "within validity window", {"not_before": nb, "not_after": na}, now.isoformat())
+        return _verdict(t, DENY, "validity window unparseable", window)
+    return _verdict(t, ALLOW, "within validity window", window, now.isoformat())
 
 
 # validFrom of the credential (-03 §2.4): the AAE does not count before the later of
@@ -618,10 +633,9 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                         for c in constraints:
                             evaluations.append(await _dispatch_constraint(c, action_context, conn, mandate_ref))
                         vw = _eval_validity_window(validity, now)
-                        if vw is None or vw["verdict"] == ALLOW:  # one verdict of type validity
+                        if vw["verdict"] == ALLOW:  # one verdict of type validity
                             vw = _eval_stored_valid_from(env["raw_canonical"], now) or vw
-                        if vw:
-                            evaluations.append(vw)
+                        evaluations.append(vw)
                         rc = await _eval_revocation_check(
                             validity, env["aae_id"], _subject_did(env["raw_canonical"]))
                         if rc:

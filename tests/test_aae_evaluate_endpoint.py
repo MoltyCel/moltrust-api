@@ -10,6 +10,9 @@ import uuid
 
 import asyncpg
 
+# validity needs both bounds (draft -03 §2.4); a test names only what it is about.
+WINDOW = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}
+
 
 async def _make_envelope(*, constraints=None, validity=None, aae_id=None):
     aae_id = aae_id or f"test:vc:ev{uuid.uuid4().hex[:10]}"
@@ -21,7 +24,8 @@ async def _make_envelope(*, constraints=None, validity=None, aae_id=None):
             "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
             "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
             "RETURNING aae_ref, aae_id",
-            aae_id, json.dumps(constraints or []), json.dumps(validity or {}), b"sc-" + raw, raw)
+            aae_id, json.dumps(constraints or []), json.dumps({**WINDOW, **(validity or {})}),
+            b"sc-" + raw, raw)
     finally:
         await conn.close()
     return row["aae_ref"], row["aae_id"]

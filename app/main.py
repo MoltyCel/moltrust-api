@@ -11346,6 +11346,7 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
     "ancestor_jws": ["<compact JWS>", ...]}. The challenge nonce comes from
     POST /vc/aae/challenge and is single-use. `ancestor_jws` carries the parent
     AAEs of a delegated envelope inline; retrieval over delegator_aae_uri is deferred.
+    validity.not_before and validity.not_after are required, RFC 3339 with offset.
     422 invalid/unverifiable, 409 single_use collision. The revocation_check of every
     ancestor is looked up: 422 with `code` ancestor_revoked or
     ancestor_revocation_unknown, and the id of that AAE in `ancestor`. Before the
