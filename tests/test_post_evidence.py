@@ -134,6 +134,8 @@ def test_every_fact_names_a_source_and_every_topic_known_facts():
         assert pe._sentence_problems(fact["text"], [name], pe.register()[0]) == [], name
     for topic, ids in raw["topics"].items():
         assert len(ids) >= 4 and set(ids) <= set(raw["facts"]), topic
+        # voice_gate g2f wants a number in every post, and it can only come from here.
+        assert any(c.isdigit() for i in ids for c in raw["facts"][i]["text"]), topic
 
 
 def _pages(monkeypatch, pages):

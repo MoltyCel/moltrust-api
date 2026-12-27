@@ -81,7 +81,7 @@
       "route": "GET /trust/gate/{did}"
     },
     "record-leaf": {
-      "text": "To check an interaction record, MolTrust computes its hash again from the fields of the record and compares it with the stored hash that went into the anchor.",
+      "text": "To check an interaction record, MolTrust computes its SHA-256 hash again from the fields of the record and compares it with the stored hash that went into the anchor.",
       "ours": true,
       "code": {"path": "app/provenance/ipr.py", "symbol": "leaf_reproduces"},
       "route": "POST /vc/ipr/verify"
@@ -118,6 +118,12 @@
       "code": {"path": "app/main.py", "symbol": "VERIFY_CHAIN_CHECKS", "value": {"registered": "checked", "agentNotRevoked": "checked", "delegationRecord": "checked", "delegationNotRevoked": "checked"}},
       "route": "POST /credentials/verify-chain"
     },
+    "chain-size": {
+      "text": "MolTrust refuses a delegation chain of more than 8 agents before it looks at a single link.",
+      "ours": true,
+      "code": {"path": "app/main.py", "symbol": "check_delegation_depth"},
+      "route": "POST /credentials/verify-chain"
+    },
     "chain-depth": {
       "text": "The parent sets a maximum depth, and MolTrust marks a link beyond that depth as invalid.",
       "ours": true,
@@ -144,7 +150,7 @@
     "a verified credential and the truth of its claims": ["vc-tamper", "vc-truth", "vc-direct-trust", "registration-8004", "capabilities-8004", "revocation-public"],
     "what to answer when there is no score yet": ["sybil-8004", "score-withheld", "gate-withheld", "gate-unknown", "gate-minimum"],
     "how a changed record is found after anchoring": ["record-leaf", "record-proof", "record-mismatch", "log-append", "log-detect"],
-    "what is checked in a delegation chain": ["chain-links", "chain-record", "chain-depth", "chain-limit", "revocation-public"],
+    "what is checked in a delegation chain": ["chain-size", "chain-links", "chain-record", "chain-depth", "chain-limit", "revocation-public"],
     "why agent keys use Ed25519": ["eddsa-size", "eddsa-deterministic", "register-signature", "register-derived"]
   }
 }
