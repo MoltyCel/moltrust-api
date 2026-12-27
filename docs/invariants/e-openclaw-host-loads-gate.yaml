@@ -19,7 +19,7 @@ erwartung:
   operator: contains
   wert: "openclaw-host=gates;"
 detail_aus_wert: true
-schweregrad: warn
+schweregrad: fail
 autofix: none
 deckel: 0
 herkunft: >
@@ -36,8 +36,11 @@ herkunft: >
   hook functions itself. Fixed in 2.0.0-alpha.4. The install cases come from an
   external report of 24.12.2026 (ops DEFEKT-OPENCLAW-1224): skills, bundles
   and packages without a name passed installAllowlist and installBlocklist in
-  2.0.0-alpha.3, because the hook read fields the host does not fill in. This check is warn until that
-  version is `latest` on npm and becomes fail with it, as its sibling did
-  after 2.0.0-alpha.3. A rule the host adds later is caught by
+  2.0.0-alpha.3, because the hook read fields the host does not fill in. The
+  check ran at warn until 2.0.0-alpha.4 was on npm (published 27.12.2026
+  10:32Z, latest and alpha, gitHead 8948d279; probe that day:
+  "openclaw-host=gates; 3 tools, calls, messages and installs,
+  2.0.0-alpha.4"). Since then it is fail and guards the published package
+  against a regression. A rule the host adds later is caught by
   .github/workflows/openclaw-host.yml, which runs the plugin in a real gateway
   every week.

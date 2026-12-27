@@ -1,6 +1,6 @@
 # Changelog — @moltrust/openclaw-plugin
 
-## 2.0.0-alpha.4
+## 2.0.0-alpha.4 — 2026-12-27
 
 Tested inside a running gateway on OpenClaw 2026.11.34, 2026.12.18 and
 2026.12.21.
