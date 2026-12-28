@@ -83,6 +83,34 @@ def test_one_shared_thing_is_one_finding(host, change, words):
     assert words in found[0]
 
 
+# The form of the grant on brands in MoltGuard's role file since 27.12.2026.
+TWO_LINES = """GRANT SELECT, INSERT, UPDATE (domain_challenge, domain_checked_at,
+  proven_domain) ON brands TO moltguard;
+"""
+BRANDS = [["brands", "SELECT", "id"], ["brands", "INSERT", "id"], ["brands", "UPDATE", "domain_challenge"],
+          ["brands", "UPDATE", "domain_checked_at"], ["brands", "UPDATE", "proven_domain"]]
+
+
+def test_a_grant_over_two_lines_counts(host):
+    cma.ROLE_FILE.write_text(ROLE_FILE + TWO_LINES)
+    host["rights"] = RIGHTS + BRANDS
+    assert cma.findings(DEADLINE) == []
+    host["rights"] = RIGHTS + BRANDS[:-1]
+    assert cma.findings(DEADLINE) == ["role moltguard lacks UPDATE on brands.proven_domain, apply the role file"]
+
+
+@pytest.mark.parametrize("grant", [
+    "GRANT SELECT ON public.brands TO moltguard;",
+    "GRANT SELECT ON brands, products TO moltguard;",
+    "grant select on brands to moltguard;",
+])
+def test_a_grant_the_check_cannot_read_is_unreadable(host, capsys, grant):
+    """Passed over, it would make a right the file grants look like one too many."""
+    cma.ROLE_FILE.write_text(ROLE_FILE + grant + "\n")
+    assert cma.main() == 2
+    assert "cannot read" in capsys.readouterr().out
+
+
 def test_an_open_secrets_file_is_found(host):
     host["secrets"].chmod(0o640)
     assert "open to other accounts" in cma.findings(DEADLINE)[0]

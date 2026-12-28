@@ -83,9 +83,19 @@ def ask(sql: str) -> list[list[str]]:
 
 
 def granted(role_sql: str) -> dict[tuple[str, str], set[str] | None]:
-    """(table, right) -> the columns the file grants, None for the whole table."""
+    """(table, right) -> the columns the file grants, None for the whole table.
+
+    A grant may take several lines. One that this cannot read has no answer: left
+    out, it would make a right the file grants look like one too many.
+    """
     out: dict[tuple[str, str], set[str] | None] = {}
-    for rights, table in re.findall(r"^GRANT\s+(.+?)\s+ON\s+(\w+)\s+TO\s+moltguard;", role_sql, re.M):
+    for grant in re.findall(r"^GRANT\b[^;]*;", role_sql, re.M | re.I):
+        if grant == "GRANT USAGE ON SCHEMA public TO moltguard;":
+            continue
+        read = re.fullmatch(r"GRANT\s+(.+?)\s+ON\s+(\w+)\s+TO\s+moltguard;", grant, re.S)
+        if not read:
+            raise Unreadable(f"{ROLE_FILE}: cannot read {' '.join(grant.split())}")
+        rights, table = read.groups()
         for right, columns in re.findall(r"([A-Z]+)(?:\s*\(([^)]*)\))?", rights):
             out[table, right] = {c.strip() for c in columns.split(",")} if columns else None
     if not out:
