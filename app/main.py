@@ -12060,6 +12060,10 @@ async def ipr_status(ipr_id: str):
 @app.post("/vc/ipr/verify", tags=["Output Provenance"])
 async def ipr_verify(request: Request):
     """Verify an IPR: check signature, anchor, and Merkle proof."""
+    from app.provenance.anchor import replay_proof
+    from app.provenance.ipr import leaf_reproduces, signature_covers_record, signing_keys
+    from app.provenance.reconcile import record_chain_status
+
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -12071,6 +12075,7 @@ async def ipr_verify(request: Request):
     try:
         async with db_pool.acquire() as conn:
             record = await get_ipr(conn, ipr_id)
+            keys = await signing_keys(conn, record) if record else []
     except InvalidIprId as e:
         raise HTTPException(400, str(e))
 
@@ -12081,9 +12086,6 @@ async def ipr_verify(request: Request):
     # column. Neither says the proof is correct, and a record whose content
     # changed after anchoring passed both. The proof is now replayed and the
     # leaf recomputed from the record's own fields.
-    from app.provenance.ipr import leaf_reproduces
-    from app.provenance.anchor import replay_proof
-
     anchored = record.get("anchor_status") == "anchored"
     leaf_ok = leaf_reproduces(record)
     proof_ok = replay_proof(record.get("merkle_proof"))
@@ -12091,11 +12093,23 @@ async def ipr_verify(request: Request):
     if leaf_ok is False and not integrity:
         integrity = "integrity_mismatch"
 
-    # The agent's signature is checked at intake against the key on record
-    # (POST /vc/ipr/submit); rows from before that check carry no timestamp and
-    # are not reported as verified.
-    signature_ok = record.get("signature_verified_at") is not None
+    # The agent's signature is checked at intake (POST /vc/ipr/submit) and here
+    # again over the fields as they are now; rows from before the intake check
+    # carry no timestamp and are not reported as verified.
+    signature_ok = signature_covers_record(record, keys)
     verified = bool(anchored and leaf_ok and proof_ok and signature_ok and not integrity)
+    # What the database says about its own anchor counts only if the
+    # transaction carries the root the proof leads to. Asked last, and only
+    # when the answer depends on it.
+    chain_status = "not_checked"
+    if verified:
+        chain_status = await record_chain_status(record)
+        if chain_status == "unknown":
+            raise HTTPException(503, "The anchor transaction could not be read from Base; "
+                                     "no verdict without it. Try again later.")
+        if chain_status == "mismatch":
+            integrity = "integrity_mismatch"
+        verified = chain_status == "confirmed"
     checks = {
         "exists": True,
         "anchored": anchored,
@@ -12105,6 +12119,7 @@ async def ipr_verify(request: Request):
         "leaf_matches_record": leaf_ok,
         "merkle_proof_replays": proof_ok,
         "anchor_tx": record.get("anchor_tx"),
+        "chain_status": chain_status,
     }
     if integrity:
         checks["integrity_status"] = integrity

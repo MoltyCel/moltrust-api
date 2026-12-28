@@ -88,6 +88,8 @@ else:
     raise SystemExit("ENSURE_TABLE_SQL not found in app/provenance/ipr.py")
 PY
 q -f migrations/2026-09-20_ipr_immutability.sql || true
+# The guard of that file as it is today; the app runs this at startup too.
+q -v ON_ERROR_STOP=1 -f app/sql/ipr_once_anchored.sql
 # The tables live has and no other migration creates (agent_delegations,
 # swarm_seeds, request_log among them), generated from the live schema on
 # 2026-10-08 and idempotent. It runs before anything else creates request_log:
