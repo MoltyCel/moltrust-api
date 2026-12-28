@@ -4,6 +4,22 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-AAE-VALIDITY-END-1227 — an AAE needs a start and an end
+
+Live since 27.12.2026 (23:55 UTC):
+
+- `POST /vc/aae/submit`: `validity.not_before` and `validity.not_after` are
+  required, as in draft-kroehl-agentic-trust-aae-03 §2.4. Without one of them, or
+  with a value that is no RFC 3339 timestamp with offset, the answer is `422` and
+  names the member. `null` counts as absent. Until now an AAE without a
+  delegation chain was stored without them.
+- `POST /vc/aae/evaluate`: an AAE stored without one of them gets `DENY` with
+  `code: validity_bound_missing` in the evaluation of type `validity`. Until now
+  the missing bound was skipped, and an AAE without `not_after` never ended. Have
+  such an AAE issued again under a new id with both members.
+- `not_after: "9999-12-31T23:59:59Z"` is accepted as an end. Until now evaluate
+  denied it as unparseable.
+
 ## Live with the deploy of ops KLASSEN-SWEEP-1219 — one spelling per wallet and DID, finite numbers, and a bridge signature that names the external DID
 
 Live since 27.12.2026:
