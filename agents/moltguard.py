@@ -321,7 +321,8 @@ def put_before_lars(title, paragraphs, facts, submolt: str) -> tuple[str | None,
     return draft_id, why
 
 
-def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: str) -> bool:
+def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: str) -> str | None:
+    """The id Moltbook gave the post, visible or not, or None when it took nothing."""
     body = {
         "submolt_name": submolt,
         "title": title[:300],
@@ -336,9 +337,9 @@ def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: st
         log.info(f"Posted! ID: {post_id}, verification: {'OK' if solved else 'FAILED'}")
         # Update state file for watchdog
         _update_state(title)
-        return True
+        return post_id
     log.error("Failed to post to Moltbook")
-    return False
+    return None
 
 
 # ---------------------------------------------------------------------------

@@ -354,11 +354,19 @@ def _publish_moltbook(record: dict) -> list[str]:
         import moltguard
         moltguard.init_keys()
         with httpx.Client() as client:
-            ok = moltguard.post_to_moltbook(client, record["title"], content, target["submolt"])
-        return ["https://www.moltbook.com/u/moltguard_v1"] if ok else []
-    import moltbook_poster
-    post_id = moltbook_poster.create_post(target["submolt"], record["title"], content)
-    return [f"https://www.moltbook.com/post/{post_id}"] if post_id else []
+            post_id = moltguard.post_to_moltbook(client, record["title"], content, target["submolt"])
+    else:
+        import moltbook_poster
+        post_id = moltbook_poster.create_post(target["submolt"], record["title"], content)
+    if not post_id:
+        return []
+    # An id only says that Moltbook filed the post, not that anybody sees it.
+    url = f"https://www.moltbook.com/post/{post_id}"
+    from lib import moltbook_visible
+    hidden = moltbook_visible.problem(post_id)
+    if hidden:
+        raise NotPosted(f"{hidden}, {url}")
+    return [url]
 
 
 PUBLISHERS = {"x": _publish_x, "bluesky": _publish_bluesky, "moltbook": _publish_moltbook}

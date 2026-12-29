@@ -66,3 +66,11 @@ Draft with `social_drafts.offer()`, add a publisher to `social_drafts.PUBLISHERS
 if the channel is new, and ask `refusal()` in the function that sends. Upvotes on
 Moltbook publish no text and are not covered. dev.to and GitHub Discussions have
 no publisher: `scripts/devto_publish.sh --draft` uploads unpublished.
+
+## What „gepostet“ means on Moltbook
+
+Moltbook gives a new post an id and hides it until a challenge is answered.
+`app/social_drafts.py` therefore reads the post without a key
+(`lib/moltbook_visible.py`) and reports it as posted only when its
+`verification_status` is `verified` and it is neither deleted nor marked as
+spam. Otherwise Lars reads why, with the link, and there is no second attempt.
