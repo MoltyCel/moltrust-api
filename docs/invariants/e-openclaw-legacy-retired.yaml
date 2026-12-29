@@ -23,6 +23,10 @@ herkunft: >
   /skill/trust-score does not return. Neither was deprecated, while
   @moltrust/openclaw-plugin 2.0.0-alpha.2 carried "Not maintained. Use
   @moltrust/openclaw instead" since 16.11.2026: the notice led from the
-  maintained package to the abandoned one. A version published later under the old name
-  turns this red as well, as does deprecating the successor's latest.
-  e-openclaw-gate-blocks-withheld checks that the successor's gate blocks.
+  maintained package to the abandoned one. On 27.12.2026 all four versions of
+  the old package were deprecated in favour of @moltrust/openclaw-plugin;
+  probe on 29.12.2026: "openclaw-legacy=retired; 4 versions deprecated,
+  @moltrust/openclaw-plugin latest 2.0.0-alpha.4". A version published later
+  under the old name turns this red as well, as does deprecating the
+  successor's latest. e-openclaw-gate-blocks-withheld and
+  e-openclaw-host-loads-gate check that the successor's gate blocks.
