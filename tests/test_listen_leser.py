@@ -409,6 +409,15 @@ def test_a_call_the_model_misses_goes_out_a_reply_to_it_does_not(con):
     assert "draft-y" not in text
 
 
+def test_a_call_for_review_of_a_charter_goes_out_without_a_date(con):
+    """Found in the replay: ICON, 14.12.2026, a call Lars answered; the reader gave it 12 points."""
+    L.aufnehmen(con, [post("f", "[ICON] Call for review on ICON Draft Charter Proposal", liste="icon"),
+                      post("n", "Call for review of the interop table", liste="icon"),
+                      post("r", "Re: Charter discussion", liste="icon")], JETZT)
+    _, (text,) = lauf(con, Modell(lesen=lambda b: [urteil(i, False) for i in range(1, len(b) + 1)]))
+    assert "1 Fristsache" in text and "Charter-Frist [icon] [ICON] Call for review" in text
+
+
 def test_a_reminder_does_not_repeat_a_deadline(con):
     L.aufnehmen(con, [post("f", "WGLC draft-x", text=WGLC)], JETZT)
     lauf(con, _frist_modell())

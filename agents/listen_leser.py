@@ -94,7 +94,7 @@ FRIST_ARTEN = {
 # Backstop: a new thread with one of these subjects is a deadline even if the
 # model does not say so.
 _FRIST_BETREFF = re.compile(r"(?i)\b(call for adoption|adoption call|(working group |wg )?last call|wglc"
-                            r"|call for consensus|cfc)\b")
+                            r"|call for consensus|cfc|call for (review|comments?)\b.*\bcharter)\b")
 
 ABSENDER = "info@moltrust.ch"       # identity for the scan; Lars sends from his own mailbox
 NAME_LARS = re.compile(r"\bkroehl\b", re.I)
@@ -498,7 +498,8 @@ def _urteil_ablegen(con, z, u: dict, jetzt: dt.datetime) -> None:
                  int(alle and u["punkte"] >= PUNKTE_MIN), z["schluessel"]))
     fristen = list(u["fristen"])
     if not fristen and _FRIST_BETREFF.search(z["betreff"] or "") and not ist_antwort(z["betreff"]):
-        art = "adoption_call" if "adoption" in z["betreff"].lower() else "last_call"
+        betreff = z["betreff"].lower()
+        art = "adoption_call" if "adoption" in betreff else "charter" if "charter" in betreff else "last_call"
         fristen = [{"art": art, "datum": "", "zitat": "", "worum": u["worum"],
                     "zu_tun": "Frist im Beitrag nachsehen."}]
     for f in fristen:
