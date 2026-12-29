@@ -74,7 +74,7 @@ PUNKTE_MIN = 60
 UMSCHREIBEN_MAX = 2
 FRIST_TAGE = 5              # a deadline this close goes out in either run
 KANDIDAT_TAGE = 7           # an older post is no longer answered
-FADEN_RUHE_TAGE = 7         # a thread Lars has seen is not proposed again within a week
+FADEN_RUHE_TAGE = 7         # a thread Lars has a draft for is not proposed again within a week
 
 NEU_JE_ANRUF = 8
 BEITRAG_ZEICHEN = 200_000   # a longer post is cut and the report says so
@@ -869,8 +869,9 @@ def _vorlagen_bauen(con, *, jetzt, **kw) -> None:
         elif fk in geprueft:
             weg(z, "ein anderer Beitrag des Fadens wurde in diesem Lauf geprüft")
         elif con.execute("SELECT 1 FROM vorlagen v JOIN beitraege b USING (schluessel)"
-                         " WHERE b.liste=? AND b.kern=? AND v.angelegt>?", (*fk, ruhe)).fetchone():
-            weg(z, f"der Faden lag Lars in den letzten {FADEN_RUHE_TAGE} Tagen vor")
+                         " WHERE b.liste=? AND b.kern=? AND v.angelegt>?"
+                         " AND json_extract(v.inhalt, '$.ok')", (*fk, ruhe)).fetchone():
+            weg(z, f"zu dem Faden lag Lars in den letzten {FADEN_RUHE_TAGE} Tagen ein Entwurf vor")
         elif frei <= 0 or len(geprueft) >= PRUEFUNGEN_MAX:
             continue                                # stays a candidate for tomorrow
         else:

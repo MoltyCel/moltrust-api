@@ -435,6 +435,19 @@ def test_a_call_for_review_of_a_charter_goes_out_without_a_date(con):
     assert "1 Fristsache" in text and "Charter-Frist [icon] [ICON] Call for review" in text
 
 
+def test_a_deadline_without_a_draft_does_not_silence_its_thread(con):
+    """ICON charter thread in the replay: called on 14.12., a post worth an answer on 16.12."""
+    L.aufnehmen(con, [post("f", "WGLC draft-x")], JETZT)
+    lauf(con, Modell(lesen=lambda b: [urteil(1, False)]))
+    spaeter = JETZT + dt.timedelta(days=1)
+    L.aufnehmen(con, [post("a", "Re: WGLC draft-x")], spaeter)
+    _, texte = lauf(con, Modell(), jetzt=spaeter)
+    assert "1 Antwortvorlage" in texte[0]
+    dritter = JETZT + dt.timedelta(days=2)
+    L.aufnehmen(con, [post("b", "Re: WGLC draft-x")], dritter)
+    assert lauf(con, Modell(), jetzt=dritter)[1] == []
+
+
 def test_a_reminder_does_not_repeat_a_deadline(con):
     L.aufnehmen(con, [post("f", "WGLC draft-x", text=WGLC)], JETZT)
     lauf(con, _frist_modell())
