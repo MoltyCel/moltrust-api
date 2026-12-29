@@ -297,7 +297,8 @@ verifiers:
     function: ipr_verify
     signed: []
     trusted:
-      anchor: "leave:read from the record; GET /vc/ipr/{id}/status asks the chain"
+      record_fields: "compared:agent_signature over the fields as stored (signature_covers_record)"
+      anchor: "compared:_check_tx_on_chain, the root the proof leads to against the calldata of anchor_tx"
   - id: api-ipr-tx-on-chain
     file: app/provenance/reconcile.py
     function: _check_tx_on_chain

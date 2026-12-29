@@ -1,0 +1,35 @@
+id: c-ipr-once-anchored-guard
+titel: Die Datenbank haelt die Blattfelder eines einmal verankerten IPR-Eintrags fest
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: sql
+  # Liest die Funktion hinter dem Trigger aus dem laufenden Schema. Die Fassung
+  # aus app/sql/ipr_once_anchored.sql erkennt einen frueheren Anker an der Spur
+  # in ipr_audit (Kommentar "once_anchored" im Funktionsrumpf). Ein
+  # abgeschalteter Trigger (tgenabled <> 'O') zaehlt nicht. Dazu die Spalte, in
+  # der die signierte Schreibweise von produced_at steht. Der Start der API
+  # legt beides an und schreibt einen Fehler nur ins Log.
+  wert: |
+    SELECT 'ipr-guard=' || (
+             SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+              WHERE t.tgrelid = 'interaction_proof_records'::regclass
+                AND t.tgname = 'trg_ipr_guard_anchored_fields'
+                AND t.tgenabled = 'O'
+                AND p.prosrc LIKE '%once_anchored%')
+        || ' ipr-spelling-column=' || (
+             SELECT count(*) FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'interaction_proof_records'
+                AND column_name = 'produced_at_signed') || ';'
+erwartung:
+  operator: contains
+  wert: "ipr-guard=1 ipr-spelling-column=1;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  28.12.2026, ops FIX-IPR-VERIFY-ANKER-1228. Der Trigger vom 20.09.2026 richtete
+  sich nach dem Status des Augenblicks. Seit dem Fix gilt die Sperre ab dem
+  ersten Anker, auch nach einem Zuruecksetzen zum Neuverankern. Test:
+  tests/test_ipr_once_anchored.py.
