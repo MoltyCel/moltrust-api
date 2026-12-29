@@ -84,7 +84,7 @@ DURATION_HOURS = 168
 #: before the end has its whole call window left, and the market's default of
 #: 168 would end with it.
 DECISION_WINDOW_HOURS = 240
-CLI = "@lucid-agents/taskmarket@1.85.0"
+CLI_VERSION = "1.85.0"
 
 KEIN_ZWEITER_TAG = "kein_zweiter_tag"
 
@@ -393,12 +393,15 @@ def hindernisse(runde: str, buch: list[dict], heute: dt.date) -> list[str]:
 
 
 def befehl(runde: str, text: str) -> list[str]:
-    """The CLI call. `--settler none`: without it the platform pays every entry
+    """The arguments of scripts/taskmarket_pay.py, which runs the CLI and books
+    the escrow. `--settler none`: without it the platform pays every entry
     within seconds, before our check (campaign of 22.12.2026)."""
-    return ["npx", "-y", CLI, "task", "create", "--mode", "campaign", "--campaign-type", "open",
-            "--unit-price", str(UNIT_PRICE_USDC), "--budget-units", str(BUDGET_UNITS),
-            "--duration", str(DURATION_HOURS), "--decision-window", str(DECISION_WINDOW_HOURS),
-            "--settler", "none", "--description", text, "--yes"]
+    aufruf = (f"scripts/taskmarket_pay.py --purpose {runde} -- "
+              f"npx -y @lucid-agents/taskmarket@{CLI_VERSION} task create --mode campaign --campaign-type open "
+              f"--unit-price {UNIT_PRICE_USDC} --budget-units {BUDGET_UNITS} "
+              f"--duration {DURATION_HOURS} --decision-window {DECISION_WINDOW_HOURS} --settler none")
+    # The text stays one argument, whatever it contains.
+    return [*aufruf.split()[1:], "--description", text, "--yes"]
 
 
 def anlegen(runde: str, zahlen: bool, run) -> int:
@@ -420,7 +423,7 @@ def anlegen(runde: str, zahlen: bool, run) -> int:
         return 0
     os.environ["TASKMARKET_NETWORK"] = "base"
     from scripts import taskmarket_pay
-    return taskmarket_pay.main(["--purpose", runde, "--", *befehl(runde, text)])
+    return taskmarket_pay.main(befehl(runde, text))
 
 
 def main(argv=None) -> int:

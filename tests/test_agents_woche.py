@@ -172,6 +172,9 @@ def test_create_pays_only_with_the_flag_and_only_when_nothing_stands_against_it(
     argv = rufe[0]
     assert argv[:3] == ["--purpose", R1, "--"]
     assert taskmarket_pay.is_cli(argv[3:]) and taskmarket_pay.creates(argv[3:])
+    assert argv[3:6] == ["npx", "-y", f"@lucid-agents/taskmarket@{W.CLI_VERSION}"]
+    text = (W.ROOT / "config" / "rounds" / f"{R1}.txt").read_text(encoding="utf-8").rstrip("\n")
+    assert argv[argv.index("--description") + 1] == text
     assert argv[argv.index("--settler") + 1] == "none"
     assert argv[argv.index("--budget-units") + 1] == "50"
     assert argv[argv.index("--unit-price") + 1] == "0.05"
