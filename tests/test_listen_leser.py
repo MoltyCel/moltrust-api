@@ -456,6 +456,26 @@ def test_a_reminder_does_not_repeat_a_deadline(con):
     assert g == []
 
 
+def test_what_only_looks_like_a_call_is_no_deadline(con):
+    """The three subjects of the wimse list in December 2026 that set off the backstop."""
+    L.aufnehmen(con, [
+        post("a", "[WIMSE] PQC, Offline Devices (was: Workload Authorization Grant (WAG) Call for Adoption)"),
+        post("b", "[WIMSE] draft-ietf-wimse-workload-identity-practices-09 ietf last call Genart review")], JETZT)
+    assert lauf(con, Modell(lesen=lambda b: [urteil(i, False) for i in range(1, len(b) + 1)]))[1] == []
+    L.aufnehmen(con, [post("c", "[WIMSE] IETF Last Call: draft-ietf-wimse-arch-09")], JETZT)
+    assert len(lauf(con, Modell(lesen=lambda b: [urteil(1, False)]))[1]) == 1
+
+
+def test_one_deadline_of_one_draft_goes_out_once(con):
+    beide = [post("a", "draft-asor-delegation-chain-04: step 8", text=WGLC),
+             post("b", "Feedback on draft-asor-delegation-chain", text=WGLC)]
+    L.aufnehmen(con, beide, JETZT)
+    _, (text,) = lauf(con, _frist_modell())
+    assert "1 Fristsache" in text
+    L.aufnehmen(con, [post("c", "WGLC draft-asor-other-document-01", text=WGLC)], JETZT)
+    assert len(lauf(con, _frist_modell())[1]) == 1
+
+
 # --- criterion 6: answers to Lars and mentions stay with the ListWatch -----------------------
 
 def test_a_mention_goes_out_once_and_not_as_a_draft_too(con):

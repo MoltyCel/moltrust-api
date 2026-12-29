@@ -150,6 +150,16 @@ def test_only_a_table_its_own_writer_creates_may_be_missing():
     assert check.on_demand(found, {"a": set()}, created) == set()
 
 
+def test_a_file_left_out_writes_to_sqlite_and_nothing_else():
+    for rel in check.SQLITE:
+        source = (check.ROOT / rel).read_text(encoding="utf-8")
+        assert "sqlite3.connect(" in source
+        assert not any(word in source for word in ("asyncpg", "psycopg", "psql", "db_pool"))
+        # Each table it writes is one it creates, so none belongs to PostgreSQL.
+        assert check.on_demand(check.writes_in(source, rel)[0], {}, check.creators()) == {
+            w.table for w in check.writes_in(source, rel)[0]}
+
+
 def test_a_missing_column_is_red_on_the_command_line(monkeypatch, capsys):
     monkeypatch.setattr(check, "writes", lambda: ([check.Write("t", "a", "app/a.py:1")], 0))
     monkeypatch.setattr(check, "schema", lambda db: {"t": {"b"}})

@@ -18,7 +18,7 @@ A missing table that every writing file also creates (CREATE TABLE IF NOT
 EXISTS, as app/totp.py does at the first login) is named and not counted.
 
 Not seen: a table or column name put together at run time, an INSERT without a
-column list, and SQL in .sql, .sh and .js files. The statements with a name put
+column list, SQL in .sql, .sh and .js files, and the files in SQLITE. The statements with a name put
 together at run time are counted in the output.
 
 tests/test_written_columns.py runs this against the CI database, the invariant
@@ -43,6 +43,10 @@ from typing import Iterator, NamedTuple
 ROOT = Path(__file__).resolve().parent.parent
 DIRS = ("agent", "agents", "app", "lib", "moltbook", "monitor", "operator", "ops",
         "scripts", "services", "workers")
+
+# Files whose SQL goes to a SQLite store of their own, never to this database.
+# Their tables are not looked up here; the tests named run those statements.
+SQLITE = {"agents/listen_leser.py"}     # data/listen_inhalt.sqlite, tests/test_listen_leser.py
 
 # Stands for a value an f-string fills in at run time.
 HOLE = "\x00"
@@ -154,6 +158,8 @@ def writes(root: Path = ROOT) -> tuple[list[Write], int]:
     out: list[Write] = []
     open_names = 0
     for rel, source in sources(root):
+        if rel in SQLITE:
+            continue
         found, n = writes_in(source, rel)
         out += found
         open_names += n

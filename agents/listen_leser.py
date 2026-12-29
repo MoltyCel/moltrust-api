@@ -92,8 +92,9 @@ FRIST_ARTEN = {
     "chairs": "Wahl oder Benennung von Vorsitzenden",
 }
 # Backstop: a new thread with one of these subjects is a deadline even if the
-# model does not say so.
-_FRIST_BETREFF = re.compile(r"(?i)\b(call for adoption|adoption call|(working group |wg )?last call|wglc"
+# model does not say so. Not one: a renamed thread ("… (was: … Call for
+# Adoption)") and the directorate reviews of a last call.
+_FRIST_BETREFF = re.compile(r"(?i)\b(call for adoption|adoption call|(working group |wg )?last call(?!\s+\w+ review)|wglc"
                             r"|call for consensus|cfc|call for (review|comments?)\b.*\bcharter)\b")
 
 ABSENDER = "info@moltrust.ch"       # identity for the scan; Lars sends from his own mailbox
@@ -161,6 +162,12 @@ def betreff_kern(betreff: str) -> str:
         if n == s:
             return s.lower()
         s = n
+
+
+def draft_namen(*texte: str) -> set[str]:
+    """The Internet-Drafts named in these texts, without their revision."""
+    return {re.sub(r"-\d\d$", "", d) for t in texte
+            for d in re.findall(r"\bdraft(?:-[a-z0-9]+){2,}", (t or "").lower())}
 
 
 def ist_antwort(betreff: str) -> bool:
@@ -497,8 +504,8 @@ def _urteil_ablegen(con, z, u: dict, jetzt: dt.datetime) -> None:
                 (jetzt.isoformat(), LESEN_MODELL, u["worum"], u["grund"], u["punkte"],
                  int(alle and u["punkte"] >= PUNKTE_MIN), z["schluessel"]))
     fristen = list(u["fristen"])
-    if not fristen and _FRIST_BETREFF.search(z["betreff"] or "") and not ist_antwort(z["betreff"]):
-        betreff = z["betreff"].lower()
+    betreff = re.split(r"\(was:", (z["betreff"] or "").lower())[0]
+    if not fristen and _FRIST_BETREFF.search(betreff) and not ist_antwort(betreff):
         art = "adoption_call" if "adoption" in betreff else "charter" if "charter" in betreff else "last_call"
         fristen = [{"art": art, "datum": "", "zitat": "", "worum": u["worum"],
                     "zu_tun": "Frist im Beitrag nachsehen."}]
@@ -507,13 +514,18 @@ def _urteil_ablegen(con, z, u: dict, jetzt: dt.datetime) -> None:
 
 
 def frist_ablegen(con, z, f: dict, jetzt: dt.datetime) -> None:
-    """Store a deadline once per thread, kind and date. A date without a quote in the post is not trusted."""
+    """Store a deadline once per thread or draft, kind and date.
+
+    A date without a quote in the post is not trusted.
+    """
     zitat_ok = len(_norm(f["zitat"])) >= 8 and _norm(f["zitat"]) in _norm(z["text"])
     tag = _datum(f["datum"])
     datum = tag.isoformat() if tag else ""
-    if con.execute("SELECT 1 FROM fristen WHERE art=? AND kern=? AND (datum=? OR ?='' )",
-                   (f["art"], z["kern"], datum, datum)).fetchone():
-        return
+    drafts = draft_namen(z["betreff"], f["worum"])
+    for alt in con.execute("SELECT kern, worum FROM fristen WHERE art=? AND (datum=? OR ?='')",
+                           (f["art"], datum, datum)).fetchall():
+        if alt["kern"] == z["kern"] or drafts & draft_namen(alt["kern"], alt["worum"]):
+            return
     con.execute("INSERT INTO fristen (schluessel, liste, kern, art, datum, zitat, sicher, worum, zu_tun,"
                 " status, stand) VALUES (?,?,?,?,?,?,?,?,?,'offen',?)",
                 (z["schluessel"], z["liste"], z["kern"], f["art"], datum, f["zitat"],
