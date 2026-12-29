@@ -27,10 +27,10 @@ def b64u(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def envelope(name="issuer", mandate_obj=None, **validity):
+def envelope(name="issuer", mandate_obj=None, constraints=(), **validity):
     did = source_id(name)
     vc = {"id": "urn:uuid:1", "issuer": did, "credentialSubject": {"id": "did:x:holder", "aae": {
-        "mandate": mandate_obj or mandate(grant()), "constraints": [],
+        "mandate": mandate_obj or mandate(grant()), "constraints": constraints,
         "validity": {"not_before": "2026-01-01T00:00:00Z",
                      "not_after": "2027-01-01T00:00:00Z", **validity}}}}
     head = {"alg": "EdDSA", "cty": "aae+json", "kid": f"{did}#key-1"}
@@ -74,11 +74,11 @@ def test_what_does_not_hold_is_refused(jws, trusted, code):
     assert e.value.code == code
 
 
-def link(name, subject, vc_id, members):
+def link(name, subject, vc_id, members, constraints=()):
     """One envelope of a chain, signed by `name` for `subject`."""
     did = source_id(name)
     vc = {"id": vc_id, "issuer": did, "credentialSubject": {"id": source_id(subject), "aae": {
-        "mandate": members, "constraints": [],
+        "mandate": members, "constraints": constraints,
         "validity": {"not_before": "2026-01-01T00:00:00Z",
                      "not_after": "2027-01-01T00:00:00Z"}}}}
     head = {"alg": "EdDSA", "cty": "aae+json", "kid": f"{did}#key-1"}
@@ -90,10 +90,10 @@ def up_to(hi):
     return [grant(constraints=[{"type": "range", "field": "amount", "lo": 0, "hi": hi}])]
 
 
-def verify_chain(parent, child):
+def verify_chain(parent, child, parent_constraints=()):
     """root -> middle -> agent, both envelopes signed, checked against a trust list."""
     parent_jws = link("root", "middle", "urn:uuid:p",
-                      {**parent, "delegation_policy": {"max_depth": 1}})
+                      {**parent, "delegation_policy": {"max_depth": 1}}, parent_constraints)
     child_jws = link("middle", "agent", "urn:uuid:c", {**child, "delegation": {
         "delegator_did": source_id("middle"), "delegator_aae_id": "urn:uuid:p",
         "depth": 1, "max_depth": 1}})
@@ -125,6 +125,53 @@ def test_a_chain_that_extends_a_grants_only_parent_is_refused(parent, child, rea
     with pytest.raises(EnvelopeRefused, match=reason) as e:
         verify_chain(parent, child)
     assert e.value.code == "delegation_chain_invalid"
+
+
+# CONSTRAINTS as an array and as the object of -03 §2.3, with the type as the key
+# (ops FIX-CONSTRAINTS-OBJEKT-1229).
+def as_array(block):
+    return [{"type": name, **entry} for name, entry in block.items()]
+
+
+both_forms = pytest.mark.parametrize("form", [as_array, dict], ids=["array", "object"])
+REQUIRED = {"max_transaction_value": {"value": 500, "currency": "USD"}}
+OPTIONAL = {"rate_limit": {"value": 10, "window": "PT1H", "required": False}}
+
+
+@both_forms
+@pytest.mark.parametrize("block", [{}, OPTIONAL], ids=["empty", "optional"])
+def test_constraints_that_require_nothing_are_accepted(form, block):
+    assert verify_envelope(envelope(constraints=form(block)), [], signer_list(), AT)["mandate"]
+
+
+@both_forms
+@pytest.mark.parametrize("block", [REQUIRED, {**OPTIONAL, **REQUIRED}, {"geo_fence": {}},
+                                   {"geo_fence": {"required": "false"}}],
+                         ids=["required", "one-of-two", "by-default", "not-a-boolean"])
+def test_a_required_constraint_is_never_skipped(form, block):
+    with pytest.raises(EnvelopeRefused) as e:
+        verify_envelope(envelope(constraints=form(block)), [], signer_list(), AT)
+    assert e.value.code == "envelope_condition_not_evaluated"
+
+
+@pytest.mark.parametrize("constraints", [
+    {"geo_fence": False}, {"geo_fence": None}, {**OPTIONAL, "geo_fence": "EU"},
+    {"type": "rate_limit", "value": 10, "window": "PT1H", "required": False},
+    {"geo_fence": {"type": "note", "required": False}}, None, "none", 5])
+def test_constraints_that_cannot_be_read_are_refused(constraints):
+    with pytest.raises(EnvelopeRefused) as e:
+        verify_envelope(envelope(constraints=constraints), [], signer_list(), AT)
+    assert e.value.code == "envelope_invalid"
+
+
+@both_forms
+def test_a_required_constraint_of_the_parent_binds_the_child(form):
+    grants = {"grants": up_to(100)}
+    assert verify_chain(grants, grants, form(OPTIONAL))["path"] == ["urn:uuid:c", "urn:uuid:p"]
+    for block in (REQUIRED, {"geo_fence": {"required": "true"}}):
+        with pytest.raises(EnvelopeRefused, match="omits the parent's required") as e:
+            verify_chain(grants, grants, form(block))
+        assert e.value.code == "delegation_chain_invalid"
 
 
 def _receipt(jws):

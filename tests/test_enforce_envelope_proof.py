@@ -180,6 +180,37 @@ def _required_constraint(db):
     return {"aae_jws": sign(issuer, vc)}
 
 
+def _with_constraints(db, constraints):
+    """constraints as given; envelope() makes an array of them."""
+    issuer, _h, vc = _plain(db)
+    vc["credentialSubject"]["aae"]["constraints"] = constraints
+    return {"aae_jws": sign(issuer, vc)}
+
+
+# The object of -03 §2.3, with the type as the key.
+def _required_constraint_in_an_object(db):
+    return _with_constraints(db, {"max_transaction_value": {"value": 10, "currency": "USD"}})
+
+
+def _constraint_that_is_no_object(db):
+    return _with_constraints(db, {"allowed_domains": False})
+
+
+def _constraint_under_another_type(db):
+    return _with_constraints(db, {"allowed_domains": {"type": "note", "required": False}})
+
+
+def _parent_constraint_dropped(db):
+    root, _root_jws, child, _child_jws = delegated(db)
+    issuer, middle = Agent(db), Agent(db)
+    root["issuer"], root["credentialSubject"]["id"] = issuer.did, middle.did
+    root["credentialSubject"]["aae"]["constraints"] = {"geo_fence": {"value": "EU"}}
+    child["issuer"] = middle.did
+    mandate_of(child)["delegation"]["delegator_did"] = middle.did
+    del mandate_of(child)["delegation"]["delegator_aae_hash"]
+    return {"aae_jws": sign(middle, child), "ancestor_jws": [sign(issuer, root)]}
+
+
 def _sent_mandate_differs(db):
     issuer, _h, vc = _plain(db)
     return {"aae_jws": sign(issuer, vc), "mandate": {"grants": [grant(100_000)]}}
@@ -263,10 +294,14 @@ CORPUS = [
     (_valid_from_in_the_future, "outside_validity_window"),
     (_single_use, "envelope_condition_not_evaluated"),
     (_required_constraint, "envelope_condition_not_evaluated"),
+    (_required_constraint_in_an_object, "envelope_condition_not_evaluated"),
+    (_constraint_that_is_no_object, "envelope_invalid"),
+    (_constraint_under_another_type, "envelope_invalid"),
     (_sent_mandate_differs, "mandate_differs_from_envelope"),
     (_other_issuer_expected, "issuer_not_expected"),
     (_child_broader, "delegation_chain_invalid"),
     (_parent_missing, "delegation_chain_invalid"),
+    (_parent_constraint_dropped, "delegation_chain_invalid"),
     (_parent_without_depth_members, "delegation_chain_invalid"),
 ]
 IDS = [f"{i}-{code}" for i, (_make, code) in enumerate(CORPUS)]
@@ -339,6 +374,16 @@ def test_an_optional_constraint_does_not_refuse(client, db):  # noqa: F811
     issuer, _h, vc = _plain(db, constraints=[
         {"type": "allowed_domains", "value": ["a.example"], "required": False}])
     assert check(client, aae_jws=sign(issuer, vc), transaction=tx(5))["verdict"] == "PERMIT"
+
+
+@pytest.mark.parametrize("block", [
+    {}, {"allowed_domains": {"value": ["a.example"], "required": False}}],
+    ids=["empty", "optional"])
+def test_an_object_without_a_required_constraint_is_decided(client, db, receipt_key, block):  # noqa: F811
+    out = issue(client, **_with_constraints(db, block), transaction=tx(5))
+    assert out["verdict"] == "PERMIT", out["reason"]
+    res = recheck(out["receipt"], trust(db, client), require_signed=True)
+    assert res.ok and res.mandate_signature_verified, res.failures
 
 
 def test_the_record_is_the_one_the_bare_mandate_gives(client, db):  # noqa: F811
