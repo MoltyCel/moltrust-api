@@ -184,6 +184,32 @@ def test_a_page_that_does_not_answer_is_not_seen_and_is_read_later(lw, monkeypat
     assert "listen-unread-hidden=0 " in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("answers,status,waited", [
+    ([(429, "14"), (200, None)], 200, [15]),
+    ([(429, None)] * 9, 429, [30, 30, 30, 30]),
+    ([(200, None)], 200, []),
+    ([(500, None)], 500, []),
+])
+def test_a_throttled_page_is_asked_for_again(lw, monkeypatch, answers, status, waited):
+    left, slept = list(answers), []
+
+    class Antwort:
+        text = "page"
+
+        def __init__(self, code, wait):
+            self.status_code, self.headers = code, {"Retry-After": wait} if wait else {}
+
+    monkeypatch.setattr(lw.requests, "get", lambda url, **kw: Antwort(*left.pop(0)))
+    monkeypatch.setattr(lw.time, "sleep", slept.append)
+    assert lw.fetch("https://mailarchive.ietf.org/x")[0] == status
+    assert slept == waited
+
+
+def test_the_waiting_of_one_run_is_bounded(lw):
+    waited = sum(lw._wait_429({"Retry-After": "59"}) for _ in range(100))
+    assert waited == 1200 and lw._wait_429({"Retry-After": "59"}) == 0
+
+
 def L_store():
     from app import paths
     return paths.data("listen_inhalt.sqlite")

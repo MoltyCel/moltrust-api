@@ -314,6 +314,25 @@ def month_keys(source, now=None):
     return [fmt(datetime(py, pm, 1, tzinfo=timezone.utc)), fmt(now)]
 
 
+# mailarchive.ietf.org answers 429 with Retry-After when pages are read faster
+# than it likes (measured 29.12.2026, ops LISTEN-INHALT-1228: "retry-after: 14").
+# The page is asked for again after that time. The budget bounds a whole run;
+# once it is spent a 429 is a failed fetch and the message stays unread.
+RETRY_429 = 4
+WAIT_MAX_S = 60
+wait_budget = {"s": 1200}
+
+
+def _wait_429(headers):
+    """Seconds to wait after a 429, 0 when the budget of this run is spent."""
+    value = (headers.get("Retry-After") or "").strip()
+    pause = min(int(value) + 1, WAIT_MAX_S) if value.isdigit() else 30
+    if pause > wait_budget["s"]:
+        return 0
+    wait_budget["s"] -= pause
+    return pause
+
+
 def fetch(url):
     """GET a URL. Returns (status, text). Network failure reads as status 0.
 
@@ -321,8 +340,14 @@ def fetch(url):
     guesses ISO-8859-1 and mangles every em-dash and accented name. Force it.
     """
     try:
-        r = requests.get(url, timeout=20,
-                         headers={"User-Agent": "moltrust-listwatch/1.0"})
+        for attempt in range(RETRY_429 + 1):
+            r = requests.get(url, timeout=20,
+                             headers={"User-Agent": "moltrust-listwatch/1.0"})
+            pause = _wait_429(r.headers) if r.status_code == 429 and attempt < RETRY_429 else 0
+            if not pause:
+                break
+            log.info("HTTP 429, waiting %d s: %s", pause, url)
+            time.sleep(pause)
         r.encoding = "utf-8"
         return r.status_code, r.text
     except Exception as e:

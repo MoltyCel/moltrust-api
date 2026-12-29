@@ -70,7 +70,7 @@ ENTWURF_DECKEL_USD = 0.80   # drafting stops here, so the evening run can still 
 
 VORLAGEN_MAX = 3            # per day, in one message
 PRUEFUNGEN_MAX = 6          # posts per day the drafting model looks at
-PUNKTE_MIN = 70
+PUNKTE_MIN = 60
 UMSCHREIBEN_MAX = 2
 FRIST_TAGE = 5              # a deadline this close goes out in either run
 KANDIDAT_TAGE = 7           # an older post is no longer answered
@@ -93,7 +93,8 @@ FRIST_ARTEN = {
 }
 # Backstop: a new thread with one of these subjects is a deadline even if the
 # model does not say so.
-_FRIST_BETREFF = re.compile(r"(?i)\b(call for adoption|adoption call|(working group |wg )?last call|wglc)\b")
+_FRIST_BETREFF = re.compile(r"(?i)\b(call for adoption|adoption call|(working group |wg )?last call|wglc"
+                            r"|call for consensus|cfc)\b")
 
 ABSENDER = "info@moltrust.ch"       # identity for the scan; Lars sends from his own mailbox
 NAME_LARS = re.compile(r"\bkroehl\b", re.I)
@@ -400,18 +401,21 @@ listed as NEW, each on its own, with the thread as context:
   is not enough.
 - substanziell: Lars could add a concrete fact, a correction, a test vector, a measured result, text
   for the document or an answer to an open question that nobody in the thread has given yet.
-  Agreement, praise, a pointer to MolTrust or a summary is not substantial.
+  Agreement, praise, a pointer to MolTrust or a summary is not substantial. Nobody has to have asked
+  him: a list is an open discussion, and a missing question to Lars is no reason against an answer.
 - passt_zum_auftrag: that contribution stays inside the mandate of the group.
-- punkte: 0 to 100, how much Lars would lose by not answering. 70 and more only when all three are
-  true and a specific question or proposal is open. 90 and more only when a decision is about to be
-  taken that concerns MolTrust's own work.
+- punkte: 0 to 100, how much Lars would lose by not answering. 60 and more only when all three are
+  true and a specific question, proposal or error stands open that he could settle or move. 80 and more
+  only when a decision is about to be taken that concerns MolTrust's own work. A second reviewer looks
+  at everything from 60 up, so a real borderline case belongs just above 60, not below.
 - worum: one German sentence on what the post says.
 - grund: one German sentence, the reason for the verdict.
 
 fristen: deadlines the post itself announces or changes, for everybody on the list, whether or not they
 concern MolTrust. Only these kinds:
 - adoption_call: a call for adoption of a draft
-- last_call: a working group last call, IETF last call or a last round of comments on a document
+- last_call: a working group last call, IETF last call, call for consensus or a last round of comments
+  on a document
 - charter: a date for comments on a charter
 - bof: a date for a BoF request or a BoF
 - chairs: nomination, election or appointment of chairs with a date
