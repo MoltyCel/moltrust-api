@@ -236,7 +236,21 @@ def test_a_cross_post_counts_once(con):
 def test_an_html_only_message_has_a_text(lw):
     seite = '<!-- body="start" --><div>Hello <b>all</b></div><blockquote>old</blockquote><!-- body="end" -->'
     assert lw.parse_body(seite).split() == ["Hello", "all"]
+    ietf = ('<div id="msg-header"><p>Message-ID: &lt;a@b&gt;<br /></p></div><div class="msg-payload"><div><p>We '
+            'support</p><p>adoption</p><blockquote>old</blockquote></div></div>\n</div> <!-- msg-body -->')
+    assert lw.parse_body(ietf).split() == ["We", "support", "adoption"]
+    assert lw.message_ids(ietf, "ietf")[0] == "a@b"
     assert lw.parse_body("<p>no body</p>") == ""
+
+
+def test_a_message_that_is_all_quote_marks_has_a_text(lw):
+    assert "support both" in lw.parse_body("<pre>&gt; I support both\n&gt; suggestions</pre>")
+    assert lw.parse_body("<pre>My answer\n&gt; old</pre>") == "My answer"
+
+
+def test_an_empty_message_is_told_from_a_page_that_cannot_be_read(lw):
+    assert lw.parse_body('<pre class="wordwrap">\n</pre>') == lw.EMPTY_MESSAGE
+    assert lw.parse_body("<html>Please wait</html>") == ""
 
 
 def test_dates_from_both_archives(lw):

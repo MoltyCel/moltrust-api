@@ -423,6 +423,9 @@ def build_report(sections, skipped, total_new, unread=()):
     return head + "\n\n" + "\n\n".join(parts)
 
 
+EMPTY_MESSAGE = "(The archive shows this message with an empty body.)"
+
+
 def parse_body(html):
     """The message body, with quoted lines dropped.
 
@@ -434,16 +437,22 @@ def parse_body(html):
     if m:
         body = re.sub(r"<[^>]+>", "", m.group(1))
     else:
-        # A W3C message sent as HTML only has no <pre>; the archive marks its
-        # body with comments. Until 29.12.2026 such a message read as empty.
-        m = re.search(r'<!-- body="start" -->(.*?)<!-- body="end" -->', html, re.S)
+        # A message sent as HTML only has no <pre>: W3C marks its body with
+        # comments, the IETF archive puts it into msg-payload. Until
+        # 29.12.2026 such a message read as empty.
+        m = (re.search(r'<!-- body="start" -->(.*?)<!-- body="end" -->', html, re.S)
+             or re.search(r'<div class="msg-payload">(.*?)</div>\s*<!-- msg-body -->', html, re.S))
         if not m:
             return ""
         body = re.sub(r"(?is)<(blockquote|style|script)\b.*?</\1>", "", m.group(1))
         body = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h\d)>", "\n", body)
         body = re.sub(r"<[^>]+>", "", body)
     body = html_mod.unescape(body)
-    return "\n".join(l for l in body.splitlines() if not l.lstrip().startswith(">"))
+    own = "\n".join(l for l in body.splitlines() if not l.lstrip().startswith(">"))
+    # A message whose every line is marked as a quote is the author's own text
+    # (audit, 07.12.2026). One in 1,500 messages is really empty: that is said,
+    # while a page whose body block is not found stays without a text and open.
+    return own if own.strip() else body if body.strip() else EMPTY_MESSAGE
 
 
 def message_ids(html, source):
@@ -458,6 +467,8 @@ def message_ids(html, source):
         return ((html_mod.unescape(mid.group(1)) if mid else ""),
                 [html_mod.unescape(irt.group(1))] if irt and irt.group(1) else [])
     pre = html.find("<pre")
+    if pre < 0:
+        pre = html.find('<div class="msg-payload">')
     head = html_mod.unescape(re.sub(r"<[^>]+>", "\n", html[:pre if pre > 0 else len(html)]))
     # The archive indents every header line inside its <p>; anchor after the
     # indent. Without it 144 of 271 pages read as "no id" (measured 08.11.2026).
