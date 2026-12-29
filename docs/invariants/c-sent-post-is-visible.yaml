@@ -1,0 +1,23 @@
+id: c-sent-post-is-visible
+titel: A Moltbook post reported as posted can be seen by anybody
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_sent_posts_visible.py | tail -1
+erwartung:
+  operator: contains
+  wert: "hidden 0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026 (ops TAGESPOST-QUALITAET-1227, Lars 16:42 MEZ). The released post of
+  27.12. failed Moltbook's challenge. Moltbook had given it an id and showed it to
+  nobody, and Telegram reported it as posted. Since then app/social_drafts.py
+  reads the post without a key before it says so (lib/moltbook_visible.py). This
+  check reads the posts reported in the last 14 days again, so one that is hidden
+  later, or slipped past, is found. Tests: tests/test_moltbook_visible_1227.py,
+  tests/test_check_sent_posts_visible.py.
