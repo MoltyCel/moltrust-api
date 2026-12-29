@@ -4,6 +4,29 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-WIDERRUF-ANZEIGE-1223 — a revocation is stated, a revoked DID gets no new binding
+
+Live since 29.12.2026 (20:38 UTC):
+
+- `GET /reputation/query/{did}` and `POST /reputation/batch-sync`: every rating
+  carries `revoked`, `null` or `{at, reason}`. For a revoked DID `score` is `0.0`
+  and `grade` is `REVOKED`.
+- `GET /compliance/report/{did}` states the revocation and shows no score for a
+  revoked DID.
+- `GET /sports/signals/verify/{provider_id}` carries `verified` and `revoked`.
+  For a revoked provider the accuracy, ROI, confidence and calibration values are
+  `null`.
+- `GET /sports/signals/leaderboard` leaves out revoked providers.
+- `GET /sports/signals/badge/{provider_id}.svg` reads `REVOKED` for a revoked
+  provider. Every provider badge is now revalidated on each use instead of being
+  cached for 300 seconds.
+- `POST /identity/bind`, `/identity/bridge`, `/identity/bridge-simple` and
+  `/identity/spiffe/bind` answer `403 did_revoked` for a revoked DID.
+- `POST /enforce/check-with-evidence` answers `403 did_revoked` to the API key of
+  a revoked DID.
+- When the revocation status cannot be read, these four binding routes and the
+  receipt route answer `503`.
+
 ## Live with the deploy of ops FIX-AAE-VALIDITY-END-1227 — an AAE needs a start and an end
 
 Live since 27.12.2026 (23:55 UTC):
