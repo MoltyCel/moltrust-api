@@ -15,7 +15,9 @@ from conftest import (
     T0, aer_bundle, core_transport, evidence_item, grant, mandate, public_key_b64,
     source_id, source_key, trust_list, tx,
 )
-from moltrust_enforce import DENY, PERMIT, envelope_mandate, f_ext, verify_record
+from moltrust_enforce import (
+    DENY, PERMIT, enforce_check, envelope_mandate, f_ext, verify_record,
+)
 from moltrust_enforce.envelope import EnvelopeRefused, verify_envelope
 
 AT = datetime(2026, 8, 31, 12, tzinfo=timezone.utc)
@@ -70,6 +72,59 @@ def test_what_does_not_hold_is_refused(jws, trusted, code):
     with pytest.raises(EnvelopeRefused) as e:
         verify_envelope(jws, [], trusted, AT)
     assert e.value.code == code
+
+
+def link(name, subject, vc_id, members):
+    """One envelope of a chain, signed by `name` for `subject`."""
+    did = source_id(name)
+    vc = {"id": vc_id, "issuer": did, "credentialSubject": {"id": source_id(subject), "aae": {
+        "mandate": members, "constraints": [],
+        "validity": {"not_before": "2026-01-01T00:00:00Z",
+                     "not_after": "2027-01-01T00:00:00Z"}}}}
+    head = {"alg": "EdDSA", "cty": "aae+json", "kid": f"{did}#key-1"}
+    signing_input = f"{b64u(json.dumps(head).encode())}.{b64u(json.dumps(vc).encode())}"
+    return f"{signing_input}.{b64u(source_key(name).sign(signing_input.encode()))}"
+
+
+def up_to(hi):
+    return [grant(constraints=[{"type": "range", "field": "amount", "lo": 0, "hi": hi}])]
+
+
+def verify_chain(parent, child):
+    """root -> middle -> agent, both envelopes signed, checked against a trust list."""
+    parent_jws = link("root", "middle", "urn:uuid:p",
+                      {**parent, "delegation_policy": {"max_depth": 1}})
+    child_jws = link("middle", "agent", "urn:uuid:c", {**child, "delegation": {
+        "delegator_did": source_id("middle"), "delegator_aae_id": "urn:uuid:p",
+        "depth": 1, "max_depth": 1}})
+    trusted = {"trust_list_version": 1, "sources": {
+        **signer_list("root")["sources"], **signer_list("middle")["sources"]}}
+    return verify_envelope(child_jws, [parent_jws], trusted, AT)
+
+
+ACTIONS = {"actions": ["transfer"]}
+
+
+@pytest.mark.parametrize("parent,child", [({}, {}), (ACTIONS, ACTIONS), (ACTIONS, {})],
+                         ids=["grants-only", "actions-and-grants", "child-grants-only"])
+def test_a_chain_needs_no_actions(parent, child):
+    """AAE -03 §2.2.1: an envelope that carries only grants is complete."""
+    found = verify_chain({**parent, "grants": up_to(1000)}, {**child, "grants": up_to(500)})
+    assert found["path"] == ["urn:uuid:c", "urn:uuid:p"]
+    assert enforce_check(found["mandate"], tx(amount=500))["verdict"] == PERMIT
+    assert enforce_check(found["mandate"], tx(amount=501))["verdict"] == DENY
+
+
+@pytest.mark.parametrize("parent,child,reason", [
+    ({"grants": up_to(1000)}, {**ACTIONS, "grants": up_to(500)}, "carries actions"),
+    ({"grants": up_to(500)}, {"grants": up_to(1000)}, "grant attenuation"),
+    ({"grants": up_to(500)}, {}, "neither actions nor grants"),
+    ({"grants": up_to(1000)}, {"actions": None, "grants": up_to(500)}, "must be an array"),
+], ids=["only-the-child-has-actions", "grants-widened", "child-empty", "actions-null"])
+def test_a_chain_that_extends_a_grants_only_parent_is_refused(parent, child, reason):
+    with pytest.raises(EnvelopeRefused, match=reason) as e:
+        verify_chain(parent, child)
+    assert e.value.code == "delegation_chain_invalid"
 
 
 def _receipt(jws):

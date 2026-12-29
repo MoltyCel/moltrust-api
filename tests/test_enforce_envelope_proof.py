@@ -300,6 +300,41 @@ def test_a_delegated_envelope_with_its_parent(client, db):  # noqa: F811
                  transaction=tx(51))["verdict"] == "DENY"
 
 
+def _without_actions(db, *, on, **kw):  # noqa: F811
+    """The chain of delegated(), with actions taken out of the mandates named in `on`."""
+    root_agent, middle, holder = Agent(db), Agent(db), Agent(db)
+    root = envelope(root_agent.did, middle.did, hi=100,
+                    mandate={"delegation_policy": {"max_depth": 1}})
+    child = envelope(middle.did, holder.did, hi=kw.get("child_hi", 50), mandate={"delegation": {
+        "delegator_did": middle.did, "delegator_aae_id": root["id"], "depth": 1,
+        "max_depth": 1}})
+    for name, vc in (("root", root), ("child", child)):
+        if name in on:
+            del mandate_of(vc)["actions"]
+    return {"aae_jws": sign(middle, child), "ancestor_jws": [sign(root_agent, root)]}
+
+
+@pytest.mark.parametrize("on", [("root", "child"), ("child",), ()],
+                         ids=["grants-only", "child-grants-only", "actions-and-grants"])
+def test_a_chain_needs_no_actions(client, db, receipt_key, on):  # noqa: F811
+    """-03 §2.2.1: an AAE that carries only grants is complete, in a chain as well."""
+    chain = _without_actions(db, on=on)
+    assert check(client, **chain, transaction=tx(51))["verdict"] == "DENY"
+    out = issue(client, **chain, transaction=tx(50))
+    assert out["verdict"] == "PERMIT", out["reason"]
+    res = recheck(out["receipt"], trust(db, client), require_signed=True)
+    assert res.ok and res.mandate_signature_verified, res.failures
+
+
+@pytest.mark.parametrize("kw", [{"on": ("root",)}, {"on": ("root", "child"), "child_hi": 5000}],
+                         ids=["only-the-child-has-actions", "grants-widened"])
+def test_a_chain_that_extends_a_grants_only_parent_is_refused(client, db, receipt_key, kw):  # noqa: F811
+    out = issue(client, **_without_actions(db, **kw), transaction=tx(5))
+    assert_refused(out, "delegation_chain_invalid")
+    res = recheck(out["receipt"], trust(db, client))
+    assert res.ok and "refusal repeated" in res.checks["V5"]["reason"]
+
+
 def test_an_optional_constraint_does_not_refuse(client, db):  # noqa: F811
     issuer, _h, vc = _plain(db, constraints=[
         {"type": "allowed_domains", "value": ["a.example"], "required": False}])
