@@ -2,7 +2,15 @@
   "doc": "Teilnehmer, die ListWatch je Liste schon kennt. Ein Absender, der hier fehlt, bekommt im Bericht die Marke NEW SENDER. Namen in Kleinschreibung, wie triggers_for() vergleicht (author.strip().lower()). Eine Liste ohne Eintrag bekommt die Marke nicht, weil dort jeder Absender neu aussehen wuerde.",
   "ohne_roster": {
     "public-aikr": "Nicht erhoben. ops TW-AIKR (23.11.2026) nimmt die Liste auf, ein Roster gehoert nicht zum Auftrag. Ohne Eintrag bekommt sie keine NEW-SENDER-Marke.",
-    "public-agentprotocol": "Nicht erhoben. ops L8 beauftragt audit@ietf.org und die uebrigen drei IETF-Listen; diese W3C-Liste gehoert nicht dazu. Ohne Eintrag bekommt sie keine NEW-SENDER-Marke, alle Nachrichten erscheinen wie bisher im Bericht."
+    "public-agentprotocol": "Nicht erhoben. ops L8 beauftragt audit@ietf.org und die uebrigen drei IETF-Listen; diese W3C-Liste gehoert nicht dazu. Ohne Eintrag bekommt sie keine NEW-SENDER-Marke, alle Nachrichten erscheinen wie bisher im Bericht.",
+    "icon": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "dawn": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "web-bot-auth": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "wimse": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "oauth": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "public-adacg": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "public-hai-teams": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "public-atp": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht."
   },
   "erhebung": {
     "w3c-listen": "public-agent-conformance und public-agent-identity unveraendert aus scripts/w3c_listwatch.py uebernommen (Stand 3cdfb78, dort aus dem Archiv von August und September 2026 gelesen).",

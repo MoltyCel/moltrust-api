@@ -12,8 +12,11 @@ What it does, twice a day:
      so a rollover cannot hide the last messages of the old month).
   2. Diff the message numbers against state/w3c_listwatch.json.
   3. For each new message, fetch its body and evaluate the trigger rules below.
-  4. Send one Telegram report if anything is new, or if a month index could
-     not be fetched, through the shared app.notify gate (MOLTRUST_NOTIFY).
+  4. File one report if anything is new, or if a month index could not be
+     fetched, through the shared app.notify gate (MOLTRUST_NOTIFY).
+  5. Hand every new message to agents/listen_leser.py, where a model reads it in
+     full and drafts the few answers worth Lars' time (ops LISTEN-INHALT-1228,
+     29.12.2026). That replaced the daily list of subjects in the 08:00 bundle.
 
 A month directory does not exist until its first message arrives, so HTTP 404
 on a month index means "nothing posted yet" and is not an error. Any other
@@ -27,6 +30,7 @@ CLI flags:
 """
 
 import argparse
+import email.utils
 import html as html_mod
 import json
 import logging
@@ -47,14 +51,13 @@ import requests
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import entscheidungen, notify
+from agents import listen_leser
+from app import notify
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
 
 BASE = Path.home() / "moltstack"
 STATE_FILE = BASE / "state" / "w3c_listwatch.json"
-READING_ART = "listwatch-leseliste"
-READING_TITLE = "W3C/IETF-Listen"
 LOG_FILE = BASE / "logs" / "w3c_listwatch.log"
 SECRETS_FILE = Path.home() / ".moltrust_secrets"
 # Next to the code, not under HOME: the rosters are versioned data and travel
@@ -132,6 +135,16 @@ LISTS = [
     # SAMP discussion is moving here from agent2agent; dmsc is the ART-area BoF
     # "Dynamic Multi-agent Secured Collaboration", registered 2026-06-29.
     ("dmsc", "ietf"),
+    # Added 29.12.2026 (ops LISTEN-INHALT-1228). They stand after the lists
+    # above, so a cross-post stays reported where it was until now.
+    ("icon", "ietf"),
+    ("dawn", "ietf"),
+    ("web-bot-auth", "ietf"),
+    ("wimse", "ietf"),
+    ("oauth", "ietf"),
+    ("public-adacg", "w3c"),
+    ("public-hai-teams", "w3c"),
+    ("public-atp", "w3c"),
 ]
 
 # Where a list added later starts. A list without state reads as all new, and
@@ -143,6 +156,15 @@ LISTS = [
 LIST_START = {
     "public-aikr": ("2026Nov", "0060"),
 }
+
+# Lists that start with what is in the archive on their first run: everything
+# there is recorded as seen, nothing of it is reported or read. LIST_START
+# cannot say this for the IETF lists, their ids are hashes without an order.
+# A month whose index does not answer on that run is kept in
+# state["baseline_open"] and recorded when it does; without that its messages
+# would all look new to the next run.
+BASELINE_LISTS = {"icon", "dawn", "web-bot-auth", "wimse", "oauth",
+                  "public-adacg", "public-hai-teams", "public-atp"}
 
 # ─── Trigger rules ────────────────────────────────────────────────────────────
 #
@@ -330,20 +352,31 @@ def describe_status(status):
     return "network error" if status == 0 else f"HTTP {status}"
 
 
-def build_report(sections, skipped, total_new):
+def build_report(sections, skipped, total_new, unread=()):
     """The Telegram text, or None when there is nothing to say.
 
     `skipped` lists (list, month, status) for every month index that was not
     read. Until 18.10.2026 such a month was logged and dropped, and a run whose
     every fetch got 429 ended with "nothing new" - an archive outage read like a
     quiet list (ops L7). A skipped month is now a reason to report on its own.
+
+    `unread` lists (list, author, subject, url, status) for every message whose
+    page did not answer. It is not counted as seen, so the next run takes it
+    again (ops LISTEN-INHALT-1228).
     """
-    if not sections and not skipped:
+    if not sections and not skipped and not unread:
         return None
     head = f"W3C ListWatch — {total_new} new message(s)"
     if skipped:
         head += f", {len(skipped)} month index(es) not fetched"
+    if unread:
+        head += f", {len(unread)} message(s) not fetched"
     parts = list(sections)
+    if unread:
+        lines = ["Messages not fetched — not read, the next run retries them:"]
+        for lst, auth, subj, url, status in unread:
+            lines.append(f"  [{lst}] {auth} — {subj} ({describe_status(status)}) {url}")
+        parts.append("\n".join(lines))
     if skipped:
         lines = ["Not fetched — these were not read, the next run retries them:"]
         for lst, mon, status in skipped:
@@ -360,9 +393,18 @@ def parse_body(html):
     every time someone answers it.
     """
     m = re.search(r"<pre[^>]*>(.*?)</pre>", html, re.S)
-    if not m:
-        return ""
-    body = html_mod.unescape(re.sub(r"<[^>]+>", "", m.group(1)))
+    if m:
+        body = re.sub(r"<[^>]+>", "", m.group(1))
+    else:
+        # A W3C message sent as HTML only has no <pre>; the archive marks its
+        # body with comments. Until 29.12.2026 such a message read as empty.
+        m = re.search(r'<!-- body="start" -->(.*?)<!-- body="end" -->', html, re.S)
+        if not m:
+            return ""
+        body = re.sub(r"(?is)<(blockquote|style|script)\b.*?</\1>", "", m.group(1))
+        body = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h\d)>", "\n", body)
+        body = re.sub(r"<[^>]+>", "", body)
+    body = html_mod.unescape(body)
     return "\n".join(l for l in body.splitlines() if not l.lstrip().startswith(">"))
 
 
@@ -385,6 +427,32 @@ def message_ids(html, source):
     irt = re.search(r"^[ \t]*In-Reply-To:\s*((?:\s*<[^<>\s]+>)+)", head, re.M)
     return ((mid.group(1) if mid else ""),
             re.findall(r"<([^<>\s]+)>", irt.group(1)) if irt else [])
+
+
+def message_date(html, source):
+    """When the message was sent, as ISO time in UTC, or None."""
+    try:
+        if source == "w3c":
+            m = re.search(r'<!-- isosent="(\d{14})" -->', html)
+            when = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        else:
+            m = re.search(r"^[ \t]*Date:\s*([^<\n]+)", html, re.M)
+            when = email.utils.parsedate_to_datetime(html_mod.unescape(m.group(1)).strip())
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return when.astimezone(timezone.utc).isoformat()
+
+
+def read_page(url, source):
+    """One message page for agents/listen_leser.py, or None when it did not answer."""
+    st, mhtml = fetch(url)
+    time.sleep(1)                      # be polite to the archive
+    if st != 200:
+        return None
+    return {"text": parse_body(mhtml), "msgid": message_ids(mhtml, source)[0],
+            "datum": message_date(mhtml, source)}
 
 
 # ─── Upgrade: does this message concern us? (ops MELD-LIST, 08.11.2026) ───────
@@ -558,10 +626,14 @@ def main():
     state = load_state()
     sections = []
     skipped = []
+    unread = []            # messages whose page did not answer
     total_new = 0
     per_list = []
     upgrades = []
-    reading = []           # the day's list for the 08:00 bundle (MELD-LIST, Weg 2)
+    handover = []          # every new message, for agents/listen_leser.py
+    baseline_open = state.setdefault("baseline_open", {})
+    old_ids = {f"{lst}/{mon}/{mid}" for lst, months in state.setdefault("lists", {}).items()
+               for mon, mids in months.items() for mid in mids}
     lars_ids = set(state.get("lars_msgids", []))
     lars_done = set(state.get("lars_posts_read", []))
 
@@ -577,9 +649,12 @@ def main():
         log.info("known senders: %s",
                  ", ".join(f"{k} {len(v)}" for k, v in sorted(KNOWN_SENDERS.items())))
 
+    dates = {}             # (list, month, id) -> when the message was sent
     indexes = {}           # lst -> mon -> (entries, fresh ids, source), for duplicates
     for lst, source in LISTS:
-        first_run = lst not in state.setdefault("lists", {})
+        first_run = lst not in state["lists"]
+        if first_run and lst in BASELINE_LISTS:
+            baseline_open[lst] = month_keys(source)
         seen_by_month = state["lists"].setdefault(lst, {})
         new_entries = []
 
@@ -589,6 +664,9 @@ def main():
 
             if status == 404:
                 log.info("%s %s: no month directory yet", lst, mon)
+                # Nothing was there, so whatever comes later is new.
+                if mon in baseline_open.get(lst, []):
+                    baseline_open[lst].remove(mon)
                 continue
             if status != 200:
                 log.warning("%s %s: HTTP %s, skipping this month", lst, mon, status)
@@ -605,6 +683,12 @@ def main():
                 known |= base
                 log.info("%s %s: first run, %d message(s) before %s recorded as seen",
                          lst, mon, len(base), "/".join(LIST_START[lst]))
+            if mon in baseline_open.get(lst, []):
+                base = {e[0] for e in entries} - known
+                known |= base
+                old_ids |= {f"{lst}/{mon}/{i}" for i in base}
+                baseline_open[lst].remove(mon)
+                log.info("%s %s: baseline, %d message(s) recorded as seen", lst, mon, len(base))
             fresh = [e for e in entries if e[0] not in known]
             log.info("%s %s: %d message(s), %d new", lst, mon, len(entries), len(fresh))
 
@@ -626,13 +710,27 @@ def main():
                     lars_done.add(key)
                 time.sleep(1)
 
+            missed = set()
             for mid, subj, auth, msg_url in fresh:
                 body, irt, own_id = "", [], ""
                 if not ARGS.seed:
                     st, mhtml = fetch(msg_url)
-                    if st == 200:
+                    if st != 200:
+                        # Not seen: neither the upgrade rule nor a model has
+                        # read it. The next run finds it new again.
+                        log.warning("%s/%s/%s: message page %s, not read", lst, mon, mid,
+                                    describe_status(st))
+                        unread.append((lst, auth, subj, msg_url, st))
+                        missed.add(mid)
+                        handover.append({"liste": lst, "monat": mon, "mid": mid, "url": msg_url,
+                                         "autor": auth, "betreff": subj, "text": None,
+                                         "offen_grund": f"Archivseite: {describe_status(st)}"})
+                        time.sleep(1)
+                        continue
+                    else:
                         body = parse_body(mhtml)
                         own_id, irt = message_ids(mhtml, source)
+                        dates[(lst, mon, mid)] = message_date(mhtml, source)
                         if is_lars(auth):
                             if own_id:
                                 lars_ids.add(own_id)
@@ -642,7 +740,7 @@ def main():
                                     triggers_for(lst, auth, subj, body), body, irt,
                                     own_id))
 
-            seen_by_month[mon] = sorted({e[0] for e in entries} | known)
+            seen_by_month[mon] = sorted(({e[0] for e in entries} | known) - missed)
             indexes.setdefault(lst, {})[mon] = (entries, {e[0] for e in fresh}, source)
 
         if new_entries and not ARGS.seed:
@@ -664,6 +762,14 @@ def main():
             # One line per new message: what the run decided (ops TW-AIKR).
             log.info("decision %s/%s/%s: %s", lst, e[0], e[1],
                      f"duplicate of {dup}, not reported" if dup else "reported")
+            row = {"liste": lst, "monat": e[0], "mid": e[1], "betreff": e[2], "autor": e[3],
+                   "url": e[4], "text": e[6], "msgid": e[8], "datum": dates.get((lst, e[0], e[1])),
+                   "offen_grund": "kein Text auf der Archivseite lesbar"}
+            if dup:
+                row["status"] = "dublette"
+            elif not is_lars(e[3]):
+                row["hoch"] = "; ".join(upgrade_reasons(e[3], e[2], e[6], e[7], lars_ids))
+            handover.append(row)
         if not kept:
             continue
         total_new += len(kept)
@@ -676,9 +782,6 @@ def main():
                      ("HOCHGESTUFT: " + "; ".join(why)) if why else "not upgraded")
             lines.append(f"  {auth} — {subj}")
             lines.append(f"    {msg_url}")
-            reading.append({"zeile": f"[{lst}] {auth}: {subj}"
-                                     + (f" ({'; '.join(why)})" if why else ""),
-                            "hoch": bool(why)})
             if why:
                 lines.append(f"    >> HOCHGESTUFT: {'; '.join(why)}")
                 upgrades.append((lst, auth, subj, msg_url, why))
@@ -696,12 +799,13 @@ def main():
         log.info("seeded; no report sent")
         return 0
 
-    report = build_report(sections, skipped, total_new)
+    report = build_report(sections, skipped, total_new, unread)
     if report is None:
-        if not ARGS.dry_run:
-            save_state(state)
         log.info("nothing new")
-        return 0
+        if ARGS.dry_run:
+            return 0
+        # Posts of an earlier run may still be waiting for the model.
+        return finish(state, old_ids, handover, indexes)
 
     upgrade = build_upgrade(upgrades)
 
@@ -710,12 +814,6 @@ def main():
             print("─── UPGRADE ───")
             print(upgrade)
             print("─── /UPGRADE ───")
-        if reading:
-            print("─── READING LIST (08:00 bundle) ───")
-            print(entscheidungen.buendel_text(entscheidungen.zusammenfassen([{
-                "id": "dry", "art": READING_ART, "titel": READING_TITLE, "punkt": "",
-                "empfehlung": "B", "optionen": entscheidungen.LISTE_OPTIONEN,
-                "liste": reading}]), datetime.now(timezone.utc).date()))
         print("─── REPORT ───")
         print(report)
         print("─── /REPORT ─── (dry-run: state not written)")
@@ -731,30 +829,67 @@ def main():
                     f"{len(upgrades)} message(s)")
     report_ok = notify.send_telegram(report, channel=notify.WORKLOG, chunk=True, art="pipeline-bericht")
     log_outcome("report", report_ok, notify.letzter_grund(),
-                f"{total_new} new, {len(skipped)} not fetched")
+                f"{total_new} new, {len(skipped)} not fetched"
+                + (f", {len(unread)} message(s) not fetched" if unread else ""))
 
-    # The filed report reaches Lars once a day as one point of the 08:00
-    # decision bundle, upgraded messages first (MELD-LIST, Weg 2). Each run
-    # queues its own list; app/entscheidungen.py merges them into one point.
-    reading_ok = True
-    if reading:
-        reading_ok = entscheidungen.leseliste_vormerken(
-            READING_ART, READING_TITLE, reading, volltext=report)
-        if reading_ok:
-            log.info("reading list queued for the 08:00 bundle (%d message(s))", len(reading))
-        else:
-            log.error("reading list not queued: bundle queue not writable (%d message(s))",
-                      len(reading))
-
-    if report_ok and upgrade_ok and reading_ok:
-        save_state(state)
-        return 0
+    if report_ok and upgrade_ok:
+        return finish(state, old_ids, handover, indexes)
 
     # State is deliberately not advanced. A message counted as seen but never
     # delivered is a silently lost alert; leaving it unseen costs one repeat.
     log.error("state not advanced, these %d message(s) will be reported again next run",
               total_new)
     return 1
+
+
+def finish(state, old_ids, handover, indexes):
+    """Hand the new messages to the reader, advance the state, let it read.
+
+    In this order: a message counts as seen only once the reader's store has
+    it. From then on the store keeps it open until a model has read it, so a
+    model that is down costs no message, and it must not hold the state.
+    """
+    now = datetime.now(timezone.utc)
+    try:
+        con = listen_leser.oeffnen()
+        rows = [dict(zip(("liste", "monat", "mid"), k.split("/", 2)), status="altbestand")
+                for k in sorted(old_ids)]
+        listen_leser.aufnehmen(con, rows + handover, now)
+    except Exception as e:
+        log.error("reader store not writable (%s: %s), state not advanced, these %d message(s) "
+                  "will be reported again next run", type(e).__name__, e, len(handover))
+        return 1
+    save_state(state)
+    try:
+        r = listen_leser.lauf(
+            con, jetzt=now, tageslauf=now.hour < 18, seite=read_page,
+            indexe={lst: {mon: v[0] for mon, v in months.items()} for lst, months in indexes.items()},
+            modell=listen_leser.api_modell, hausregeln=house_rules(),
+            senden=lambda text: notify.send_telegram(text, channel=notify.WORKLOG, chunk=True,
+                                                     art="listen-vorlage"))
+        log.info("reader: %d new, %d read, %d open, %.3f USD, message %s", r["neu"], r["gelesen"],
+                 r["offen"], r["usd"], {None: "none", True: "sent", False: "not delivered"}[r["gesendet"]])
+        ok = notify.send_telegram(r["bericht"], channel=notify.WORKLOG, chunk=True, art="pipeline-bericht")
+        log_outcome("reader report", ok, notify.letzter_grund(), f"{r['offen']} open")
+        return 0 if r["gesendet"] is not False else 1
+    except Exception as e:
+        # The posts stay open in the store and the next run reads them.
+        # scripts/listen_inhalt_check.py turns red when that lasts.
+        log.exception("reader failed: %s", type(e).__name__)
+        notify.send_telegram(f"Listen-Inhalt: Lauf abgebrochen ({type(e).__name__}). Die neuen Beiträge sind "
+                             "nicht gelesen und bleiben offen, der nächste Lauf holt sie nach.",
+                             channel=notify.WORKLOG, art="pipeline-fehler")
+        return 1
+
+
+def house_rules():
+    """ops/sprachregeln.md of this day; empty when unreadable, then nothing is drafted."""
+    from agents import mail_agent
+    try:
+        return mail_agent.sprachregeln_laden(mail_agent.GitHub())
+    except Exception as e:
+        log.error("ops/sprachregeln.md not read: %s", type(e).__name__)
+        return ""
 
 
 def log_outcome(what, ok, grund, detail):

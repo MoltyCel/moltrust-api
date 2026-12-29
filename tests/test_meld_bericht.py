@@ -266,8 +266,9 @@ def test_catch_up_sends_once(tmp_path, monkeypatch, posted):
 def test_only_ordered_reports_and_the_bundle_go_out_uncut():
     # "nachtpost" since VORSCHLAG-BREMSE-1224: its messages were cut one by one
     # when they were held back; cutting the collection would lose the rest.
+    # "listen-vorlage" since LISTEN-INHALT-1228: the draft answers stand in it.
     assert sorted(n for n, a in MA.ARTEN.items() if a.ungekuerzt) == \
-        ["entscheidungs-buendel", "nachtpost", "scout-bericht"]
+        ["entscheidungs-buendel", "listen-vorlage", "nachtpost", "scout-bericht"]
     assert all(MA.ARTEN[n].klasse == MA.HANDELN for n in ("entscheidungs-buendel", "scout-bericht"))
 
 
