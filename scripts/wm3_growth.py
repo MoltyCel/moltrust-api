@@ -51,6 +51,8 @@ The lines:
    order: revoked, test (platform test, system agent or the agent_counts.sql
    name heuristic), no_credential, no_call. A revoked DID is counted as revoked
    whatever else is missing, so the reasons add up to the failed count.
+5. The weekly rounds (ops AGENTS-LAUFEND-1229): one line per round that stands
+   in pool_spend, from scripts/agents_woche.py, which defines the figures.
 """
 from __future__ import annotations
 
@@ -68,6 +70,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.funnel import is_own_agent, own_agent_dids  # noqa: E402
+from scripts import agents_woche  # noqa: E402
 
 EXPORT_SQL = ROOT / "app" / "sql" / "registry_export.sql"
 
@@ -271,6 +274,7 @@ def daily_lines(run=psql_rows, today: _dt.date | None = None) -> list[str]:
         f"(registered {registered}, {rate_n} in {RATE_DAYS}d without test/system)",
         bounty_line(cost, valid, matured, failed, pending),
         _round_line_or_na(run),
+        *agents_woche.digest_lines(run),
     ]
 
 

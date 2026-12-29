@@ -755,8 +755,9 @@ PRUEFUNGEN = (
 
 
 def eingaben_der_runde(runde: str | None) -> dict:
-    """What a round brings to the checks: the standing round and the
-    AGENTS-1000 round (scripts/agents1000_runde.py).
+    """What a round brings to the checks: the standing round, the
+    AGENTS-1000 round (scripts/agents1000_runde.py) and the weekly
+    registration rounds (scripts/agents_woche.py).
 
     The constants, the deadline, the refusal classes and the module that
     computes the payout come from scripts/dauerrunde.py, so a public text
@@ -766,6 +767,10 @@ def eingaben_der_runde(runde: str | None) -> dict:
         from scripts import agents1000_runde as A
         return {"messen": A.messwerte, "klassen": A.KLASSEN,
                 "modul": pathlib.Path(A.__file__)}
+    from scripts import agents_woche as W
+    if (runde or "").lower() in W.ROUNDS:
+        return {"messen": W.messwerte, "klassen": W.klassen(runde.lower()),
+                "modul": pathlib.Path(W.__file__)}
     if (runde or "").lower() not in ("dauer", "dauerrunde"):
         return {}
     from scripts import dauerrunde as D

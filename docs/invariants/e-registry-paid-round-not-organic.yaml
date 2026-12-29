@@ -8,11 +8,11 @@ abfrage:
     cd /home/moltstack/moltstack && /home/moltstack/moltstack/venv/bin/python -c '
     from datetime import datetime, timezone
     from app import registry_export as r
-    from scripts import wm3_growth as w
+    from scripts import agents_woche as g, wm3_growth as w
     rows = r._psql(datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat())
     if not rows:
         raise SystemExit("no rows")
-    paid = (w.ROUND_PREFIX, w.BOUNTY_PREFIX)
+    paid = (w.ROUND_PREFIX, w.BOUNTY_PREFIX, g.ROUND_PREFIX)
     bad = [x for x in rows if x["bucket"] in ("organic", "usage")
            and (x.get("source") or "").startswith(paid)]
     print(len(bad))'
@@ -29,5 +29,5 @@ herkunft: >
   app/sql/registry_export.sql bestimmte den Eimer allein aus der Plattform, und
   die waehlt der Agent selbst. Seitdem nennt die CTE paid_rounds die
   Quellenanfaenge der bezahlten Runden, solche Zeilen zaehlen als bounty. Die
-  Pruefung liest die Anfaenge aus scripts/wm3_growth.py, wo die Runden
-  abgerechnet werden, und nicht aus derselben SQL-Datei.
+  Pruefung liest die Anfaenge aus scripts/wm3_growth.py und (seit 29.12.2026,
+  ops AGENTS-LAUFEND-1229) scripts/agents_woche.py, wo die Runden abgerechnet werden, und nicht aus derselben SQL-Datei.
