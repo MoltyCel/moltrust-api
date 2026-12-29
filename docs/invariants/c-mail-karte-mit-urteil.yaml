@@ -1,0 +1,27 @@
+id: c-mail-karte-mit-urteil
+titel: Every card of the mail agent for Standards, Partner or Kunde/Anfrage carries a verdict line, no draft stands beside a verdict against one, and no draft offers a meeting
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-urteil
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  28.12.2026 (ops MAIL-AGENT-URTEIL-1228). Lars dropped the drafts of four
+  mails within four days: a yes to joint work on a standards list, a call
+  offered to a partner, a stranger's account of a campaign of ours taken for
+  granted, and one of our own test mails shown as a customer. The agent drafted
+  for every mail the classifier marked as waiting for a reply; nothing decided
+  whether a reply is due. Since then agents/mail_urteil.py gives a verdict
+  before any draft (rules in docs/mail-urteil.md). This check renders the card
+  of every stored proposal of the three categories and looks for the verdict
+  line in it. It counts from the first proposal that carries a verdict, at the
+  latest from 02.01.2027, so a build that writes none is caught as well. Exit 1
+  lists the findings. No autofix: a card is what Lars decides on.

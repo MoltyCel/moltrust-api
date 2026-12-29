@@ -139,6 +139,13 @@ def test_b_facts_and_questions_bind_nobody(satz):
     assert not U.ist_zusage(satz)
 
 
+def test_b_an_announcement_without_a_date_is_left_to_the_scan():
+    satz = "I will come back to you on the wallet question."
+    assert U.zusagen_trennen(f"Hi Bo,\n\n{satz}", [], Modell()) == (f"Hi Bo,\n\n{satz}", [])
+    for bindet in ("I will come back to you on 12 January.", "I will come back to you and we will pay the invoice."):
+        assert U.zusagen_trennen(f"Hi Bo,\n\n{bindet}", [], Modell())[1] == [bindet]
+
+
 # ── (c) Earlier commitments ──
 
 def test_c_commitment_named_and_changed_offer_red():

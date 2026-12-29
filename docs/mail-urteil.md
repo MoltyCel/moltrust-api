@@ -39,6 +39,9 @@ a test run, a payment, a meeting. Every other one is taken out and stands on
 the card under "Entscheidung Lars". Evidence comes from the sent folder. Text
 quoted in the sender's mail is no evidence.
 
+An announcement without a date ("I will come back to you") is not taken out:
+rule (u) of the scan blocks it, and the draft is written again.
+
 When nothing of substance is left, there is no draft and the value becomes
 `erst prüfen`.
 

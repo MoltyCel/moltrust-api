@@ -18,6 +18,7 @@ thread of the original, from the address the original was sent to.
     python3 agents/mail_agent.py --pruefe-melder-job  # invariant: every reporter mail has a job after 60 min
     python3 agents/mail_agent.py --pruefe-speicherfrist  # invariant: no proposal is kept past twelve months
     python3 agents/mail_agent.py --pruefe-vorlagen  # invariant: drafts pass the scan and reach Lars
+    python3 agents/mail_agent.py --pruefe-urteil  # invariant: no card without a verdict line
     python3 agents/mail_agent.py --auswertung [SEIT]  # trial evaluation of the chat way (INHALT-1219)
     python3 agents/mail_agent.py --fadenstand <Message-ID>  # thread state of one mail, from the server
 
@@ -70,6 +71,7 @@ from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from agents import mail_urteil as MU  # noqa: E402
 from app import notify, paths  # noqa: E402
 
 log = logging.getLogger("mail_agent")
@@ -1033,6 +1035,22 @@ def konto_namen(mail: Mail) -> list[str]:
     return out[:10]
 
 
+def eigene_probe(mail: Mail, abgleich=None) -> str | None:
+    """Why this mail is one of our own tests, or None (docs/mail-urteil.md, rule f).
+
+    An unreadable master order leaves the mail with Lars, the louder side.
+    """
+    if auth_fehler(mail):
+        return None
+    jobs = ""
+    if abgleich and MU.job_kuerzel(mail.betreff):
+        try:
+            jobs = _auftrag_lesen(abgleich)
+        except RuntimeError as ex:
+            log.warning(f"own test mail not looked up: {ex}")
+    return MU.eigene_probe(mail.absender, mail.betreff, _eigene_adressen(), jobs)
+
+
 def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     """Priority, category, one reason. `modell(system, user) -> dict | None`.
 
@@ -1072,6 +1090,10 @@ def einordnen(mail: Mail, modell=None, abgleich=None) -> Einordnung:
     if s:
         return Einordnung("ohne Antwort", "intern", f"Systemmail aus {s[1]}.", kurz, lang, False,
                           "regel (Systemmail)")
+    probe = eigene_probe(mail, abgleich)
+    if probe:
+        return Einordnung("ohne Antwort", "intern", f"Eigene Probe: {probe}.", kurz, lang, False,
+                          "regel (eigene Probe)")
     if kontomeldung(mail):
         namen = konto_namen(mail)
         t = abgleich.treffer(namen) if (abgleich and namen) else None
@@ -1219,6 +1241,10 @@ def ist_gruppenadresse(adr: str, gruppen: tuple[frozenset[str], tuple[str, ...]]
     return bool(a) and (a in adressen or any(fnmatch.fnmatchcase(a, m) for m in muster))
 
 
+def _eigene_adressen() -> set[str]:
+    return {a for k in KONTEN for a in k.adressen} | {k.login for k in KONTEN}
+
+
 def ziel_adressen(mail: Mail) -> list[str]:
     """The addresses a reply to this mail is meant for: sender, To and Cc of the
     mail, our own addresses left out of To and Cc, in that order, each once. The
@@ -1227,7 +1253,7 @@ def ziel_adressen(mail: Mail) -> list[str]:
     The thread's audience decides the form, not only the From: the ICON mail of
     21.12.2026 came from a person and had the group in Cc.
     """
-    eigene = {a for k in KONTEN for a in k.adressen} | {k.login for k in KONTEN}
+    eigene = _eigene_adressen()
     werte = [w for h in ("To", "Cc") for w in (mail.kopf.get(h) or "").split(" | ") if w.strip()]
     out = [mail.absender] if mail.absender else []
     for a in [x.strip().lower() for _, x in email.utils.getaddresses(werte)]:
@@ -1324,7 +1350,7 @@ def _entwerfen(mail: Mail, e: Einordnung, modell, *, kb: dict | None = None,
         log.warning(f"no draft, signature form unknown: {ex}")
         return None
     system = SYSTEM_ENTWURF.format(sprache="German" if e.sprache == "de" else "English",
-                                   schluss=schluss, hausregeln=regeln_block)
+                                   schluss=schluss, hausregeln=regeln_block + MU.ENTWURF_REGELN)
     user = _kontext(kb or {}, vormails or []) + "\n\n" + _mail_block(mail)
     if aenderung:
         user += (f"\n\n<voriger_entwurf>\n{vorige}\n</voriger_entwurf>\n"
@@ -1443,23 +1469,34 @@ def fehlt_satz(befunde: list[tuple[str, str]], versuche: int) -> str:
 
 
 def entwurf_geprueft(mail: Mail, e: Einordnung, modell, *, faden: dict | None, kb: dict | None = None,
-                     scan=None, **kw) -> dict | None:
+                     scan=None, lars: list[MU.Nachricht] | None = None, **kw) -> dict | None:
     """Draft, scan, and write again with the finding while the scan blocks.
 
     Returns the fields a proposal stores, or None when no draft came back. Of
     several blocked versions the one with the fewest findings is kept. `versuche`
     lists the blocking rules of each version, never its text.
+
+    A sentence that binds Lars and stands in none of his own mails of the
+    thread (`lars`) is taken out before the scan and stored under
+    "entscheidung". "entwurf" is None when nothing of substance is left.
     """
     def zahl(befunde):          # one rule can name several sentences, joined by "; "
         return sum(grund.count("; ") + 1 for _, grund in befunde)
 
     ziel = ziel_adressen(mail)
     bester, versuche, vor = None, [], {}
+    schluss, entscheidung = None, []
     for _ in range(1 + UMSCHREIBEN_MAX):
         d = _entwerfen(mail, e, modell, kb=kb, **kw, **vor)
         if not d:
             break
-        text = d["antwort"]
+        if schluss is None:         # _entwerfen read the group list already
+            schluss = _schluss(mail, IDENTITAETEN.get(mail.empfaenger, IDENTITAETEN["info@moltrust.ch"]))
+        text, raus = MU.zusagen_trennen(d["antwort"], lars or [], modell,
+                                        auftrag=kw.get("aenderung", ""), schluss=schluss)
+        entscheidung += [s for s in raus if s not in entscheidung]
+        if not text:
+            break
         ok, zeile, befunde = pflichtscan_befunde(
             scan_text(text, mail.empfaenger), kb, scan, faden=faden, entwurf=text, ziel=ziel,
             empfaenger=mail.empfaenger, eingang=mail.text)
@@ -1470,9 +1507,11 @@ def entwurf_geprueft(mail: Mail, e: Einordnung, modell, *, faden: dict | None, k
             break
         vor = {"blockiert": text, "befunde": befunde}
     if bester is None:
-        return None
+        return {"entwurf": None, "offen": "", "scan": None, "scan_ok": False, "fehlt": None, "ziel": ziel,
+                "versuche": versuche, "entscheidung": entscheidung} if entscheidung else None
     felder, befunde = bester
-    return dict(felder, ziel=ziel, versuche=versuche, echo=_echo_urteil(felder["entwurf"], mail),
+    return dict(felder, ziel=ziel, versuche=versuche, entscheidung=entscheidung,
+                echo=_echo_urteil(felder["entwurf"], mail),
                 fehlt=None if felder["scan_ok"] else fehlt_satz(befunde, len(versuche)))
 
 
@@ -1542,7 +1581,11 @@ def nachricht(v: dict) -> str:
               + f" · an {h(', '.join(v.get('empfaenger_alle') or [v['empfaenger']]))}"
               f" · von {h(v['absender_name'] or '')} "
               f"&lt;{h(v['absender'])}&gt; · Betreff: {h(v['betreff'][:200])}",
-              f"Kurz: {h(v['kurzfassung'])} Grund: {h(v['begruendung'])}"]
+              # The reason beside the verdict is the verdict's; the classifier's
+              # ("the mail needs a reply") may say the opposite.
+              (f"{h(MU.karten_zeile(v))} Kurz: {h(v['kurzfassung'])} Einordnung: " if MU.karten_zeile(v)
+               else f"Kurz: {h(v['kurzfassung'])} Grund: ") + h(v['begruendung'])]
+    zusatz = MU.karten_zusatz(v)
     if v.get("entwurf"):
         # The thread check is the header line of the draft (ops MAIL-ABGLEICH-1218),
         # on the same line as the <pre> block so the four-line limit holds.
@@ -1552,11 +1595,12 @@ def nachricht(v: dict) -> str:
         zeilen.append(h(v.get("fehlt") or v.get("scan") or "")
                       + (h(f" Offen: {v['offen']}") if v.get("offen") else "")
                       + (" · Versand über den Chat" if weg(v.get("kategorie", "")) == WEG_CHAT
-                         else "" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt"))
+                         else "" if VERSAND_FREIGESCHALTET else " · Probebetrieb: Senden gesperrt")
+                      + (h(f" · {zusatz}") if zusatz else ""))
         rest = len(html.unescape("\n".join(zeilen))) + len(kopf) + 2
         zeilen.insert(2, f"{h(kopf)}<pre>{h(_karten_entwurf(v, rest))}</pre>")
-    elif v.get("hinweis"):
-        zeilen.append(h(v["hinweis"]))
+    elif v.get("hinweis") or zusatz:
+        zeilen.append(h(" · ".join(x for x in (v.get("hinweis"), zusatz) if x)))
     return "\n".join(zeilen)
 
 
@@ -1969,10 +2013,12 @@ class Gesendet:
     beantwortet: set[str] = field(default_factory=set)   # incoming Message-IDs answered
     # (sent folder, uid) -> the ids that sent mail refers to
     bezuege: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    # (sent folder, uid) -> its own Message-ID: the mail that opened a thread refers to none
+    kennungen: dict[tuple[str, int], set[str]] = field(default_factory=dict)
 
     def im_thread(self, mail: Mail) -> list[tuple[str, int]]:
         t = thread_ids(mail)
-        return sorted(k for k, ids in self.bezuege.items() if ids & t)
+        return sorted(k for k, ids in self.bezuege.items() if (ids | self.kennungen.get(k, set())) & t)
 
 
 def _sel(c, ordner: str) -> None:
@@ -1986,7 +2032,7 @@ def _sel(c, ordner: str) -> None:
 def gesendet_lesen(c, seit: dt.datetime) -> Gesendet:
     """Headers of our own sent mails since `seit`, read-only.
 
-    Only In-Reply-To and References are fetched (BODY.PEEK of three header
+    Only Message-ID, In-Reply-To and References are fetched (BODY.PEEK of three header
     fields); the bodies are read later, and only for the thread of a draft.
     A missing \\Sent folder raises: without it, "answered" cannot be told and
     a draft would be offered for a mail Lars has already answered.
@@ -2001,7 +2047,7 @@ def gesendet_lesen(c, seit: dt.datetime) -> Gesendet:
         uids = [int(x) for x in (d[0].split() if d and d[0] else [])]
         for i in range(0, len(uids), 100):
             teil = ",".join(str(u) for u in uids[i:i + 100])
-            typ, d = c.uid("FETCH", teil, "(BODY.PEEK[HEADER.FIELDS (IN-REPLY-TO REFERENCES)])")
+            typ, d = c.uid("FETCH", teil, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES)])")
             for stueck in d or []:
                 if not (isinstance(stueck, tuple) and len(stueck) > 1):
                     continue
@@ -2011,6 +2057,7 @@ def gesendet_lesen(c, seit: dt.datetime) -> Gesendet:
                 kopf = email.message_from_bytes(stueck[1], policy=email.policy.default)
                 ids = _ids(str(kopf.get("In-Reply-To", "")), str(kopf.get("References", "")))
                 g.bezuege[(ordner, int(m.group(1)))] = ids
+                g.kennungen[(ordner, int(m.group(1)))] = _ids(str(kopf.get("Message-ID", "")))
                 g.beantwortet |= ids
     return g
 
@@ -2036,6 +2083,31 @@ def verlauf_gesendet(c, ordner: str, mail: Mail, g: Gesendet | None, konto: Kont
                 alt = zerlegen(roh, konto, so, uid)
                 out.append(f"(sent by Lars) Date: {alt.datum}\nSubject: {alt.betreff}\n"
                            f"{alt.text[:VORMAIL_ZEICHEN]}")
+    finally:
+        _sel(c, ordner)
+    return out
+
+
+def lars_im_faden(c, ordner: str, mail: Mail, g: Gesendet, konto: Konto) -> list[MU.Nachricht]:
+    """Every mail Lars sent in the thread of `mail`, in full and each once. Read-only.
+
+    Unlike verlauf_gesendet nothing is cut: a commitment may stand in the last
+    line of the first mail. One that cannot be read raises, so the run reports it.
+    """
+    out, gesehen = [], set()
+    try:
+        for so, uid in g.im_thread(mail):
+            _sel(c, so)
+            roh = _hole(c, uid)
+            if roh is None:
+                raise RuntimeError(f"gesendete Mail uid {uid} nicht lesbar")
+            alt = zerlegen(roh, konto, so, uid)
+            schluessel = alt.message_id.strip().lower() or f"{so}|{uid}"
+            if schluessel in gesehen:       # info@ keeps two folders with \\Sent
+                continue
+            gesehen.add(schluessel)
+            t = _zeit(alt.datum)
+            out.append(MU.Nachricht(_iso(t.astimezone(dt.timezone.utc)) if t else "", alt.text))
     finally:
         _sel(c, ordner)
     return out
@@ -2698,10 +2770,20 @@ def faden_melden(v: dict, faden: dict, post=None, gh: GitHub | None = None) -> b
     return ok
 
 
+GREMIEN = ("w3.org", "ietf.org", "itu.int", "openid.net")
+
+
+def an_gremium(mail: Mail, e: Einordnung) -> bool:
+    """Rule (a) applies: a standards group is among the addressees, or the mail is
+    classified as Standards. Mail with a List-Id never gets this far (listenpost)."""
+    return e.kategorie == "Standards" or liste_bestimmen(mail) is not None or any(
+        _domain(a) == g or _domain(a).endswith("." + g) for a in ziel_adressen(mail)[1:] for g in GREMIEN)
+
+
 def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                 jetzt: dt.datetime | None = None, beantwortet: bool = False,
                 rueckblick: bool = False, abgleich=None, hausregeln: str = "",
-                faden=None, faden_melden_fn=None) -> dict:
+                faden=None, faden_melden_fn=None, lars: list[MU.Nachricht] | None = None) -> dict:
     """Classify one mail, draft if needed, store the proposal. Returns it.
 
     `beantwortet`: Lars' own reply is in the sent folder; classified, no draft.
@@ -2709,6 +2791,8 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
     mailbox, offered on its own only at priority "sofort".
     `faden(mail) -> Fadenstand`: the thread check, run before a draft is
     written. Without it there is no draft (ops MAIL-ABGLEICH-1218).
+    `lars`: his own mails in the thread. The verdict (docs/mail-urteil.md) is
+    given after the thread check and before the draft; only "antworten" drafts.
     """
     e = einordnen(mail, modell, abgleich)
     liste = listenpost(mail)
@@ -2744,6 +2828,15 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
          "scan_ok": False, "status": "ohne_vorschlag", "rueckblick": rueckblick,
          # Both keys mark a proposal made after MAIL-NOREPLY-1; pruefe_noreply reads them.
          "reply_to": (reply_to(mail) or [""])[0], "noreply": plattform(nr) if nr else None}
+    if beantwortet:
+        v["urteil"] = MU.fest(MU.NICHT, "Lars hat schon geantwortet.")
+    elif formular:
+        v["urteil"] = MU.fest(MU.PRUEFEN, "Der Inhalt des Formulars steht nur im Postfach.")
+    elif liste or nr:
+        v["urteil"] = MU.fest(MU.NICHT, "Auf der Liste schreibt Lars selbst." if liste
+                              else "Der Absender nimmt keine Antwort an.")
+    else:
+        v["urteil"] = MU.fest(MU.KENNTNIS, "Nach der Einordnung ist keine Antwort nötig.")
     if formular:
         # Subject and Reply-To hold what the visitor typed; neither is stored.
         v.update({"formular": True, "betreff": formular, "reply_to": "",
@@ -2767,12 +2860,14 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
         # senders are sorted out above, bulk mail here. Without the model every
         # mail counts as waiting for a reply; those stay with the digest.
         # See faellige_karten.
+        v["urteil"] = MU.fest(MU.PRUEFEN, "Der Faden ist nicht vollständig gelesen.")
         v["direkt"] = not regeln(mail)["werbung"] and e.quelle != "regel (Modell aus)"
         # Thread check first: nothing is drafted before it ran (18.12.2026).
         stand = (faden(mail) if faden else fadenabgleich(mail, c=None, jetzt=jetzt)).als_dict()
         v["faden"] = stand
         if stand["juenger"]:
             v.update({"status": "ueberholt",
+                      "urteil": MU.fest(MU.NICHT, "Im Faden liegt eine jüngere Nachricht."),
                       "hinweis": f"Kein Entwurf: jüngere Nachricht im Faden, "
                                  f"{stand['juengste_datum'][:16]}Z von {stand['juengste_absender']} "
                                  f"({stand['juengste_ort']})."})
@@ -2784,12 +2879,15 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str], scan=None,
                                  + (f" Archiv: {stand['archiv']}, HTTP {stand['archiv_status']}."
                                     if stand.get("archiv_url") else "")})
         else:
-            felder = entwurf_geprueft(mail, e, modell, faden=stand, kb=kb, scan=scan, vormails=vor,
-                                      hausregeln=hausregeln)
-            if felder:
-                v.update(felder)
-            else:
-                v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
+            v["urteil"] = MU.urteilen(mail.text, mail.betreff, liste=an_gremium(mail, e), lars=lars or [],
+                                      quellen=kb, modell=modell)
+            if v["urteil"]["wert"] == MU.ANTWORTEN:
+                felder = entwurf_geprueft(mail, e, modell, faden=stand, kb=kb, scan=scan, vormails=vor,
+                                          hausregeln=hausregeln, lars=lars)
+                if felder:
+                    v.update(MU.nach_entwurf(v["urteil"], felder))
+                else:
+                    v["hinweis"] = "Kein Entwurf: Modell nicht erreichbar oder Antwort leer."
             v["status"] = "wartet"
     elif e.kategorie not in OHNE_VORSCHLAG and e.prioritaet == "sofort":
         v["status"] = "wartet"  # no reply needed, but Lars sees it at once
@@ -2870,6 +2968,7 @@ def lauf(*, env=None, modell=None, kb_laden=None, scan=None, imap=None,
                 v = verarbeiten(mail, modell=modell, kb=kb, vor=vor, scan=scan,
                                 beantwortet=ist_beantwortet(mail, g), rueckblick=rueckblick,
                                 abgleich=abgleich, hausregeln=hausregeln,
+                                lars=lars_im_faden(c, ordner, mail, g, konto),
                                 faden=lambda m: fadenabgleich(m, c=c, ordner_liste=ordner_faden,
                                                               holen=faden_holen),
                                 faden_melden_fn=faden_melden_fn
@@ -2996,11 +3095,20 @@ def rueckblick_melden(konto: Konto, send=None) -> bool:
     return bool(send(text, channel=notify.STATS, parse_mode="HTML", art="mail-sammel"))
 
 
+PARTNER_SEITEN = ("https://moltrust.ch/partners/",)
+
+
 def _kb_laden() -> dict:
     """Our own published pages, as the reply drafter uses them. Never a link from a mail."""
     try:
         from agents import reply_radar
-        return reply_radar.load_kb()
+        kb = reply_radar.load_kb()
+        # The partner programme is described there only; rule (e) looks claims up in it.
+        for url in PARTNER_SEITEN:
+            text = reply_radar.fetch_one(url)
+            if text:
+                kb[url] = text
+        return kb
     except Exception as e:
         log.warning(f"KB not loaded: {type(e).__name__}")
         return {}
@@ -4324,6 +4432,7 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
              + (" · von Lars beantwortet" if v.get("status") == "beantwortet" else "")
              + (f" · noreply, Plattform {v['noreply']}" if v.get("noreply") else "")
              + (" · Faden überholt, kein Entwurf" if v.get("status") == "ueberholt" else "")
+             + (" · eigene Probe" if v.get("quelle") == "regel (eigene Probe)" else "")
              for v in sorted(neu_ohne, key=lambda x: x.get("erstellt_at", ""))[:25]]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
@@ -4364,7 +4473,7 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
     if not pw:
         return None
     c = imap(konto, pw)
-    stand = None
+    stand, lars = None, []
     try:
         c.select("INBOX", readonly=True)
         roh = _hole(c, alt["uid"])
@@ -4382,6 +4491,8 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
             if not formular_mail(mail):
                 _sel(c, "INBOX")
                 vor = vormails(c, "INBOX", mail, konto)
+                lars = lars_im_faden(c, "INBOX", mail, gesendet_lesen(
+                    c, _jetzt() - dt.timedelta(days=GESENDET_TAGE)), konto)
     finally:
         with contextlib.suppress(Exception):
             c.logout()
@@ -4404,11 +4515,21 @@ def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, scan=None,
         return None
     e = Einordnung(alt["prioritaet"], alt["kategorie"], alt["begruendung"], alt["kurzfassung"],
                    alt["sprache"], True, alt["quelle"])
-    felder = entwurf_geprueft(mail, e, modell, faden=stand, kb=_kb_laden(), scan=scan, vormails=vor,
+    kb = _kb_laden()
+    urteil = MU.urteilen(mail.text, mail.betreff, liste=an_gremium(mail, e), lars=lars, quellen=kb,
+                         modell=modell)
+    if aenderung:
+        # Lars ordered this reply himself; what the card names beside the verdict stays.
+        urteil.update(MU.fest(MU.ANTWORTEN, "Lars hat diese Fassung bestellt."),
+                      **{k: urteil[k] for k in ("zusagen", "abweichung", "unbelegt")})
+    elif urteil["wert"] != MU.ANTWORTEN:
+        return None
+    felder = entwurf_geprueft(mail, e, modell, faden=stand, kb=kb, scan=scan, vormails=vor, lars=lars,
                               hausregeln=sprachregeln_laden(gh or GitHub(env)), aenderung=aenderung,
                               vorige=alt.get("entwurf") or "")
     if not felder:
         return None
+    felder = MU.nach_entwurf(urteil, felder)
     neu_id = uuid.uuid4().hex
     with _vorschlaege_gesperrt() as dd:
         if dd.get(vid, {}).get("status") not in ("offen", "wartet", "spaeter"):
@@ -4586,6 +4707,19 @@ def pruefe_vorlagen(jetzt: dt.datetime | None = None) -> list[str]:
     if not any((v.get("telegram_message_id") or 0) > 0 for v in alle):
         befunde.append(f"{n} Mails mit Entwurf in sieben Tagen, keine Karte kam bei Lars an")
     return befunde
+
+
+# Latest start of the check. Before it, the first proposal that carries a verdict
+# starts it: the deploy has no fixed hour, and a build that writes no verdict at
+# all is still caught from here on.
+URTEIL_AB = "2027-01-02T00:00:00Z"
+
+
+def pruefe_urteil() -> list[str]:
+    """Invariant c-mail-karte-mit-urteil. Empty list = holds. See mail_urteil.pruefe."""
+    d = _lesen_json(VORSCHLAEGE)
+    ab = min([v["erstellt_at"] for v in d.values() if v.get("urteil") and v.get("erstellt_at")] + [URTEIL_AB])
+    return MU.pruefe(d, lambda v: html.unescape(nachricht(v)), ab)
 
 
 def pruefe_liste() -> list[str]:
@@ -4878,6 +5012,7 @@ def main(argv=None) -> int:
     g.add_argument("--pruefe-auth-kopf", action="store_true")
     g.add_argument("--pruefe-speicherfrist", action="store_true")
     g.add_argument("--pruefe-vorlagen", action="store_true")
+    g.add_argument("--pruefe-urteil", action="store_true")
     g.add_argument("--auswertung", nargs="?", const="", metavar="SEIT")
     g.add_argument("--fadenstand", metavar="MESSAGE_ID")
     a = ap.parse_args(argv)
@@ -4891,8 +5026,10 @@ def main(argv=None) -> int:
         return 0
     if (a.pruefe_versand or a.pruefe_noreply or a.pruefe_faden or a.pruefe_liste or a.pruefe_chatweg
             or a.pruefe_melder_job or a.pruefe_phishing or a.pruefe_archivlink or a.pruefe_signatur
-            or a.pruefe_auth_kopf or a.pruefe_echo or a.pruefe_speicherfrist or a.pruefe_vorlagen):
-        befunde = (pruefe_vorlagen() if a.pruefe_vorlagen else
+            or a.pruefe_auth_kopf or a.pruefe_echo or a.pruefe_speicherfrist or a.pruefe_vorlagen
+            or a.pruefe_urteil):
+        befunde = (pruefe_urteil() if a.pruefe_urteil else
+                   pruefe_vorlagen() if a.pruefe_vorlagen else
                    pruefe_speicherfrist() if a.pruefe_speicherfrist else
                    pruefe_auth_kopf() if a.pruefe_auth_kopf else
                    pruefe_echo() if a.pruefe_echo else

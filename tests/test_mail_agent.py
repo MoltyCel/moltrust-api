@@ -104,10 +104,14 @@ def mail(**kw) -> MA.Mail:
 
 
 class Modell:
-    """Fake model: classification answer and draft answer, counts calls."""
+    """Fake model: classification, verdict and draft answer, counts calls.
+
+    The verdict is "antworten" with the first question of the mail, so these
+    tests reach the draft; the verdict has its own in tests/test_mail_urteil_1228.py.
+    """
 
     def __init__(self, kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True,
-                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nBest regards,\nLars Kroehl\nMolTrust"):
+                 antwort="Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen.\n\nBest regards,\nLars Kroehl\nMolTrust"):
         self.kat, self.prio, self.noetig, self.antwort = kategorie, prioritaet, noetig, antwort
         self.aufrufe = []
 
@@ -116,6 +120,12 @@ class Modell:
         if system.startswith("You classify"):
             return {"kategorie": self.kat, "prioritaet": self.prio, "antwort_noetig": self.noetig,
                     "begruendung": "Eine Anfrage zur API.", "kurzfassung": "Will einen Testzugang."}
+        if system.startswith("You decide whether"):
+            frage = re.search(r"[^.?!\n]*\?", user.split("<mail>")[1].split("\n\n", 1)[1])
+            return {"urteil": "antworten", "grund": "Der Absender fragt etwas.",
+                    "frage_an_lars": frage.group(0).strip() if frage else ""}
+        if system.startswith("You check"):
+            return {}
         return {"antwort": self.antwort}
 
 
@@ -208,7 +218,7 @@ def test_telegram_message_fits_four_lines_and_names_the_fields():
     kurz, voll = notify.kurz_fassen(text, "mail-entwurf")
     assert voll is None and kurz == text
     for teil in ("anna@example.org", "Frage zur Integration", "heute", "Kunde/Anfrage",
-                 "Will einen Testzugang.", "Testzugang richten wir", "Pflichtscan"):
+                 "Will einen Testzugang.", "Testzugang ist ohne Schlüssel offen", "Pflichtscan"):
         assert teil in text
 
 
@@ -749,16 +759,16 @@ def test_all_authentication_results_headers_are_read():
 
 
 def test_scan_reads_the_draft_without_closing_and_signature():
-    entwurf = ("Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\n"
+    entwurf = ("Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen.\n\n"
                "Viele Grüße\nLars Kroehl\nMolTrust")
     assert MA.scan_text(entwurf, "lars@moltrust.ch") == \
-        "Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."
+        "Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen."
     kri = "Hello,\n\nthe invoice follows on Monday.\n\nBest regards,\nLars Kersten Kroehl\nCryptoKRI GmbH"
     assert MA.scan_text(kri, "kersten.kroehl@cryptokri.ch").endswith("Monday.")
     gesehen = []
     v = MA.verarbeiten(mail(), modell=Modell(antwort=entwurf), kb={}, vor=[],
                        scan=lambda t: gesehen.append(t) or scan_pass(t))
-    assert set(gesehen) == {"Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."}
+    assert set(gesehen) == {"Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen."}
     assert v["entwurf"].endswith("Lars Kroehl\nMolTrust")      # the mail keeps its signature
 
 

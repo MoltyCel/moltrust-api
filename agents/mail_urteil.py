@@ -30,8 +30,10 @@ OHNE_ENTWURF = (NICHT, PRUEFEN, KENNTNIS)
 # Categories whose card must carry the verdict line (invariant c-mail-karte-mit-urteil).
 KATEGORIEN = ("Standards", "Partner", "Kunde/Anfrage")
 
+TEXT_MAX = 12_000       # characters of a mail the model sees; the patterns read all of it
 GRUND_MAX = 200
 SATZ_MAX = 160          # characters of one quoted sentence on the card
+ZUSATZ_MAX = 1400       # characters of everything the card names beside the verdict
 JE_LISTE = 3            # quoted sentences of one kind on the card
 
 
@@ -254,7 +256,8 @@ Answer with exactly one JSON object:
 "nicht antworten": thanks, agreement, scheduling, or an offer nobody asked for. An offer of
 joint work is not a question to Lars.
 "erst prüfen": a reply would rest on something the email claims and Lars has not confirmed.
-"nur zur Kenntnis": information without a request.
+"nur zur Kenntnis": information without a request, or a mail to which a reply could only
+ask something back.
 {liste}"""
 
 LISTE_REGEL = """
@@ -282,6 +285,15 @@ fact binds him to nothing.
 Answer with exactly one JSON object: {"zusagen": [{"satz": the sentence of the draft word for
 word, "beleg": the sentence from <lars> in which he already commits to the same, word for
 word, or ""}]}."""
+
+
+# Added to the drafting prompt of the mail agent (rules b, d, e).
+ENTWURF_REGELN = """
+Never commit Lars to anything he has not written himself in this thread: no joint work, no
+test run, no delivery, no payment, nothing in return, no date. Offer and accept no call,
+meeting or talk; he answers in writing only. Do not repeat what the sender claims about
+MolTrust, and do not ask for something the sender says does not exist yet.
+"""
 
 
 def _dict(d) -> dict:
@@ -391,7 +403,7 @@ def urteilen(text: str, betreff: str, *, liste: bool, lars: list[Nachricht], que
     judgement never leads to a draft.
     """
     frisch = frischer_text(text)
-    user = (f"{_lars_block(lars)}\n\n<mail>\nSubject: {betreff}\n\n{frisch}\n</mail>")
+    user = (f"{_lars_block(lars)}\n\n<mail>\nSubject: {betreff}\n\n{frisch[:TEXT_MAX]}\n</mail>")
     d = _dict(modell(SYSTEM_URTEIL.replace("{liste}", LISTE_REGEL if liste else ""), user) if modell else None)
     zus = zusagen_im_faden(lars, _liste(d.get("zusagen")))
     beh = ohne_beleg(behauptungen(frisch, _liste(d.get("behauptungen"))),
@@ -440,8 +452,12 @@ def zusagen_trennen(entwurf: str, lars: list[Nachricht], modell, *, auftrag: str
     A sentence that binds Lars stays only when he wrote the same before, in
     this thread or in `auftrag`, the change he ordered himself. A meeting is
     taken out in any case. `schluss` are the closing lines; they stay as they
-    are. The draft comes back empty when nothing of substance is left.
+    are. The draft comes back empty when nothing of substance is left, and
+    untouched when nothing was taken out. An announcement without a date ("I
+    will come back to you") stays in: rule (u) of the scan blocks it, and the
+    draft is written again with that finding.
     """
+    from agents import voice_gate
     lars_text = "\n\n".join([frischer_text(n.text) for n in lars] + [auftrag])
     koerper, ende = entwurf.strip(), ""
     if schluss and koerper.endswith(schluss):
@@ -455,6 +471,9 @@ def zusagen_trennen(entwurf: str, lars: list[Nachricht], modell, *, auftrag: str
         for s in saetze(absatz):
             belege = [b for g, b in genannt if steht_in(g, s) or steht_in(s, g)]
             bindet = ist_zusage(s) or bool(belege)
+            if any("Ankündigung ohne Datum" in m for m in voice_gate.echo_muster(s)) \
+                    and not ist_zusage(voice_gate._ANKUENDIGUNG.sub(" ", s)):
+                bindet = False
             if bindet and (ist_termin(s) or not any(_gedeckt(s, b, lars_text) for b in belege + [s])):
                 raus.append(s)
                 continue
@@ -463,9 +482,18 @@ def zusagen_trennen(entwurf: str, lars: list[Nachricht], modell, *, auftrag: str
         if bleibt:
             # An untouched paragraph keeps its line breaks.
             absaetze.append(" ".join(bleibt) if len(raus) > vorher else absatz.strip())
+    if not raus:
+        return entwurf.strip(), []
     if not substanz:
         return "", raus
     return "\n\n".join(absaetze + ([ende] if ende else [])), raus
+
+
+def nach_entwurf(urteil: dict, felder: dict) -> dict:
+    """`felder` of the draft with the verdict: "erst prüfen" when only commitments were in it."""
+    if felder.get("entwurf") is None:
+        urteil = dict(urteil, wert=PRUEFEN, grund="Eine Antwort bestünde nur aus Zusagen, die Lars nicht gegeben hat.")
+    return dict(felder, urteil=urteil)
 
 
 # ── The card ──
@@ -488,9 +516,10 @@ def karten_zusatz(v: dict) -> str:
              ("Weicht von einer Zusage ab", _liste(u.get("abweichung"))),
              ("Frühere Zusagen von Lars", _liste(u.get("zusagen"))),
              ("Nicht belegt", [f"„{s}“" for s in _liste(u.get("unbelegt"))])]
-    return " · ".join(f"{name}: " + "; ".join(x[:JE_LISTE]) + (f" und {len(x) - JE_LISTE} weitere"
-                                                               if len(x) > JE_LISTE else "")
-                      for name, x in teile if x)
+    # Capped: Telegram takes 4096 characters, and the draft stands on the same card.
+    return kurz(" · ".join(f"{name}: " + "; ".join(x[:JE_LISTE]) + (f" und {len(x) - JE_LISTE} weitere"
+                                                                    if len(x) > JE_LISTE else "")
+                           for name, x in teile if x), ZUSATZ_MAX)
 
 
 def pruefe(vorschlaege: dict, karte, ab: str) -> list[str]:

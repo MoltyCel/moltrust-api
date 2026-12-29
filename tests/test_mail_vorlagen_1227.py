@@ -24,7 +24,7 @@ FRAGE = ("Hi Lars,\n\nwe would like to run your check on the registration route 
 # drafting prompt asked for.
 ECHO = ("Hi Anna,\n\nthank you for your mail about the registration route of our agent platform. "
         "I will come back to you on the wallet question." + SCHLUSS)
-GUT = "Hi Anna,\n\nyes, a wallet is optional there. Which week in January suits you?" + SCHLUSS
+GUT = "Hi Anna,\n\nyes, a wallet is optional there. Is the route open to a test account?" + SCHLUSS
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +49,7 @@ class Schreiber(Modell):
         self.antworten, self.fragen, self.systeme = list(antworten), [], []
 
     def __call__(self, system, user):
-        if system.startswith("You classify"):
+        if not system.startswith("You draft"):
             return super().__call__(system, user)
         self.fragen.append(user)
         self.systeme.append(system)
