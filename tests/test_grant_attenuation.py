@@ -298,6 +298,60 @@ def test_assert_monotonic_rejects_child_grants_under_an_actions_only_parent():
         dc.assert_monotonic(child, parent)
 
 
+# A mandate carries actions, grants or both (-03 §2.2, §2.2.1), and each member is compared
+# only with the same member of the parent (§3). Ops FIX-KETTE-NUR-GRANTS-1229.
+WIDER, NARROWER = [_grant("allow", [RANGE_1000])], [_grant("allow", [RANGE_100])]
+ACTIONS = ["transfer"]
+
+
+def _bare_pair(parent_members, child_members):
+    """_pair without the default actions: only the members named here."""
+    child, parent = _pair({}, {})
+    for vc, members in ((parent, parent_members), (child, child_members)):
+        mandate = vc["credentialSubject"]["aae"]["mandate"]
+        del mandate["actions"]
+        mandate.update(members)
+    return child, parent
+
+
+@pytest.mark.parametrize("parent,child", [
+    ({"grants": WIDER}, {"grants": WIDER}),
+    ({"grants": WIDER}, {"grants": NARROWER}),
+    ({"actions": ACTIONS, "grants": WIDER}, {"actions": ACTIONS, "grants": NARROWER}),
+    ({"actions": ACTIONS, "grants": WIDER}, {"grants": NARROWER}),
+    ({"actions": ACTIONS}, {"actions": ACTIONS}),
+], ids=["grants-equal", "grants-narrowed", "both", "child-leaves-actions-out", "actions-only"])
+def test_a_hop_needs_no_actions_where_grants_carry_the_mandate(parent, child):
+    dc.assert_monotonic(*_bare_pair(parent, child))
+
+
+@pytest.mark.parametrize("parent,child,reason", [
+    ({"grants": WIDER}, {"actions": ACTIONS, "grants": NARROWER}, "carries actions"),
+    ({"grants": WIDER}, {"actions": [], "grants": NARROWER}, "carries actions"),
+    ({"grants": WIDER}, {"actions": ACTIONS}, "carries actions"),
+    ({"grants": NARROWER}, {"grants": WIDER}, "grant attenuation"),
+    ({"grants": WIDER}, {"grants": [_grant("allow", [RANGE_100], action=WITHDRAW)]},
+     "no parent grant binds"),
+    ({"actions": ACTIONS, "grants": WIDER}, {"actions": ["transfer", "withdraw"],
+                                             "grants": NARROWER}, "not a subset"),
+    ({"actions": ACTIONS}, {"grants": NARROWER}, "none to cover"),
+    ({"grants": WIDER}, {}, "neither actions nor grants"),
+    ({"actions": ACTIONS}, {}, "neither actions nor grants"),
+    ({}, {}, "neither actions nor grants"),
+    ({}, {"grants": NARROWER}, "neither actions nor grants"),
+    # Present with the wrong type is not absent.
+    ({"grants": WIDER}, {"actions": None, "grants": NARROWER}, "must be an array"),
+    ({"actions": None, "grants": WIDER}, {"grants": NARROWER}, "must be an array"),
+    ({"actions": "transfer", "grants": WIDER}, {"actions": ACTIONS, "grants": NARROWER},
+     "must be an array"),
+    ({"grants": []}, {"grants": []}, "grant attenuation"),
+    ({"grants": None}, {"grants": None}, "grant attenuation"),
+])
+def test_a_hop_that_adds_a_member_or_widens_one_is_rejected(parent, child, reason):
+    with pytest.raises(DelegationChainError, match=reason):
+        dc.assert_monotonic(*_bare_pair(parent, child))
+
+
 def test_the_walk_rejects_a_widening_hop():
     child, parent = _pair({"grants": [_grant("allow", [RANGE_100])]},
                           {"grants": [_grant("allow", [RANGE_1000])]})

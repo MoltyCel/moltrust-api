@@ -168,13 +168,24 @@ def assert_monotonic(child_vc: dict, parent_vc: dict) -> None:
     """Section 3: the delegated AAE MUST be equal to or more restrictive, per element."""
     child_aae, parent_aae = _aae(child_vc), _aae(parent_vc)
 
+    child_m, parent_m = child_aae["mandate"], parent_aae["mandate"]
+
     # --- actions: subset ---
-    child_actions, parent_actions = child_aae["mandate"].get("actions"), \
-        parent_aae["mandate"].get("actions")
-    if not isinstance(child_actions, list) or not isinstance(parent_actions, list):
-        raise DelegationChainError("mandate.actions must be an array on both AAEs")
-    if not set(map(str, child_actions)).issubset(set(map(str, parent_actions))):
-        raise DelegationChainError("delegated mandate.actions is not a subset of the parent's")
+    # A mandate carries actions, grants or both (-03 §2.2), and each member is compared
+    # only with the same member of the parent (§3). A child without actions names nothing
+    # beyond the parent's; its authority is in its grants, compared below. Absent means the
+    # member is not there: null is a value of the wrong type.
+    for who, m in (("delegated", child_m), ("parent", parent_m)):
+        if "actions" not in m and "grants" not in m:
+            raise DelegationChainError(f"{who} mandate carries neither actions nor grants")
+        if "actions" in m and not isinstance(m["actions"], list):
+            raise DelegationChainError(f"{who} mandate.actions must be an array")
+    if "actions" in child_m:
+        if "actions" not in parent_m:
+            raise DelegationChainError(
+                "the delegated AAE carries actions the parent has none to contain")
+        if not set(map(str, child_m["actions"])).issubset(set(map(str, parent_m["actions"]))):
+            raise DelegationChainError("delegated mandate.actions is not a subset of the parent's")
 
     # --- constraints ---
     child_c, parent_c = _constraints_by_type(child_vc), _constraints_by_type(parent_vc)
@@ -197,7 +208,6 @@ def assert_monotonic(child_vc: dict, parent_vc: dict) -> None:
     # conditions on its actions; a child without them would be read through actions alone
     # and shed those conditions. A child with grants under a parent without any has
     # nothing to be covered by, and -02 rejects an uncovered child grant.
-    child_m, parent_m = child_aae["mandate"], parent_aae["mandate"]
     if "grants" in child_m or "grants" in parent_m:
         if "grants" not in child_m:
             raise DelegationChainError(
