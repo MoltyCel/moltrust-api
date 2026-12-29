@@ -164,7 +164,10 @@ async def get_recent_signals(conn, agent_did: str, limit: int = 10) -> list[dict
 
 
 async def get_leaderboard(conn, min_settled: int = 20, limit: int = 20) -> list[dict]:
-    """Top signal providers ranked by accuracy (min_settled threshold)."""
+    """Top signal providers ranked by accuracy (min_settled threshold).
+
+    A provider whose DID is revoked has no rank. It is left out in the query, so
+    the LIMIT counts live providers only."""
     counted = counted_sql("p")
     rows = await conn.fetch(
         f"""
@@ -176,6 +179,7 @@ async def get_leaderboard(conn, min_settled: int = 20, limit: int = 20) -> list[
             COUNT(*) as total
         FROM signal_providers sp
         JOIN sports_predictions p ON p.agent_did = sp.agent_did
+        JOIN agents a ON a.did = sp.agent_did AND a.revoked_at IS NULL
         GROUP BY sp.provider_id, sp.provider_name
         HAVING COUNT(*) FILTER (WHERE {counted}) >= $1
         ORDER BY (COUNT(*) FILTER (WHERE {counted} AND p.correct = true))::float /
@@ -226,6 +230,27 @@ def generate_badge_svg(provider_name: str, accuracy: float | None, verified: boo
     {acc_text}
   </text>
   <text x="32" y="55" font-family="sans-serif" font-size="7" fill="#94A3B8">
+    moltrust.ch
+  </text>
+</svg>'''
+
+
+def generate_revoked_badge_svg(provider_name: str) -> str:
+    """The badge of a provider whose DID is revoked: the name and REVOKED, no
+    check mark and no accuracy."""
+    name = escape(provider_name[:20] + "..." if len(provider_name) > 20 else provider_name)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">
+  <rect width="200" height="60" rx="6" fill="#0F172A"/>
+  <text x="12" y="17" font-family="sans-serif" font-size="9" font-weight="700" fill="#94A3B8">
+    Signal Provider
+  </text>
+  <text x="12" y="30" font-family="sans-serif" font-size="10" font-weight="600" fill="white">
+    {name}
+  </text>
+  <text x="12" y="44" font-family="monospace" font-size="11" font-weight="700" fill="#EF4444">
+    REVOKED
+  </text>
+  <text x="12" y="55" font-family="sans-serif" font-size="7" fill="#94A3B8">
     moltrust.ch
   </text>
 </svg>'''

@@ -125,3 +125,16 @@ herkunft: >
   carries gate_attestation, registry_jws or registry_signature for a revoked DID
   is now a finding. An attestation issued before the revocation stays valid until
   its valid_until, at most one hour (CACHE_TTL_HOURS in app/swarm/trust_score.py).
+
+  Extended 2026-12-29 (ops FIX-WIDERRUF-ANZEIGE-1223). Six displays still rated a
+  revoked DID and did not say that it is revoked: /reputation/query,
+  /reputation/batch-sync, /compliance/report, and the signal provider's verify,
+  leaderboard and badge routes. Their answers carry a bare score or accuracy, no
+  grade and no `verified`, so the judge above had nothing to read. /reputation/query
+  and /sports/signals/verify must now state `revoked`, also when the score is 0;
+  the leaderboard must not list the provider; the provider badge must say REVOKED
+  and must not be reusable from a cache (it went out with max-age=300). The three
+  provider routes are asked for each revoked DID that is a signal provider.
+  /compliance/report and /reputation/batch-sync take an API key the check does not
+  hold; for them it reads app/main.py and reports a handler that does not ask
+  app/revocation.py. Behaviour per route: tests/test_revoked_did_displays_and_bindings.py.
