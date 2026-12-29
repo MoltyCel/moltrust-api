@@ -88,6 +88,13 @@ DEFECT_BOUNTY_2027_FROM = "2027-01"
 # of the approved amounts; each new approval raises it by exactly its amount.
 BOUNTY_EXTRA_PREFIX = "bounty-zusatz"
 
+# The bounty round on BasedAgents (ops WM-3-TESTRUNDE): ten deliveries at 0.25,
+# paid on 2026-12-28, booked as `wm3-bounty-1 <task id>`. Without a pot of its own
+# the 2.50 counted against test/bounty-r1, which is closed for bounties and had
+# 0.50 left. The cap is what Lars approved for the first round; another round
+# needs his approval and raises it by its amount.
+WM3_BOUNTY_PREFIX = "wm3-bounty"
+
 BUDGETS = {
     # Cumulative ceiling, raised from 16 to 21 on 2026-09-21 (Freigabe Lars)
     # after the wallet was topped up by 5 USDC for the bounty payouts. Closed
@@ -125,6 +132,13 @@ BUDGETS = {
         "cap": 3.0,
         "monthly": None,
         "note": "Einzelfreigaben ausserhalb der Toepfe",
+    },
+    # Round 1 on BasedAgents, 10 x 0.25 (Freigabe Lars 2026-12-28, by running the
+    # payout that named this pot and its cap).
+    WM3_BOUNTY_PREFIX: {
+        "cap": 2.5,
+        "monthly": None,
+        "note": "Runde 1 auf BasedAgents, ausgezahlt 28.12.2026",
     },
 }
 
@@ -364,6 +378,8 @@ def budget_of(purpose: str, ts: str | None = None) -> str:
     text = (purpose or "").strip().lower()
     if text.startswith(BOUNTY_EXTRA_PREFIX):
         return BOUNTY_EXTRA_PREFIX
+    if text.startswith(WM3_BOUNTY_PREFIX):
+        return WM3_BOUNTY_PREFIX
     if not text.startswith(DEFECT_BOUNTY_PREFIX):
         return "test/bounty-r1"
     m = _PURPOSE_MONTH.search(text[len(DEFECT_BOUNTY_PREFIX):])
