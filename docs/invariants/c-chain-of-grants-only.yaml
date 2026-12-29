@@ -1,0 +1,32 @@
+id: c-chain-of-grants-only
+titel: A delegation chain whose mandates carry only grants is accepted, one that extends the parent is refused
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Runs the regression tests of the server and of moltrust-enforce against the
+  # deployed checkout. No database, no network, test keys only. Both halves run
+  # even if the first one fails.
+  wert: |
+    cd /home/moltstack/moltstack && PY=/home/moltstack/moltstack/venv/bin/python; \
+    $PY -m pytest -q -p no:cacheprovider --noconftest tests/test_grant_attenuation.py >/tmp/inv-chain-grants-server.out 2>&1; \
+    server=$?; tail -1 /tmp/inv-chain-grants-server.out; \
+    cd sdk/python && \
+    $PY -m pytest -q -p no:cacheprovider -o pythonpath=src tests/test_envelope.py >/tmp/inv-chain-grants-sdk.out 2>&1; \
+    sdk=$?; tail -1 /tmp/inv-chain-grants-sdk.out; echo "chain-grants-only-rc=$server/$sdk"
+erwartung:
+  operator: contains
+  wert: "chain-grants-only-rc=0/0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026 (ops FIX-KETTE-NUR-GRANTS-1229, found by AMEP-VERGLEICH-1228). The
+  chain walk asked for mandate.actions on both AAEs of a hop, so a chain whose
+  mandates carry only grants was refused, although -03 §2.2.1 has such an AAE
+  complete. A single envelope of the same form was accepted. It was found by
+  replaying a chain against the published moltrust-enforce 0.12.0; the server
+  runs the same code. Refused stay: actions the parent does not carry, widened
+  grants, a mandate with neither member. The accepted chains in both suites are
+  the silence probe.
