@@ -52,6 +52,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -307,9 +308,11 @@ def markt_lesen(task: str, holen_fn=holen) -> tuple[dict, list[dict]]:
         raise MarketUnreadable("page limit reached")
     if len(roh) < int(kampagne["enteredCount"]):
         raise MarketUnreadable(f"{len(roh)} of {kampagne['enteredCount']} entries")
+    # Two requests per entry: one after the other took 61 s for 50 entries.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        artefakte = list(pool.map(lambda e: artefakt_lesen(task, e["worker"], holen_fn), roh))
     return kampagne, [{"worker": e["worker"], "payout": e["payout"], "entered_at": e["enteredAt"],
-                       "markt": e["state"], "artefakt": artefakt_lesen(task, e["worker"], holen_fn)}
-                      for e in roh]
+                       "markt": e["state"], "artefakt": a} for e, a in zip(roh, artefakte)]
 
 
 # --- one round, read once -----------------------------------------------------------
