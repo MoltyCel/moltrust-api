@@ -325,7 +325,10 @@ def test_at_most_three_drafts_a_day_in_one_message(con):
 
 def test_a_draft_carries_every_field(con):
     L.aufnehmen(con, [post("n")], JETZT)
-    _, (text,) = lauf(con, Modell())
+    m = Modell()
+    _, (text,) = lauf(con, m)
+    # Without the date the model took a meeting three days ahead for past (replay, 12.12.2026).
+    assert m.anfragen[-1]["bloecke"][0].startswith(f"Today is {JETZT.date().isoformat()}.")
     for feld in ("Worum es geht: Ein Satz. Noch einer.", "Warum es uns betrifft: Unser Thema.", "Frist: keine genannt",
                  "Beitrag: https://mailarchive.ietf.org/arch/msg/agentproto/n/", "An: agentproto@ietf.org",
                  "Betreff: Re: Validity of receipts", "Fadenabgleich: 1 Beiträge gelesen", ENTWURF,

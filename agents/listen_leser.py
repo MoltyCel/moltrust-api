@@ -720,7 +720,8 @@ def vorlage_bauen(con, z, *, jetzt, indexe, seite, modell, gruppen, hausregeln, 
     system = ENTWURF_SYSTEM.format(
         liste=z["liste"], auftrag=g["auftrag"], nicht=g["nicht"], fremd=FREMD_REGEL.format(marke=marke),
         hausregeln=hausregeln, fakten="\n\n".join(f"[{k}]\n{v}" for k, v in fakten.items()))
-    basis = ("The whole thread, oldest first, then Lars' other posts to this list:\n\n"
+    basis = (f"Today is {jetzt.date().isoformat()}. "
+             "The whole thread, oldest first, then Lars' other posts to this list:\n\n"
              + "\n\n".join(teile))
 
     juengster = alle[-1]
