@@ -1,0 +1,83 @@
+{
+  "_herkunft": "ops LISTEN-INHALT-1228, 29.12.2026. Per watched list: the address a contribution goes to and what the group is there for, read on 29.12.2026 from the charter, the BoF request or the group page. agents/listen_leser.py gives `auftrag` and `nicht` to the model and takes `adresse` from here, never from the model. Every list in scripts/w3c_listwatch.py LISTS needs an entry (tests/test_listen_leser.py).",
+  "public-agent-conformance": {
+    "adresse": "public-agent-conformance@w3.org",
+    "auftrag": "W3C Agent Conformance CG: measurement methods, conformance test suites, reproducibility of results, crosswalks between specifications",
+    "nicht": "new identity, proof or protocol specifications; certification; endorsing products"
+  },
+  "public-agentprotocol": {
+    "adresse": "public-agentprotocol@w3.org",
+    "auftrag": "W3C AI Agent Protocol CG: protocols for agents to discover, identify and talk to each other, metadata, security of these protocols",
+    "nicht": "products; the inner workings of agents"
+  },
+  "public-agent-identity": {
+    "adresse": "public-agent-identity@w3.org",
+    "auftrag": "W3C Agent Identity CG: DID method for agents, Verifiable Credential format, trust negotiation, trust levels, revocation, post-quantum signatures",
+    "nicht": "products; human identity"
+  },
+  "public-aikr": {
+    "adresse": "public-aikr@w3.org",
+    "auftrag": "W3C AI Knowledge Representation CG: vocabularies, taxonomies, inventory of standards, trust layer crosswalks",
+    "nicht": "protocol design; products"
+  },
+  "agent2agent": {
+    "adresse": "agent2agent@ietf.org",
+    "auftrag": "IETF non-WG list (the CATALIST BoF is concluded): coordination of agent-to-agent work across the IETF",
+    "nicht": "topics that already have their own list or working group"
+  },
+  "agentproto": {
+    "adresse": "agentproto@ietf.org",
+    "auftrag": "IETF agentproto: dialog management protocol between agents, reference architecture, use cases and requirements. Contributions are short, and text written with an AI is reviewed by a human before posting",
+    "nicht": "audit data structures; the inner workings of agents; changes to MCP, A2A or protocols of other working groups"
+  },
+  "audit": {
+    "adresse": "audit@ietf.org",
+    "auftrag": "IETF AUDIT (BoF approved, working group forming): traceability of agent delegation and interaction, record store, profile of Verifiable Agent Conversation Records",
+    "nicht": "defining authorization itself; judging agent behaviour"
+  },
+  "dmsc": {
+    "adresse": "dmsc@ietf.org",
+    "auftrag": "IETF Dynamic Multi-agent Secured Collaboration (BoF concluded): secured collaboration of changing groups of agents",
+    "nicht": "topics of agentproto and audit"
+  },
+  "icon": {
+    "adresse": "icon@ietf.org",
+    "auftrag": "IETF ICON (non-WG list, BoF requested): runtime observability, intervention and control of agents",
+    "nicht": "identity, authentication, authorization and delegation primitives; formats for later compliance audits; model internals"
+  },
+  "dawn": {
+    "adresse": "dawn@ietf.org",
+    "auftrag": "IETF DAWN: initial discovery of the minimum public information about AI resources such as agents",
+    "nicht": "identity management; trust management and trust evaluation; capability catalogues; search"
+  },
+  "web-bot-auth": {
+    "adresse": "web-bot-auth@ietf.org",
+    "auftrag": "IETF webbotauth: cryptographic authentication of automated clients towards web sites made for humans",
+    "nicht": "HTTP APIs and agent-to-agent traffic; authentication of end users; reputation of bots; vocabulary for the intent of a bot"
+  },
+  "wimse": {
+    "adresse": "wimse@ietf.org",
+    "auftrag": "IETF WIMSE: workload identity in multi-system environments, workload tokens over HTTP and REST, token exchange, architecture",
+    "nicht": "personal identity; SBOM and supply chain"
+  },
+  "oauth": {
+    "adresse": "oauth@ietf.org",
+    "auftrag": "IETF OAuth WG: OAuth 2.1, SD-JWT and SD-JWT VC, Token Status List, delegation for automated agents, first-party apps, best current practices",
+    "nicht": "authorization models that do not use OAuth"
+  },
+  "public-adacg": {
+    "adresse": "public-adacg@w3.org",
+    "auftrag": "W3C Agent Declaration and Assurance CG: Open KYA Manifest, declaration and assurance of agents, conformance profiles, runtime binding",
+    "nicht": "products"
+  },
+  "public-hai-teams": {
+    "adresse": "public-hai-teams@w3.org",
+    "auftrag": "W3C Human-AI Teams CG (created 2026-12-14): teams of humans and AI, who contributes, who has authority, outcomes, evidence of human review",
+    "nicht": "agent-to-agent protocols"
+  },
+  "public-atp": {
+    "adresse": "public-atp@w3.org",
+    "auftrag": "W3C Agent Trust Protocol CG: did:atp, trust scoring with Verifiable Credentials, privacy, conformance suite",
+    "nicht": "products"
+  }
+}

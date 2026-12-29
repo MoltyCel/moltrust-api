@@ -1,0 +1,29 @@
+id: c-listen-every-post-read
+titel: Kein Listenbeitrag faellt ungelesen heraus oder zaehlt ungelesen als "nichts Relevantes"
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/listen_inhalt_check.py --hours 48
+erwartung:
+  operator: contains
+  wert: "listen-unread-hidden=0 "
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026 (ops LISTEN-INHALT-1228). Seit diesem Tag liest ein Modell jeden
+  neuen Beitrag der beobachteten IETF- und W3C-Listen, und Lars bekommt nur noch
+  die Vorlagen und Fristsachen statt der taeglichen Betreffliste. Damit ist
+  Schweigen die Regel, und ein Ausfall saehe aus wie ein Tag ohne Treffer. Beim
+  Umbau stand der Fehler schon im Code: antwortete eine Beitragsseite nicht mit
+  HTTP 200, lief der Beitrag mit leerem Text durch und galt als gesehen; die
+  Hochstufung und jede spaetere Lesung waren verloren.
+
+  Die Pruefung vergleicht den Stand des ListWatch mit der Ablage des Lesers und
+  zaehlt vier Faelle: gesehen, aber nicht in der Ablage (lost); gelesen ohne
+  Urteil eines Modells (verdict); laenger als 48 Stunden offen (overdue); ein
+  Lauf mit offenen Beitraegen, dessen Bericht sie nicht nennt (silent). Ohne
+  Lauf in den letzten 26 Stunden antwortet sie UNREADABLE, das der Runner als
+  FAIL bucht. Negativfaelle: tests/test_listen_leser.py.
