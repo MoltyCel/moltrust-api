@@ -162,6 +162,8 @@ _GEBEN = (r"send|share|provide|run|rerun|deliver|prepare|offer|join|adapt|publis
 # (b) Sentences that bind Lars: promise, date, joint work, something in return, a run, a payment.
 _ZUSAGE = re.compile(
     r"(?i)\b(i|we)\s*(will|'ll|shall|promise|agree|accept|commit|confirm\s+(the|this|that|our)|undertake)\b"
+    r"|\b(lars|our\s+team)\s+(will|shall|can|is\s+(happy|glad|ready|going))\b"
+    r"|\blars\s+(wird|kann|schickt|sendet|liefert|übernimmt|testet|startet|bestätigt|richtet|stellt|macht|bietet)\b"
     r"|\b(i|we)\s*('m|'re|am|are)\s+(\w+\s+)?(glad|happy|ready|willing|open|going|prepared|in)\b"
     r"|\b(i|we)\s*('d|would)\s+(\w+\s+)?(like|love|be\s+(glad|happy|willing|open))\b"
     rf"|\b(i|we)\s+(can|could|plan to|intend to)\s+(\w+\s+)?({_GEBEN})\b"

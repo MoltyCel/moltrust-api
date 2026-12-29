@@ -152,8 +152,12 @@ class Model:
     def __call__(self, system, user):
         self.calls += 1
         if "You draft a reply" in system:
-            return {"antwort": "Hello Ottilie,\n\nLars will come back to you on Monday.\n\n"
+            return {"antwort": "Hello Ottilie,\n\na wallet is optional.\n\n"
                                "Best regards,\nLars Kroehl\nMolTrust"}
+        if system.startswith("You decide whether"):
+            return {"urteil": "antworten", "grund": "Ottilie Brachvogel fragt etwas."}
+        if system.startswith("You check"):
+            return {}
         return {"prioritaet": "heute", "kategorie": "Kunde/Anfrage",
                 "begruendung": "Zirkonwerk Quendel fragt an.",
                 "kurzfassung": "Ottilie Brachvogel will ein Angebot.", "antwort_noetig": True}
@@ -260,5 +264,6 @@ async def test_a_mail_written_to_us_is_still_offered_with_its_content(telegram):
     """The negative case for the mail agent: only form mails are cut."""
     from tests.test_mail_agent import mail
     v, model = through_the_mail_agent(mail(betreff="Zirkonwerk Anfrage"))
-    assert model.calls == 2 and v["entwurf"]
+    # classification, verdict, draft, commitments in the draft
+    assert model.calls == 4 and v["entwurf"]
     assert any("Zirkonwerk Anfrage" in t for t in telegram)

@@ -81,6 +81,7 @@ def test_a_list_mail_green(text, antwort, grund):
 @pytest.mark.parametrize("satz", [
     "Yes, let us do the joint run.", "I will send you the numbers.", "We can run your pack in return.",
     "You will receive the report on 12 January.", "We pay a commission for that.",
+    "Lars will send you the file.", "Lars schickt Ihnen die Datei.",
     "Ich schicke Ihnen den Zugang.", "Den Zugang richten wir bis Freitag ein.", "Gerne starten wir gemeinsam.",
 ])
 def test_b_commitment_red(satz):
