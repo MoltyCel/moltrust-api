@@ -60,6 +60,22 @@ Live since 29.12.2026 (20:38 UTC):
 - When the revocation status cannot be read, these four binding routes and the
   receipt route answer `503`.
 
+## Live with the deploy of ops FIX-IPR-VERIFY-ANKER-1228 — IPR verification reads the anchor from Base
+
+Live since 29.12.2026 (15:48 UTC):
+
+- `POST /vc/ipr/verify`: before it answers `verified: true`, it reads the anchor
+  transaction from Base and compares the root it carries with the root the
+  record's Merkle proof leads to. It also checks the agent's signature again over
+  the record as stored.
+- `checks.chain_status` is new: `confirmed`, `mismatch`, `not_found` or, when
+  another check failed first, `not_checked`.
+- When Base cannot be read, the answer is `503` without a verdict. Repeat the
+  call later.
+- `GET /vc/ipr/{ipr_id}` returns `produced_at_signed`, the timestamp in the
+  spelling the agent signed, so that a third party can check `agent_signature`.
+  It is `null` for records stored before.
+
 ## Live with the deploy of ops FIX-AAE-VALIDITY-END-1227 — an AAE needs a start and an end
 
 Live since 27.12.2026 (23:55 UTC):
