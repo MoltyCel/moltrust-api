@@ -92,6 +92,29 @@ def _parse_rfc3339(value, what: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def constraint_list(constraints: Any) -> list:
+    """The CONSTRAINTS block as an array of entries that carry their type.
+
+    -03 §2.3 shows the block as an object with the type as the key; envelopes in use carry
+    an array. Both are read into the array directly behind the signature check, so
+    everything after it has one form to enforce. An entry that is not an object, or that
+    names another type than its key, is a rejection: nobody could say what it requires.
+    """
+    if isinstance(constraints, list):
+        return constraints
+    if not isinstance(constraints, dict):
+        raise DelegationChainError("aae.constraints must be an array or an object, "
+                                   f"not {type(constraints).__name__}")
+    out = []
+    for ctype, entry in constraints.items():
+        if not isinstance(entry, dict):
+            raise DelegationChainError(f"aae.constraints[{ctype!r}] must be an object")
+        if entry.get("type", ctype) != ctype:
+            raise DelegationChainError(f"aae.constraints[{ctype!r}] names another type inside")
+        out.append({**entry, "type": ctype})
+    return out
+
+
 def _constraints_by_type(vc: dict) -> dict[str, dict]:
     # `constraints` is read straight from a submitted envelope, so its shape is
     # the caller's choice, not ours. Iterating it unchecked raised TypeError for
@@ -117,8 +140,9 @@ def _constraints_by_type(vc: dict) -> dict[str, dict]:
 
 
 def _is_required(constraint: dict) -> bool:
-    """Section 2.3: an absent `required` member is treated as required: true."""
-    return constraint.get("required", True) is True
+    """Section 2.3: required unless explicitly marked required: false. An absent member
+    counts as true, and so does a value that is no boolean."""
+    return constraint.get("required", True) is not False
 
 
 def _number(value, what: str) -> float:
