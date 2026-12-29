@@ -186,7 +186,8 @@ def test_a_page_that_does_not_answer_is_not_seen_and_is_read_later(lw, monkeypat
 
 @pytest.mark.parametrize("answers,status,waited", [
     ([(429, "14"), (200, None)], 200, [15]),
-    ([(429, None)] * 9, 429, [30, 30, 30, 30]),
+    ([(429, "300"), (200, None)], 200, [301]),
+    ([(429, None)] * 9, 429, [30, 30]),
     ([(200, None)], 200, []),
     ([(500, None)], 500, []),
 ])
@@ -201,8 +202,19 @@ def test_a_throttled_page_is_asked_for_again(lw, monkeypatch, answers, status, w
 
     monkeypatch.setattr(lw.requests, "get", lambda url, **kw: Antwort(*left.pop(0)))
     monkeypatch.setattr(lw.time, "sleep", slept.append)
-    assert lw.fetch("https://mailarchive.ietf.org/x")[0] == status
+    assert lw.fetch("https://lists.w3.org/x")[0] == status
     assert slept == waited
+
+
+def test_ietf_pages_are_fetched_two_seconds_apart(lw, monkeypatch):
+    clock, slept = [100.0], []
+    monkeypatch.setattr(lw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(lw.time, "sleep", slept.append)
+    lw._pace("https://mailarchive.ietf.org/a")
+    clock[0] += 0.5
+    lw._pace("https://mailarchive.ietf.org/b")
+    lw._pace("https://lists.w3.org/c")
+    assert slept == [1.5]
 
 
 def test_the_waiting_of_one_run_is_bounded(lw):

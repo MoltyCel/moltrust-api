@@ -314,13 +314,25 @@ def month_keys(source, now=None):
     return [fmt(datetime(py, pm, 1, tzinfo=timezone.utc)), fmt(now)]
 
 
-# mailarchive.ietf.org answers 429 with Retry-After when pages are read faster
-# than it likes (measured 29.12.2026, ops LISTEN-INHALT-1228: "retry-after: 14").
-# The page is asked for again after that time. The budget bounds a whole run;
-# once it is spent a 429 is a failed fetch and the message stays unread.
-RETRY_429 = 4
-WAIT_MAX_S = 60
+# mailarchive.ietf.org blocks for 300 s once about 50 pages are read within a
+# minute, with 429 and Retry-After (measured 29.12.2026, ops LISTEN-INHALT-1228);
+# at half that pace it did not. So IETF pages are fetched two seconds apart, and
+# a 429 is asked for again after the time the archive names. The budget bounds
+# the waiting of a whole run; once it is spent a 429 is a failed fetch and the
+# message stays unread.
+IETF_PACE_S = 2.0
+RETRY_429 = 2
+WAIT_MAX_S = 330
 wait_budget = {"s": 1200}
+_last_ietf = {"t": 0.0}
+
+
+def _pace(url):
+    if "ietf.org" in url:
+        pause = _last_ietf["t"] + IETF_PACE_S - time.monotonic()
+        if pause > 0:
+            time.sleep(pause)
+        _last_ietf["t"] = time.monotonic()
 
 
 def _wait_429(headers):
@@ -341,6 +353,7 @@ def fetch(url):
     """
     try:
         for attempt in range(RETRY_429 + 1):
+            _pace(url)
             r = requests.get(url, timeout=20,
                              headers={"User-Agent": "moltrust-listwatch/1.0"})
             pause = _wait_429(r.headers) if r.status_code == 429 and attempt < RETRY_429 else 0
