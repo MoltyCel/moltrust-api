@@ -70,6 +70,7 @@ from app.signals import (
     ensure_signal_table, generate_provider_id, compute_credential_hash,
     insert_provider, get_provider_by_id, get_provider_by_did,
     get_track_record, get_recent_signals, get_leaderboard, generate_badge_svg,
+    generate_revoked_badge_svg,
 )
 from app.fantasy import (
     ensure_fantasy_table, compute_lineup_hash, compute_fantasy_commitment_hash,
@@ -3327,7 +3328,18 @@ async def get_reputation(request: Request, did: str = Path(max_length=128)):
             if row:
                 result["score"] = round(float(row["avg_score"]), 2)
                 result["total_ratings"] = int(row["total"])
+            _state_revocation(result, await revocation_for_did(conn, did))
     return result
+
+
+def _state_revocation(rating: dict, revoked: dict | None) -> None:
+    """Put the revocation into a {score, total_ratings} answer. `score` stays a
+    number, as the contract promises: 0.0 with grade REVOKED for a revoked DID.
+    `revoked` is null only after a lookup that found none."""
+    rating["revoked"] = revoked
+    if revoked:
+        rating["score"] = 0.0
+        rating["grade"] = REVOKED_GRADE
 
 @app.post("/reputation/rate")
 @limiter.limit("10/minute")
@@ -4796,6 +4808,9 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if caller_did != body.did:
             raise HTTPException(403, "API key does not own this DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Check DID exists
         agent = await conn.fetchrow(
@@ -5280,6 +5295,9 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if caller_did != body.moltrust_did:
             raise HTTPException(403, "API key does not own this MolTrust DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Verify wallet is bound to this DID
         agent = await conn.fetchrow(
@@ -5403,6 +5421,9 @@ async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if not caller_did:
             raise HTTPException(403, "No agent linked to this API key")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Check for existing bridge
         existing = await _bridge_row(conn, body.external_did)
@@ -6645,10 +6666,11 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         # ratings aggregate below, not from any agents.reputation_score column,
         # which the live schema no longer carries.)
         agent = await conn.fetchrow(
-            "SELECT did, display_name, created_at, last_seen "
+            "SELECT did, display_name, created_at, last_seen, revoked_at, revocation_reason "
             "FROM agents WHERE did = $1", did)
         if not agent:
             raise HTTPException(404, "Agent not found")
+        revoked = revocation_of(agent)
         # Classification columns are migration-added; tolerate their absence
         # (e.g. a sandbox/init schema that predates the migration).
         cls = {}
@@ -6686,6 +6708,8 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         for d in decls
     ]
     trust_score = {"score": round(float(rrow["avg"]), 2), "total_ratings": int(rrow["total"])} if rrow else None
+    if revoked and trust_score:
+        trust_score["score"] = None
     audit_summary = {
         "credentials_total": cred_count or 0,
         "conformity_declarations": len(declarations),
@@ -6695,12 +6719,12 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         "last_seen": agent["last_seen"].isoformat() if agent["last_seen"] else None,
     }
     if format == "json":
-        return {"did": did, "identity": identity, "assessment": assessment,
+        return {"did": did, "revoked": revoked, "identity": identity, "assessment": assessment,
                 "declarations": declarations, "trust_score": trust_score, "audit_summary": audit_summary}
     from fastapi.responses import HTMLResponse
     return HTMLResponse(content=_compliance.render_report_html(
         did=did, identity=identity, assessment=assessment, declarations=declarations,
-        trust_score=trust_score, audit_summary=audit_summary))
+        trust_score=trust_score, audit_summary=audit_summary, revoked=revoked))
 
 # --- Multi-Platform OAuth ---
 
@@ -9041,8 +9065,13 @@ async def signal_provider_verify(request: Request, provider_id: str = Path(max_l
         track = await get_track_record(conn, provider["agent_did"])
         calibration = await compute_calibration_score(conn, provider["agent_did"])
         recent = await get_recent_signals(conn, provider["agent_did"])
+        revoked = await revocation_for_did(conn, provider["agent_did"])
 
     track["calibration_score"] = calibration
+    if revoked:
+        # The counts are history; the ratings drawn from them no longer stand.
+        for rating in ("accuracy", "roi_estimate", "avg_confidence", "calibration_score"):
+            track[rating] = None
 
     sport_focus = provider["sport_focus"]
     if isinstance(sport_focus, str):
@@ -9053,6 +9082,8 @@ async def signal_provider_verify(request: Request, provider_id: str = Path(max_l
         "provider_id": provider["provider_id"],
         "provider_name": provider["provider_name"],
         "agent_did": provider["agent_did"],
+        "verified": not revoked,
+        "revoked": revoked,
         "provider_url": provider["provider_url"],
         "sport_focus": sport_focus,
         "description": provider["description"],
@@ -9110,13 +9141,17 @@ async def signal_provider_badge(request: Request, provider_id: str = Path(max_le
             raise HTTPException(404, "Signal provider not found")
 
         track = await get_track_record(conn, provider["agent_did"])
+        revoked = await revocation_for_did(conn, provider["agent_did"])
 
-    accuracy = track["accuracy"] if track["settled"] > 0 else None
-    svg = generate_badge_svg(provider["provider_name"], accuracy)
+    if revoked:
+        svg = generate_revoked_badge_svg(provider["provider_name"])
+    else:
+        accuracy = track["accuracy"] if track["settled"] > 0 else None
+        svg = generate_badge_svg(provider["provider_name"], accuracy)
 
-    from starlette.responses import Response
-    return Response(content=svg, media_type="image/svg+xml; charset=utf-8",
-                    headers={"Cache-Control": "public, max-age=300"})
+    # Revalidated on every use, like the identity badges: a page that embeds
+    # this one must not keep drawing it after the revocation.
+    return revalidated_response(request, svg.encode(), "image/svg+xml; charset=utf-8")
 
 
 # --- Endpoint Costs for Signals ---
@@ -10558,6 +10593,10 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
                 "code": "not_did_owner",
                 "message": "body.did must be the DID of the calling API key",
             })
+        # The admin key binds for another DID, so that one is asked about too.
+        refused = await _revocation_guard.refusal(conn, caller_did, {"subject": body.did})
+        if refused:
+            return refused
 
         # Verify agent exists
         agent = await conn.fetchrow("SELECT did FROM agents WHERE did = $1", body.did)
@@ -10849,6 +10888,9 @@ async def reputation_batch_sync(request: Request, body: ReputationBatchRequest, 
                 scores[r["to_did"]] = {"did": r["to_did"],
                                        "score": round(float(r["avg"]), 2),
                                        "total_ratings": int(r["total"])}
+            revoked = await revoked_among(conn, valid_dids)
+        for d in valid_dids:
+            _state_revocation(scores[d], revoked.get(d))
     return {"count": len(body.dids), "results": [scores[d] for d in body.dids]}
 
 
@@ -11752,7 +11794,14 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     /enforce/check; `receipt.authenticity` says whether that happened and carries the
     envelopes, so moltrust-verify repeats the check (V5).
     Logic: app/enforcement/receipt.py.
+    The API key of a revoked DID gets no receipt (403); a request signed by a revoked
+    DID is refused in verify_api_key_or_did. X-MolTrust-DID alone proves no DID and is
+    not asked about.
     """
+    if auth.get("auth_method") == "api_key":
+        refused = await _revocation_guard.refuse_revoked_key(db_pool, auth["key_id"])
+        if refused:
+            return refused
     now = _receipt.decision_time()
     raw = await request.body()
     if len(raw) > _receipt.MAX_BODY_BYTES:

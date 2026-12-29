@@ -164,7 +164,7 @@ def _run(monkeypatch, capsys, answer, rows=REVOKED_ROWS):
 
 
 REVOKED_ANSWER = (200, {"verified": False, "payment_ready": False, "reason": "revoked",
-                        "grade": "REVOKED"}, {"cache-control": "public, no-cache"})
+                        "revoked": REV, "grade": "REVOKED"}, {"cache-control": "public, no-cache"})
 
 
 def _always(reply):
@@ -281,6 +281,10 @@ _DECORATED = {
     "/identity/erc8004/<address>": "/identity/erc8004/{address}",
     "/resolve/erc8004/<agent_id>": "/resolve/erc8004/{agent_id}",
     "/attestations/<id>?did=<did>": "/attestations/{attestation_id}",
+    "/reputation/query/<did>": "/reputation/query/{did}",
+    "/sports/signals/verify/<id>": "/sports/signals/verify/{provider_id}",
+    "/sports/signals/badge/<id>.svg": "/sports/signals/badge/{provider_id}.svg",
+    "/sports/signals/leaderboard": "/sports/signals/leaderboard",
 }
 
 
@@ -299,3 +303,77 @@ def test_route_limits_match_app_main():
     assert set(check.ROUTE_LIMITS) == {name for name, _ in check.ENDPOINTS} == set(_DECORATED)
     for name, path in _DECORATED.items():
         assert check.ROUTE_LIMITS[name] == _declared_limit(source, path), name
+
+
+# --- ops FIX-WIDERRUF-ANZEIGE-1223: ratings without a grade ------------------
+
+PROVIDER = "sp_0123abcd"
+REPUTATION, SIGNAL, BADGE = ("/reputation/query/<did>", "/sports/signals/verify/<id>",
+                             "/sports/signals/badge/<id>.svg")
+RATINGS = [
+    # (route, answer before the fix, answer after the fix)
+    (REPUTATION, {"did": DID, "score": 5.0, "total_ratings": 1},
+     {"did": DID, "score": 0.0, "total_ratings": 1, "revoked": REV, "grade": "REVOKED"}),
+    (REPUTATION, {"did": DID, "score": 0.0, "total_ratings": 0, "revoked": None},
+     {"did": DID, "score": 0.0, "total_ratings": 0, "revoked": REV, "grade": "REVOKED"}),
+    (SIGNAL, {"provider_id": PROVIDER, "track_record": {"accuracy": 0.9}},
+     {"provider_id": PROVIDER, "verified": False, "revoked": REV, "track_record": {"accuracy": None}}),
+    (check.LEADERBOARD, {"providers": [{"provider_id": PROVIDER, "accuracy": 0.9}]},
+     {"providers": [{"provider_id": "sp_ffffffff", "accuracy": 0.9}]}),
+]
+
+
+@pytest.mark.parametrize("name,before,after", RATINGS)
+def test_a_rating_without_the_revocation_is_a_finding(name, before, after):
+    assert check.shows_rating(name, before, PROVIDER)
+    assert check.shows_rating(name, after, PROVIDER) is None
+    assert check.affirms(after, DID) is None
+
+
+def test_other_routes_need_not_state_it():
+    # /trust/gate says DENY with reason "revoked" and has no `revoked` field.
+    assert check.shows_rating("/trust/gate/<did>", {"decision": "DENY"}, None) is None
+
+
+def test_the_provider_routes_are_asked_only_for_a_provider(monkeypatch, capsys):
+    rows = [["did:moltrust:00000000000000aa", "", "", PROVIDER],
+            ["did:moltrust:00000000000000bb", "", "", ""]]
+    rc, out, clock = _run(monkeypatch, capsys, _always(REVOKED_ANSWER), rows)
+    assert rc == 0, out
+    asked = [n for _, n in clock.calls]
+    assert asked.count(REPUTATION) == 2
+    for name in (SIGNAL, BADGE, check.LEADERBOARD):
+        assert asked.count(name) == 1, name
+
+
+def test_a_provider_badge_a_cache_may_keep_is_a_finding(monkeypatch, capsys):
+    def answer(name, n):
+        if name == BADGE:
+            return (200, _svg("REVOKED"), {"cache-control": "public, max-age=300"})
+        return REVOKED_ANSWER
+
+    rc, out, _ = _run(monkeypatch, capsys, answer,
+                      [["did:moltrust:00000000000000aa", "", "", PROVIDER]])
+    assert rc == 1 and out.strip().splitlines()[-1] == "1"
+
+
+_KEYED = '''
+@app.post("/x/scores", tags=["X"])
+async def scores(body):
+    revoked = await revoked_among(conn, body.dids)
+    return revoked
+'''
+
+
+def test_a_keyed_display_is_checked_in_the_source():
+    keyed = (("post", "/x/scores"),)
+    assert check.keyed_problems(_KEYED, keyed) == []
+    without = _KEYED.replace("await revoked_among(conn, body.dids)", "None")
+    assert "/x/scores" in check.keyed_problems(without, keyed)[0]
+    assert "nicht gefunden" in check.keyed_problems(_KEYED, (("get", "/x/scores"),))[0]
+
+
+def test_the_keyed_displays_of_app_main_ask():
+    assert check.keyed_problems((_PATH.parents[1] / "app" / "main.py").read_text()) == []
+    assert set(check.KEYED) == {("get", "/compliance/report/{did}"),
+                                ("post", "/reputation/batch-sync")}

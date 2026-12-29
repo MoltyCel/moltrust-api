@@ -14,6 +14,10 @@ first fix left open: /vc/aae/submit on the API-key path, /compliance/assess,
 and GET /music/verify. An INSERT, UPDATE or DELETE counts as a write whatever
 method runs it; /compliance/incident inserts through fetchval.
 
+Since 29.12.2026 (ops FIX-WIDERRUF-ANZEIGE-1223) it also holds the routes that tie
+a new identifier to a DID (/identity/bind, /identity/bridge, /identity/bridge-simple,
+/identity/spiffe/bind) and /enforce/check-with-evidence, which signs a receipt.
+
 This check reads app/main.py with the AST (nothing is imported or executed),
 finds each handler by its route and confirms that a guard call is there and
 comes before the first call with a side effect. A refactor that drops the
@@ -60,6 +64,11 @@ GUARDED = (
     "/vc/aae/evaluate",
     "/compliance/assess",
     "/compliance/incident",
+    "/identity/bind",
+    "/identity/bridge",
+    "/identity/bridge-simple",
+    "/identity/spiffe/bind",
+    "/enforce/check-with-evidence",
 )
 
 # GET routes that answer whether a credential is valid.
@@ -71,6 +80,8 @@ GUARDED_GET = (
 # key in the `parties` mapping the guard is called with.
 REQUIRED_ROLES = {
     "/vc/aae/evaluate": "issuer",
+    # The admin key binds for a DID that is not the caller's.
+    "/identity/spiffe/bind": "subject",
 }
 
 # Calls that sign, write, archive, anchor or send.
@@ -80,6 +91,7 @@ SIDE_EFFECTS = {
     "anchor_for_agents", "schedule_music_anchor", "reputation_feedback_for_agents",
     "create_interaction_proof", "issue_endorsement", "mint_ucan", "insert_prediction",
     "add_task", "verify_aae_jws", "persist_envelope", "evaluate_envelope",
+    "issue",  # app/enforcement/receipt.py: signs the receipt
 }
 
 _WRITE_SQL = re.compile(r"\s*(INSERT|UPDATE|DELETE)\b", re.IGNORECASE)

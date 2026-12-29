@@ -425,8 +425,11 @@ def _esc(v) -> str:
 
 def render_report_html(*, did: str, identity: dict, assessment: dict | None,
                        declarations: list[dict], trust_score: dict | None,
-                       audit_summary: dict) -> str:
-    """Render the GET /compliance/report/{did} HTML v1 report."""
+                       audit_summary: dict, revoked: dict | None = None) -> str:
+    """Render the GET /compliance/report/{did} HTML v1 report.
+
+    `revoked` is `{at, reason}` for a revoked DID (app/revocation.py): the report
+    says so under the DID and shows no score."""
     def rows(pairs):
         return "".join(
             f"<tr><th>{_esc(k)}</th><td>{_esc(v)}</td></tr>" for k, v in pairs
@@ -461,9 +464,14 @@ def render_report_html(*, did: str, identity: dict, assessment: dict | None,
     ts_html = "<p>No trust score available.</p>"
     if trust_score:
         ts_html = "<table class='kv'>" + rows([
-            ("Trust score", trust_score.get("score")),
+            ("Trust score", "REVOKED" if revoked else trust_score.get("score")),
             ("Total ratings", trust_score.get("total_ratings")),
         ]) + "</table>"
+
+    revoked_html = ""
+    if revoked:
+        revoked_html = (f'\n<p><span class="tier tier-prohibited">REVOKED</span> This DID was revoked at '
+                        f'{_esc(revoked.get("at"))}. Reason: {_esc(revoked.get("reason") or "not stated")}</p>')
 
     generated = datetime.datetime.utcnow().isoformat() + "Z"
     return f"""<!doctype html>
@@ -483,7 +491,7 @@ table.kv{{border-collapse:collapse;width:100%}}table.kv th{{text-align:left;widt
 footer{{margin-top:2rem;color:#57606a;font-size:.85rem}}
 </style></head><body>
 <h1>MolTrust EU AI Act Compliance Report</h1>
-<p><code>{_esc(did)}</code></p>
+<p><code>{_esc(did)}</code></p>{revoked_html}
 <div class="card"><h2 style="border:0;margin-top:0">Risk classification {tier_badge}</h2>
 <table class="kv">{rows([
     ("Display name", identity.get("display_name")),

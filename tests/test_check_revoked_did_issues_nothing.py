@@ -101,6 +101,29 @@ def test_the_remaining_routes_are_in_the_list():
     assert REQUIRED_ROLES["/vc/aae/evaluate"] == "issuer"
 
 
+def test_the_bindings_and_the_receipt_are_in_the_list():
+    """ops FIX-WIDERRUF-ANZEIGE-1223"""
+    from scripts.check_revoked_did_issues_nothing import GUARDED, REQUIRED_ROLES
+    for path in ("/identity/bind", "/identity/bridge", "/identity/bridge-simple",
+                 "/identity/spiffe/bind", "/enforce/check-with-evidence"):
+        assert path in GUARDED
+    assert REQUIRED_ROLES["/identity/spiffe/bind"] == "subject"
+
+
+_LATE_RECEIPT = '''
+@app.post("/x/receipt")
+async def receipt(request):
+    response = _receipt.issue(req, signer, now)
+    refused = await _revocation_guard.refuse_revoked_key(db_pool, key)
+'''
+
+
+def test_a_receipt_signed_before_the_guard_is_reported():
+    from scripts.check_revoked_did_issues_nothing import check
+    out = check(_LATE_RECEIPT, guarded=("/x/receipt",))
+    assert len(out) == 1 and "issue at line" in out[0]
+
+
 _FETCHVAL_INSERT = '''
 @app.post("/x/issue")
 async def issue(request):
