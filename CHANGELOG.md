@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-KETTE-NUR-GRANTS-1229 and FIX-CONSTRAINTS-OBJEKT-1229 — chains of grants only, and `constraints` as an object
+
+Live since 29.12.2026 (17:44 UTC for the chains, 18:24 UTC for `constraints`), on
+`POST /vc/aae/submit`, `POST /enforce/check` and `POST /enforce/check-with-evidence`:
+
+- A delegation chain whose mandates carry only `grants` is accepted, as in
+  draft-kroehl-agentic-trust-aae-03 §2.2. Until now the chain check asked for `actions`
+  on both sides. A child with `actions` under a parent without them is refused.
+- `constraints` may be an array or an object with the type as the key, as in §2.3. Both
+  get the same answer. Until now the object was refused.
+- A constraint of the parent counts as optional only with `required: false`. With a value
+  that is no boolean a child could leave it out until now; such a chain is refused.
+- `moltrust-verify` and moltrust-enforce read both forms from 0.12.1.
+
 ## Live with the deploy of ops FIX-WIDERRUF-ANZEIGE-1223 — a revocation is stated, a revoked DID gets no new binding
 
 Live since 29.12.2026 (20:38 UTC):

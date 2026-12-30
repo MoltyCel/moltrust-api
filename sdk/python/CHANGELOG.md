@@ -6,6 +6,34 @@ break is listed under **BREAKING** with the migration line next to it.
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-30, tag sdk-v0.12.1 (set at release)
+
+### Fixed
+
+- **A delegation chain whose mandates carry only `grants` is accepted** by
+  `moltrust-verify` (V5) and `envelope.verify_envelope`. The chain check asked for
+  `actions` on both sides and refused with `delegation_chain_invalid`.
+  draft-kroehl-agentic-trust-aae-03 §2.2 allows `actions`, `grants` or both. Each member
+  is now compared with the same member of the parent. A child that carries `actions`
+  under a parent without them, or a grant the parent does not cover, is still refused.
+- **`constraints` may be an object with the type as the key**, as §2.3 of the draft shows
+  it. Until now only an array was read, and the object was refused with
+  `envelope_invalid`. An entry that is no object, or that names another type than its key,
+  is refused.
+- `AmazonAdsGuard.decide` names the HTTP error when `/enforce/check` answers with one,
+  such as the plan limit (402). Until now the reason read "does not recompute". The call
+  was and is forbidden.
+
+### Changed
+
+- A constraint of the parent counts as optional only with `required: false`. With a value
+  that is no boolean, such as `"true"`, `1` or `null`, a child could leave the constraint
+  out until now. Such a chain is refused with `delegation_chain_invalid`.
+
+### Unchanged
+
+- `core_digest`, `ENFORCE_VERSION` and `AER_VERSION`.
+
 ## [0.12.0] — 2026-12-23, tag sdk-v0.12.0 (set at release)
 
 ### Added
