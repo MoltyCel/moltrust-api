@@ -16,7 +16,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import LARS, Imap, faden_ruhig, roh, scan_pass, zugestellt
+from tests.test_mail_agent import LARS, Imap, faden_ruhig, roh, zugestellt
 
 SCHLUSS = "\n\nBest regards,\nLars Kroehl\nMolTrust"
 
@@ -190,7 +190,7 @@ def durchlauf(fall, **lauf_kw) -> tuple[dict, list[tuple[str, dict | None]], str
 
     def anbieten(vid):
         return MA.anbieten(vid, send=lambda t, **k: karten.append((t, k.get("reply_markup"))) or 7)
-    erg = MA.lauf(env={konto.passwort_var: "x"}, kb_laden=dict, scan=scan_pass, sicherheit_fn=lambda v: True,
+    erg = MA.lauf(env={konto.passwort_var: "x"}, kb_laden=dict, sicherheit_fn=lambda v: True,
                   modell=modell(fall), anbieten_fn=anbieten, edit=lambda mid, t: True,
                   imap=lambda k, pw: Imap(uidnext=uid + 1, mails={uid: eingang}),
                   rueckblick_melden_fn=lambda k: True, **lauf_kw)

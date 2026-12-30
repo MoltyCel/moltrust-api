@@ -1,0 +1,11 @@
+{
+  "_herkunft": "ops MAIL-AGENT-KARTE-1230, 30.12.2026. The only text that stands on a card of the mail agent ready to send: the acknowledgement of a security or defect report. It says that the report arrived and when, nothing else: no fix, no severity, no amount, no credit, no date but the one of receipt. Lars releases the wording once. 'freigabe' then names his comment in the coordination issue and the sha256 of 'texte' (agents/mail_karte.py, vorlage_hash). Without it, or after any change to a text, the card shows no text. {datum} is the day the mail was received; the closing lines follow the address the mail went to.",
+  "texte": {
+    "de": "Guten Tag,\n\nIhre Meldung ist am {datum} bei uns eingegangen und liegt uns vor.",
+    "en": "Hello,\n\nyour report reached us on {datum} and is on file with us."
+  },
+  "freigabe": {
+    "kommentar": "",
+    "sha256": ""
+  }
+}

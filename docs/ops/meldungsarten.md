@@ -39,7 +39,7 @@ go out. The rest waits for 08:00 (app/nachtruhe.py).
 | `listen-vorlage` | HANDELN | sofort, ungekuerzt | Hoechstens drei Antwortvorlagen am Tag aus den IETF- und W3C-Listen und dazu die Fristsachen; Lars postet selbst oder laesst es (agents/listen_leser.py). Geht ungekuerzt raus, weil der Entwurf darin steht (ops LISTEN-INHALT-1228). |
 | `listwatch-treffer` | HANDELN | sofort | Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST). |
 | `llm-gateway-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Claude antwortet nicht; Status oder Zahlungsstand pruefen kann nur Lars. |
-| `mail-entwurf` | HANDELN | sofort | Eine eingegangene Mail mit Antwortentwurf und den Knoepfen Senden, Aendern, Verwerfen, Spaeter; ohne Lars' Druck geht nichts raus (ops MAIL-AGENT-1216). Vier Zeilen, der Entwurf steht als ein pre-Block. |
+| `mail-entwurf` | HANDELN | sofort, ungekuerzt | Eine eingegangene Mail als Karte: Urteil, Fadenabgleich, voller Wortlaut, Stichpunkte oder Pruefschritte; Knoepfe an Chat, Aendern, Verwerfen, Spaeter. Kein Antworttext (ops MAIL-AGENT-KARTE-1230). Geht ungekuerzt raus, eine lange Mail in mehreren Nachrichten. |
 | `mail-sammel` | HANDELN | sofort | Die Mail-Sammelmeldung 08:00 und 20:00 UTC; Lars sieht, was ohne Antwort einging, und entscheidet, ob etwas davon doch eine braucht (ops MAIL-AGENT-1216). |
 | `milestone-entwurf` | HANDELN | sofort | Ein Meilenstein-Post geht nicht mehr autonom raus; Lars postet ihn von Hand. |
 | `moltbook-entwurf` | HANDELN | sofort | Ein Moltbook-Antwortentwurf mit Senden und Verwerfen; Lars entscheidet in der Nachricht. |

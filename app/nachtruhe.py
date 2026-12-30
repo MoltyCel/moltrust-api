@@ -46,7 +46,10 @@ ZONE = ZoneInfo("Europe/Zurich")
 NACHT_AB, NACHT_BIS, ZUSTELLEN_AB = 22, 7, 8
 # Drafts without buttons (app/social_drafts.py). Joined with others they can run
 # over one Telegram message, and a cut inside <pre> shows Lars the tags as text.
-EINZELN = ("social-entwurf",)
+# A mail card may take several messages and only the last one has buttons (ops
+# MAIL-AGENT-KARTE-1230); its parts have to stay in order and apart.
+EINZELN = ("social-entwurf", "mail-entwurf")
+_VORSCHLAG = re.compile(r"\bVorschlag ([0-9a-f]{12})\b")
 DRINGEND = re.compile(r"^[ \t]*(?:[-!] ?)?DRINGEND (Ausfall|Geld|Sicherheitsvorfall)\b *[:,]", re.M)
 
 
@@ -169,8 +172,12 @@ def _noch_offen(d: dict) -> bool:
         return True
     try:
         from agents import mail_agent
+        alle = mail_agent._lesen_json(mail_agent.VORSCHLAEGE)
         vid = _knopf(d, mail_agent.PREFIX)
-        v = mail_agent._lesen_json(mail_agent.VORSCHLAEGE).get(vid)
+        if vid is None and (m := _VORSCHLAG.search(d["text"][:1500])):
+            # A part without buttons names its card in the heading.
+            vid = next((x for x in alle if x.startswith(m.group(1))), None)
+        v = alle.get(vid)
         return v is None or v.get("status") in ("offen", "wartet", "spaeter")
     except Exception as e:  # noqa: BLE001 - a broken lookup must not drop a draft
         _logger.warning("nachtruhe: mail draft state unreadable: %s", type(e).__name__)
