@@ -6,8 +6,8 @@ v2 adds four lifecycle hooks — `before_install`, `before_tool_call`,
 `before_dispatch`, `gateway_start` — on top of the v1 agent tools / slash
 commands / gateway RPC / CLI surface.
 
-> **Upgrade to 2.0.0-alpha.4.** Earlier versions install on a current OpenClaw
-> host and block nothing there: the host does not start them. See
+> **Upgrade to 2.0.0-alpha.5.** 2.0.0-alpha.4 does not check every sender DID,
+> and earlier versions block nothing on a current OpenClaw host. See
 > [CHANGELOG.md](CHANGELOG.md).
 
 > **Preview release.** v2.0.0-alpha.x is a public preview, not a Production
@@ -42,7 +42,7 @@ If that line is missing, no call and no message is gated.
 |---|---|
 | `before_install` | Plugin and skill installs that go through the gateway, against `installAllowlist` / `installBlocklist` (package name, plugin id or skill name). With either list set, an install that carries no name is blocked |
 | `before_tool_call` | Sensitive tool calls (default: `pay_*`, `transfer_*`, `x402_*`, `agent_call_*`) — blocks if own agent or any DID in params is below `minTrustScore`. Tools of an MCP server count by their own name: `wallet__pay_send` matches `pay_` |
-| `before_dispatch` | Inbound messages whose sender id is a DID — below `minTrustScore` the message does not reach the model and the sender gets a warning |
+| `before_dispatch` | Inbound messages whose sender id starts with `did:` — below `minTrustScore` the message does not reach the model and the sender gets a warning |
 | `gateway_start` | Connectivity probe + optional self-verify |
 
 All hooks are **opt-in by default** (`minTrustScore: 0` = no-op). Set a
@@ -98,7 +98,7 @@ Get an API key at [api.moltrust.ch/auth/signup](https://api.moltrust.ch/auth/sig
 src/
 ├── openclaw-types.ts     vendored OpenClaw plugin SDK types (subset, from 2026.12.18)
 ├── client.ts             MolTrustClient + LRU cache (10 s TTL default)
-├── utils.ts              extractDids / isLikelyDid
+├── utils.ts              extractDids / claimsDid / isCompleteDid
 ├── hooks/
 │   ├── before-install.ts     makeBeforeInstallHandler({cfg, logger})
 │   ├── before-tool-call.ts   makeBeforeToolCallHandler({cfg, client, logger})
@@ -134,6 +134,14 @@ Opt-in fail-open is available via `failOpen: true` for fleets where
 availability matters more than trust-gating (e.g. internal dev environments,
 non-financial tools). Set it explicitly and monitor the warn-log.
 
+### A DID counts as a whole (v2.0.0-alpha.5)
+
+An identifier that starts with `did:` is looked up as it stands, for a sender
+and in the parameters of a payment. If it is not a complete DID, it is refused
+without a lookup, also with `failOpen: true`. A DID URL is not a complete DID:
+pass `did:moltrust:<id>`, without `#key-1`, a path or a query. The same goes for
+a DID that the API rejects with HTTP 400 and for one longer than 256 characters.
+
 ### Withheld scores block (v2.0.0-alpha.3)
 
 The gate compares `trust_score` from `GET /skill/trust-score/<did>`. A DID
@@ -143,7 +151,7 @@ or too new) counts as below `minTrustScore` and is blocked, also with
 
 **v2.0.0-alpha.2 is affected:** it read a field the API does not return and
 let every DID through regardless of `minTrustScore`. Upgrade to
-v2.0.0-alpha.4. See `CHANGELOG.md`.
+v2.0.0-alpha.5. See `CHANGELOG.md`.
 
 ### Response signature verification — planned for v2.1
 
@@ -187,7 +195,7 @@ This plugin sends agent DIDs and (optionally) wallet addresses to
 `api.moltrust.ch` for trust-score lookups. Specifically:
 
 - **`before_tool_call`** sends your `agentDid` plus any DIDs found in the
-  tool call's `params` (via `did:*` regex on string values).
+  tool call's `params`.
 - **`before_dispatch`** sends the sender id of an inbound message when it is a
   DID. Other sender ids, and the message itself, are not sent.
 - **`gateway_start`** sends `agentDid` only if `verifyOnStart: true`.

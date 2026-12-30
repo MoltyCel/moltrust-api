@@ -1,5 +1,23 @@
 # Changelog — @moltrust/openclaw-plugin
 
+## 2.0.0-alpha.5
+
+### Fixed
+
+- **Every identifier that starts with `did:` is checked as a whole.** Senders
+  and payment counterparties are looked up under their full DID, however many
+  parts it has. 2.0.0-alpha.4 did not look up every sender DID (reported by
+  ClawHub's security audit).
+
+### Changed
+
+- An identifier that starts with `did:` and is not a complete DID is refused
+  without a lookup, also with `failOpen: true`. This includes DID URLs such as
+  `did:moltrust:<id>#key-1`: pass the DID without the fragment, path or query.
+- A DID that the API rejects with HTTP 400 is refused, also with
+  `failOpen: true`. `failOpen` covers lookups that got no answer about the DID:
+  network errors, rate limits, 5xx.
+
 ## 2.0.0-alpha.4 — 2026-12-27
 
 Tested inside a running gateway on OpenClaw 2026.11.34, 2026.12.18 and
