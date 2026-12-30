@@ -17,13 +17,15 @@ commands / gateway RPC / CLI surface.
 ## Install
 
 ```bash
-openclaw plugins install npm:@moltrust/openclaw-plugin@alpha
+openclaw plugins install @moltrust/openclaw-plugin
 ```
 
-Keep both the `npm:` prefix and `@alpha`. Without the prefix OpenClaw looks the
-name up on ClawHub and not on npm. Without `@alpha` it refuses the package,
-because the current version is a prerelease. OpenClaw asks two questions before
-it installs; in a script, answer them with `--force --accept-capabilities`.
+This installs the plugin from ClawHub. In a script, add
+`--force --accept-capabilities`.
+
+To install the same package from npm, use
+`openclaw plugins install npm:@moltrust/openclaw-plugin@alpha`. Keep `@alpha`:
+the current version is a prerelease, and OpenClaw refuses it without the tag.
 
 Requires OpenClaw 2026.11.34 or later; an older host refuses the install.
 
