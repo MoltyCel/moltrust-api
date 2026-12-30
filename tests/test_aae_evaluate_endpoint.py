@@ -14,18 +14,19 @@ import asyncpg
 WINDOW = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}
 
 
-async def _make_envelope(*, constraints=None, validity=None, aae_id=None):
+async def _make_envelope(*, constraints=None, validity=None, aae_id=None,
+                         subject="did:moltrust:test_subject", mandate=None):
     aae_id = aae_id or f"test:vc:ev{uuid.uuid4().hex[:10]}"
     conn = await asyncpg.connect(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
-    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
+    raw = json.dumps({"id": uuid.uuid4().hex, "credentialSubject": {"id": subject}}).encode()
     try:
         row = await conn.fetchrow(
             "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
             "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
-            "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
+            "VALUES ($1,'did:moltrust:test_issuer','sig',$6::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
             "RETURNING aae_ref, aae_id",
             aae_id, json.dumps(constraints or []), json.dumps({**WINDOW, **(validity or {})}),
-            b"sc-" + raw, raw)
+            b"sc-" + raw, raw, json.dumps({"actions": ["pay"]} if mandate is None else mandate))
     finally:
         await conn.close()
     return row["aae_ref"], row["aae_id"]
@@ -40,7 +41,7 @@ def _ctx(agent_did, aae_ref, vc_id, **kw):
 
 async def test_evaluate_allow_and_signature_not_scrubbed(async_client, credit_test_agent):
     did, api_key = await credit_test_agent()
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     ctx = _ctx(did, aae_ref, aae_id)
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
                                 headers={"X-API-Key": api_key})
@@ -55,7 +56,8 @@ async def test_evaluate_allow_and_signature_not_scrubbed(async_client, credit_te
 async def test_evaluate_deny_self_asserted(async_client, credit_test_agent):
     did, api_key = await credit_test_agent()
     aae_ref, aae_id = await _make_envelope(
-        constraints=[{"type": "max_transaction_value", "value": 100, "currency": "USD", "required": True}], validity={})
+        constraints=[{"type": "max_transaction_value", "value": 100, "currency": "USD", "required": True}], validity={},
+        subject=did)
     ctx = _ctx(did, aae_ref, aae_id, value=999, currency="USD")  # self_asserted required Betrag -> DENY
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
                                 headers={"X-API-Key": api_key})
@@ -119,7 +121,7 @@ async def test_unsafe_integer_in_action_context_422_not_500(async_client, credit
     """ops V4: the verdict record signs action_context verbatim, and an integer outside
     +-(2**53-1) made sign_verdict raise inside the transaction -> 500 (live 17.10.2026)."""
     did, api_key = await credit_test_agent()
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     for value in (2**53 + 1, -(2**53 + 1)):
         ctx = _ctx(did, aae_ref, aae_id, value=value)
         r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
@@ -136,7 +138,7 @@ async def test_unsafe_integer_in_action_context_422_not_500(async_client, credit
 async def test_safe_integer_bound_still_evaluates(async_client, credit_test_agent):
     """Silence probe: 2**53-1 is inside the range and is evaluated and signed as before."""
     did, api_key = await credit_test_agent()
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     ctx = _ctx(did, aae_ref, aae_id, value=2**53 - 1)
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
                                 headers={"X-API-Key": api_key})
@@ -150,7 +152,8 @@ async def test_response_marks_inputs_established_or_asserted(async_client, credi
     # including an aae_ref inside action_context.
     did, api_key = await credit_test_agent()
     aae_ref, aae_id = await _make_envelope(
-        constraints=[{"type": "rate_limit", "value": 1, "window": "PT1H", "required": True}], validity={})
+        constraints=[{"type": "rate_limit", "value": 1, "window": "PT1H", "required": True}], validity={},
+        subject=did)
     ctx = _ctx(did, "sha256:" + "f" * 64, aae_id, domain="api.example.com")
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
                                 headers={"X-API-Key": api_key})
@@ -181,7 +184,7 @@ async def test_api_key_call_for_revoked_did_is_refused(async_client, credit_test
     """BIND-CHECK 5: the key stays in API_KEYS after its DID is revoked; the call is
     refused with a reason code, and no evaluation row is written."""
     did, api_key = await credit_test_agent()
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     await _revoke(did)
     ctx = _ctx(did, aae_ref, aae_id)
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
@@ -196,7 +199,7 @@ async def test_api_key_call_for_revoked_did_is_refused(async_client, credit_test
 async def test_api_key_call_for_active_did_goes_through(async_client, credit_test_agent):
     """Silence probe to the test above: same key path, DID not revoked, evaluated."""
     did, api_key = await credit_test_agent()
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     ctx = _ctx(did, aae_ref, aae_id)
     r = await async_client.post("/vc/aae/evaluate", json={"aae_ref": aae_ref, "action_context": ctx},
                                 headers={"X-API-Key": api_key})

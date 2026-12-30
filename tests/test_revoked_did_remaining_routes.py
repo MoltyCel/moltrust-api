@@ -154,13 +154,13 @@ async def test_submit_without_a_revocation_status_is_503(async_client, agents, e
 EVALUATIONS = "SELECT count(*) FROM aae_evaluations WHERE aae_ref = $1"
 
 
-async def _stored_envelope(issuer):
-    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
+async def _stored_envelope(issuer, subject):
+    raw = json.dumps({"id": uuid.uuid4().hex, "credentialSubject": {"id": subject}}).encode()
     return await _db(
         "fetchrow",
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
-        "VALUES ($1, $2, 'sig', '{}'::jsonb, '[]'::jsonb, $5::jsonb, $3, '1.0', '1.0', $4) "
+        "VALUES ($1, $2, 'sig', '{\"actions\": [\"pay\"]}'::jsonb, '[]'::jsonb, $5::jsonb, $3, '1.0', '1.0', $4) "
         "RETURNING aae_ref, aae_id",
         f"test:vc:rr{uuid.uuid4().hex[:10]}", issuer, b"sc-" + raw, raw,
         json.dumps({"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}))
@@ -174,7 +174,7 @@ def _evaluate_body(did, env):
 
 async def test_evaluate_refuses_an_envelope_of_a_revoked_issuer(async_client, agents):
     (issuer, _), (did, key) = await agents(), await agents()
-    env = await _stored_envelope(issuer)
+    env = await _stored_envelope(issuer, did)
     await _revoke(issuer)
     r = await async_client.post("/vc/aae/evaluate", json=_evaluate_body(did, env),
                                 headers=_hdr(key))
@@ -184,7 +184,7 @@ async def test_evaluate_refuses_an_envelope_of_a_revoked_issuer(async_client, ag
 
 async def test_evaluate_silence_probe(async_client, agents):
     (issuer, _), (did, key) = await agents(), await agents()
-    env = await _stored_envelope(issuer)
+    env = await _stored_envelope(issuer, did)
     r = await async_client.post("/vc/aae/evaluate", json=_evaluate_body(did, env),
                                 headers=_hdr(key))
     assert r.status_code == 200, r.text

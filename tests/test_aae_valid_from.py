@@ -112,7 +112,8 @@ async def test_evaluate_denies_a_stored_aae_before_its_valid_from(async_client, 
     out = await chain.evaluate(async_client, await _store(chain))
     # Class P like an action before not_before: the agent acts ahead of its authority.
     assert _denials(out) == [("validity", "valid_from_in_future", "P")]
-    assert [e["type"] for e in out["evaluations"]] == ["validity"]
+    assert [e["type"] for e in out["evaluations"] if e["type"] not in ("subject", "action")] == [
+        "validity"]
 
 
 async def test_evaluate_denies_an_ancestor_before_its_valid_from(async_client, agent):  # noqa: F811
@@ -138,7 +139,7 @@ async def test_evaluate_denies_an_envelope_it_cannot_read(async_client, agent): 
     chain = await _chain(agent, links=0)
     ref = await _persist(chain, b"not json " + uuid.uuid4().hex.encode())
     out = await chain.evaluate(async_client, ref)
-    assert _denials(out) == [("validity", "valid_from_unreadable", "O")]
+    assert ("validity", "valid_from_unreadable", "O") in _denials(out)
 
 
 # ---------------- submit: members of the wrong JSON type ----------------
