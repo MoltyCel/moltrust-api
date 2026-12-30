@@ -201,8 +201,13 @@ def _verify_signed(credential: dict) -> dict:
 
         exp = vc_valid_until(credential)
         if exp:
-            exp_dt = datetime.datetime.fromisoformat(exp.replace("Z", ""))
-            if datetime.datetime.utcnow() > exp_dt:
+            # An endorsement writes the offset as +00:00, everything else as Z.
+            # Compared as a naive time, every endorsement was refused here
+            # (ops DEFEKT-ENDORSEMENT-AUSSTELLER-1224). No offset means UTC.
+            exp_dt = datetime.datetime.fromisoformat(exp.replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=datetime.timezone.utc)
+            if datetime.datetime.now(datetime.timezone.utc) > exp_dt:
                 return {"valid": False, "error": "Credential expired"}
 
         return {

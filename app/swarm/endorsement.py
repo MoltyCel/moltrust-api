@@ -10,7 +10,8 @@ Regeln:
   Gewicht wird mit anti_collusion.circular_endorsers neu berechnet.
 - Kein Self-Endorsement
 - evidence_hash muss einmalig sein (UNIQUE constraint)
-- Credential als W3C VC mit Ed25519 Signatur
+- Credential als W3C VC mit Ed25519 Signatur; Aussteller ist die Registry, der
+  empfehlende Agent steht in credentialSubject.endorser
 - Endorser braucht keinen Mindest-Score (bootstrapping erlaubt)
 - Läuft nach 90 Tagen ab (time-decay)
 - Paid: $0.05 USDC via x402
@@ -36,6 +37,42 @@ VALID_SKILLS = {
     "trading", "data_analysis", "api_integration",
     "smart_contracts", "nlp", "computer_vision", "general"
 }
+
+
+def unsigned_credential(*, endorser_did: str, endorsed_did: str, skill: str,
+                        evidence_hash: str, evidence_timestamp: str, vertical: str,
+                        issued_at: datetime, expires_at: datetime,
+                        hybrid: bool = False) -> dict:
+    """The endorsement before `credentialStatus` and proof.
+
+    The issuer is the registry, because the registry's key signs. A W3C library
+    refuses a credential whose issuer does not control the signing key, and
+    until ops DEFEKT-ENDORSEMENT-AUSSTELLER-1224 the endorsing agent stood
+    there. The agent is `credentialSubject.endorser`: the registry attests that
+    the holder of that DID's API key made this endorsement.
+    """
+    from app.credentials import (ISSUER_DID, MOLTRUST_CONTEXT,
+                                 MOLTRUST_CONTEXT_HYBRID, VC_V2_CONTEXT)
+    return {
+        "@context": [
+            VC_V2_CONTEXT,
+            MOLTRUST_CONTEXT_HYBRID if hybrid else MOLTRUST_CONTEXT,
+        ],
+        "id": f"urn:uuid:{uuid.uuid4()}",
+        "type": ["VerifiableCredential", "SkillEndorsementCredential"],
+        "issuer": ISSUER_DID,
+        "validFrom": issued_at.isoformat(),
+        "validUntil": expires_at.isoformat(),
+        "credentialSubject": {
+            "id": endorsed_did,
+            "endorser": endorser_did,
+            "skill": skill,
+            "evidenceHash": f"sha256:{evidence_hash}",
+            "evidenceTimestamp": evidence_timestamp,
+            "weight": 1.0,
+            "vertical": vertical,
+        },
+    }
 
 
 async def issue_endorsement(
@@ -157,26 +194,10 @@ async def issue_endorsement(
             )
 
         # 10. W3C VC aufbauen
-        vc_id = f"urn:uuid:{uuid.uuid4()}"
-        vc = {
-            "@context": [
-                "https://www.w3.org/ns/credentials/v2",
-                "https://moltrust.ch/credentials/v1",
-            ],
-            "id": vc_id,
-            "type": ["VerifiableCredential", "SkillEndorsementCredential"],
-            "issuer": endorser_did,
-            "validFrom": now.isoformat(),
-            "validUntil": expires_at.isoformat(),
-            "credentialSubject": {
-                "id": endorsed_did,
-                "skill": skill,
-                "evidenceHash": f"sha256:{clean_hash}",
-                "evidenceTimestamp": evidence_timestamp,
-                "weight": 1.0,
-                "vertical": vertical
-            }
-        }
+        vc = unsigned_credential(
+            endorser_did=endorser_did, endorsed_did=endorsed_did, skill=skill,
+            evidence_hash=clean_hash, evidence_timestamp=evidence_timestamp,
+            vertical=vertical, issued_at=now, expires_at=expires_at, hybrid=hybrid)
 
         # A verifier sees a revocation in the published lists (ops STATUSLISTE-1223).
         from app import status_list
