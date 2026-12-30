@@ -4,7 +4,8 @@
 //   node host-lab.mjs <openclaw package dir> <plugin> <empty state dir> [node binary]
 //
 // <plugin> is a package directory (loaded through plugins.load.paths), or
-// npm:<spec> / npm-pack:<tgz>, which runs `openclaw plugins install` first.
+// npm:<spec> / npm-pack:<tgz>, which runs `openclaw plugins install` first. A
+// bare @scope/name is installed the same way; the host looks it up on ClawHub.
 //
 // Origin: 23.12.2026, ops DEFEKT-OPENCLAW-HOST-1223. 2.0.0-alpha.3 passed its
 // unit tests and an invariant that called the hook functions directly. A
@@ -28,13 +29,13 @@ import { fileURLToPath } from "node:url";
 const [hostArg, pluginArg, stateArg, nodeArg] = process.argv.slice(2);
 if (!hostArg || !pluginArg || !stateArg) {
   console.error(
-    "usage: host-lab.mjs <openclaw package dir> <plugin dir | npm:spec | npm-pack:tgz> <empty state dir> [node binary]",
+    "usage: host-lab.mjs <openclaw package dir> <plugin dir | npm:spec | npm-pack:tgz | @scope/name> <empty state dir> [node binary]",
   );
   process.exit(2);
 }
 const hostDir = path.resolve(hostArg);
 const stateDir = path.resolve(stateArg);
-const spec = /^npm(-pack)?:/.test(pluginArg) ? pluginArg : null;
+const spec = /^(npm(-pack)?:|@[^/]+\/)/.test(pluginArg) ? pluginArg : null;
 const pluginDir = spec ? null : path.resolve(pluginArg);
 const nodeBin = nodeArg ? path.resolve(nodeArg) : process.execPath;
 const probeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "payprobe");
