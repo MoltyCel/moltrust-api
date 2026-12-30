@@ -19,7 +19,7 @@ erwartung:
   operator: contains
   wert: "openclaw-did=full;"
 detail_aus_wert: true
-schweregrad: warn
+schweregrad: fail
 autofix: none
 deckel: 0
 herkunft: >
@@ -27,5 +27,7 @@ herkunft: >
   @moltrust/openclaw-plugin 2.0.0-alpha.4 reported that a sender DID with more
   than three parts gets no score lookup. Every probe DID in our own checks had
   three parts, so e-openclaw-gate-blocks-withheld, e-openclaw-host-loads-gate
-  and the gateway lab were green. Fixed in 2.0.0-alpha.5. The check runs at
-  warn until that version is on npm and becomes fail after that.
+  and the gateway lab were green. Fixed in 2.0.0-alpha.5. The check ran at
+  warn until that version was on npm (published 30.12.2026 08:22Z, latest and
+  alpha; probe that day: "openclaw-did=full; 32 cases, 2.0.0-alpha.5"). Since
+  then it is fail and guards the published package against a regression.
