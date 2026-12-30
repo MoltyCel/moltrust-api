@@ -4,6 +4,23 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-ENDORSEMENT-AUSSTELLER-1224 — the issuer of an endorsement is the DID whose key signed
+
+Live since 30.12.2026 (19:02 UTC):
+
+- `issuer` of a new endorsement credential (`POST /skill/endorse`) is
+  `did:web:api.moltrust.ch`. Until now it was the endorsing agent, although the registry
+  signed it, and a W3C verifier library refused the credential.
+- The endorsing agent is `credentialSubject.endorser`, covered by the signature. A
+  caller who read it from `issuer` has to read it there.
+- The second `@context` entry is `https://api.moltrust.ch/contexts/trust/v2`
+  (`trust/v1` with `proof_format=hybrid`), as in our other credentials, instead of
+  `https://moltrust.ch/credentials/v1`.
+- `POST /credentials/verify` accepts endorsement credentials, new ones and those issued
+  before. Until now it refused every one of them.
+- Endorsement credentials issued before this date do not change and still name the
+  endorsing agent as `issuer`. `GET /skill/endorsements/*` and the score do not change.
+
 ## Live with the deploy of ops FIX-EVALUATE-MANDAT-1230 — evaluate asks the mandate for the action, the grants and the subject
 
 Live since 30.12.2026 (02:06 UTC):
@@ -546,9 +563,10 @@ Live since 25.12.2026:
   can be reserved. Nothing is signed, stored or charged then. On the
   registration routes the DID already exists at that point.
 - The proof on the credential itself keeps its current format.
-- In an endorsement credential the issuer is the endorsing agent, while the
-  status list is issued by MolTrust. A verifier library that requires both
-  issuers to match has to allow this for these credentials.
+- In an endorsement credential issued before 30.12.2026 (19:02 UTC) the issuer is
+  the endorsing agent, while the status list is issued by MolTrust. A verifier
+  library that requires both issuers to match has to allow this for these
+  credentials.
 - Credentials issued under `/guard` do not carry the field yet.
 
 ## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
