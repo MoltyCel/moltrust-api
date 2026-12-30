@@ -1,6 +1,6 @@
-"""The rules of the verdict before a draft (ops MAIL-AGENT-URTEIL-1228, docs/mail-urteil.md).
+"""The rules of the verdict (ops MAIL-AGENT-URTEIL-1228, MAIL-AGENT-KARTE-1230, docs/mail-urteil.md).
 
-Each rule (a) to (f) has a case that triggers it (…_red) and one that does not
+Each rule (a) to (h) has a case that triggers it (…_red) and one that does not
 (…_green). Names, addresses and texts are invented; the four mails of the order
 are rebuilt in shape only. The model is a fake with fixed answers, so what is
 tested is what the code does with them. Nothing here reaches a network.
@@ -11,18 +11,15 @@ import pytest
 
 from agents import mail_urteil as U
 
-SCHLUSS = "Best regards,\nLars Kroehl\nMolTrust"
 LARS = [U.Nachricht("2026-12-22T09:00:00+00:00", "Hi Bo,\n\nI will adapt R01 and C02 to the handover example. "
                                                  "The tag follows on 29 December.\n\nLars, MolTrust")]
 
 
 class Modell:
-    def __init__(self, urteil=None, belege=(), zusagen=()):
-        self.d = {U.SYSTEM_BELEG: {"belege": list(belege)}, U.SYSTEM_ZUSAGEN: {"zusagen": list(zusagen)}}
-        self.urteil, self.fragen = urteil, []
+    def __init__(self, urteil=None, belege=()):
+        self.d, self.urteil = {U.SYSTEM_BELEG: {"belege": list(belege)}}, urteil
 
     def __call__(self, system, user):
-        self.fragen.append((system, user))
         return self.d.get(system, self.urteil)
 
 
@@ -85,51 +82,7 @@ def test_a_list_mail_green(text, antwort, grund):
     "Ich schicke Ihnen den Zugang.", "Den Zugang richten wir bis Freitag ein.", "Gerne starten wir gemeinsam.",
 ])
 def test_b_commitment_red(satz):
-    text, raus = U.zusagen_trennen(f"Hi Bo,\n\nR01 is in the fixture class. {satz}\n\n{SCHLUSS}", [], Modell(),
-                                   schluss=SCHLUSS)
-    assert raus == [satz]
-    assert satz not in text and "R01 is in the fixture class." in text and text.endswith(SCHLUSS)
-
-
-@pytest.mark.parametrize("satz,beleg", [
-    ("I will adapt R01 and C02 to the handover example.", ""),                                   # word for word
-    ("I will change R01 and C02 for the handover example.", "I will adapt R01 and C02 to the handover example."),
-])
-def test_b_commitment_green(satz, beleg):
-    entwurf = f"Hi Bo,\n\n{satz}\n\n{SCHLUSS}"
-    text, raus = U.zusagen_trennen(entwurf, LARS, Modell(zusagen=[{"satz": satz, "beleg": beleg}]), schluss=SCHLUSS)
-    assert raus == [] and text == entwurf
-
-
-def test_b_evidence_is_checked_not_believed():
-    satz = "I will adapt R01 and C02 by 5 January."
-    for beleg in ("I will adapt R01 and C02 by 5 January.",             # not in Lars' text
-                  "I will adapt R01 and C02 to the handover example."):  # there, without the date
-        _, raus = U.zusagen_trennen(f"Hi Bo,\n\n{satz}", LARS, Modell(zusagen=[{"satz": satz, "beleg": beleg}]))
-        assert raus == [satz]
-
-
-def test_b_the_model_finds_what_the_patterns_miss():
-    satz = "Consider the review done from our side."
-    assert not U.ist_zusage(satz)
-    _, raus = U.zusagen_trennen(f"Hi Bo,\n\nR01 is public. {satz}", [], Modell(zusagen=[{"satz": satz, "beleg": ""}]))
-    assert raus == [satz]
-
-
-def test_b_quoted_text_in_the_mail_is_no_evidence():
-    lars = [U.Nachricht("2026-12-22", "Noted.\n\n> I will run your pack.")]
-    assert U.zusagen_trennen("Hi Bo,\n\nI will run your pack.", lars, Modell())[1] == ["I will run your pack."]
-
-
-def test_b_a_change_ordered_by_lars_counts_as_his_word():
-    text, raus = U.zusagen_trennen("Hi Bo,\n\nI will send the file.", [], Modell(), auftrag="Schreib: I will send the file.")
-    assert raus == [] and "send the file" in text
-
-
-def test_b_nothing_of_substance_left_means_no_draft():
-    text, raus = U.zusagen_trennen(f"Hi Bo,\n\nThank you for the mail. I will run it.\n\n{SCHLUSS}", [], Modell(),
-                                   schluss=SCHLUSS)
-    assert text == "" and raus == ["I will run it."]
+    assert U.ist_zusage(satz)
 
 
 @pytest.mark.parametrize("satz", [
@@ -138,13 +91,6 @@ def test_b_nothing_of_substance_left_means_no_draft():
 ])
 def test_b_facts_and_questions_bind_nobody(satz):
     assert not U.ist_zusage(satz)
-
-
-def test_b_an_announcement_without_a_date_is_left_to_the_scan():
-    satz = "I will come back to you on the wallet question."
-    assert U.zusagen_trennen(f"Hi Bo,\n\n{satz}", [], Modell()) == (f"Hi Bo,\n\n{satz}", [])
-    for bindet in ("I will come back to you on 12 January.", "I will come back to you and we will pay the invoice."):
-        assert U.zusagen_trennen(f"Hi Bo,\n\n{bindet}", [], Modell())[1] == [bindet]
 
 
 # ── (c) Earlier commitments ──
@@ -177,10 +123,7 @@ def test_c_unrelated_mail_green():
     "Are you available next week?", "Wann passt Ihnen ein Gespräch?", "Gern vereinbaren wir einen Termin.",
 ])
 def test_d_meeting_red(satz):
-    assert U.ist_termin(satz)
-    lars = [U.Nachricht("2026-12-20", satz)]                # not even when Lars wrote it before
-    text, raus = U.zusagen_trennen(f"Hi Bo,\n\nA wallet is optional. {satz}", lars, Modell())
-    assert raus == [satz] and satz not in text
+    assert U.ist_termin(satz) and U.ist_zusage(satz)
 
 
 @pytest.mark.parametrize("satz", [
@@ -239,48 +182,53 @@ def test_f_own_test_green(betreff):
     assert U.eigene_probe("a@example.org", betreff, EIGENE, JOBS) is None
 
 
-# ── The card and the invariant ──
+# ── (g) What the sender says about himself, and the checks ──
 
-def _v(**kw):
-    return dict({"kategorie": "Partner", "erstellt_at": "2026-12-30T10:00:00+00:00", "entwurf": None,
-                 "urteil": U.fest(U.PRUEFEN, "Grund.")}, **kw)
-
-
-def test_the_card_line_names_what_lars_decides():
-    v = _v(urteil=U.Urteil(U.ANTWORTEN, "Grund.", zusagen=["22.12. „a“"], abweichung=["b"]).als_dict(),
-           entscheidung=["I will run it."])
-    assert U.karten_zeile(v) == "Urteil: antworten. Grund."
-    zusatz = U.karten_zusatz(v)
-    assert "Entscheidung Lars" in zusatz and "I will run it." in zusatz and "22.12." in zusatz
-    assert U.karten_zusatz(_v()) == ""
-
-
-AB = "2026-12-30T00:00:00+00:00"
-
-
-@pytest.mark.parametrize("v,wort", [
-    (_v(urteil=None), "ohne Urteilszeile"), (_v(urteil={"wert": "ja", "grund": "x"}), "ohne Urteilszeile"),
-    (_v(kategorie="Standards", urteil={"wert": "antworten", "grund": ""}), "ohne Urteilszeile"),
-    (_v(entwurf="Hi"), "trotz Urteil"),
-    (_v(entwurf="Would a call on Monday suit you?", urteil=U.fest(U.ANTWORTEN, "x")), "Gespräch"),
+@pytest.mark.parametrize("satz", [
+    "I am an ambassador in your network.", "We work for the agency that runs the fair.",
+    "I write on behalf of the organisers.", "Ich bin Prüfer bei einer Behörde.",
 ])
-def test_invariant_red(v, wort):
-    befunde = U.pruefe({"a" * 32: v}, U.karten_zeile, AB)
-    assert len(befunde) == 1 and wort in befunde[0]
+def test_g_self_description_red(satz):
+    assert urteil(f"Hello.\n\n{satz}\n\nWhere is the schema?")["angaben"] == [satz]
 
 
-def test_invariant_red_when_the_card_drops_the_line():
-    assert "ohne Urteilszeile" in U.pruefe({"a" * 32: _v()}, lambda v: "Kurz: ...", AB)[0]
+@pytest.mark.parametrize("satz", ["I am not sure which field is meant.", "The agents run on two hosts.", "Where do I start?"])
+def test_g_self_description_green(satz):
+    assert urteil(satz)["angaben"] == []
 
 
-def test_invariant_quiet_cases():
-    d = {"a": _v(), "b": _v(urteil=U.fest(U.ANTWORTEN, "x"), entwurf="A wallet is optional."),
-         "c": _v(urteil=None, erstellt_at="2026-12-29T10:00:00+00:00"),      # made before the rule
-         "d": _v(urteil=None, kategorie="Rechnung"), "e": _v(urteil=None, probe="ok")}
-    assert U.pruefe(d, U.karten_zeile, AB) == []
+def test_g_a_check_names_what_where_and_who():
+    ok = {"was": "Gibt es die Seite?", "woran": "moltrust.ch", "wer": "mail-agent"}
+    u = urteil("Your page is gone.", {"urteil": "erst prüfen", "pruefung": [
+        ok, dict(ok, wer="Lars"), dict(ok, woran=""), "Gibt es die Seite?"]})
+    assert u["pruefung"] == [dict(ok, wer=U.PRUEFER["mail-agent"])]
+    # A model that names no check still leaves one on the card; no other verdict carries any.
+    assert urteil("Your page is gone.", {"urteil": "erst prüfen"})["pruefung"][0]["wer"] == U.PRUEFER["chat"]
+    assert urteil("Where is the schema?", {"pruefung": [ok]})["pruefung"] == []
+
+
+# ── (h) Reports ──
+
+def test_h_a_defect_report_is_checked_first_red():
+    satz = "The second example of your quickstart does not compile."
+    u = urteil(satz, {"meldung": {"art": "defekt", "zitat": satz}})
+    assert u["wert"] == U.PRUEFEN and u["meldung"] == U.DEFEKT and u["pruefung"][0]["wer"] == U.PRUEFER["worker"]
+    # An invented quote is no report.
+    assert urteil(satz, {"meldung": {"art": "defekt", "zitat": "The server is down."}})["meldung"] == ""
+
+
+def test_h_a_thank_you_in_a_security_thread_green():
+    def u(wert):
+        return U.urteilen("Thank you, confirmed.", "Re: Report", liste=False, lars=[], quellen={}, sicherheit=True,
+                          modell=Modell({"urteil": wert, "grund": "Dank."}))
+    assert u(U.KENNTNIS)["meldung"] == "" and u(U.KENNTNIS)["wert"] == U.KENNTNIS
+    assert u(U.ANTWORTEN)["meldung"] == U.SICHERHEIT and u(U.ANTWORTEN)["wert"] == U.PRUEFEN
+
+
+# ── The rule text ──
 
 
 def test_the_rule_text_covers_every_rule_and_value():
     from pathlib import Path
     text = (Path(__file__).parent.parent / "docs" / "mail-urteil.md").read_text(encoding="utf-8")
-    assert all(f"## ({b}) " in text for b in "abcdef") and all(f"`{w}`" in text for w in U.WERTE)
+    assert all(f"## ({b}) " in text for b in "abcdefgh") and all(f"`{w}`" in text for w in U.WERTE)

@@ -87,7 +87,7 @@ class Archiv:
 
 def _lauf(c, archiv=None, gemeldet=None, modell=None):
     gemeldet = [] if gemeldet is None else gemeldet
-    return MA.lauf(env=ENV, kb_laden=dict, scan=scan_pass, imap=lambda k, pw: c,
+    return MA.lauf(env=ENV, kb_laden=dict, imap=lambda k, pw: c,
                    modell=modell or Modell(), anbieten_fn=lambda v: True,
                    sicherheit_fn=lambda v: True, edit=lambda mid, t: True,
                    rueckblick_melden_fn=lambda k: True,
@@ -134,7 +134,7 @@ def test_report_text_carries_the_place_and_no_mail_content():
     assert MA.faden_melden(v, faden, post=lambda t: texte.append(t) or True)
     t = texte[0]
     print(f"\nMELDUNG: {t}")
-    assert t.startswith("Mail-Agent: Kein Entwurf, Faden überholt")
+    assert t.startswith("Mail-Agent: Keine Karte, Faden überholt")
     assert "info/INBOX UID 11" in t and "answerer@example.net" in t and "2026-12-17T14:54" in t
     assert "http" not in t and "section 4" not in t
 
@@ -144,19 +144,17 @@ def test_no_younger_answer_draft_with_header_line(root):
     gemeldet = []
     _lauf(c, gemeldet=gemeldet)
     v = _vorschlag(root, 10)
-    print(f"\nFALL ohne jüngere Antwort: status={v['status']} scan_ok={v['scan_ok']}")
+    print(f"\nFALL ohne jüngere Antwort: status={v['status']}")
     print(f"  Kopfzeile: {v['faden']['kopfzeile']}")
-    assert v["entwurf"] and v["status"] == "wartet" and v["scan_ok"] is True
+    assert v["stichpunkte"] and v["status"] == "wartet"
     k = v["faden"]["kopfzeile"]
     assert "keine jüngere Nachricht im Faden" in k
     assert "17.12.2026 10:00Z von asker@example.org" in k
     assert "Archiv: keine öffentliche Liste betroffen" in k
     assert gemeldet == []
-    # The header line stands above the draft in the Telegram message, and the
-    # message keeps its four lines.
-    text = MA.nachricht(v)
+    # The header line stands above the mail on the card.
+    text, = MA.nachrichten(dict(v, id="x"))
     assert MA.html.escape(k) + "<pre>" in text
-    assert len(notify.handeln_zeilen(text)) <= 4
 
 
 def test_answer_from_another_mailbox_in_the_store_counts(root):
@@ -183,7 +181,7 @@ def test_older_mail_and_other_thread_do_not_block(root):
     c = FadenImap(uidnext=11, mails={8: roh(**alt), 9: roh(**fremd), 10: roh(**FRAGE)})
     _lauf(c)
     v = _vorschlag(root, 10)
-    assert v["entwurf"] and v["faden"]["juenger"] == 0
+    assert v["stichpunkte"] and v["faden"]["juenger"] == 0
 
 
 # ── 3. and 4.: the public archive ──
@@ -233,7 +231,7 @@ def test_w3c_archive_without_younger_answer_draft_names_the_archive_link(root):
     c = FadenImap(uidnext=11, mails={10: roh(**FRAGE, kopf={"Cc": "public-example@w3.org"})})
     _lauf(c, archiv=archiv)
     v = _vorschlag(root, 10)
-    assert v["entwurf"] and "Archiv: " + W3C + "0010.html" in v["faden"]["kopfzeile"]
+    assert v["stichpunkte"] and "Archiv: " + W3C + "0010.html" in v["faden"]["kopfzeile"]
 
 
 def _fadenliste(*pfade):
@@ -314,7 +312,7 @@ def test_failed_archive_page_is_named_in_full_with_its_status_and_falls_back_to_
     assert "Archiv: https://mailarchive.ietf.org/arch/browse/example/" in v["hinweis"]
     # Still not a completed check: no draft.
     assert f["geprueft"] is False and v["entwurf"] is None
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
 
 
 def test_complete_walk_shows_the_mails_own_page_with_status_200(root):
@@ -328,7 +326,7 @@ def test_complete_walk_shows_the_mails_own_page_with_status_200(root):
     f = v["faden"]
     print(f"\nFUNDSTELLE: {f['archiv_url']} HTTP {f['archiv_status']}")
     assert f["archiv_url"] == start and f["archiv_status"] == 200 and f["fehler"] == []
-    assert f["geprueft"] is True and v["entwurf"]
+    assert f["geprueft"] is True and v["stichpunkte"]
     # The page was fetched once, by the walk, not a second time for the status.
     assert archiv.urls.count(start) == 1
 
@@ -443,12 +441,12 @@ def test_archive_unreadable_no_draft(root):
     v = _vorschlag(root, 10)
     assert v["entwurf"] is None and v["status"] == "wartet"
     assert "Fadenabgleich nicht vollständig" in v["hinweis"] and "HTTP 503" in v["hinweis"]
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
 
 
 def test_without_an_open_mailbox_no_draft(root):
     m = MA.zerlegen(roh(**FRAGE), MA.KONTEN[0], "INBOX", 10)
-    v = MA.verarbeiten(m, modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=Modell(), kb={}, vor=[])
     assert v["entwurf"] is None and "Postfach nicht offen" in v["hinweis"]
 
 
@@ -495,7 +493,7 @@ def test_new_version_rechecks_the_thread_and_stops_when_overtaken(root):
         "betreff": FRAGE["betreff"], "datum": FRAGE["datum"], "empfaenger": "lars@moltrust.ch"}}))
     c = FadenImap(uidnext=12, mails={10: roh(**FRAGE), 11: roh(**ANTWORT)})
     gemeldet = []
-    neu = MA.neue_fassung(vid, "kürzer", env=ENV, modell=Modell(), scan=scan_pass,
+    neu = MA.neue_fassung(vid, "kürzer", env=ENV, modell=Modell(),
                           imap=lambda k, pw: c, anbieten_fn=lambda v: True, faden_holen=Archiv(),
                           faden_melden_fn=lambda v, s: gemeldet.append(s) or True)
     d = json.loads((root / "data" / "mail_agent" / "vorschlaege.json").read_text())

@@ -23,7 +23,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import contact, entscheidungen, notify, reseller
-from tests.test_mail_agent import faden_ruhig, scan_pass, zugestellt
+from tests.test_mail_agent import faden_ruhig, zugestellt
 
 APP_ID = uuid.UUID("5b0c1d2e-7a41-4c3b-9f10-2d6e8a9b7c55")
 FIELDS = {
@@ -151,9 +151,9 @@ class Model:
 
     def __call__(self, system, user):
         self.calls += 1
-        if "You draft a reply" in system:
-            return {"antwort": "Hello Ottilie,\n\na wallet is optional.\n\n"
-                               "Best regards,\nLars Kroehl\nMolTrust"}
+        if system.startswith("You list what"):
+            return {"stichpunkte": ["Eine Wallet ist nicht nötig.", "Die Preise stehen auf der Preisseite.",
+                                    "Der Zugang ist ohne Schlüssel offen."]}
         if system.startswith("You decide whether"):
             return {"urteil": "antworten", "grund": "Ottilie Brachvogel fragt etwas."}
         if system.startswith("You check"):
@@ -165,7 +165,7 @@ class Model:
 
 def through_the_mail_agent(m: MA.Mail) -> tuple[dict, Model]:
     model = Model()
-    v = MA.verarbeiten(m, modell=model, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=model, kb={}, vor=[])
     MA.sammeln()          # the digest and one message per waiting proposal
     return v, model
 
@@ -211,7 +211,7 @@ async def test_the_application_mail_reaches_telegram_without_its_content(telegra
     assert found("\n".join(telegram)) == []
     assert any(str(APP_ID) in t for t in telegram)
     assert files_with_input(tmp_path) == {}
-    assert model.calls == 0 and v["entwurf"] is None
+    assert model.calls == 0 and v["stichpunkte"] == [] and "wortlaut" not in v
 
 
 async def test_the_contact_mail_reaches_telegram_without_its_content(telegram, monkeypatch, tmp_path):
@@ -221,7 +221,7 @@ async def test_the_contact_mail_reaches_telegram_without_its_content(telegram, m
     assert found("\n".join(telegram)) == []
     assert any(str(APP_ID) in t for t in telegram)
     assert files_with_input(tmp_path) == {}
-    assert model.calls == 0 and v["entwurf"] is None
+    assert model.calls == 0 and v["stichpunkte"] == [] and "wortlaut" not in v
 
 
 async def test_a_draft_for_a_form_mail_would_have_gone_to_ourselves(telegram, monkeypatch):
@@ -239,7 +239,7 @@ async def test_a_form_mail_offers_no_change_button_and_takes_no_new_version(tele
     msg["Message-ID"], msg["Delivered-To"] = "<form-7@moltrust.ch>", "info@moltrust.ch"
     raw = zugestellt(msg.as_bytes())
     v = MA.verarbeiten(MA.zerlegen(raw, MA.KONTEN[0], "INBOX", 7), modell=Model(),
-                       kb={}, vor=[], scan=scan_pass)
+                       kb={}, vor=[])
     buttons = []
     MA.anbieten(v["id"], send=lambda text, **kw: buttons.append(kw["reply_markup"]) or 1)
     data = [b["callback_data"] for line in buttons[0]["inline_keyboard"] for b in line]
@@ -264,6 +264,6 @@ async def test_a_mail_written_to_us_is_still_offered_with_its_content(telegram):
     """The negative case for the mail agent: only form mails are cut."""
     from tests.test_mail_agent import mail
     v, model = through_the_mail_agent(mail(betreff="Zirkonwerk Anfrage"))
-    # classification, verdict, draft, commitments in the draft
-    assert model.calls == 4 and v["entwurf"]
+    # classification, verdict, bullet points
+    assert model.calls == 3 and v["stichpunkte"]
     assert any("Zirkonwerk Anfrage" in t for t in telegram)

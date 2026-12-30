@@ -11,7 +11,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh, scan_pass
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, roh
 
 AR = b"Authentication-Results: "
 MDA = (b"Received: from smtp-0-0000.mail.infomaniak.ch (smtp-0-0000.mail.infomaniak.ch [192.0.2.1])\r\n"
@@ -153,5 +153,5 @@ def test_invariant_is_silent_on_single_mails_without_a_result_and_on_old_records
 @pytest.mark.parametrize("oben,geprueft", [(PASS_DMARC + PASS_DKIM, True), (b"", False)])
 def test_every_classified_mail_records_whether_our_result_was_there(oben, geprueft):
     m = zerlegt(oben, b"", SPF_PASS, von="Shop <news@shop.example>")
-    MA.verarbeiten(m, modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    MA.verarbeiten(m, modell=Modell(), kb={}, vor=[])
     assert MA._zeilen(MA.EINORDNUNG)[-1]["dmarc_geprueft"] is geprueft

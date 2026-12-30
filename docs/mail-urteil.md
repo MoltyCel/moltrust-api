@@ -1,25 +1,47 @@
-# Verdict before a reply draft
+# The card of one mail: verdict, wording, bullet points
 
-The mail agent decides whether a mail is answered before it drafts anything
-(ops MAIL-AGENT-URTEIL-1228, order by Lars of 28.12.2026). The rules below are
-implemented in `agents/mail_urteil.py`. Each rule has a case that triggers it
-and one that does not in `tests/test_mail_urteil_1228.py`.
+The mail agent writes no replies. For a mail that may need one it sends Lars a
+card (ops MAIL-AGENT-KARTE-1230, order by Lars of 30.12.2026; the verdict came
+with MAIL-AGENT-URTEIL-1228). A reply text is written in the chat when Lars
+asks for one.
+
+The verdict is implemented in `agents/mail_urteil.py`, the card and the guard
+in `agents/mail_karte.py`. Each rule has a case that triggers it and one that
+does not in `tests/test_mail_urteil_1228.py` and `tests/test_mail_karte_1230.py`;
+nine rebuilt mails run through the whole agent in
+`tests/test_mail_neun_faelle_1230.py`.
+
+## What stands on the card, in this order
+
+1. Sender, mailbox and UID; subject, priority and category.
+2. The verdict with one sentence of reason.
+3. The result of the thread check.
+4. The mail word for word. A long one runs on in further messages. After 20
+   messages the card says how many characters are missing and where they are.
+5. What follows from the verdict: bullet points and decisions, or checks.
+
+The buttons stand under the last message: "an Chat", "Ändern", "Verwerfen",
+"Später", "Falsch eingeordnet". No card can be sent as a reply.
+
+The content of our own web forms is not shown; it stays in the mailbox
+(FIX-FORMULAR-KOPIEN-1223). The wording of a mail is stored while its card is
+open, at most 30 days.
 
 ## The four values
 
-| Value | Meaning | Draft on the card |
+| Value | Meaning | On the card |
 |---|---|---|
-| `antworten` | the sender needs something that only a reply gives | yes |
-| `nicht antworten` | thanks, agreement, scheduling, an offer nobody asked for | no |
-| `erst prüfen` | a reply would rest on something nobody has confirmed | no |
-| `nur zur Kenntnis` | information without a request | no |
+| `antworten` | the sender needs something that only a reply gives | three to five bullet points, and apart from them what Lars decides |
+| `nicht antworten` | thanks, agreement, scheduling, an offer nobody asked for | the reason |
+| `erst prüfen` | a reply would rest on something nobody has confirmed | what is checked, where, and who does it |
+| `nur zur Kenntnis` | information without a request | the reason |
 
-The card names the value and one sentence of reason. When the model does not
-answer, or its answer cannot be read, the value is `erst prüfen`.
+When the model does not answer, or its answer cannot be read, the value is
+`erst prüfen`.
 
-A change Lars orders with "Ändern" is his decision to answer. It leads to a
-draft whatever the verdict was. Rules (b) and (d) still apply to it; his order
-counts as his own words.
+A change Lars orders with "Ändern" is his decision to answer. It leads to new
+bullet points whatever the verdict was. What he orders counts as his own word;
+a point that adds a figure or another kind of commitment does not.
 
 ## (a) List mail
 
@@ -31,19 +53,21 @@ give `nicht antworten`. An offer of joint work is not a question.
 The model has to name the sentence. A sentence that does not stand in the mail,
 or that is an offer or a proposal for a meeting, does not count.
 
-## (b) Commitments
+## (b) Bullet points and their guard
 
-A sentence that binds Lars stays in the draft only when he wrote the same
-before in the same thread: a promise, a date, joint work, something in return,
-a test run, a payment, a meeting. Every other one is taken out and stands on
-the card under "Entscheidung Lars". Evidence comes from the sent folder. Text
-quoted in the sender's mail is no evidence.
+Bullet points are German and say what a reply contains. None of them commits
+Lars to anything new: joint work, a date, a talk, an amount, a fix, a credit by
+name, a deadline. Such a point is taken out and stands under "Du entscheidest".
+A refusal ("kein Gespräch anbieten") commits nobody and stays.
 
-An announcement without a date ("I will come back to you") is not taken out:
-rule (u) of the scan blocks it, and the draft is written again.
+None of them asks the sender for something we produce or look up ourselves:
+compiler output, ids, records of our registry, our own pages. Such a point
+stands under "Nicht fragen, selbst nachsehen". Any other question needs a
+reason why only the sender knows the answer.
 
-When nothing of substance is left, there is no draft and the value becomes
-`erst prüfen`.
+When fewer than three points are left, the model is asked once more with the
+findings. When that falls short as well, the card shows no points and the value
+becomes `erst prüfen`.
 
 ## (c) Earlier commitments
 
@@ -53,19 +77,17 @@ named beside it.
 
 ## (d) No meetings
 
-A draft offers no talk, call, meeting or date for one. Such a sentence is taken
-out even when Lars mentioned a meeting before. "In writing, not in calls" is
-allowed.
+No bullet point proposes a talk, call, meeting or date for one. "In writing,
+not in calls" is allowed.
 
 ## (e) Claims about MolTrust
 
 What the sender states about us (a campaign, a programme, a promise, an earlier
 agreement) is looked up in our published pages and in what Lars wrote in the
-thread. A claim without evidence gives `erst prüfen`, so no draft can repeat
-it. A question whether something exists is no claim.
+thread. A claim without evidence gives `erst prüfen` and stands on the card
+marked "unbelegt". A question whether something exists is no claim.
 
-On list mail that is not answered anyway the value stays `nicht antworten`, and
-the card still names the claim.
+On list mail that is not answered anyway the value stays `nicht antworten`.
 
 ## (f) Our own test mails
 
@@ -76,9 +98,29 @@ and the mail must not be a reply: an order number can look like a job name, and
 an answer to our mail carries our subject. A mail with a failed sender
 authentication is never treated as our own.
 
+## (g) Checks, and what the sender says about himself
+
+`erst prüfen` names what is checked, where it can be read or reproduced, and
+who does it: the mail agent (reading only), a worker through a job, or the
+chat. What the sender says about himself (role, employer, mandate) counts as
+unproven until then and is marked "unbelegt".
+
+## (h) Reports and their acknowledgement
+
+A report of a security flaw or of a defect in our software, documentation or
+examples is always `erst prüfen`, and a worker reproduces it first.
+
+The card of such a report may carry the one finished text there is: the
+acknowledgement of receipt from `config/mail_eingangsbestaetigung.json`. It
+says that the report arrived and when. It says nothing about a fix, a severity,
+an amount, a credit or a date. Lars releases the wording once; the file then
+names his comment and the hash of the texts. Until then, and after any later
+change to a text, the card shows no text and says why. Nothing sends it.
+
 ## What watches it
 
 `docs/invariants/c-mail-karte-mit-urteil.yaml` runs
-`agents/mail_agent.py --pruefe-urteil` every hour. It fails when a card of the
-category Standards, Partner or Kunde/Anfrage has no verdict line, when a draft
-stands beside a verdict against one, and when a draft offers a meeting.
+`agents/mail_agent.py --pruefe-urteil` every hour: it renders each open card,
+reads it back, and runs the guard over the stored points and over its own
+probes. `docs/invariants/c-mail-vorlagen-kommen-an.yaml` reports when no card
+reaches Lars or when the guard leaves no point standing for a week.

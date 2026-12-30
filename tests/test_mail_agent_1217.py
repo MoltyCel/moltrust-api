@@ -16,7 +16,7 @@ import pytest
 from agents import mail_agent as MA
 from agents import voice_gate
 from app import notify
-from tests.test_mail_agent import ENV, Imap, Modell, faden_ruhig, mail, roh, scan_pass, zugestellt
+from tests.test_mail_agent import ENV, Imap, Modell, faden_ruhig, mail, roh, zugestellt
 
 LARS = 4242
 
@@ -89,7 +89,7 @@ class GH:
 
 def _lauf(c, gh=None, **kw):
     kw.setdefault("modell", Modell())
-    return MA.lauf(env=ENV, kb_laden=dict, scan=scan_pass, imap=lambda k, pw: c,
+    return MA.lauf(env=ENV, kb_laden=dict, imap=lambda k, pw: c,
                    anbieten_fn=kw.pop("anbieten_fn", lambda v: True),
                    sicherheit_fn=kw.pop("sicherheit_fn", lambda v: True),
                    edit=lambda mid, t: True, rueckblick_melden_fn=lambda k: True,
@@ -122,7 +122,7 @@ def test_the_three_misfiled_reports_are_security_reports(betreff, text):
     m = mail(von=KTA, an="hello@moltrust.ch", delivered="hello@moltrust.ch",
              betreff=betreff, text=text)
     # Model down, as for the third case on 17.12.: the reporter rule decides.
-    v = MA.verarbeiten(m, modell=None, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=None, kb={}, vor=[])
     assert v["kategorie"] == "Sicherheitsmeldung" and v["quelle"] == "regel (Melderliste)"
     assert v["hinweis"] == "an Chat übergeben" and not v["entwurf"]
     assert v["status"] == "ohne_vorschlag"
@@ -226,7 +226,8 @@ def test_same_mail_to_lars_and_info_is_reported_once_with_both_addresses(root):
     vs = _vs()
     assert len(vs) == 1 and erg["dubletten"] == 1 and len(angeboten) == 1
     assert vs[0]["empfaenger_alle"] == ["lars@moltrust.ch", "info@moltrust.ch"]
-    assert "an lars@moltrust.ch, info@moltrust.ch" in MA.nachricht(vs[0])
+    karte = MA.nachrichten(dict(vs[0], id="x"))[0]
+    assert "Postfach info@moltrust.ch" in karte and "an lars@moltrust.ch" in karte
 
 
 def test_same_sender_and_subject_within_five_minutes_is_a_duplicate(root):
@@ -357,7 +358,7 @@ def test_without_pr_right_nothing_is_written_and_the_queue_stays(root):
     assert erg["ablage"][0].startswith("info: Ablage wartet (PR-Recht fehlt (Probe HTTP 403))")
     assert len(MA._lesen_json(MA.ZUSTAND)["ablage_offen"]) == 3
     gh_ok = GH()
-    erg = MA.lauf(env=ENV, kb_laden=dict, scan=scan_pass, modell=Modell(),
+    erg = MA.lauf(env=ENV, kb_laden=dict, modell=Modell(),
                   imap=lambda k, pw: Imap(uidnext=13, mails=_melder_mails()),
                   anbieten_fn=lambda v: True, sicherheit_fn=lambda v: True,
                   edit=lambda m, t: True, rueckblick_melden_fn=lambda k: True, gh=gh_ok)
@@ -398,9 +399,9 @@ def test_file_already_on_main_with_same_bytes_is_not_written_again(root):
 
 def test_stuck_job_drafts_are_posted_once_as_one_comment(root):
     v1 = MA.verarbeiten(mail(betreff="Bug in /x"), modell=Modell(kategorie="Sicherheitsmeldung"),
-                        kb={}, vor=[], scan=scan_pass)
+                        kb={}, vor=[])
     v2 = MA.verarbeiten(mail(von=KTA, betreff="kta report", mid="<kk@g>"), modell=None, kb={},
-                        vor=[], scan=scan_pass)
+                        vor=[])
     for v in (v1, v2, v1):
         MA._anhaengen("sicherheit-offen.jsonl", {"ts": "x", "vorschlag": v["id"]})
     gh = GH()
@@ -411,22 +412,9 @@ def test_stuck_job_drafts_are_posted_once_as_one_comment(root):
 
 # ── Form of drafts and the signature ──
 
-def test_draft_prompt_carries_greeting_rule_house_rules_and_signature():
-    gesehen = []
-
-    def modell(system, user):
-        gesehen.append(system)
-        return {"antwort": "Hi Anna,\n\nthanks.\n\nBest regards,\nLars Kroehl\nMolTrust"}
-    e = MA.Einordnung("heute", "Kunde/Anfrage", "x", "y", "en", True, "modell")
-    MA.entwerfen(mail(), e, modell, hausregeln="REGEL-AUS-DER-DATEI")
-    s = gesehen[0]
-    assert "greeting by name" in s and "leave test objects" in s
-    assert "Best regards,\nLars Kroehl\nMolTrust" in s and "REGEL-AUS-DER-DATEI" in s
-
-
 def test_list_mail_gets_no_draft_and_a_list_signature():
     m = mail(betreff="[SPICE] question", kopf={"List-Id": "SPICE <spice.ietf.org>"})
-    v = MA.verarbeiten(m, modell=Modell(kategorie="Standards"), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=Modell(kategorie="Standards"), kb={}, vor=[])
     assert not v["entwurf"] and "Liste" in v["hinweis"]
     assert MA._schluss(m, MA.IDENTITAETEN["lars@moltrust.ch"]) == "Lars, MolTrust"
     assert MA.scan_text("Hi Anna,\n\nThe draft moves to section 4 next week.\n\nLars, MolTrust",
@@ -470,12 +458,12 @@ def test_stored_system_mail_becomes_internal_and_is_not_posted_as_a_job(root):
     stats = MA.verarbeiten(mail(von="info@moltrust.ch", an="info@moltrust.ch",
                                 betreff="MolTrust Daily Stats — 2026-12-10 07:00 UTC", mid="<ds@m>"),
                            modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
-                           kb={}, vor=[], scan=scan_pass)
+                           kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:     # as stored before "intern" existed
         d[stats["id"]].update({"kategorie": "Sicherheitsmeldung", "prioritaet": "sofort",
                                "status": "wartet"})
     kunde = MA.verarbeiten(mail(betreff="Bug in /y", mid="<by@m>"),
-                           modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[], scan=scan_pass)
+                           modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[])
     for v in (stats, kunde):
         MA._anhaengen("sicherheit-offen.jsonl", {"ts": "x", "vorschlag": v["id"]})
     MA._alte_vermerke_umstellen()

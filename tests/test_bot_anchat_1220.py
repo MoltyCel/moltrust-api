@@ -18,7 +18,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify, telegram_inbox
-from tests.test_mail_agent import LARS, Modell, faden_ruhig, mail, scan_pass
+from tests.test_mail_agent import LARS, Modell, faden_ruhig, mail
 
 
 @pytest.fixture(autouse=True)
@@ -107,7 +107,7 @@ def test_a_missing_token_is_logged_as_unanswered(monkeypatch, root):
 # ── The outcome goes into the pressed message ──
 
 def _angeboten(kategorie="Partner"):
-    v = MA.verarbeiten(mail(), modell=Modell(kategorie=kategorie), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(mail(), modell=Modell(kategorie=kategorie), kb={}, vor=[])
     assert MA.anbieten(v["id"], send=lambda t, **k: 8223)
     return v
 
@@ -128,7 +128,7 @@ def test_success_is_written_into_the_message(monkeypatch):
     assert antworten == []                                      # no second message
     chat_id, mid, text, markup = edits[0]
     assert (chat_id, mid) == (LARS, 8223)
-    assert v["entwurf"].split("\n")[0] in text                   # the draft stays in the message
+    assert v["stichpunkte"][0] in text                          # the card stays in the message
     assert "An den Chat übergeben: https://github.com/x/31#issuecomment-1" in text
     assert [b["text"] for z in markup["inline_keyboard"] for b in z] == ["\U0001f4ac beim Chat"]
 
@@ -146,7 +146,7 @@ def test_forced_failure_names_reason_and_a_way_without_tools(monkeypatch):
     assert r == "fehlgeschlagen"
     text, markup = edits[0]
     assert "Nicht an den Chat übergeben: GitHub nicht erreichbar (ConnectionError)" in text
-    assert "Entwurf oben in dieser Nachricht markieren, kopieren und im Chat einfügen" in text
+    assert "die Karte markieren, kopieren und im Chat einfügen" in text
     # The keyboard comes back, so the press can be repeated.
     assert f"ma|chat|{v['id']}" in [b["callback_data"] for z in markup["inline_keyboard"] for b in z]
     assert "chat_claim" not in MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]

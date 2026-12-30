@@ -1,7 +1,7 @@
 """The verdict inside the mail agent: thread, change request, invariant (ops MAIL-AGENT-URTEIL-1228).
 
-The rules alone are tested in tests/test_mail_urteil_1228.py, the four mails of
-the order in tests/test_mail_four_cases_1228.py. Everything here is invented and
+The rules alone are tested in tests/test_mail_urteil_1228.py, the mails of the
+order in tests/test_mail_neun_faelle_1230.py. Everything here is invented and
 nothing reaches a network.
 """
 from __future__ import annotations
@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from agents import mail_agent as MA
-from tests.test_mail_agent import ENV, Imap, roh, scan_pass, zugestellt
-from tests.test_mail_four_cases_1228 import FAELLE, SCHLUSS, durchlauf, modell, vorbereiten
+from tests.test_mail_agent import ENV, Imap, roh, zugestellt
+from tests.test_mail_neun_faelle_1230 import FAELLE, durchlauf, modell, punkt, vorbereiten
 
 KONTO = MA.KONTEN[0]
 
@@ -41,23 +41,31 @@ def test_a_commitment_in_the_mail_that_opened_the_thread_is_read():
 def _neu(vid, aenderung, fall, monkeypatch):
     monkeypatch.setattr(MA, "_kb_laden", dict)
     raw = zugestellt(roh(von=fall["von"], betreff=fall["betreff"], text=fall["text"], mid="<neu@example.org>"))
-    return MA.neue_fassung(vid, aenderung, env=ENV, modell=modell(fall), scan=scan_pass,
-                           imap=lambda k, pw: Imap(mails={10: raw}), anbieten_fn=lambda x: True)
+    return MA.neue_fassung(vid, aenderung, env=ENV, modell=modell(fall),
+                           imap=lambda k, pw: Imap(mails={fall["uid"]: raw}), anbieten_fn=lambda x: True)
 
 
-def test_a_change_ordered_by_lars_drafts_in_spite_of_the_verdict(monkeypatch):
-    fall = dict(FAELLE["kampagne"], entwurf="Hi Val,\n\nwe run no campaign." + SCHLUSS)
+def test_a_change_ordered_by_lars_brings_points_in_spite_of_the_verdict(monkeypatch):
+    fall = dict(FAELLE["info-5142"], punkte=[
+        punkt("Eine Kampagne gibt es nicht."), punkt("Rechnungen sind deshalb nicht vorgesehen."),
+        punkt("Das Partnerprogramm steht auf der Partnerseite."), punkt("Eine Provision zusagen.", bindet=True)])
     durchlauf(fall)
     vid, = MA._lesen_json(MA.VORSCHLAEGE)
     assert _neu(vid, "", fall, monkeypatch) is None                 # nobody ordered it: the verdict holds
     neu = _neu(vid, "Schreib, dass es keine Kampagne gibt.", fall, monkeypatch)
-    n = MA._lesen_json(MA.VORSCHLAEGE)[neu]
-    assert n["entwurf"] == fall["entwurf"] and n["urteil"]["wert"] == "antworten" and n["urteil"]["unbelegt"]
+    d = MA._lesen_json(MA.VORSCHLAEGE)
+    assert d[vid]["status"] == "ersetzt" and d[neu]["fassung"] == 2 and d[neu]["entwurf"] is None
+    assert len(d[neu]["stichpunkte"]) == 3 and "Provision" in d[neu]["entscheiden"][0]
+    assert d[neu]["urteil"]["wert"] == "antworten" and d[neu]["urteil"]["unbelegt"]
+    assert MA.pruefe_urteil() == []
 
 
-def test_a_draft_of_commitments_only_becomes_a_check():
-    v, karte, _ = durchlauf(dict(FAELLE["partner"], entwurf="Hi Kim,\n\nI will list your marketplace." + SCHLUSS))
-    assert v["entwurf"] is None and "Urteil: erst prüfen." in karte and "I will list your marketplace." in karte
+def test_points_that_only_commit_become_a_check():
+    v, karten, _ = durchlauf(dict(FAELLE["hello-149"], punkte=[punkt("Die Aufnahme in die Liste zusagen."),
+                                                               punkt("Ein Gespräch vorschlagen.")]))
+    assert v["stichpunkte"] == [] and v["ohne_punkte"] and v["urteil"]["wert"] == "erst prüfen" and v["pruefung"]
+    assert "Die Aufnahme in die Liste zusagen." in karten[-1][0].split("Offen für dich")[1]
+    assert MA.pruefe_urteil() == []
 
 
 def test_the_job_name_counts_only_when_the_master_order_knows_it():
@@ -84,10 +92,10 @@ def test_a_group_of_itu_or_openid_in_cc_counts_as_a_list(cc, soll):
 
 KARG = {"kategorie": "Partner", "prioritaet": "Woche", "empfaenger": "info@moltrust.ch",
         "absender": "a@example.org", "absender_name": "", "betreff": "x", "kurzfassung": "", "begruendung": "",
-        "entwurf": None}
+        "entwurf": None, "status": "wartet"}
 
 
-@pytest.mark.parametrize("name", ["liste", "partner", "kampagne"])
+@pytest.mark.parametrize("name", [n for n in FAELLE if FAELLE[n]["soll"]])
 def test_the_invariant_is_quiet_after_a_run_and_red_for_a_later_card_without_a_verdict(name, capsys):
     durchlauf(FAELLE[name])
     assert MA.main(["--pruefe-urteil"]) == 0
@@ -107,4 +115,4 @@ def test_the_invariant_catches_a_build_that_writes_no_verdict_at_all():
 
 def test_the_invariant_file_names_the_flag():
     text = (Path(__file__).parent.parent / "docs/invariants/c-mail-karte-mit-urteil.yaml").read_text(encoding="utf-8")
-    assert "--pruefe-urteil" in text and "MAIL-AGENT-URTEIL-1228" in text
+    assert "--pruefe-urteil" in text and "MAIL-AGENT-KARTE-1230" in text

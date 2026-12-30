@@ -14,7 +14,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import ENV, LARS, Modell, Smtp, faden_ruhig, mail, scan_pass
+from tests.test_mail_agent import ENV, LARS, PUNKTE, Modell, Smtp, alter_entwurf, faden_ruhig, mail
 
 
 @pytest.fixture(autouse=True)
@@ -28,10 +28,9 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _angeboten(kategorie: str, antwort: str | None = None) -> tuple[dict, list[str]]:
-    modell = Modell(kategorie=kategorie) if antwort is None else Modell(kategorie=kategorie, antwort=antwort)
-    v = MA.verarbeiten(mail(), modell=modell, kb={}, vor=[], scan=scan_pass)
-    assert v["entwurf"] and v["scan_ok"]
+def _angeboten(kategorie: str, punkte=PUNKTE) -> tuple[dict, list[str]]:
+    v = MA.verarbeiten(mail(), modell=Modell(kategorie=kategorie, punkte=punkte), kb={}, vor=[])
+    assert v["stichpunkte"] and v["entwurf"] is None
     markups = []
     assert MA.anbieten(v["id"], send=lambda t, **k: markups.append((t, k["reply_markup"])) or 7)
     text, markup = markups[0]
@@ -55,24 +54,17 @@ def test_positive_list_is_a_subset_and_names_no_content_category():
 
 # ── One case per side ──
 
-def test_routine_draft_keeps_the_senden_button():
-    v, knoepfe = _angeboten("Kunde/Anfrage")
-    assert f"ma|send|{v['id']}" in knoepfe
-    assert not any(k.startswith("ma|chat|") for k in knoepfe)
-    assert MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]["weg"] == MA.WEG_SENDEN
-
-
-def test_partner_draft_shows_an_chat_instead_of_senden():
-    v, knoepfe = _angeboten("Partner")
-    assert f"ma|chat|{v['id']}" in knoepfe
+@pytest.mark.parametrize("kategorie,weg", [("Kunde/Anfrage", MA.WEG_SENDEN), ("Partner", MA.WEG_CHAT)])
+def test_every_card_goes_to_the_chat_and_none_is_sent_from_the_card(kategorie, weg):
+    v, knoepfe = _angeboten(kategorie)
+    assert f"ma|chat|{v['id']}" in knoepfe and f"ma|edit|{v['id']}" in knoepfe
     assert not any(k.startswith("ma|send|") for k in knoepfe)
-    assert f"ma|edit|{v['id']}" in knoepfe          # Ändern stays
-    assert "Versand über den Chat" in knoepfe[-1]
-    assert MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]["weg"] == MA.WEG_CHAT
+    assert MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]["weg"] == weg
 
 
 def test_senden_refuses_a_chat_category_even_with_an_old_button():
     v, _ = _angeboten("Standards")
+    alter_entwurf(v["id"])
     smtp = Smtp()
     with pytest.raises(MA.VersandVerweigert, match="über den Chat"):
         MA.senden(v["id"], "tg-cq:alt", smtp=smtp, ablegen=lambda *a: "Sent", env=ENV,
@@ -86,9 +78,9 @@ def test_callback_data_stays_under_64_bytes():
 
 # ── "an Chat" ──
 
-def test_an_chat_posts_one_comment_with_all_five_parts():
-    entwurf = "Dear Anna,\n\nsee ```the spec``` and @someone.\n\nBest regards,\nLars Kroehl\nMolTrust"
-    v, _ = _angeboten("Partner", antwort=entwurf)
+def test_an_chat_posts_one_comment_with_the_whole_card_but_the_mail():
+    boese = "Die Kennung steht in ```did``` für @someone."
+    v, _ = _angeboten("Partner", punkte=[boese, *PUNKTE])
     gepostet, antworten = [], []
     r = MA.handle(_cq(v["id"], "chat"), f"ma|chat|{v['id']}",
                   send=lambda t, **k: antworten.append(t) or 1)
@@ -98,23 +90,23 @@ def test_an_chat_posts_one_comment_with_all_five_parts():
     assert len(gepostet) == 1
     t = gepostet[0]
     assert t.startswith("Mail-Agent: ")
-    assert "Ziel: Antwort an anna@example.org aus lars@moltrust.ch" in t
-    assert "UID 7" in t and "orig-1@example.org" in t and v["id"][:12] in t
-    assert "Scan: `" in t and "Faden: `" in t
-    # The draft goes in full, and the fence is longer than its own backticks.
-    assert entwurf in t and "\n````\n" in t
+    assert "Mail: info@moltrust.ch UID 7, Absender anna@example.org" in t
+    assert "orig-1@example.org" in t and v["id"][:12] in t
+    assert "Urteil: `antworten. Der Absender fragt etwas.`" in t and "Faden: `Fadenabgleich" in t
+    # Every point goes along, and the fence is longer than the backticks inside.
+    assert all(f"- {p}" in t for p in (boese, *PUNKTE)) and "\n````\n" in t
+    # The mail stays on the server; the comment says where.
+    assert "Testzugang bekommen" not in t and "vorschlaege.json" in t
     gespeichert = MA._lesen_json(MA.VORSCHLAEGE)[v["id"]]
     assert gespeichert["chat_kommentar"] == "https://x/c1" and "chat_claim" not in gespeichert
     assert gespeichert["status"] in ("offen", "wartet")
 
 
-def test_an_chat_twice_posts_once_and_a_routine_draft_never():
-    v, _ = _angeboten("Sicherheitsmeldung")
+def test_an_chat_twice_posts_once():
+    v, _ = _angeboten("Kunde/Anfrage")
     gepostet = []
     MA.an_chat(v["id"], post=lambda t: gepostet.append(t) or "https://x/c1")
     assert MA.an_chat(v["id"], post=lambda t: gepostet.append(t) or "https://x/c2")[0] == "schon beim Chat"
-    r, _ = _angeboten("Kunde/Anfrage")
-    assert MA.an_chat(r["id"], post=lambda t: gepostet.append(t) or "https://x/c3")[0] == "falscher Weg"
     assert len(gepostet) == 1
 
 
@@ -188,7 +180,7 @@ def test_auswertung_counts_ways_and_chat_changes():
         n.pop("chat_kommentar")
         d["neu"] = n
     text = MA.auswertung()
-    assert "3 Entwürfe, Weg senden 1, Weg chat 2" in text
+    assert "3 Karten, Weg senden 1, Weg chat 2" in text
     assert "An Chat gedrückt: 1, davon nicht übergeben 0" in text
-    assert "Partner (chat): 2 Entwürfe, 1 an Chat, 1 Fassungen nach Chat" in text
+    assert "Partner (chat): 2 Karten, 1 an Chat, 1 Fassungen nach Chat" in text
     assert "Versandfehler: 0" in text

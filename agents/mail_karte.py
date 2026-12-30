@@ -117,7 +117,7 @@ _SELBST = re.compile(
     r"|\b(?:ausgabe|output|log)\b.{0,20}\b(?:tsc|compiler|build)|\bmandat\w*[\s-]*(?:id|kennung|nummer|hash)\b"
     r"|\b(?:id|kennung|nummer|hash)\s+(?:des|eines|ihres|seines)\s+(?:mandat|credential|agent)\w*"
     r"|\b(?:did|dids|kennung|credential[\s-]?id|transaktion\w*|tx[\s-]?hash|archivlink|message-id)\b"
-    r"|\bunser(?:e|er|em|en|es)?\b|\breproduktion\w*|\bschritte?\s+zum\s+nachstellen\b")
+    r"|\bunser(?:e|er|em|en|es)?\b|\breproduktion\w*|\bschritte?n?\s+zum\s+nachstellen\b")
 
 
 def rueckfrage(text: str, *, frage: bool = False, nur_absender: str = "") -> str | None:

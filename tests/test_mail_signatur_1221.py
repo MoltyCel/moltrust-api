@@ -66,20 +66,6 @@ def test_mail_outside_the_groups_gets_best_regards_and_the_name_block():
     assert MA._schluss(m, kri) == "Best regards,\nLars Kersten Kroehl\nCryptoKRI GmbH"
 
 
-def test_draft_prompt_names_the_form_of_the_target():
-    gesehen = []
-
-    def modell(system, user):
-        gesehen.append(system)
-        return {"antwort": GRUPPE}
-    e = MA.Einordnung("Woche", "Standards", "x", "y", "en", True, "modell")
-    assert MA.entwerfen(icon_mail(), e, modell) == GRUPPE
-    assert "End the reply with exactly these lines:\nLars, MolTrust\n" in gesehen[0]
-    assert "Best regards," not in gesehen[0]
-    MA.entwerfen(anna_mail(), e, modell)
-    assert "End the reply with exactly these lines:\nBest regards,\nLars Kroehl\nMolTrust\n" in gesehen[1]
-
-
 # ── The pre-send scan fails a form that does not fit ──
 
 def _scan(entwurf, m):
@@ -120,14 +106,9 @@ def test_scan_fails_without_draft_or_targets():
     assert not ok and MA.SIGNATUR_REGEL in zeile
 
 
-def test_verarbeiten_stores_targets_and_blocks_the_wrong_form():
-    v = MA.verarbeiten(icon_mail(), modell=Modell(kategorie="Standards", antwort=AUSSEN),
-                       kb={}, vor=[], scan=scan_pass)
+def test_verarbeiten_stores_the_targets():
+    v = MA.verarbeiten(icon_mail(), modell=Modell(kategorie="Standards"), kb={}, vor=[])
     assert v["ziel"][:2] == ["bill.wu@huawei.com", "icon@ietf.org"]
-    assert v["entwurf"] == AUSSEN and not v["scan_ok"] and MA.SIGNATUR_REGEL in v["scan"]
-    v = MA.verarbeiten(icon_mail(), modell=Modell(kategorie="Standards", antwort=GRUPPE),
-                       kb={}, vor=[], scan=scan_pass)
-    assert v["scan_ok"], v["scan"]
 
 
 # ── The group list is configuration ──
@@ -158,13 +139,11 @@ def test_an_added_address_counts_without_code_change(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("inhalt", [None, "{kaputt", json.dumps({"adressen": [], "muster": []}),
                                     json.dumps({"adressen": ["a@ietf.org"]})])
-def test_unreadable_group_list_blocks_draft_and_scan(tmp_path, monkeypatch, inhalt):
+def test_unreadable_group_list_blocks_the_scan(tmp_path, monkeypatch, inhalt):
     pfad = tmp_path / "gruppen.json"
     if inhalt is not None:
         pfad.write_text(inhalt)
     monkeypatch.setattr(MA, "GRUPPEN_KONFIG", str(pfad))
-    e = MA.Einordnung("heute", "Kunde/Anfrage", "x", "y", "en", True, "modell")
-    assert MA.entwerfen(anna_mail(), e, Modell(antwort=AUSSEN)) is None
     ok, zeile = _scan(AUSSEN, anna_mail())
     assert not ok and MA.SIGNATUR_REGEL in zeile
     assert MA.pruefe_signatur()[0].startswith("Gruppenliste")

@@ -24,7 +24,7 @@ import pytest
 from agents import mail_agent as MA
 from agents import voice_gate as VG
 from app import notify
-from tests.test_mail_agent import LARS, Modell, faden_ruhig, mail, scan_pass
+from tests.test_mail_agent import LARS, faden_ruhig, scan_pass
 
 # The incoming mail of 21.12.2026, without the sender's name, links and phone.
 EINGANG = """Hi Lars,
@@ -73,11 +73,6 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
-def liste_mail():
-    return mail(von="Dana <dana@example.com>", an="info@moltrust.ch",
-                betreff="Re: Investor list x MolTrust", text=EINGANG, delivered="info@moltrust.ch")
-
-
 def _antwort(koerper: str) -> str:
     return f"Hi Dana,\n\n{koerper}{SCHLUSS}"
 
@@ -89,14 +84,6 @@ def _scan(entwurf: str, eingang: str | None = EINGANG):
 
 
 # ── The draft of 21 December fails ──
-
-def test_verarbeiten_blocks_the_draft_of_21_december():
-    v = MA.verarbeiten(liste_mail(), modell=Modell(kategorie="Partner", antwort=ENTWURF),
-                       kb={}, vor=[], scan=scan_pass)
-    assert v["entwurf"] == ENTWURF
-    assert not v["scan_ok"], v["scan"]
-    assert "g_echo" in v["scan"]
-
 
 def test_pflichtscan_names_all_three_patterns_of_the_draft():
     ok, zeile = _scan(ENTWURF)
@@ -120,14 +107,6 @@ def test_pflichtscan_names_all_three_patterns_of_the_draft():
 ])
 def test_each_pattern_fails_on_its_own(satz):
     assert VG.echo_pruefen(satz, EINGANG)[0] == "fail", satz
-
-
-def test_the_stored_verdict_names_the_rule_and_holds_no_incoming_text():
-    v = MA.verarbeiten(liste_mail(), modell=Modell(kategorie="Partner", antwort=ENTWURF),
-                       kb={}, vor=[], scan=scan_pass)
-    assert v["echo"]["ergebnis"] == "fail"
-    assert len(v["echo"]["eingang_sha256"]) == 64
-    assert "Each profile shows" not in json.dumps(v["echo"])
 
 
 def test_a_missing_incoming_mail_fails():
@@ -155,14 +134,6 @@ def test_quiet_case_decision_date_or_request_passes(koerper):
     assert ergebnis == "pass", grund
     ok, zeile = _scan(entwurf)
     assert ok and VG.ECHO_REGEL not in zeile, zeile
-
-
-def test_quiet_case_through_verarbeiten():
-    antwort = _antwort("Could you send a deeper view in writing on Creandum and K Fund?")
-    v = MA.verarbeiten(liste_mail(), modell=Modell(kategorie="Partner", antwort=antwort),
-                       kb={}, vor=[], scan=scan_pass)
-    assert v["scan_ok"], v["scan"]
-    assert v["echo"]["ergebnis"] == "pass"
 
 
 def test_quoted_lines_are_not_judged():

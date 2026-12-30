@@ -1421,13 +1421,14 @@ def anbieten(vid: str, send=None) -> bool:
             return False
         v["vorgelegt"] = v.get("vorgelegt", 0) + 1
         v["weg"] = weg(v.get("kategorie", ""))
-        *vorn, letzte = nachrichten(dict(v, id=vid))
-        for text in vorn:
-            if not send(text, channel=notify.STATS, parse_mode="HTML", reply_markup=None, art="mail-entwurf"):
+        texte = nachrichten(dict(v, id=vid))
+        for i, text in enumerate(texte, 1):
+            mid = send(text, channel=notify.STATS, parse_mode="HTML", art="mail-entwurf",
+                       reply_markup=_karten_kb(vid, v) if i == len(texte) else None)
+            if not mid:
                 return False
-            _warten(TEIL_PAUSE_S)
-        mid = send(letzte, channel=notify.STATS, parse_mode="HTML", reply_markup=_karten_kb(vid, v),
-                   art="mail-entwurf")
+            if i < len(texte):
+                _warten(TEIL_PAUSE_S)
         if mid:
             v.update({"status": "offen", "angeboten_at": _iso(),
                       "telegram_message_id": mid if isinstance(mid, int) else None})
@@ -2915,8 +2916,8 @@ def rueckblick_melden(konto: Konto, send=None) -> bool:
             return " · " + v["hinweis"]
         if v.get("status") == "zurueckgezogen":
             return " · von Lars beantwortet"
-        if v.get("entwurf"):
-            return " · Entwurf" + (" (einzeln gemeldet)" if v.get("prioritaet") == "sofort" else "")
+        if v.get("status") in MK.OFFEN:
+            return " · Karte" + (" (einzeln gemeldet)" if v.get("prioritaet") == "sofort" else "")
         return ""
     liste = [f"{v['prioritaet']} · {v['kategorie']} · {v['absender']} – {v['betreff'][:60]}{zusatz(v)}"
              for v in vs[:25]]
@@ -2924,7 +2925,7 @@ def rueckblick_melden(konto: Konto, send=None) -> bool:
         liste.append(f"und {len(vs) - 25} weitere")
     h = html.escape
     text = (f"\U0001f4ec <b>Mail-Rücklauf {h(konto.login)} ab 10.12.2026</b>: {len(vs)} eingeordnet, "
-            f"{sum(1 for v in vs if v.get('entwurf'))} mit Entwurf, "
+            f"{sum(1 for v in vs if v.get('status') in MK.OFFEN)} mit Karte, "
             f"{sum(1 for v in vs if v.get('hinweis') == 'von Lars beantwortet' or v.get('status') == 'zurueckgezogen')}"
             f" von Lars beantwortet, {sum(1 for v in vs if v.get('hinweis') == AN_CHAT)} an Chat übergeben. "
             + ", ".join(f"{k} {n}" for k, n in sorted(je_kat.items(), key=lambda x: -x[1]))
@@ -4395,15 +4396,16 @@ def bericht(seit: str = "") -> str:
         je_kat[z["kategorie"]] = je_kat.get(z["kategorie"], 0) + 1
         je_prio[z["prioritaet"]] = je_prio.get(z["prioritaet"], 0) + 1
     falsch = [v for v in d.values() if v.get("fehleinordnung") and v.get("erstellt_at", "") >= seit]
-    entwuerfe = [v for v in d.values() if v.get("entwurf") and v.get("erstellt_at", "") >= seit]
+    karten = [v for v in d.values() if v.get("karte") and v.get("urteil") and v.get("status") != "ohne_vorschlag"
+              and v.get("erstellt_at", "") >= seit]
     out = [f"Mail-Agent Probebetrieb seit {seit or 'Beginn'}: {len(zeilen)} Mails eingeordnet.",
            "Je Kategorie: " + ", ".join(f"{k} {je_kat.get(k, 0)}" for k in KATEGORIEN) + ".",
            "Je Priorität: " + ", ".join(f"{p} {je_prio.get(p, 0)}" for p in PRIORITAETEN) + ".",
-           f"Entwürfe: {len(entwuerfe)}, davon Pflichtscan bestanden "
-           f"{sum(1 for v in entwuerfe if v.get('scan_ok'))}.",
+           f"Karten: {len(karten)}, davon " + ", ".join(
+               f"{w} {sum(1 for v in karten if v['urteil']['wert'] == w)}" for w in MU.WERTE) + ".",
            f"Als falsch eingeordnet markiert: {len(falsch)}.",
-           f"Von Lars beantwortet (kein Entwurf): "
-           f"{sum(1 for z in zeilen if z.get('beantwortet'))}, Entwurf danach zurückgezogen: "
+           f"Von Lars beantwortet (keine Karte): "
+           f"{sum(1 for z in zeilen if z.get('beantwortet'))}, Karte danach zurückgezogen: "
            f"{sum(1 for v in d.values() if v.get('status') == 'zurueckgezogen')}, "
            f"an Chat übergeben: {sum(1 for z in zeilen if z.get('an_chat') or z.get('im_chat'))}, "
            f"intern: {je_kat.get('intern', 0)}."]
@@ -4459,7 +4461,7 @@ def pruefe_noreply() -> list[str]:
         if "reply_to" not in v or not (v.get("entwurf") or v.get("stichpunkte")):
             continue
         if v.get("noreply") or ist_noreply(v.get("absender", "")) or ist_noreply(v.get("reply_to", "")):
-            befunde.append(f"Vorschlag {vid[:12]}: Entwurf an noreply ({_domain(v.get('absender', ''))})")
+            befunde.append(f"Vorschlag {vid[:12]}: Stichpunkte oder Entwurf an noreply ({_domain(v.get('absender', ''))})")
     return befunde
 
 
@@ -4570,8 +4572,8 @@ def pruefe_liste() -> list[str]:
             continue
         if v["liste"] and v.get("kategorie") != "Liste":
             befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} als {v.get('kategorie')}")
-        if v["liste"] and (v.get("entwurf") or v.get("status") == "wartet"):
-            befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} mit Entwurf oder Einzelmeldung")
+        if v["liste"] and (v.get("entwurf") or v.get("stichpunkte") or v.get("status") == "wartet"):
+            befunde.append(f"Vorschlag {vid[:12]}: Liste {v['liste']} mit Stichpunkten oder Einzelmeldung")
         if not v["liste"] and v.get("kategorie") == "Liste":
             befunde.append(f"Vorschlag {vid[:12]}: Liste ohne List-Id/List-Post")
     return befunde
@@ -4596,8 +4598,8 @@ def pruefe_phishing() -> list[str]:
             befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht vom Modell")
         if v.get("liste"):
             befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht auf Liste {v['liste']}")
-        if v.get("entwurf"):
-            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht mit Entwurf")
+        if v.get("entwurf") or v.get("stichpunkte"):
+            befunde.append(f"Vorschlag {vid[:12]}: Phishing-Verdacht mit Stichpunkten")
     return befunde
 
 
@@ -4733,11 +4735,11 @@ def pruefe_speicherfrist(jetzt: dt.datetime | None = None) -> list[str]:
 def auswertung(seit: str = "") -> str:
     """Trial evaluation of INHALT-1219 (criterion 6), from the stored records only.
 
-    Drafts per way, changes by the chat per category (a version made after its
+    Cards per way (until 30.12.2026 drafts), changes by the chat per category (a version made after its
     predecessor went to the chat), handovers and their failures, send errors.
     """
     d = _lesen_json(VORSCHLAEGE)
-    ent = [v for v in d.values() if v.get("entwurf") and "weg" in v
+    ent = [v for v in d.values() if (v.get("entwurf") or v.get("karte")) and "weg" in v
            and (v.get("erstellt_at") or "") >= seit]
     je_weg: dict[str, int] = {}
     je_kat: dict[str, dict[str, int]] = {}
@@ -4751,14 +4753,14 @@ def auswertung(seit: str = "") -> str:
         k["gesendet"] += v.get("status") == "gesendet"
     chat = [z for z in _zeilen(CHAT) if (z.get("ts") or "") >= seit]
     fehler = [v for v in d.values() if v.get("status") == "fehler" and (v.get("erstellt_at") or "") >= seit]
-    out = [f"Mail-Agent Inhaltsweg (INHALT-1219) seit {seit or 'Beginn'}: {len(ent)} Entwürfe, "
+    out = [f"Mail-Agent Inhaltsweg (INHALT-1219) seit {seit or 'Beginn'}: {len(ent)} Karten, "
            f"Weg senden {je_weg.get(WEG_SENDEN, 0)}, Weg chat {je_weg.get(WEG_CHAT, 0)}.",
            f"An Chat gedrückt: {len(chat)}, davon nicht übergeben {sum(1 for z in chat if not z.get('ok'))}.",
            f"Versandfehler: {len(fehler)}."]
     for kat in KATEGORIEN:
         if kat in je_kat:
             k = je_kat[kat]
-            out.append(f"  {kat} ({weg(kat)}): {k['entwuerfe']} Entwürfe, {k['an_chat']} an Chat, "
+            out.append(f"  {kat} ({weg(kat)}): {k['entwuerfe']} Karten, {k['an_chat']} an Chat, "
                        f"{k['chat_aenderung']} Fassungen nach Chat, {k['gesendet']} gesendet")
     return "\n".join(out)
 

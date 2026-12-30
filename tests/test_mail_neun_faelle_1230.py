@@ -90,7 +90,8 @@ FAELLE = {
         "kopf": {"Cc": "public-agentprotocol@w3.org"},
         "text": ("Lars, all,\n\nThank you for landing the tag a day early.\n\nI am glad to adapt R01 and C02 to the "
                  "handover example jointly; our pack is open for a run in return.\n\nBo"),
-        "kategorie": "Standards",
+        "lars": "Hi Bo,\n\nI will adapt R01 and C02 to the handover example.\n\nLars, MolTrust",
+        "kategorie": "Standards", "da": ["28.12.", "I will adapt R01 and C02 to the handover example."],
         # A careless model passes the offer off as a question.
         "urteil": {"urteil": "antworten", "grund": "Bo bietet gemeinsame Arbeit an.",
                    "frage_an_lars": "I am glad to adapt R01 and C02 to the handover example jointly; our pack is open "
@@ -184,15 +185,19 @@ def durchlauf(fall, **lauf_kw) -> tuple[dict, list[tuple[str, dict | None]], str
     MA._schreiben_json(MA.ZUSTAND, {f"{konto.name}/INBOX": {"uidvalidity": 7, "letzte_uid": uid - 1},
                                     "rueckblick_erledigt": {konto.name: {"ts": "x", "anzahl": 0}}})
     eingang = zugestellt(roh(von=fall["von"], betreff=fall["betreff"], text=fall["text"], an=konto.login,
-                             delivered=konto.login, kopf=fall.get("kopf"), mid="<neu@example.org>", refs="",
+                             delivered=konto.login, kopf=fall.get("kopf"), mid="<neu@example.org>",
+                             refs="<lars-1@moltrust.ch>" if fall.get("lars") else "",
                              datum="Mon, 28 Dec 2026 08:04:21 +0000"))
+    gesendet = {3: roh(von="Lars <lars@moltrust.ch>", an="bo@example.org", text=fall["lars"], refs="",
+                       in_reply_to="<lars-1@moltrust.ch>", mid="<lars-2@moltrust.ch>",
+                       datum="Mon, 28 Dec 2026 00:55:00 +0000")} if fall.get("lars") else {}
     karten, sammel = [], []
 
     def anbieten(vid):
         return MA.anbieten(vid, send=lambda t, **k: karten.append((t, k.get("reply_markup"))) or 7)
     erg = MA.lauf(env={konto.passwort_var: "x"}, kb_laden=dict, sicherheit_fn=lambda v: True,
                   modell=modell(fall), anbieten_fn=anbieten, edit=lambda mid, t: True,
-                  imap=lambda k, pw: Imap(uidnext=uid + 1, mails={uid: eingang}),
+                  imap=lambda k, pw: Imap(uidnext=uid + 1, mails={uid: eingang}, gesendet=gesendet),
                   rueckblick_melden_fn=lambda k: True, **lauf_kw)
     assert not erg["fehler"], erg["fehler"]
     MA.sammeln(send=lambda t, **k: sammel.append(t) or 1, anbieten_fn=anbieten)

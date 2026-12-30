@@ -13,7 +13,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass, zugestellt
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, zugestellt
 
 
 @pytest.fixture(autouse=True)
@@ -94,7 +94,7 @@ def test_failed_authentication_plus_pressure_is_phishing_without_model_call():
     m = mit_kopf(FAIL_4756, von="Support <help@shop.example>", betreff="Action required",
                  text="Your account will be suspended. Verify your account today.")
     modell = Modell()
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Phishing-Verdacht" and v["entwurf"] is None
     assert modell.aufrufe == []
     assert MA.pruefe_phishing() == []
@@ -105,7 +105,7 @@ def test_model_phishing_with_passed_authentication_becomes_advert_without_draft(
     m = mit_kopf(ALLES_PASS, von="Fiverr <noreply@e.fiverr.com>", betreff="You've got new messages",
                  text="You have new messages. https://www.fiverr.com/inbox")
     modell = Modell(kategorie="Phishing-Verdacht", prioritaet="heute", noetig=True)
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Werbung" and v["quelle"] == "modell (Phishing ohne Regel)"
     assert v["prioritaet"] == "ohne Antwort" and v["entwurf"] is None
     assert v["begruendung"].startswith("Modell vermutet Phishing")
@@ -165,7 +165,7 @@ def test_forged_reporter_is_no_reporter(monkeypatch):
 # ── The watch ──
 
 def test_watch_reports_a_model_phishing_and_a_missing_reason(root):
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d[v["id"]].update({"kategorie": "Phishing-Verdacht", "quelle": "modell", "begruendung": "x"})
     befunde = MA.pruefe_phishing()
@@ -174,7 +174,7 @@ def test_watch_reports_a_model_phishing_and_a_missing_reason(root):
 
 
 def test_watch_is_silent_on_normal_mail_and_old_records(root):
-    MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d["alt"] = {"kategorie": "Phishing-Verdacht", "quelle": "modell", "entwurf": None}  # no key
     assert MA.pruefe_phishing() == []

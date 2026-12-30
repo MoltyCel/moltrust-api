@@ -50,7 +50,7 @@ def test_reply_in_the_sent_folder_stops_the_draft_in_a_run(root):  # noqa: F811
     v = _vorschlag(root, 10)
     # Lars' reply names this Message-ID: answered, no draft, no model draft call.
     assert v["status"] == "beantwortet" and v["entwurf"] is None
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
 
 
 def test_same_message_in_mailbox_and_store_counts_once(root):  # noqa: F811
@@ -93,7 +93,7 @@ def test_server_access_fails_no_draft_and_reported(root):  # noqa: F811
     print(f"\nAUSFALL: status={v['status']} hinweis={v['hinweis']}")
     assert v["entwurf"] is None and v["status"] == "wartet"
     assert "Fadenabgleich nicht vollständig" in v["hinweis"] and "OSError" in v["hinweis"]
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
     # The command line check says so too, with exit code 2.
     rc, zeilen = MA.fadenstand_zeigen("frage-1@example.org", env=ENV, imap=kaputt)
     assert rc == 2 and "Serverzugriff fehlgeschlagen: OSError" in zeilen[-1]
