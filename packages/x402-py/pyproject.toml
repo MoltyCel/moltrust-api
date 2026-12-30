@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "moltrust-x402"
-version = "3.0.0"
-description = "Verify the paying agent before an x402 payment settles: MolTrust identity and mandate checks, offline, for FastAPI and any x402 resource server or facilitator"
+version = "3.0.1"
+description = "x402 middleware for FastAPI that verifies the AI agent paying you: identity, trust score and mandate, offline before settlement"
 readme = "README.md"
 requires-python = ">=3.10"
 # Klassische License-Metadaten (CLAUDE.md Python-Package-Standard): text + leere
@@ -14,9 +14,31 @@ license = { text = "MIT" }
 license-files = []
 authors = [{ name = "Lars Kroehl", email = "lars@moltrust.ch" }]
 keywords = [
-    "x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did",
-    "x401", "erc-8004", "kya", "know-your-agent", "agent-identity",
-    "payer-verification", "counterparty", "facilitator", "fastapi", "mandate", "ap2",
+    "x402",
+    "x402-middleware",
+    "fastapi",
+    "middleware",
+    "agent-verification",
+    "verify-agent",
+    "ai-agent",
+    "agent",
+    "agent-identity",
+    "agent-trust",
+    "trust-score",
+    "agent-authorization",
+    "payer-verification",
+    "know-your-agent",
+    "kya",
+    "counterparty",
+    "mandate",
+    "ap2",
+    "erc-8004",
+    "facilitator",
+    "did",
+    "ed25519",
+    "jws",
+    "moltrust",
+    "trust",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

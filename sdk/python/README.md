@@ -1,6 +1,30 @@
-# moltrust-enforce
+# moltrust-enforce: check an agent's action before it runs
 
-Reference client for the MolTrust runtime check `POST /enforce/check` (`constraint_mode = "enforce"`).
+Check an AI agent's action against its mandate before you execute it, and let anyone recompute the answer later from the same two inputs.
+
+```bash
+pip install moltrust-enforce
+```
+
+```python
+from moltrust_enforce import action_digest, enforce_check, recompute
+
+action = {"verb": "pay_invoice"}
+mandate = {"grants": [{
+    "type_fields": ["verb"],
+    "action_binding": action_digest(action),
+    "constraints": [{"type": "range", "field": "amount_minor", "lo": 1, "hi": 10000}],
+    "disposition": "allow",
+}]}
+
+for amount in (2500, 50000):
+    transaction = {"action": action, "amount_minor": amount}
+    record = enforce_check(mandate, transaction)
+    print(amount, record["verdict"], record["reason"])
+    print("recomputed:", recompute(mandate, transaction, record))
+```
+
+This runs locally and checks a mandate you pass in; it does not verify who signed it. `EnforceClient` (extra `[client]`) asks the MolTrust API for a verdict.
 
 Thin and explicit: no decorator, no framework hook, no hidden middleware. Two methods, and the operator sees what happens in both. Framework-agnostic — where the call sits in your own code is the operator's decision.
 
@@ -11,8 +35,8 @@ The SDK **checks** mandates. It does not issue them: creating and signing mandat
 ## Installation
 
 ```bash
-pip install -e sdk/python              # recompute and verify only
-pip install -e "sdk/python[client]"    # plus the HTTP client for POST /enforce/check
+pip install moltrust-enforce              # recompute and verify only
+pip install "moltrust-enforce[client]"    # plus the HTTP client for POST /enforce/check
 ```
 
 The base carries `jcs` and `cryptography` — exactly what the recompute path needs. The HTTP client sits in the extra `client` from 0.4.0 on; a third party who only checks a verdict installs 5 packages instead of 12. `[verify]` is an empty extra and exists so that `pip install "moltrust-enforce[verify]"` runs and the answer sits in the package itself: the verifier needs nothing beyond the base.
@@ -244,7 +268,7 @@ If the signature changes, the SDK has to follow.
 
 ## The gate — `require_moltrust`
 
-> **Security advisory 2026-10-25:** self-issued credential types in gate attestations, `moltrust-enforce` 0.6.0 to 0.7.1 with `required_credentials`. [Advisory](SECURITY-ADVISORY-2026-10-25.md)
+> **Security advisory 2026-10-25:** self-issued credential types in gate attestations, `moltrust-enforce` 0.6.0 to 0.7.1 with `required_credentials`. [Advisory](https://github.com/MoltyCel/moltrust-api/blob/main/sdk/python/SECURITY-ADVISORY-2026-10-25.md)
 
 A different job from the rest of this package. The mandate path asks *may this
 action proceed*; the gate asks *who is calling, and what does MolTrust say

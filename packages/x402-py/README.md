@@ -1,30 +1,25 @@
-# moltrust-x402
+# moltrust-x402: verify the agent before its x402 payment settles
 
-An offline trust gate for x402 endpoints. Charge less, or open a route at all,
-for an agent that can prove who it is and what MolTrust says about it — without
-your server calling ours on the request path.
+Let an x402 endpoint refuse or discount agents by who they are and what they may pay, without a call to our server while the request is being served.
 
 ```bash
 pip install moltrust-x402
-curl -fsS https://api.moltrust.ch/.well-known/jwks.json > /etc/moltrust/jwks.json
 ```
-
-Five lines put it in front of a route:
 
 ```python
-from moltrust_x402 import require_moltrust, load_jwks
+import json, urllib.request
+from moltrust_x402 import require_moltrust
 
-jwks = load_jwks("/etc/moltrust/jwks.json")
+request = urllib.request.Request("https://api.moltrust.ch/.well-known/jwks.json",
+                                 headers={"User-Agent": "moltrust-x402-example"})
+jwks = json.load(urllib.request.urlopen(request))
+
 gate = require_moltrust(min_score=60, jwks=jwks)
-
-decision = gate(request.method, request.path, request.headers)
+decision = gate("POST", "/audit", {})          # an agent that sends no proof
+print(decision.allowed, decision.reason, decision.detail)
 ```
 
-`decision.allowed` is the answer, `decision.did` and `decision.trust_score`
-describe the caller, and `decision.reason` names the denial with
-`decision.detail` saying what to change. The TypeScript package
-`@moltrust/x402` exposes the same three names and replays the same test
-vectors, so a mixed stack answers a caller the same way in both languages.
+`require_moltrust` checks who is calling. To check whether this particular payment is covered by the agent's mandate, register `require_moltrust_verdict` before verify and before settle (below).
 
 ## How do I verify the counterparty agent in x402?
 

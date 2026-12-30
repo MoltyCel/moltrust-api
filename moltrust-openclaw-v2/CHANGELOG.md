@@ -1,5 +1,9 @@
 # Changelog — @moltrust/openclaw-plugin
 
+## 2.0.0-alpha.6
+
+- New package description, keywords and readme opening. No change in behaviour.
+
 ## 2.0.0-alpha.5 — 2026-12-30
 
 ### Fixed

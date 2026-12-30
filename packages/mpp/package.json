@@ -1,7 +1,7 @@
 {
   "name": "@moltrust/mpp",
-  "version": "1.0.6",
-  "description": "MolTrust trust score middleware for MPP (Machine Payments Protocol) endpoints",
+  "version": "1.0.7",
+  "description": "Trust check for MPP payment endpoints: Express middleware that looks up the paying wallet's trust score before mppx charges it",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
@@ -15,12 +15,16 @@
   "keywords": [
     "mpp",
     "machine-payments",
-    "moltrust",
-    "trust",
-    "agent",
+    "agent-payments",
+    "payment-middleware",
+    "express",
     "middleware",
-    "stripe",
-    "tempo"
+    "ai-agents",
+    "agent-trust",
+    "trust-score",
+    "wallet",
+    "tempo",
+    "moltrust"
   ],
   "files": [
     "index.js",

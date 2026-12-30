@@ -1,6 +1,12 @@
-# @moltrust/openclaw-plugin v2
+# @moltrust/openclaw-plugin: trust checks for the agents your OpenClaw talks to
 
-> W3C DID trust verification + lifecycle gating for [OpenClaw](https://openclaw.ai)
+Set a minimum trust score and OpenClaw blocks payment tool calls and incoming messages that involve an AI agent below it or without a score.
+
+```bash
+openclaw plugins install npm:@moltrust/openclaw-plugin@alpha
+```
+
+Keep both the `npm:` prefix and `@alpha`. Gating is off until you set `minTrustScore` above 0 and restart the gateway. This is a preview release; the cases that are not gated are listed below.
 
 v2 adds four lifecycle hooks — `before_install`, `before_tool_call`,
 `before_dispatch`, `gateway_start` — on top of the v1 agent tools / slash
