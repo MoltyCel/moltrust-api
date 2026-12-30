@@ -1,0 +1,40 @@
+id: c-aae-evaluate-checks-mandate
+titel: /vc/aae/evaluate signiert ALLOW nur fuer eine Aktion aus mandate.actions, nur fuer credentialSubject.id und nie fuer ein Mandat mit grants
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Schickt selbst gebaute Umschlagzeilen durch evaluate_envelope im Checkout
+  # (= deployter Stand), Verbindung und Signaturschluessel ersetzt, und liest
+  # app/main.py. Kein Netz, keine Datenbank, schreibt nichts.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_aae_mandate.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026, Beobachtung aus einem Vorgaengerjob, behoben mit
+  FIX-EVALUATE-MANDAT-1230. POST /vc/aae/evaluate las vom gespeicherten Mandat
+  nur den Teil zur Weitergabe. Das Verdikt hing an Constraints, Gueltigkeit und
+  Widerruf; die angefragte Aktion, die grants und der Inhaber des AAE gingen
+  nicht ein. draft-kroehl-agentic-trust-aae-03 verlangt alle drei: §5 Schritt 6
+  (Aktion in mandate.actions), §2.2.1 (wer grants nicht auswertet, lehnt den AAE
+  ab und weicht nicht auf actions aus), §5 Schritt 4 (Inhaber gleich
+  credentialSubject.id, Zeichen fuer Zeichen).
+
+  Seitdem: action_context.action ist Pflicht, ohne sie 422 und keine Zeile. Die
+  uebrigen Faelle ergeben DENY mit eigenem Code (action_not_in_mandate,
+  mandate_grants_not_evaluated, mandate_without_actions,
+  mandate_actions_malformed, mandate_malformed, agent_not_subject,
+  subject_unreadable). grants wertet POST /enforce/check aus. Die Ablehnungen
+  liegen in Klasse O und bewegen keinen Trust Score.
+
+  Der Grundtext nennt die angefragte Aktion nicht: GET /aae/evaluations/{did}
+  zeigt ihn oeffentlich.
+
+  Verhalten am Endpunkt: tests/test_aae_evaluate_mandate.py, beide Proben fuer
+  diesen Pruefer: tests/test_check_aae_mandate.py.

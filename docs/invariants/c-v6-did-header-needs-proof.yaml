@@ -30,7 +30,10 @@ herkunft: >
   und sendet den Host aus dessen allowed_domains, also lautet das Verdikt ALLOW
   und kein Lauf schreibt mehr einen violation_records-Eintrag. Ein anderes
   Verdikt ist rot: das Envelope greift nicht mehr, und jeder weitere Lauf legt
-  einen Verstoss der Klasse O auf die Probe-DID. Die Gueltigkeit des Envelopes
+  einen Verstoss der Klasse O auf die Probe-DID. Seit FIX-EVALUATE-MANDAT-1230
+  (30.12.2026) nennt die Anfrage eine Aktion und das Envelope
+  moltrust:aae:v6-guard-probe-2, dessen mandate.actions sie enthaelt; das erste
+  nennt keine Aktionen und wird abgelehnt. Die Gueltigkeit des Envelopes
   endet am 01.01.2030, danach wird die Pruefung rot und ein neues muss
   gespeichert werden. Schluessel:
   ~/.moltrust_testdids/a2f9415d27094890.ed25519 (600). Nie
