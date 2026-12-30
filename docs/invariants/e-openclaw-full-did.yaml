@@ -1,0 +1,31 @@
+id: e-openclaw-full-did
+titel: "The published @moltrust/openclaw-plugin looks up every did: identifier in full or refuses it"
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs @moltrust/openclaw-plugin@latest from npm into a temporary
+  # directory and drives its two gates against a 127.0.0.1 stub. The cases are
+  # in the script, the tests in tests/test_openclaw_plugin_suite.py. Nothing
+  # goes to api.moltrust.ch.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    if ! npm install --prefix "$d" --no-save --ignore-scripts --no-audit --no-fund @moltrust/openclaw-plugin@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/openclaw-plugin"; exit 0
+    fi
+    node ~/moltstack/scripts/check_openclaw_full_did.mjs "$d/node_modules/@moltrust/openclaw-plugin"
+erwartung:
+  operator: contains
+  wert: "openclaw-did=full;"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  30.12.2026, ops DEFEKT-OPENCLAW-DID-1230. ClawHub's security audit of
+  @moltrust/openclaw-plugin 2.0.0-alpha.4 reported that a sender DID with more
+  than three parts gets no score lookup. Every probe DID in our own checks had
+  three parts, so e-openclaw-gate-blocks-withheld, e-openclaw-host-loads-gate
+  and the gateway lab were green. Fixed in 2.0.0-alpha.5. The check runs at
+  warn until that version is on npm and becomes fail after that.

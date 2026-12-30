@@ -30,7 +30,7 @@ import {
 } from "./openclaw-types.js";
 
 /** Kept equal to package.json by tests/host-contract.test.ts. */
-export const PLUGIN_VERSION = "2.0.0-alpha.4";
+export const PLUGIN_VERSION = "2.0.0-alpha.5";
 
 function gradeColor(score: number): string {
   if (score >= 80) return "🟢";
