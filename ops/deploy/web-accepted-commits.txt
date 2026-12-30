@@ -1,3 +1,4 @@
 # moltrust-web commits that reached main without a pull request and may deploy.
 # One per line: <40 hex commit> <who read it, when, why it may go live>
 # Read by scripts/web_commit_reviewed.py. A commit is added by pull request.
+d853b9086574e7bfb9c31d2661b59892debea5ef Lars Kroehl 30.12.2026: moltrust-web#563 merged with guides.yml red (generated pages stale after the Organization node changed); #564 rebuilt them with all checks green, e08db97 carries both
