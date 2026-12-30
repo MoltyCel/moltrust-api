@@ -1,0 +1,7 @@
+{
+  "name": "client",
+  "private": true,
+  "dependencies": {
+    "@moltrust/agent-firewall": "^1.0.0"
+  }
+}
