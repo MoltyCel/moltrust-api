@@ -1,0 +1,31 @@
+id: c-caep-pending-matches-client
+titel: Jedes Ereignis aus GET /caep/pending besteht die Pruefung von @moltrust/agent-firewall
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # Liest alle offenen Ereignisse aus caep_events (nur lesend), baut daraus mit
+  # derselben Funktion wie die Route die Antwort und wendet die Regeln des
+  # Clients an. Dazu ein erfundenes Ereignis je Typ aus EVENT_TYPES, damit auch
+  # ein Tag ohne offene Ereignisse etwas prueft. Ruft die Route nicht auf: ihre
+  # 120 Abrufe je Stunde und DID verbraucht ein Client im Standardtakt ganz.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_caep_pending_schema.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026, Meldung von aussen, ops DEFEKT-FIREWALL-CAEP-1229. Der Client
+  @moltrust/agent-firewall 1.0.0 verlangt je Ereignis subject_did und emitted_at
+  und behandelt einen Widerruf nur unter dem Namen did_revoked. Die Route
+  lieferte keins der beiden Felder und nannte den Widerruf agent_revoked. Der
+  Client verwarf deshalb jedes Ereignis und hielt die zwischengespeicherte
+  Bewertung einer widerrufenen DID bis zu ihrem Ablauf.
+  c-caep-revocation-reaches-subscribers war dabei gruen: sie zaehlt die Zeile in
+  der Tabelle, nicht die Form der Antwort. Das Paket selbst laeuft in
+  tests/test_caep_firewall_client.py gegen die Route, beide Proben fuer diesen
+  Pruefer stehen in tests/test_check_caep_pending_schema.py.

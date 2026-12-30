@@ -135,7 +135,7 @@ async def test_revocation_reaches_webhook_and_poll(async_client, credit_test_age
         # poll, CAEP side: the event itself
         r = await async_client.get(f"/caep/pending/{did}")
         assert r.status_code == 200, r.text
-        assert [e["event_type"] for e in r.json()["events"]] == ["agent_revoked"]
+        assert [e["event_type"] for e in r.json()["events"]] == ["did_revoked"]
 
         # a second run tells nobody again
         rx2 = Receiver()
