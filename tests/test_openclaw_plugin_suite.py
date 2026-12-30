@@ -214,6 +214,7 @@ const FULL = /^did:[a-z0-9]+:[a-zA-Z0-9._%-]+$/;
 export const extractDids = (input) => [...new Set(JSON.stringify(input).match(ANY) ?? [])];
 export const claimsDid = (value) => FULL.test(value);
 export const isCompleteDid = () => true;
+export const shown = (value) => value;
 """)
     out = _verdict(package, FULL_DID)
     assert out.startswith("openclaw-did=OPEN "), out

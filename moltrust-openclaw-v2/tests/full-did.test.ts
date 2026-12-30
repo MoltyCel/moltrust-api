@@ -64,6 +64,7 @@ const REFUSED = [
   `${GOOD}:`,
   "DID:moltrust:157224190be24072",
   "did:Moltrust:157224190be24072",
+  `did:web:${"a".repeat(300)}`,
   "did:moltrust",
   "did:",
 ];
