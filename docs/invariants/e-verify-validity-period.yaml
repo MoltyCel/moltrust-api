@@ -1,0 +1,61 @@
+id: e-verify-validity-period
+titel: The published @moltrust/verify reads the validity period under the VCDM v2 and the v1 names
+kategorie: "E"
+tempo: daily
+abfrage:
+  art: shell
+  # Installs the latest @moltrust/verify from npm into a temporary directory
+  # and calls isExpired(vc) and verifyCredential(vc) offline (no anchor TX, no
+  # RPC, nothing goes to api.moltrust.ch). Silence probe: a current v1
+  # credential must be valid and an expired v1 credential expired. Then the
+  # same for validFrom / validUntil, for a credential carrying both names, and
+  # for an end date that cannot be read.
+  wert: |
+    d=$(mktemp -d) || { echo "UNREADABLE: mktemp"; exit 0; }
+    trap 'rm -rf "$d"' EXIT
+    cd "$d" && npm init -y >/dev/null 2>&1
+    if ! npm install --no-save --ignore-scripts --no-audit --no-fund @moltrust/verify@latest >/dev/null 2>&1; then
+      echo "UNREADABLE: npm install @moltrust/verify"; exit 0
+    fi
+    node - <<'EOF'
+    const ver = require('@moltrust/verify/package.json').version;
+    const { MolTrustVerifier } = require('@moltrust/verify');
+    const v = new MolTrustVerifier({ rpcUrl: 'http://127.0.0.1:9' });
+    const at = (days) => new Date(Date.now() + days * 86400000).toISOString();
+    const cred = (dates) => ({ '@context': ['https://www.w3.org/ns/credentials/v2'],
+      type: ['VerifiableCredential', 'AgentTrustCredential'], issuer: 'did:web:api.moltrust.ch',
+      credentialSubject: { id: 'did:moltrust:d34ed796a4dc4698' }, ...dates });
+    const is = async (dates, expired, valid) => {
+      const vc = cred(dates);
+      return v.isExpired(vc) === expired && (await v.verifyCredential(vc)).valid === valid;
+    };
+    (async () => {
+      if (!await is({ issuanceDate: at(-2), expirationDate: at(7) }, false, true)
+        || !await is({ issuanceDate: at(-2), expirationDate: at(-1) }, true, false)) {
+        console.log('UNREADABLE: silence probe failed on ' + ver); return; }
+      const bad = [];
+      if (!await is({ validFrom: at(-2), validUntil: at(7) }, false, true)) bad.push('current-v2');
+      if (!await is({ validFrom: at(-2), validUntil: at(-1) }, true, false)) bad.push('ended-v2');
+      if (!await is({ validFrom: at(1), validUntil: at(7) }, false, false)) bad.push('future-v2');
+      if (!await is({ issuanceDate: at(-2), validUntil: at(-1) }, true, false)) bad.push('ended-both-names');
+      if (!await is({ issuanceDate: at(-2), validFrom: at(1) }, false, false)) bad.push('future-both-names');
+      if (!await is({ validFrom: at(-2), validUntil: 'not a date' }, true, false)) bad.push('unreadable-end');
+      console.log(bad.length ? 'verify-validity-period=WRONG ' + bad.join(',') + '; ' + ver
+        : 'verify-validity-period=read; ' + ver);
+    })().catch((e) => console.log('UNREADABLE: ' + e.message));
+    EOF
+erwartung:
+  operator: contains
+  wert: "verify-validity-period=read;"
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  30.12.2026, ops DEFEKT-VERIFY-V2-DATUM-1230. POST /credentials/issue emits
+  validFrom and validUntil (app/credentials.py issue_credential), so the
+  published verifier has to read the period under these names, with the v1
+  names as fallback, as vc_valid_from and vc_valid_until do here. Change in
+  moltrust-verify#9; warn until that version is on npm, then fail. Same class
+  as e-verify-credential-hash-anchor (21.12.2026): what the verifier reports
+  has to follow from the credential it was given.
