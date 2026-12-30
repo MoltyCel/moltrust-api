@@ -3,8 +3,9 @@
  *
  * Two checks for sensitive tool calls:
  *   1. own agentDid score (if cfg.agentDid set) >= cfg.minTrustScore
- *   2. counterparty DIDs found in event.params (extracted via did:* regex)
- *      each have score >= cfg.minTrustScore
+ *   2. every identifier in event.params that starts with `did:` is a complete
+ *      DID with score >= cfg.minTrustScore. One that is no complete DID, or
+ *      that the API rejects, blocks whatever cfg.failOpen says.
  *
  * Skipped when:
  *   - toolName starts with "moltrust_" (own tools — avoid recursion)
@@ -26,7 +27,7 @@
  * where availability beats trust-gating). See ADR 0001 + README "Security
  * Posture & Roadmap".
  */
-import { gateScore, type MolTrustClient } from "../client.js";
+import { gateScore, isRejectedDid, type MolTrustClient } from "../client.js";
 import type {
   BeforeToolCallContext,
   BeforeToolCallEvent,
@@ -34,7 +35,7 @@ import type {
   MolTrustConfig,
   OpenClawLogger,
 } from "../openclaw-types.js";
-import { extractDids } from "../utils.js";
+import { extractDids, isCompleteDid, shown } from "../utils.js";
 
 export interface BeforeToolCallDeps {
   cfg: Required<MolTrustConfig>;
@@ -109,6 +110,12 @@ export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
     const counterparties = extractDids(event.params).filter(
       (d) => d !== cfg.agentDid,
     );
+    const malformed = counterparties.find((d) => !isCompleteDid(d));
+    if (malformed !== undefined) {
+      const reason = `[moltrust] tool ${toolName} blocked: counterparty ${shown(malformed)} is not a complete DID`;
+      logger.warn(reason);
+      return { block: true, blockReason: reason };
+    }
     const results = await Promise.allSettled(
       counterparties.map((did) => client.getTrustScore(did)),
     );
@@ -124,6 +131,11 @@ export function makeBeforeToolCallHandler(deps: BeforeToolCallDeps) {
         }
       } else {
         const msg = (r.reason as Error).message;
+        if (isRejectedDid(r.reason)) {
+          const reason = `[moltrust] tool ${toolName} blocked: no trust score for counterparty ${did}: ${msg}`;
+          logger.warn(reason);
+          return { block: true, blockReason: reason };
+        }
         if (cfg.failOpen) {
           logger.warn(
             `[moltrust] counterparty ${did} lookup failed (failOpen=true, allowing): ${msg}`,

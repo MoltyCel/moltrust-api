@@ -90,6 +90,7 @@ ARTEN: dict[str, Art] = {
     "frist-vorwarnung": _h("Eine Frist laeuft binnen 24 Stunden ab und verlangt eine Entscheidung von Lars."),
     "befehl-antwort": _h("Antwort auf einen Befehl oder eine Antwort, die Lars eben geschickt hat; ohne sie weiss er nicht, ob sie gewirkt hat."),
     "listwatch-treffer": _h("Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST)."),
+    "listen-vorlage": _h("Hoechstens drei Antwortvorlagen am Tag aus den IETF- und W3C-Listen und dazu die Fristsachen; Lars postet selbst oder laesst es (agents/listen_leser.py). Geht ungekuerzt raus, weil der Entwurf darin steht (ops LISTEN-INHALT-1228).", ungekuerzt=True),
     "moltbook-konto-gesperrt": _h("Ein Moltbook-Konto ist gesperrt oder Moltbook lehnt seinen Schluessel ab; freischalten oder neu ausstellen kann nur Lars (ops MB-1107)."),
     "threadwatch-stillstand": _h("Der Moltbook-Botschafter steht; Lars bittet einen Console-Tab, ihn anzusehen."),
     "selftest-sammelmeldung": _h("Nur wenn ihre erste Zeile einen Handgriff nennt; sonst ist sie ABLAGE."),
@@ -118,7 +119,6 @@ ARTEN: dict[str, Art] = {
     # -- HANDELN, bundled once a day --------------------------------------------
     "discovery-thread": _b("Ein fremder Thread mit Empfehlung; Lars entscheidet, ob wir antworten."),
     "content-scout-lead": _b("Ein Anknuepfungspunkt in einem fremden Thread; Lars entscheidet, ob wir antworten."),
-    "listwatch-leseliste": _b("Die Listenbeitraege des Tages als ein Punkt, hochgestufte zuerst; Lars entscheidet, ob er auf einen antwortet (MELD-LIST)."),
     "inhalt-entscheidung": _b("Ein Beitrag haengt fest (zurueckgestellt, ohne Aufhaenger, nicht im Feed); Lars entscheidet, ob er bleibt."),
     "entwurfsweg-aus": _b("Der Radar-Entwurfsschritt ist nach CQ1/CQ2 Kriterium 7 abgeschaltet; Lars hat die Meldung verlangt, wieder einschalten entscheidet er."),
     "linkedin-keine-quelle": _b("Kein LinkedIn-Entwurf, weil keine Quelle aus den letzten 7 Tagen vorlag; Lars hat diese Meldung einmal je Tag verlangt (ops CO5)."),

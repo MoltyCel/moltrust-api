@@ -76,12 +76,14 @@ def test_verdict_of_reads_the_verdict_and_survives_garbage():
     assert G.verdict_of(b"") == ""
 
 
-def test_body_binds_envelope_and_sends_the_allowlisted_host():
+def test_body_binds_envelope_and_sends_its_action_and_host():
     ctx = json.loads(G.body_for(G.PROBE_DID, "n"))
     assert ctx["aae_ref"] == G.AAE_REF
     # vc_id has to bind to the envelope's aae_id, or /vc/aae/evaluate answers 422.
     assert ctx["action_context"]["vc_id"] == G.AAE_ID
     assert ctx["action_context"]["domain"] == G.PROBE_DOMAIN
+    # Without an action /vc/aae/evaluate answers 422 (ops FIX-EVALUATE-MANDAT-1230).
+    assert ctx["action_context"]["action"] == G.PROBE_ACTION
 
 
 def test_fault_domain_is_what_the_run_sends():

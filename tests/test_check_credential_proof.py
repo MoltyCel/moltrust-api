@@ -70,6 +70,39 @@ def test_code_that_signs_the_older_format_is_found():
     assert check.code_problems() == []
 
 
+#: An endorsement of 28.12.2026: standard proof, the endorsing agent as issuer.
+AGENT_AS_ISSUER = json.loads((pathlib.Path(__file__).parent / "vectors" / "endorsements_before_1224.json")
+                             .read_text())["eddsa-jcs-2022"]
+
+
+def _endorsement():
+    return dual_sign(check.endorsement(), KEY)
+
+
+def test_silent_on_the_endorsements_of_before(capsys):
+    assert _run([(1, AGENT_AS_ISSUER)], capsys) == (0, ["0"])
+    assert _run([(3, _endorsement()), (2, AGENT_AS_ISSUER), (1, _new())], capsys) == (0, ["0"])
+
+
+def test_an_agent_as_issuer_after_the_first_one_of_ours_is_found(capsys):
+    code, lines = _run([(3, AGENT_AS_ISSUER), (2, _endorsement()), (1, AGENT_AS_ISSUER)], capsys)
+    assert code == 1 and lines[-1] == "1"
+    assert lines[0].strip().startswith("vc_archive 3: the issuer is not the DID")
+
+
+def test_any_other_credential_needs_the_issuer_from_the_start(capsys):
+    vc = {k: v for k, v in _new().items() if k != "proof"}
+    code, lines = _run([(5, dual_sign({**vc, "issuer": "did:moltrust:0123456789abcdef"}, KEY))], capsys)
+    assert code == 1 and "the issuer is not the DID" in lines[0]
+
+
+def test_code_that_builds_an_endorsement_with_the_agent_as_issuer_is_found():
+    def before():
+        return {**check.endorsement(), "issuer": "did:moltrust:0000000000000001"}
+    problems = check.code_problems(endorse=before)
+    assert len(problems) == 1 and "endorsement" in problems[0]
+
+
 def test_a_source_that_cannot_be_read_is_not_a_zero(capsys):
     def broken():
         raise OSError("no database")

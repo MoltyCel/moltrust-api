@@ -33,7 +33,7 @@ from app.enforcement.jws_common import (
     split_kid,
 )
 from app.enforcement.delegation_chain import (
-    DelegationChainError, _parse_rfc3339, verify_delegation_chain,
+    DelegationChainError, _parse_rfc3339, constraint_list, verify_delegation_chain,
 )
 from app.enforcement.did_key import KeyResolutionError, require_current_key
 from app.enforcement.subject_binding import SubjectBindingError, verify_subject_binding
@@ -66,8 +66,7 @@ async def _resolve_moltrust_ed25519(signing_did: str, kid: str, conn) -> bytes:
         raise AcceptanceError(f"signing DID: {e}")
 
 
-_MEMBER_TYPES = (("mandate", dict, "an object"), ("constraints", list, "an array"),
-                 ("validity", dict, "an object"))
+_MEMBER_TYPES = (("mandate", dict, "an object"), ("validity", dict, "an object"))
 
 
 def _require_member_types(aae: dict) -> None:
@@ -153,6 +152,10 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     if not isinstance(aae, dict) or not all(k in aae for k in ("mandate", "constraints", "validity")):
         raise AcceptanceError("credentialSubject.aae must contain mandate, constraints, validity")
     _require_member_types(aae)
+    try:  # an array from here on; payload_bytes keeps the form that was signed
+        aae["constraints"] = constraint_list(aae["constraints"])
+    except DelegationChainError as e:
+        raise AcceptanceError(f"credentialSubject.{e}")
 
     # --- signing-authority: the signing DID MUST equal the VC issuer. A delegated AAE
     # narrows this further in Step 9, where both must also equal delegator_did. ---

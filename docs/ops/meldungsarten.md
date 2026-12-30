@@ -36,7 +36,7 @@ go out. The rest waits for 08:00 (app/nachtruhe.py).
 | `linkedin-entwurf` | HANDELN | sofort | Lars postet den Beitrag auf LinkedIn selbst, die API darf es nicht. |
 | `linkedin-keine-quelle` | HANDELN | buendel | Kein LinkedIn-Entwurf, weil keine Quelle aus den letzten 7 Tagen vorlag; Lars hat diese Meldung einmal je Tag verlangt (ops CO5). |
 | `linkedin-zahlen` | HANDELN | sofort | Die Zahlen stehen nur in Lars' LinkedIn-Analyse; er traegt sie nach. |
-| `listwatch-leseliste` | HANDELN | buendel | Die Listenbeitraege des Tages als ein Punkt, hochgestufte zuerst; Lars entscheidet, ob er auf einen antwortet (MELD-LIST). |
+| `listen-vorlage` | HANDELN | sofort, ungekuerzt | Hoechstens drei Antwortvorlagen am Tag aus den IETF- und W3C-Listen und dazu die Fristsachen; Lars postet selbst oder laesst es (agents/listen_leser.py). Geht ungekuerzt raus, weil der Entwurf darin steht (ops LISTEN-INHALT-1228). |
 | `listwatch-treffer` | HANDELN | sofort | Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST). |
 | `llm-gateway-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Claude antwortet nicht; Status oder Zahlungsstand pruefen kann nur Lars. |
 | `mail-entwurf` | HANDELN | sofort | Eine eingegangene Mail mit Antwortentwurf und den Knoepfen Senden, Aendern, Verwerfen, Spaeter; ohne Lars' Druck geht nichts raus (ops MAIL-AGENT-1216). Vier Zeilen, der Entwurf steht als ein pre-Block. |

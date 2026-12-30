@@ -29,6 +29,11 @@ def lw(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "LISTS", [("public-agentprotocol", "w3c"), ("audit", "ietf")])
     monkeypatch.setattr(mod, "load_secrets_into_env", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    # The reader has its own tests (tests/test_listen_leser.py).
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(mod, "house_rules", lambda: "")
+    monkeypatch.setattr(mod.listen_leser, "lauf", lambda *a, **k: {
+        "neu": 0, "gelesen": 0, "offen": 0, "usd": 0.0, "gesendet": None, "bericht": "Leser"})
     yield mod
     sys.modules.pop("w3c_listwatch", None)
 
@@ -65,7 +70,7 @@ def test_report_is_sent_when_only_a_skip_happened(lw, monkeypatch):
     monkeypatch.setattr(lw.notify, "send_telegram",
                         lambda text, **kw: sent.append(text) or True)
     assert lw.main() == 0
-    assert len(sent) == 1 and "HTTP 503" in sent[0]
+    assert sent[1:] == ["Leser"] and "HTTP 503" in sent[0]
 
 
 def test_quiet_lists_still_say_nothing_new(lw, monkeypatch, capsys, caplog):

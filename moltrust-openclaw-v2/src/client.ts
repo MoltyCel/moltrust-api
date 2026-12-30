@@ -55,6 +55,24 @@ export function gateScore(result: unknown): number | null {
   return typeof s === "number" && Number.isFinite(s) ? s : null;
 }
 
+/** The API answered with an error status. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The API answered that this is no DID it can score (HTTP 400). That is an
+ * answer and no outage, so cfg.failOpen does not cover it.
+ */
+export function isRejectedDid(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400;
+}
+
 export interface EndorseRequest {
   endorsed_did: string;
   skill: string;
@@ -171,7 +189,8 @@ export class MolTrustClient {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      throw new Error(
+      throw new ApiError(
+        res.status,
         `MolTrust API ${res.status}: ${body || res.statusText}`.slice(0, 400),
       );
     }

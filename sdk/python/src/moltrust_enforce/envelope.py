@@ -27,7 +27,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
-from ._chain import MAX_ANCESTORS, DelegationChainError, verify_delegation_chain
+from ._chain import (
+    MAX_ANCESTORS, DelegationChainError, constraint_list, verify_delegation_chain,
+)
 from ._core import _TAG_MANDATE, _ct_eq, _digest
 
 VERIFIED = "verified"
@@ -175,9 +177,9 @@ def _open(jws: Any, trust_list: Any) -> tuple:
             raise ValueError("id is not a plain identifier")
         if vc["issuer"] != did:
             raise ValueError("the signer is not the issuer")
-        if not (isinstance(aae["mandate"], dict) and isinstance(aae["constraints"], list)
-                and isinstance(aae["validity"], dict)):
-            raise ValueError("mandate, constraints or validity has the wrong type")
+        if not (isinstance(aae["mandate"], dict) and isinstance(aae["validity"], dict)):
+            raise ValueError("mandate or validity has the wrong type")
+        aae["constraints"] = constraint_list(aae["constraints"])  # an array from here on
         if "delegation" in aae["mandate"] and not isinstance(aae["mandate"]["delegation"], dict):
             raise ValueError("mandate.delegation is not an object")
     except (ValueError, KeyError, TypeError, RecursionError) as e:

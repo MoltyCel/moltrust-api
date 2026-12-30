@@ -41,6 +41,11 @@ def lw(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "load_secrets_into_env", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
     monkeypatch.setattr(mod, "month_keys", functools.partial(mod.month_keys, now=NOW))
+    # The reader has its own tests (tests/test_listen_leser.py).
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(mod, "house_rules", lambda: "")
+    monkeypatch.setattr(mod.listen_leser, "lauf", lambda *a, **k: {
+        "neu": 0, "gelesen": 0, "offen": 0, "usd": 0.0, "gesendet": None, "bericht": "Leser"})
     yield mod
     sys.modules.pop("w3c_listwatch", None)
 
@@ -175,7 +180,7 @@ def test_a_reply_to_lars_is_sent_and_filed(lw, monkeypatch, caplog):
     state = {"lists": {"public-agentprotocol": {mon: ["0001"]}}}
     rc, calls = _run(lw, monkeypatch, idx, pages, state)
     assert rc == 0
-    assert [a for a, _ in calls] == ["listwatch-treffer", "pipeline-bericht"]
+    assert [a for a, _ in calls] == ["listwatch-treffer", "pipeline-bericht", "pipeline-bericht"]
     upgrade, report = calls[0][1], calls[1][1]
     assert upgrade.startswith("Lars muss: entscheiden")
     assert "Toni Usecase (antwortet auf Lars)" in upgrade
@@ -191,7 +196,7 @@ def test_lars_post_and_its_reply_in_the_same_run(lw, monkeypatch):
                      ("0002", "Re: Use cases", "Toni Usecase"))
     pages = {"0001.html": _w3c_page(LARS_ID), "0002.html": _w3c_page("t@x", LARS_ID)}
     rc, calls = _run(lw, monkeypatch, idx, pages, {"lists": {}})
-    assert [a for a, _ in calls] == ["listwatch-treffer", "pipeline-bericht"]
+    assert [a for a, _ in calls] == ["listwatch-treffer", "pipeline-bericht", "pipeline-bericht"]
     assert "Lars Kersten Kroehl" not in calls[0][1]
 
 
@@ -200,7 +205,7 @@ def test_nothing_that_concerns_us_files_only(lw, monkeypatch, caplog):
     pages = {"0003.html": _w3c_page("n@x", "other@x", "Federation audits.")}
     rc, calls = _run(lw, monkeypatch, idx, pages, {"lists": {}})
     assert rc == 0
-    assert [a for a, _ in calls] == ["pipeline-bericht"]
+    assert [a for a, _ in calls] == ["pipeline-bericht", "pipeline-bericht"]
     assert "HOCHGESTUFT" not in calls[0][1]
     assert "report filed, not sent" in caplog.text
     assert "report sent" not in caplog.text
@@ -246,50 +251,7 @@ def test_the_skip_guard_counts_a_filed_report_as_a_closing_line():
     assert G.silent_skips(lines, now, 48) == (0, 1)
 
 
-# --- the reading list in the 08:00 bundle (Weg 2) -------------------------------
-
-def _bundle(posted_texts):
-    import datetime as dt
-    from app import entscheidungen
-    now = dt.datetime(2026, 11, 9, 8, 0, tzinfo=dt.timezone.utc)
-    ok = entscheidungen.senden(now, send=lambda text, **kw: posted_texts.append(text) or True)
-    return ok, entscheidungen
-
-
-def test_a_run_queues_its_messages_for_the_bundle_upgraded_first(lw, monkeypatch, caplog):
-    idx = _w3c_index(("0003", "NTI Ecosystem Update", "Abe Poster"),
-                     ("0002", "Re: Use cases", "Toni Usecase"))
-    pages = {"0003.html": _w3c_page("n@x", "other@x", "Federation audits."),
-             "0002.html": _w3c_page("t@x", LARS_ID)}
-    rc, _ = _run(lw, monkeypatch, idx, pages, {"lists": {}, "lars_msgids": [LARS_ID]})
-    assert rc == 0
-    assert "reading list queued for the 08:00 bundle (2 message(s))" in caplog.text
-    sent = []
-    ok, entscheidungen = _bundle(sent)
-    assert ok is True and len(sent) == 1
-    lines = sent[0].splitlines()
-    assert lines[1].startswith("1. W3C/IETF-Listen: 2 neue Beiträge, 1 davon hochgestuft.")
-    assert "Empfehlung: B" in lines[1]
-    assert lines[2] == ("   ↑ [public-agentprotocol] Toni Usecase: Re: Use cases "
-                        "(antwortet auf Lars)")
-    assert lines[3] == "   · [public-agentprotocol] Abe Poster: NTI Ecosystem Update"
-    assert entscheidungen.lesen() == []
-
-
-def test_two_runs_reach_lars_as_one_point(lw, monkeypatch):
-    idx1 = _w3c_index(("0003", "Update", "Abe Poster"))
-    _run(lw, monkeypatch, idx1, {"0003.html": _w3c_page("n@x")}, {"lists": {}})
-    idx2 = idx1 + _w3c_index(("0004", "On AAE envelopes", "Gil Implementer"))
-    _run(lw, monkeypatch, idx2, {"0003.html": _w3c_page("n@x"),
-                                 "0004.html": _w3c_page("g@x", "", "AAE binds it.")})
-    sent = []
-    _bundle(sent)
-    lines = sent[0].splitlines()
-    assert lines[0].startswith("Entscheidungen vom 09.11.: 1 Punkt, ENTSCH-20261109.")
-    assert lines[1].startswith("1. W3C/IETF-Listen: 2 neue Beiträge, 1 davon hochgestuft.")
-    assert lines[2].startswith("   ↑ [public-agentprotocol] Gil Implementer")
-    assert lines[3].startswith("   · [public-agentprotocol] Abe Poster")
-
+# --- the hand-over to the reader (ops LISTEN-INHALT-1228; before: Weg 2) -----------
 
 def test_a_long_list_is_cut_and_says_where_the_rest_is():
     from app import entscheidungen as E
@@ -302,10 +264,23 @@ def test_a_long_list_is_cut_and_says_where_the_rest_is():
     assert lines[-1] == "   … und 6 weitere, alle in der Ablage (Volltexte)."
 
 
-def test_a_queue_that_cannot_be_written_holds_the_state(lw, monkeypatch, caplog):
-    monkeypatch.setattr(lw.entscheidungen, "leseliste_vormerken", lambda *a, **k: False)
+def test_a_reader_store_that_cannot_be_written_holds_the_state(lw, monkeypatch, caplog):
+    def kaputt(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(lw.listen_leser, "oeffnen", kaputt)
     idx = _w3c_index(("0003", "Update", "Abe Poster"))
     rc, _ = _run(lw, monkeypatch, idx, {"0003.html": _w3c_page("n@x")}, {"lists": {}})
     assert rc == 1
-    assert "reading list not queued" in caplog.text
-    assert "state not advanced" in caplog.text
+    assert "reader store not writable" in caplog.text
+    assert "0003" not in json.dumps(json.loads(lw.STATE_FILE.read_text())["lists"])
+
+
+def test_a_reader_that_fails_does_not_hold_the_state(lw, monkeypatch, caplog):
+    def kaputt(*a, **k):
+        raise RuntimeError("model")
+    monkeypatch.setattr(lw.listen_leser, "lauf", kaputt)
+    idx = _w3c_index(("0003", "Update", "Abe Poster"))
+    rc, calls = _run(lw, monkeypatch, idx, {"0003.html": _w3c_page("n@x")}, {"lists": {}})
+    assert rc == 1
+    assert "nicht gelesen und bleiben offen" in calls[-1][1]
+    assert "0003" in json.dumps(json.loads(lw.STATE_FILE.read_text())["lists"])

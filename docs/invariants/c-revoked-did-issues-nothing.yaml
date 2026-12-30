@@ -57,3 +57,12 @@ herkunft: >
   counts as a write whatever method runs it, because /compliance/incident
   inserts through fetchval. Behaviour per route:
   tests/test_revoked_did_remaining_routes.py.
+
+  Extended 2026-12-29 (ops FIX-WIDERRUF-ANZEIGE-1223). With the key of a revoked
+  DID four routes still tied a new identifier to it: POST /identity/bind,
+  /identity/bridge, /identity/bridge-simple and /identity/spiffe/bind. The last
+  one asks about the bound DID as well, because the admin key binds for another
+  DID (REQUIRED_ROLES). POST /enforce/check-with-evidence signs a receipt and
+  refused a request signed by a revoked DID, but not its API key; now it refuses
+  both. X-MolTrust-DID alone names a DID without proving it and is not asked
+  about. Behaviour per route: tests/test_revoked_did_displays_and_bindings.py.

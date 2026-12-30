@@ -1,0 +1,98 @@
+{
+ "Ed25519Signature2020": {
+  "@context": [
+   "https://www.w3.org/ns/credentials/v2",
+   "https://moltrust.ch/credentials/v1"
+  ],
+  "id": "urn:uuid:3b0f5d2e-0000-4000-8000-000000000001",
+  "type": [
+   "VerifiableCredential",
+   "SkillEndorsementCredential"
+  ],
+  "issuer": "did:moltrust:bbbbbbbbbbbbbbbb",
+  "validFrom": "2026-12-24T14:00:00.000001+00:00",
+  "validUntil": "2099-03-24T14:00:00.000001+00:00",
+  "credentialSubject": {
+   "id": "did:moltrust:aaaaaaaaaaaaaaaa",
+   "skill": "general",
+   "evidenceHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "evidenceTimestamp": "2026-12-24T14:00:00.000001+00:00",
+   "weight": 1.0,
+   "vertical": "core"
+  },
+  "credentialStatus": [
+   {
+    "id": "https://api.moltrust.ch/status-lists/revocation/1#7",
+    "type": "BitstringStatusListEntry",
+    "statusPurpose": "revocation",
+    "statusListIndex": "7",
+    "statusListCredential": "https://api.moltrust.ch/status-lists/revocation/1"
+   },
+   {
+    "id": "https://api.moltrust.ch/status-lists/suspension/1#7",
+    "type": "BitstringStatusListEntry",
+    "statusPurpose": "suspension",
+    "statusListIndex": "7",
+    "statusListCredential": "https://api.moltrust.ch/status-lists/suspension/1"
+   }
+  ],
+  "proof": {
+   "type": "Ed25519Signature2020",
+   "created": "2026-12-24T14:00:00.000001+00:00",
+   "verificationMethod": "did:web:api.moltrust.ch#key-ed25519",
+   "proofPurpose": "assertionMethod",
+   "canonicalizationAlgorithm": "JCS",
+   "proofValue": "c04a3f6cde7a052d8824fcacccf3e4dbe21e7a0c04d30f7a71f651d1965e1d8c5e3839a4ff3a97ca6993305c7d14c009e3b80d498c23f806297d5a28190b750d"
+  }
+ },
+ "eddsa-jcs-2022": {
+  "@context": [
+   "https://www.w3.org/ns/credentials/v2",
+   "https://moltrust.ch/credentials/v1"
+  ],
+  "id": "urn:uuid:3b0f5d2e-0000-4000-8000-000000000002",
+  "type": [
+   "VerifiableCredential",
+   "SkillEndorsementCredential"
+  ],
+  "issuer": "did:moltrust:bbbbbbbbbbbbbbbb",
+  "validFrom": "2026-12-28T14:00:00.000001+00:00",
+  "validUntil": "2099-03-24T14:00:00.000001+00:00",
+  "credentialSubject": {
+   "id": "did:moltrust:aaaaaaaaaaaaaaaa",
+   "skill": "general",
+   "evidenceHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "evidenceTimestamp": "2026-12-28T14:00:00.000001+00:00",
+   "weight": 1.0,
+   "vertical": "core"
+  },
+  "credentialStatus": [
+   {
+    "id": "https://api.moltrust.ch/status-lists/revocation/1#7",
+    "type": "BitstringStatusListEntry",
+    "statusPurpose": "revocation",
+    "statusListIndex": "7",
+    "statusListCredential": "https://api.moltrust.ch/status-lists/revocation/1"
+   },
+   {
+    "id": "https://api.moltrust.ch/status-lists/suspension/1#7",
+    "type": "BitstringStatusListEntry",
+    "statusPurpose": "suspension",
+    "statusListIndex": "7",
+    "statusListCredential": "https://api.moltrust.ch/status-lists/suspension/1"
+   }
+  ],
+  "proof": {
+   "type": "DataIntegrityProof",
+   "cryptosuite": "eddsa-jcs-2022",
+   "created": "2026-12-28T14:00:00.000001+00:00",
+   "verificationMethod": "did:web:api.moltrust.ch#key-ed25519",
+   "proofPurpose": "assertionMethod",
+   "@context": [
+    "https://www.w3.org/ns/credentials/v2",
+    "https://moltrust.ch/credentials/v1"
+   ],
+   "proofValue": "z2ANRdkvVpyNaaZPw9eWc1M3Jv2Knd8sPKYHuQky6h3CXAUUkp4aUiPsMLadyAFKxVFAUL5paq4phTn2ntH4CmpZu"
+  }
+ }
+}

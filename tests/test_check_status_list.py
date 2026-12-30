@@ -117,6 +117,30 @@ def test_the_register_itself_is_checked():
     assert sum("without a status" in p for p in out) == 1
 
 
+def _with_revocations(*revocations):
+    return check.Register([(1, 0, LIVE, False), (1, 9, REVOKED, True)], (), (), revocations)
+
+
+def test_a_revocation_by_position_belongs_in_the_list():
+    reg = _with_revocations((1, 1, 0, None, False, True))
+    suspension = _signed("suspension", {9})
+    assert _run({"suspension": suspension, "revocation": _signed("revocation", {0})}, reg) == []
+    assert _run({"suspension": suspension, "revocation": _signed("revocation", set())}, reg) == [
+        "revocation/1: position 0 is revoked in the register and 0 in the list"]
+
+
+@pytest.mark.parametrize("revocation, says", [
+    ((1, 1, 0, 5, True, True), None),
+    ((1, None, None, 5, True, True), None),  # from before the lists
+    ((1, 1, 4, None, False, True), "which nobody reserved"),
+    ((1, 1, 0, 5, False, True), "not revoked any more"),
+    ((1, 1, 0, None, False, False), "no event for the subject"),
+])
+def test_a_revocation_that_does_not_hold_is_found(revocation, says):
+    out = _with_revocations(revocation).problems()
+    assert (len(out) == 1 and says in out[0]) if says else out == []
+
+
 def test_the_source_as_it_is_passes_and_finds_the_issuers():
     assert check.static(ROOT) == []
 

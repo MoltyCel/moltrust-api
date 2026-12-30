@@ -128,8 +128,7 @@ DECLARED = {
                               "Lars 16.10.2026). A second post for this account "
                               "on those days; see EXPECTED_DAILY_POSTS below.",
     "agents/moltguard.py": "the one daily post for moltguard_v1, post-deep at "
-                           "13:00 UTC. post-edu at 17:00 and 21:00 is off since "
-                           "2026-09-23.",
+                           "13:00 UTC",
     "moltbook/heartbeat.py": "upvotes; its reply path is off unless MOLTBOOK_REPLY_ONLY is set",
     "agents/auditor.py": "security-scan summary, Mondays 10:00 UTC — found by this "
                          "script on its first run, declared 2026-09-23, and off "

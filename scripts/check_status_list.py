@@ -13,11 +13,17 @@ Against the running API and the database (read only):
              and the URL it was fetched for
   bits       the positions set in the list are exactly the positions the
              register calls revoked: agents.revoked_at for `suspension`,
-             credentials.revoked for `revocation`. Both directions
+             credentials.revoked and credential_revocations for `revocation`.
+             Both directions
   position   the position a stored credential names is reserved for its
              subject, and no two credentials share one
   complete   no signed credential went out without a status since the first
-             position was reserved (vc_archive holds all of them)
+             position was reserved (vc_archive holds all of them). The same for
+             the credentials MoltGuard stores (skill_credentials), from its
+             first reservation on
+  final      a revocation made through POST /credentials/revoke names a reserved
+             position, is not taken back in `credentials`, and has its event for
+             the subject (caep_events, the last 7 days)
 
 A difference is read a second time before it counts: a revocation can fall
 between the two reads.
@@ -146,10 +152,11 @@ def positions_named(credential) -> dict[str, tuple[int, int]]:
 class Register:
     """What the database says, in one consistent read."""
 
-    def __init__(self, reserved, credentials, archived):
+    def __init__(self, reserved, credentials, archived, revocations=()):
         # reserved: (list_no, idx, subject_did, did is revoked)
         # credentials: (credential, revoked)
         # archived: (subject, credential, signed) since the first reservation
+        # revocations: (id, list_no, idx, credential_id, credentials.revoked, has its event)
         self.reserved = {(n, i): did for n, i, did, _ in reserved}
         self.lists = max((n for n, _ in self.reserved), default=1)
         self.expected = collections.defaultdict(set)
@@ -161,11 +168,22 @@ class Register:
                 for purpose, (n, i) in positions_named(credential).items():
                     if purpose == "revocation":
                         self.expected[purpose, n].add(i)
+        for _, n, i, *_ in revocations:
+            if n is not None:
+                self.expected["revocation", n].add(i)
         self.archived = archived
+        self.revocations = revocations
 
     def problems(self) -> list[str]:
         """What is wrong in the register itself."""
         out, seen = [], {}
+        for number, n, i, credential_id, still, told in self.revocations:
+            if n is not None and (n, i) not in self.reserved:
+                out.append(f"revocation {number} names position {(n, i)}, which nobody reserved")
+            if credential_id is not None and not still:
+                out.append(f"revocation {number}: credential {credential_id} is not revoked any more")
+            if not told:
+                out.append(f"revocation {number} has no event for the subject")
         for subject, credential, signed in self.archived:
             named = positions_named(credential)
             if set(named) != set(PURPOSES):
@@ -211,7 +229,15 @@ def read_register() -> Register:
         for subject, raw in cur.fetchall():
             vc = json.loads(raw)
             archived.append((subject, vc, "proof" in vc))
-        return Register(reserved, credentials, archived)
+        cur.execute("SELECT agent_did, credential::text FROM skill_credentials WHERE issued_at >= "
+                    "(SELECT min(reserved_at) FROM credential_status_entries WHERE service = 'moltguard')")
+        archived += [(subject, json.loads(raw), True) for subject, raw in cur.fetchall()]
+        cur.execute("SELECT r.id, r.list_no, r.idx, r.credential_id, c.revoked IS TRUE, "
+                    "r.revoked_at < now() - interval '7 days' OR EXISTS (SELECT 1 FROM caep_events e "
+                    "WHERE e.did = r.subject_did AND e.event_type = 'credential_revoked' "
+                    "AND e.created_at >= r.revoked_at) "
+                    "FROM credential_revocations r LEFT JOIN credentials c ON c.id = r.credential_id")
+        return Register(reserved, credentials, archived, cur.fetchall())
     finally:
         conn.close()
 

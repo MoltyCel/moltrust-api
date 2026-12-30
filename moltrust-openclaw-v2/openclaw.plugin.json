@@ -2,7 +2,7 @@
   "id": "moltrust",
   "name": "MolTrust",
   "description": "W3C DID identity verification, trust scoring, sybil detection, and lifecycle hooks (install / tool-call / inbound / gateway-start) for OpenClaw agents via MolTrust.",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "activation": { "onStartup": true },
   "contracts": {
     "tools": ["moltrust_verify", "moltrust_trust_score", "moltrust_endorse"]

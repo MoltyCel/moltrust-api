@@ -69,8 +69,8 @@ def test_openclaw_plugin_vitest(installed):
 CHECK = PKG.parent / "scripts" / "check_openclaw_host_contract.mjs"
 
 
-def _verdict(pkg_dir: Path) -> str:
-    r = subprocess.run(["node", str(CHECK), str(pkg_dir)], capture_output=True, text=True, timeout=60)
+def _verdict(pkg_dir: Path, check: Path = CHECK) -> str:
+    r = subprocess.run(["node", str(check), str(pkg_dir)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-2000:]
     return r.stdout.strip()
 
@@ -193,3 +193,41 @@ def test_host_contract_blocking_every_install_is_open(package):
 
 def test_host_contract_missing_package_is_unreadable(tmp_path):
     assert _verdict(tmp_path / "nothing").startswith("UNREADABLE")
+
+
+# --- scripts/check_openclaw_full_did.mjs, the check behind the invariant
+# e-openclaw-full-did (ops DEFEKT-OPENCLAW-DID-1230, 30.12.2026)
+
+FULL_DID = PKG.parent / "scripts" / "check_openclaw_full_did.mjs"
+
+
+def test_full_did_holds_for_this_checkout(package):
+    version = json.loads((PKG / "package.json").read_text())["version"]
+    assert _verdict(package, FULL_DID) == f"openclaw-did=full; 32 cases, {version}"
+
+
+def test_full_did_three_part_pattern_is_open(package):
+    """The patterns of 2.0.0-alpha.4."""
+    (package / "dist" / "utils.js").write_text("""
+const ANY = /\\bdid:[a-z0-9]+:[a-zA-Z0-9._%-]+/g;
+const FULL = /^did:[a-z0-9]+:[a-zA-Z0-9._%-]+$/;
+export const extractDids = (input) => [...new Set(JSON.stringify(input).match(ANY) ?? [])];
+export const claimsDid = (value) => FULL.test(value);
+export const isCompleteDid = () => true;
+export const shown = (value) => value;
+""")
+    out = _verdict(package, FULL_DID)
+    assert out.startswith("openclaw-did=OPEN "), out
+    assert "message from did:web:example.com:agents:bob (failOpen false) passes" in out, out
+
+
+def test_full_did_refusing_everybody_is_open(package):
+    _edit_entry(package, 'api.on("before_dispatch", makeBeforeDispatchHandler({ cfg, client, logger })',
+                'api.on("before_dispatch", () => ({ handled: true })')
+    out = _verdict(package, FULL_DID)
+    assert "message from did:moltrust:d34ed796a4dc4698 (failOpen false) is blocked" in out, out
+    assert "message from +41000000000 (failOpen false) is blocked" in out, out
+
+
+def test_full_did_missing_package_is_unreadable(tmp_path):
+    assert _verdict(tmp_path / "nothing", FULL_DID).startswith("UNREADABLE")

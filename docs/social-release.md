@@ -21,6 +21,28 @@ LinkedIn drafts, Moltbook replies from `agents/moltbook_drafts.py` and X replies
 keep their buttons. A button carries a mark of the text above it, so a button
 under an old version posts nothing.
 
+## What a daily post needs before Lars sees it
+
+`agents/moltbook_poster.py` and `agents/moltguard.py` go through
+`post_evidence.offer()` (ops TAGESPOST-QUALITAET-1227). Each sentence names the
+facts it rests on. The draft is refused, and the log says why, when
+
+- a sentence has a number, a content word or a negation its facts do not have,
+- a sentence about MolTrust cites no fact about MolTrust,
+- a fact does not hold right now: the code or the live route is missing, the quote
+  is not at its source, the market reads differently on a second look,
+- `agents/voice_gate.py` finds something.
+
+The facts of the MolTrust post stand in `config/post_facts.json`. A new one about
+MolTrust needs its place in the code and a live route or answer. The market post
+is written by the program from one answer of the Gamma API. Lars gets the sources
+above the text. A day without a draft is normal: `Run done: no post, reason
+evidence_missing`. `scripts/check_post_evidence.py` watches this (invariant
+`c-daily-post-needs-evidence`, hourly).
+
+A sentence that rearranges the words of a true fact into a false one passes the
+check. That is what Lars reads for.
+
 ## What stops a post
 
 The number is a digest of channels, texts, title, target, image and time. It is
@@ -44,3 +66,11 @@ Draft with `social_drafts.offer()`, add a publisher to `social_drafts.PUBLISHERS
 if the channel is new, and ask `refusal()` in the function that sends. Upvotes on
 Moltbook publish no text and are not covered. dev.to and GitHub Discussions have
 no publisher: `scripts/devto_publish.sh --draft` uploads unpublished.
+
+## What „gepostet“ means on Moltbook
+
+Moltbook gives a new post an id and hides it until a challenge is answered.
+`app/social_drafts.py` therefore reads the post without a key
+(`lib/moltbook_visible.py`) and reports it as posted only when its
+`verification_status` is `verified` and it is neither deleted nor marked as
+spam. Otherwise Lars reads why, with the link, and there is no second attempt.
