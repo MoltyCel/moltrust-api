@@ -4299,8 +4299,7 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
 
 
 def neue_fassung(vid: str, aenderung: str, *, env=None, modell=None, imap=None,
-                 anbieten_fn=None, faden_holen=None, faden_melden_fn=None,
-                 gh: GitHub | None = None) -> str | None:
+                 anbieten_fn=None, faden_holen=None, faden_melden_fn=None) -> str | None:
     """A new version of a card with bullet points after Lars' words. Returns the new id."""
     if not (aenderung or "").strip():
         return None

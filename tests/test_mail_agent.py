@@ -305,7 +305,7 @@ def test_unlocked_send_still_needs_an_approval_id():
 
 def test_no_send_without_a_press_even_after_time(root):
     # A run and a digest, however late, never call the send path.
-    vid = _vorschlag()
+    _vorschlag()
     gerufen = []
     MA.sammeln(send=lambda *a, **k: 1, anbieten_fn=lambda v: gerufen.append(v) or True)
     assert not (root / "data" / "mail_agent" / "versand.jsonl").exists()
