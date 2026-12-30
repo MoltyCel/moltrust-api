@@ -4,6 +4,25 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops FIX-EVALUATE-MANDAT-1230 — evaluate asks the mandate for the action, the grants and the subject
+
+Live since 30.12.2026 (02:06 UTC):
+
+- `POST /vc/aae/evaluate`: `action_context.action` is required, a non-empty string.
+  Without it the answer is `422` and nothing is recorded.
+- `ALLOW` needs the action in `mandate.actions` of the stored AAE, compared exactly
+  (draft-kroehl-agentic-trust-aae-03 §5 step 6). Any other action gets `DENY` with
+  `code: action_not_in_mandate` in the evaluation of type `action`. Until now the
+  action was not compared with the mandate.
+- An AAE whose mandate carries `grants` gets `DENY` with
+  `code: mandate_grants_not_evaluated`, also when it carries `actions` (§2.2.1).
+  Send it as `aae_jws` to `POST /enforce/check`, which evaluates grants.
+- An AAE whose mandate carries neither `actions` nor `grants` gets `DENY` with
+  `code: mandate_without_actions`.
+- `agent_did` has to equal `credentialSubject.id` of the AAE (§5 step 4). Another agent
+  gets `DENY` with `code: agent_not_subject` in the evaluation of type `subject`.
+- These denials move no trust score and use up neither `single_use` nor `rate_limit`.
+
 ## Live with the deploy of ops FIX-KETTE-NUR-GRANTS-1229 and FIX-CONSTRAINTS-OBJEKT-1229 — chains of grants only, and `constraints` as an object
 
 Live since 29.12.2026 (17:44 UTC for the chains, 18:24 UTC for `constraints`), on
