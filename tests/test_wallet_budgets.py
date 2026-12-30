@@ -258,6 +258,37 @@ def test_pot_and_extra_split_without_touching_the_closed_budget():
     assert out["_unattributed"] == 0.0
 
 
+# ---------------------------------------------------------------------------
+# The round on BasedAgents (ops WM-3-TESTRUNDE, paid 2026-12-28, 10 x 0.25)
+# ---------------------------------------------------------------------------
+
+def test_the_wm3_round_does_not_count_against_the_closed_budget():
+    """The state after the payout: 20.60 of 21.10 were used, and the ten
+    payments would have shown as an overrun of a cap they never belonged to."""
+    paid = [flow(f"0x{i}", 0.25, "2026-12-28T11:38:00") for i in range(10)]
+    out = wr.split_by_budget(
+        [flow("0xold", 20.6)] + paid,
+        [booking("0xold", "Anerkennung Bounty-Runde 1")]
+        + [booking(f["tx"], "wm3-bounty-1 task_5qsq0r40NPwM8tdg2Qd2f") for f in paid],
+        "2026-12",
+    )
+    assert (out["test/bounty-r1"]["spent"], out["test/bounty-r1"]["remaining"]) == (20.6, 0.5)
+    assert (out[wr.WM3_BOUNTY_PREFIX]["spent"], out[wr.WM3_BOUNTY_PREFIX]["remaining"]) == (2.5, 0.0)
+    assert out["_unattributed"] == 0.0
+
+
+def test_the_wm3_match_stays_narrow():
+    """Only the exact prefix: a purpose that mentions the round stays put."""
+    assert wr.budget_of("Umbuchung fuer wm3-bounty-1") == "test/bounty-r1"
+    assert wr.budget_of("wm3 bounty") == "test/bounty-r1"
+    assert wr.budget_of("defect-bounty 2026-12 wm3-bounty-1") == wr.DEFECT_BOUNTY_PREFIX
+
+
+def test_the_wm3_cap_is_what_lars_approved():
+    b = wr.BUDGETS[wr.WM3_BOUNTY_PREFIX]
+    assert (b["cap"], b["monthly"]) == (2.5, None)
+
+
 def test_the_extra_cap_is_the_sum_of_the_approvals():
     b = wr.BUDGETS[wr.BOUNTY_EXTRA_PREFIX]
     assert (b["cap"], b["monthly"]) == (3.0, None)

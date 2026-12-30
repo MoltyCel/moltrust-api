@@ -114,6 +114,11 @@ wenn dieselbe Wallet zahlt.
   in `BUDGETS["bounty-zusatz"]`, nicht im geschlossenen 21,10er-Topf. Der
   Deckel dort ist die Summe der Einzelfreigaben; jede neue hebt ihn um genau
   ihren Betrag. Erste: 3 USDC, Freigabe Lars 10.12.2026.
+- **Bounty-Runde auf BasedAgents** (ops WM-3-TESTRUNDE) bucht mit Zweck
+  `wm3-bounty-<Runde> <Task-ID>` und läuft in `BUDGETS["wm3-bounty"]`, Deckel
+  2,50 USDC: zehn Lieferungen zu 0,25, gezahlt am 28.12.2026 aus `0xd8f5` mit
+  Freigabe Lars. Eine weitere Runde braucht seine Freigabe und hebt den Deckel
+  um ihren Betrag.
 
 Die Regel oben gilt für Oktober bis Dezember 2026 und bleibt als Historie
 stehen. Ab Januar 2027 gilt der folgende Abschnitt.
