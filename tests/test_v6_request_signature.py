@@ -66,7 +66,7 @@ async def agents():
 
 
 async def _eval_body(did):
-    aae_ref, aae_id = await _make_envelope(constraints=[], validity={})
+    aae_ref, aae_id = await _make_envelope(constraints=[], validity={}, subject=did)
     return {"aae_ref": aae_ref, "action_context": _ctx(did, aae_ref, aae_id)}
 
 

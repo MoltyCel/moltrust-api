@@ -11507,7 +11507,12 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
     """Evaluate a geplante Aktion (action_context) gegen einen gespeicherten AAE-Envelope.
 
     Boundary-Validierung (Defense-in-Depth zum fail-closed Core): nonce-missing->422,
-    Schema/Size/Format-Checks, agent_did==auth-principal, vc_id<->Envelope-Binding.
+    action-missing->422, Schema/Size/Format-Checks, agent_did==auth-principal,
+    vc_id<->Envelope-Binding.
+
+    `action_context.action` is required. ALLOW needs it in `mandate.actions`, compared
+    exactly, and `agent_did` equal to `credentialSubject.id`. An AAE whose mandate carries
+    `grants` is answered with DENY; send it as `aae_jws` to POST /enforce/check.
     Verdict (ALLOW/DENY) kommt signiert aus dem Evaluator-Core; das eval-row ist persistiert.
     """
     if not db_pool:
@@ -11527,6 +11532,12 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
     nonce = action_context.get("nonce")
     if not isinstance(nonce, str) or not nonce.strip():
         raise HTTPException(422, "action_context.nonce required (client replay-token)")
+    # Without the action there is nothing to compare with mandate.actions (-03 §5 step 6).
+    # Refused here and not as a DENY row, which would log a violation on the agent.
+    action = action_context.get("action")
+    if not isinstance(action, str) or not action.strip():
+        raise HTTPException(422, "action_context.action required (the action to be checked "
+                                 "against mandate.actions, a non-empty string)")
     # numeric-hardening am Boundary: value (falls vorhanden) muss endliche Zahl sein (kein NaN/Inf/str)
     if "value" in action_context:
         v = action_context["value"]

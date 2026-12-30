@@ -29,13 +29,13 @@ async def _answers(client, chain, ctx):
     ref = r.json()["aae_ref"]
     body, headers = signed_post(chain.priv, chain.did, EVALUATE, {
         "aae_ref": ref, "action_context": {
-            **ctx, "agent_did": chain.did, "vc_id": chain.leaf["id"], "action": "pay",
+            **ctx, "agent_did": chain.did, "vc_id": chain.leaf["id"], "action": "read",
             "nonce": uuid.uuid4().hex}})
     r = await client.post(EVALUATE, content=body, headers=headers)
     assert r.status_code == 200, r.text
     out = r.json()
     rows = [(e["type"], e["verdict"], e["code"], e["threshold"], e["reason"])
-            for e in out["evaluations"] if e["type"] != "validity"]
+            for e in out["evaluations"] if e["type"] not in ("validity", "subject", "action")]
     stored = await _db("fetchval", "SELECT constraints FROM aae_envelopes WHERE aae_ref = $1", ref)
     return out["verdict"], rows, json.loads(stored)
 

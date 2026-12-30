@@ -34,13 +34,14 @@ async def tx_conn():
         await conn.close()
 
 
-async def _insert_envelope(conn, *, constraints, validity, aae_id=None):
+async def _insert_envelope(conn, *, constraints, validity, aae_id=None,
+                           subject="did:moltrust:test_agent"):
     aae_id = aae_id or f"test:vc:{uuid.uuid4().hex[:12]}"
-    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
+    raw = json.dumps({"id": uuid.uuid4().hex, "credentialSubject": {"id": subject}}).encode()
     row = await conn.fetchrow(
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
-        "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
+        "VALUES ($1,'did:moltrust:test_issuer','sig','{\"actions\": [\"pay\"]}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
         "RETURNING aae_ref",
         aae_id, json.dumps(constraints), json.dumps({**WINDOW, **validity}), b"scope-" + raw, raw)
     return row["aae_ref"]
@@ -204,11 +205,12 @@ def test_advisory_key_per_envelope():
 
 
 async def test_cross_agent_single_use_serialized():
-    # zwei VERSCHIEDENE agent_dids, gleicher single_use-Envelope, parallel -> Lock auf aae_ref
-    # serialisiert -> nur EIN ALLOW (schliesst cross-agent single_use-TOCTOU).
+    # Two agent_dids on one single_use envelope in parallel. Only the subject may use it,
+    # and a refused call of somebody else does not use it up.
     setup = await asyncpg.connect(**DB)
     ref = await _insert_envelope(setup, constraints=[], validity={"single_use": True},
-                                 aae_id=f"test:vc:xag{uuid.uuid4().hex[:8]}")
+                                 aae_id=f"test:vc:xag{uuid.uuid4().hex[:8]}",
+                                 subject="did:moltrust:test_agA")
     await setup.close()
 
     async def _run(agent):
@@ -221,13 +223,15 @@ async def test_cross_agent_single_use_serialized():
             await c.close()
 
     r1, r2 = await asyncio.gather(_run("did:moltrust:test_agA"), _run("did:moltrust:test_agB"))
-    assert sorted([r1["verdict"], r2["verdict"]]) == ["ALLOW", "DENY"]
+    assert (r1["verdict"], r2["verdict"]) == ("ALLOW", "DENY")
+    assert "agent_not_subject" in [e["code"] for e in r2["evaluations"]]
+    assert (await _run("did:moltrust:test_agA"))["verdict"] == "DENY"  # used up by the subject
 
 
 async def test_rate_limit_per_agent_isolated_under_envelope_lock(tx_conn):
     # rate_limit bleibt per-agent isoliert, obwohl der Lock jetzt nur am Envelope haengt.
     rl = [{"type": "rate_limit", "value": 1, "window": "PT1H", "required": False}]
-    ref = await _insert_envelope(tx_conn, constraints=rl, validity={})
+    ref = await _insert_envelope(tx_conn, constraints=rl, validity={}, subject="did:moltrust:test_agB")
     await _insert_prior_eval(tx_conn, "did:moltrust:test_agA", aae_ref=ref)  # agA: 1 prior
     ctxA = _ctx(ref); ctxA["agent_did"] = "did:moltrust:test_agA"
     assert (await evaluate_envelope(ref, ctxA, tx_conn))["verdict"] == "DENY"   # agA count 1 >= 1
@@ -346,7 +350,7 @@ async def test_deny_writes_violation_record(tx_conn):
 async def test_allow_writes_no_violation(tx_conn):
     # eindeutiger principal -> Query faengt keine committeten Rows anderer Tests (append-only).
     agent = f"did:moltrust:test_{uuid.uuid4().hex[:12]}"
-    ref = await _insert_envelope(tx_conn, constraints=[], validity={})
+    ref = await _insert_envelope(tx_conn, constraints=[], validity={}, subject=agent)
     res = await evaluate_envelope(ref, _ctx(ref, agent_did=agent), tx_conn)
     assert res["verdict"] == "ALLOW" and res["violation_id"] is None
     cnt = await tx_conn.fetchval("SELECT count(*) FROM violation_records WHERE principal_did=$1", agent)
@@ -367,7 +371,7 @@ async def test_violation_write_failure_rolls_back_eval(tx_conn, monkeypatch):
 
 async def test_multiple_violated_constraints_one_record(tx_conn):
     agent = f"did:moltrust:test_{uuid.uuid4().hex[:12]}"  # eindeutig -> nur diese Test-Rows
-    ref = await _insert_envelope(tx_conn, constraints=[
+    ref = await _insert_envelope(tx_conn, subject=agent, constraints=[
         {"type": "allowed_domains", "value": ["ok.example.com"], "required": True},
         {"type": "max_transaction_value", "value": 100, "currency": "USD", "required": True}], validity={})
     res = await evaluate_envelope(ref, _ctx(ref, agent_did=agent, domain="evil.example.com",
