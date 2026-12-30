@@ -23,6 +23,17 @@ Live since 30.12.2026 (02:06 UTC):
   gets `DENY` with `code: agent_not_subject` in the evaluation of type `subject`.
 - These denials move no trust score and use up neither `single_use` nor `rate_limit`.
 
+## Live with the deploy of ops DEFEKT-FIREWALL-CAEP-1229 — CAEP events reach the agent-firewall client
+
+Live since 30.12.2026 (01:10 UTC):
+
+- `GET /caep/pending/{did}`: every event carries `subject_did` and `emitted_at`,
+  the two fields `@moltrust/agent-firewall` requires. `emitted_at` equals
+  `created_at`. No field is removed.
+- A revocation is now `event_type: did_revoked`, until now `agent_revoked`. A
+  caller that compares against `agent_revoked` has to use the new name. Its
+  `payload` carries `revoked_at`.
+
 ## Live with the deploy of ops FIX-KETTE-NUR-GRANTS-1229 and FIX-CONSTRAINTS-OBJEKT-1229 — chains of grants only, and `constraints` as an object
 
 Live since 29.12.2026 (17:44 UTC for the chains, 18:24 UTC for `constraints`), on
