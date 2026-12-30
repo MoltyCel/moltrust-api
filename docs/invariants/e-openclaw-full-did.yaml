@@ -1,5 +1,5 @@
 id: e-openclaw-full-did
-titel: The published @moltrust/openclaw-plugin looks up every did: identifier in full or refuses it
+titel: "The published @moltrust/openclaw-plugin looks up every did: identifier in full or refuses it"
 kategorie: "E"
 tempo: daily
 abfrage:
