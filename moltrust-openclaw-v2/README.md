@@ -20,8 +20,8 @@ commands / gateway RPC / CLI surface.
 openclaw plugins install @moltrust/openclaw-plugin
 ```
 
-This installs the plugin from ClawHub. OpenClaw asks for confirmation before it
-installs; in a script, answer with `--force --accept-capabilities`.
+This installs the plugin from ClawHub. In a script, add
+`--force --accept-capabilities`.
 
 To install the same package from npm, use
 `openclaw plugins install npm:@moltrust/openclaw-plugin@alpha`. Keep `@alpha`:
