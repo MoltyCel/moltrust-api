@@ -2748,6 +2748,9 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str],
                                         "Koordinationsissue und Einstellungen des Dienstes.", "chat")]
         else:
             v.update(_karteninhalt(mail, e, modell, kb=kb, vor=vor, lars=lars or []))
+    # Name of the list when the thread radar reports on it; the digest then only
+    # counts the mail (ops FADEN-RADAR-0101). None keeps its line in the digest.
+    v["radar"] = _an_radar(mail, liste, jetzt) if liste and not beantwortet else None
     if v["status"] == "wartet" and not formular:
         # A web form's content stays in the mailbox (FIX-FORMULAR-KOPIEN-1223).
         v["wortlaut"] = mail.wortlaut
@@ -2763,6 +2766,16 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str],
         with _vorschlaege_gesperrt() as d:
             d[vid]["faden_gemeldet"] = v["faden_gemeldet"]
     return v
+
+
+def _an_radar(mail: Mail, liste: str, jetzt: dt.datetime | None) -> str | None:
+    """agents/faden_radar.py covers this list mail: its list, else None (also when the store fails)."""
+    from agents import faden_radar
+    try:
+        return faden_radar.aus_mail(mail, liste, jetzt or _jetzt())
+    except Exception as ex:
+        log.warning(f"list mail not handed to the thread radar: {type(ex).__name__}")
+        return None
 
 
 def fuer_chat_ablegen(v: dict, mail: Mail, vid: str, *, lars_muss: bool, faden=None,
@@ -4326,6 +4339,13 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
                   if (v.get("status") == "wartet" and not v.get("rueckblick")
                       and (v.get("prioritaet") != "sofort" or v.get("erstellt_at", "") >= frist))
                   or v.get("status") == "spaeter"]
+    # Mail of a list the thread radar reports on is counted, not named (ops
+    # FADEN-RADAR-0101); a radar that has not run lately covers nothing.
+    from agents import faden_radar
+    im_radar = [v for v in neu_ohne if v.get("radar")]
+    if im_radar and not faden_radar.aktuell(jetzt):
+        im_radar = []
+    neu_ohne = [v for v in neu_ohne if v not in im_radar]
     if not neu_ohne and not anzubieten:
         _schreiben_json("sammel.json", {"letzte": _iso(jetzt)})
         return {"gesendet": False, "angeboten": 0, "ohne": 0}
@@ -4340,6 +4360,8 @@ def sammeln(*, send=None, anbieten_fn=None, jetzt: dt.datetime | None = None) ->
              for v in genannt]
     if len(neu_ohne) > 25:
         liste.append(f"und {len(neu_ohne) - 25} weitere")
+    if im_radar:
+        liste.append(f"Listenbeiträge: {len(im_radar)}, Einordnung je Faden im Faden-Radar (täglich 11 UTC)")
     # Two lines: the list is one <pre> block, so the four-line cut of a
     # HANDELN message (app/notify.kurz_fassen) leaves it whole.
     text = (f"\U0001f4ec <b>Mail-Sammelmeldung {jetzt:%H:%M} UTC</b>: "

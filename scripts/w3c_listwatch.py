@@ -38,7 +38,8 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
@@ -51,7 +52,7 @@ import requests
 # ist dieselbe unsichtbare Ueberstimmung wie POLL_RPC_URL am 09.10.2026.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agents import listen_leser
+from agents import faden_radar, listen_leser
 from app import notify
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
@@ -89,6 +90,12 @@ _IETF_ENTRY_RE = re.compile(
     re.S,
 )
 
+# Pipermail: <LI><A HREF="000360.html">[List] Subject\n</A><A NAME="360">&nbsp;</A>\n<I>Author\n</I>
+_OPENID_ENTRY_RE = re.compile(
+    r'<LI><A HREF="(\d+)\.html">(.*?)</A><A NAME="\d+">&nbsp;</A>\s*<I>(.*?)</I>',
+    re.S,
+)
+
 SOURCES = {
     "w3c": {
         "month": lambda d: f"{d.year}{d.strftime('%b')}",
@@ -107,6 +114,18 @@ SOURCES = {
         # groups: (msgid_hash, path, subject, author)
         "build": lambda g, lst, mon: (
             g[0], g[2], g[3], f"https://mailarchive.ietf.org{g[1]}",
+        ),
+    },
+    # OpenID Foundation, Pipermail (ops FADEN-RADAR-0101, 31.12.2026). It files
+    # by week, so the "month" here is a week; month_keys gives five of them.
+    "openid": {
+        "month": lambda d: f"Week-of-Mon-{d - timedelta(days=d.weekday()):%Y%m%d}",
+        "index": "https://lists.openid.net/pipermail/{lst}/{mon}/date.html",
+        "entry_re": _OPENID_ENTRY_RE,
+        # groups: (num, subject, author)
+        "build": lambda g, lst, mon: (
+            g[0], g[1], g[2],
+            f"https://lists.openid.net/pipermail/{lst}/{mon}/{g[0]}.html",
         ),
     },
 }
@@ -145,6 +164,9 @@ LISTS = [
     ("public-adacg", "w3c"),
     ("public-hai-teams", "w3c"),
     ("public-atp", "w3c"),
+    # AI Identity Management CG. Its sublists (-usecases, -threatmodel) forward
+    # here, so the main list alone is read (ops FADEN-RADAR-0101).
+    ("openid-aiim", "openid"),
 ]
 
 # Where a list added later starts. A list without state reads as all new, and
@@ -164,7 +186,7 @@ LIST_START = {
 # state["baseline_open"] and recorded when it does; without that its messages
 # would all look new to the next run.
 BASELINE_LISTS = {"icon", "dawn", "web-bot-auth", "wimse", "oauth",
-                  "public-adacg", "public-hai-teams", "public-atp"}
+                  "public-adacg", "public-hai-teams", "public-atp", "openid-aiim"}
 
 # ─── Trigger rules ────────────────────────────────────────────────────────────
 #
@@ -309,6 +331,8 @@ def save_state(s):
 def month_keys(source, now=None):
     """Previous and current month, spelled the way this source's archive does."""
     now = now or datetime.now(timezone.utc)
+    if source == "openid":
+        return [SOURCES[source]["month"](now - timedelta(weeks=w)) for w in range(4, -1, -1)]
     py, pm = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
     fmt = SOURCES[source]["month"]
     return [fmt(datetime(py, pm, 1, tzinfo=timezone.utc)), fmt(now)]
@@ -433,7 +457,7 @@ def parse_body(html):
     earlier message would otherwise re-fire every trigger the original fired,
     every time someone answers it.
     """
-    m = re.search(r"<pre[^>]*>(.*?)</pre>", html, re.S)
+    m = re.search(r"<pre[^>]*>(.*?)</pre>", html, re.S | re.I)      # Pipermail writes <PRE>
     if m:
         body = re.sub(r"<[^>]+>", "", m.group(1))
     else:
@@ -466,6 +490,12 @@ def message_ids(html, source):
         irt = re.search(r'<!-- inreplyto="([^"]*)" -->', html)
         return ((html_mod.unescape(mid.group(1)) if mid else ""),
                 [html_mod.unescape(irt.group(1))] if irt and irt.group(1) else [])
+    if source == "openid":
+        # Pipermail prints a message's own id only inside its reply link, and
+        # what the message answers nowhere. A reply to Lars is therefore not
+        # recognised here; a post that names him or MolTrust still is.
+        mid = re.search(r'HREF="mailto:[^"]*?In-Reply-To=%3C([^"&]+?)%3E"', html)
+        return (urllib.parse.unquote(mid.group(1)) if mid else ""), []
     pre = html.find("<pre")
     if pre < 0:
         pre = html.find('<div class="msg-payload">')
@@ -484,6 +514,9 @@ def message_date(html, source):
         if source == "w3c":
             m = re.search(r'<!-- isosent="(\d{14})" -->', html)
             when = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        elif source == "openid":
+            m = re.search(r"<I>\w{3} (\w{3} +\d+ [\d:]{8} UTC \d{4})</I>", html)
+            when = datetime.strptime(m.group(1), "%b %d %H:%M:%S UTC %Y").replace(tzinfo=timezone.utc)
         else:
             m = re.search(r"^[ \t]*Date:\s*([^<\n]+)", html, re.M)
             when = email.utils.parsedate_to_datetime(html_mod.unescape(m.group(1)).strip())
@@ -909,10 +942,60 @@ def finish(state, old_ids, handover, indexes):
                   "will be reported again next run", type(e).__name__, e, len(handover))
         return 1
     save_state(state)
+    entries = {lst: {mon: v[0] for mon, v in months.items()} for lst, months in indexes.items()}
+    rc = read_new(con, now, entries)
+    # After the reader and whatever its outcome: the radar judges threads from
+    # the stored posts and has a pending list of its own.
+    return max(rc, thread_radar(con, now, entries)) if now.hour < 18 else rc
+
+
+def half_year(now):
+    """The index entries of every list for six months, {list: {month: entries}}.
+
+    The weekly proposals are checked against Lars' earlier posts, and on the
+    first of a month the two months of a normal run are barely one. Raises when
+    an index does not answer: a gap would read as "Lars never wrote about it".
+    """
+    out = {}
+    for lst, source in LISTS:
+        if source == "openid":
+            keys = [SOURCES[source]["month"](now - timedelta(weeks=w)) for w in range(26)]
+        else:
+            first = [divmod(now.year * 12 + now.month - 1 - back, 12) for back in range(6)]
+            keys = [SOURCES[source]["month"](datetime(y, m + 1, 1, tzinfo=timezone.utc)) for y, m in first]
+        for mon in keys:
+            status, text = fetch(SOURCES[source]["index"].format(lst=lst, mon=mon))
+            time.sleep(0.5)
+            if status not in (200, 404):
+                raise RuntimeError(f"Index {lst} {mon}: {describe_status(status)}")
+            out.setdefault(lst, {})[mon] = parse_index(text, source, lst, mon) if status == 200 else []
+    return out
+
+
+def thread_radar(con, now, entries):
+    """The daily thread report (ops FADEN-RADAR-0101). Returns the exit code."""
+    from agents import mail_agent
+    try:
+        r = faden_radar.lauf(
+            con, jetzt=now, indexe=entries, seite=read_page, modell=listen_leser.api_modell,
+            gh=mail_agent.GitHub(), halbjahr=lambda: half_year(now),
+            senden=lambda text: notify.send_telegram(text, channel=notify.WORKLOG, chunk=True, art="faden-radar"))
+        log.info("thread radar: %d thread(s), %d on topic, %d pending, %.3f USD, week: %s", r["faeden"],
+                 r["themen"], r["offen"], r["usd"], r["woche"])
+        notify.send_telegram(r["bericht"], channel=notify.WORKLOG, art="pipeline-bericht")
+        return 0 if r["fertig"] else 1
+    except Exception as e:
+        log.exception("thread radar failed: %s", type(e).__name__)
+        notify.send_telegram(f"Faden-Radar: Lauf abgebrochen ({type(e).__name__}). Die Fäden sind nicht bewertet, "
+                             "der nächste Tageslauf holt sie nach.", channel=notify.WORKLOG, art="pipeline-fehler")
+        return 1
+
+
+def read_new(con, now, entries):
+    """Let agents/listen_leser.py read what is open. Returns the exit code."""
     try:
         r = listen_leser.lauf(
-            con, jetzt=now, tageslauf=now.hour < 18, seite=read_page,
-            indexe={lst: {mon: v[0] for mon, v in months.items()} for lst, months in indexes.items()},
+            con, jetzt=now, tageslauf=now.hour < 18, seite=read_page, indexe=entries,
             modell=listen_leser.api_modell, hausregeln=house_rules(),
             senden=lambda text: notify.send_telegram(text, channel=notify.WORKLOG, chunk=True,
                                                      art="listen-vorlage"))

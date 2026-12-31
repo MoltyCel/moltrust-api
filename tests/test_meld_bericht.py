@@ -268,8 +268,9 @@ def test_only_ordered_reports_and_the_bundle_go_out_uncut():
     # when they were held back; cutting the collection would lose the rest.
     # "listen-vorlage" since LISTEN-INHALT-1228: the draft answers stand in it.
     # "mail-entwurf" since MAIL-AGENT-KARTE-1230: Lars reads the whole mail on the card.
+    # "faden-radar" since FADEN-RADAR-0101: one block per thread, a cut one names no recommendation.
     assert sorted(n for n, a in MA.ARTEN.items() if a.ungekuerzt) == \
-        ["entscheidungs-buendel", "listen-vorlage", "mail-entwurf", "nachtpost", "scout-bericht"]
+        ["entscheidungs-buendel", "faden-radar", "listen-vorlage", "mail-entwurf", "nachtpost", "scout-bericht"]
     assert all(MA.ARTEN[n].klasse == MA.HANDELN for n in ("entscheidungs-buendel", "scout-bericht"))
 
 

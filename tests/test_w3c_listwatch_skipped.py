@@ -32,6 +32,7 @@ def lw(tmp_path, monkeypatch):
     # The reader has its own tests (tests/test_listen_leser.py).
     monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
     monkeypatch.setattr(mod, "house_rules", lambda: "")
+    monkeypatch.setattr(mod, "thread_radar", lambda *a: 0)       # tests/test_faden_radar.py
     monkeypatch.setattr(mod.listen_leser, "lauf", lambda *a, **k: {
         "neu": 0, "gelesen": 0, "offen": 0, "usd": 0.0, "gesendet": None, "bericht": "Leser"})
     yield mod

@@ -24,6 +24,7 @@ go out. The rest waits for 08:00 (app/nachtruhe.py).
 | `endpunkt-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Ein oeffentlicher Endpunkt antwortet nicht. |
 | `entscheidungs-buendel` | HANDELN | sofort, ungekuerzt | Die eine Entscheidungsnachricht des Tages; je Punkt eine Zeile (app/entscheidungen.py). |
 | `entwurfsweg-aus` | HANDELN | buendel | Der Radar-Entwurfsschritt ist nach CQ1/CQ2 Kriterium 7 abgeschaltet; Lars hat die Meldung verlangt, wieder einschalten entscheidet er. |
+| `faden-radar` | HANDELN | sofort, ungekuerzt | Je Faden der Standardisierungslisten mit Bezug zu unseren Themen eine Einordnung und eine Empfehlung, einmal je Woche bis zu drei Vorschlaege fuer eigene Faeden; Lars entscheidet, wo er beitraegt. Ein Tag ohne Empfehlung ausser "nur beobachten" beginnt mit "Lars muss: nichts" und ist damit ABLAGE. Geht ungekuerzt raus (ops FADEN-RADAR-0101). |
 | `fehlerpfad-wache` | HANDELN | sofort, Ausnahme ausfall | Ein deklarierter Alarm feuert nicht mehr; ohne ihn bleibt ein Ausfall stumm. |
 | `finanz-ausloeser` | HANDELN | sofort, Ausnahme geld, auch nachts | Ein Finanz-Ausloeser ist erreicht; der Schritt gehoert Lars. |
 | `frist-vorwarnung` | HANDELN | sofort | Eine Frist laeuft binnen 24 Stunden ab und verlangt eine Entscheidung von Lars. |

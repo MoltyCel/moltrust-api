@@ -10,7 +10,8 @@
     "oauth": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
     "public-adacg": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
     "public-hai-teams": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
-    "public-atp": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht."
+    "public-atp": "Nicht erhoben. ops LISTEN-INHALT-1228 (29.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht.",
+    "openid-aiim": "Nicht erhoben. ops FADEN-RADAR-0101 (31.12.2026) nimmt die Liste auf; ein Modell liest jeden Beitrag, die Marke fuer neue Absender braucht es dafuer nicht."
   },
   "erhebung": {
     "w3c-listen": "public-agent-conformance und public-agent-identity unveraendert aus scripts/w3c_listwatch.py uebernommen (Stand 3cdfb78, dort aus dem Archiv von August und September 2026 gelesen).",

@@ -91,6 +91,7 @@ ARTEN: dict[str, Art] = {
     "befehl-antwort": _h("Antwort auf einen Befehl oder eine Antwort, die Lars eben geschickt hat; ohne sie weiss er nicht, ob sie gewirkt hat."),
     "listwatch-treffer": _h("Ein Listenbeitrag antwortet Lars oder nennt MolTrust, AAE oder den Draft; Lars entscheidet, ob er antwortet, solange der Faden laeuft (MELD-LIST)."),
     "listen-vorlage": _h("Hoechstens drei Antwortvorlagen am Tag aus den IETF- und W3C-Listen und dazu die Fristsachen; Lars postet selbst oder laesst es (agents/listen_leser.py). Geht ungekuerzt raus, weil der Entwurf darin steht (ops LISTEN-INHALT-1228).", ungekuerzt=True),
+    "faden-radar": _h("Je Faden der Standardisierungslisten mit Bezug zu unseren Themen eine Einordnung und eine Empfehlung, einmal je Woche bis zu drei Vorschlaege fuer eigene Faeden; Lars entscheidet, wo er beitraegt. Ein Tag ohne Empfehlung ausser \"nur beobachten\" beginnt mit \"Lars muss: nichts\" und ist damit ABLAGE. Geht ungekuerzt raus (ops FADEN-RADAR-0101).", ungekuerzt=True),
     "moltbook-konto-gesperrt": _h("Ein Moltbook-Konto ist gesperrt oder Moltbook lehnt seinen Schluessel ab; freischalten oder neu ausstellen kann nur Lars (ops MB-1107)."),
     "threadwatch-stillstand": _h("Der Moltbook-Botschafter steht; Lars bittet einen Console-Tab, ihn anzusehen."),
     "selftest-sammelmeldung": _h("Nur wenn ihre erste Zeile einen Handgriff nennt; sonst ist sie ABLAGE."),

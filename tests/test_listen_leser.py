@@ -79,7 +79,8 @@ def lauf(con, modell, jetzt=JETZT, tageslauf=True, indexe=None, seite=lambda u, 
 
 # --- criterion 2: the lists --------------------------------------------------------
 
-NEUE_LISTEN = ["icon", "dawn", "web-bot-auth", "wimse", "oauth", "public-adacg", "public-hai-teams", "public-atp"]
+NEUE_LISTEN = ["icon", "dawn", "web-bot-auth", "wimse", "oauth", "public-adacg", "public-hai-teams", "public-atp",
+               "openid-aiim"]
 
 
 @pytest.fixture
@@ -92,6 +93,7 @@ def lw(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
     monkeypatch.setattr(mod, "load_secrets_into_env", lambda: None)
     monkeypatch.setattr(mod, "house_rules", lambda: "Kurz.")
+    monkeypatch.setattr(mod, "thread_radar", lambda *a: 0)       # tests/test_faden_radar.py
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
     monkeypatch.setattr(mod, "month_keys", lambda source, now=None: ["2026-11", "2026-12"] if source == "ietf"
                         else ["2026Nov", "2026Dec"])
@@ -103,9 +105,11 @@ def test_every_watched_list_has_an_address_and_a_mandate(lw):
     gruppen = L.gruppen_laden()
     namen = [n for n, _ in lw.LISTS]
     assert set(NEUE_LISTEN) <= set(namen) and set(NEUE_LISTEN) == lw.BASELINE_LISTS
-    assert set(namen) == set(gruppen)
+    # itu-fg-tida has no archive to watch, its posts come from the mailbox.
+    assert set(namen) | {"itu-fg-tida"} == set(gruppen)
+    domain = {"ietf": "ietf.org", "w3c": "w3.org", "openid": "lists.openid.net"}
     for n, quelle in lw.LISTS:
-        assert gruppen[n]["adresse"] == f"{n}@{'ietf.org' if quelle == 'ietf' else 'w3.org'}"
+        assert gruppen[n]["adresse"] == f"{n}@{domain[quelle]}"
         assert gruppen[n]["auftrag"] and gruppen[n]["nicht"]
 
 

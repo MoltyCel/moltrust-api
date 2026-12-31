@@ -1,5 +1,5 @@
 {
-  "_herkunft": "ops LISTEN-INHALT-1228, 29.12.2026. Per watched list: the address a contribution goes to and what the group is there for, read on 29.12.2026 from the charter, the BoF request or the group page. agents/listen_leser.py gives `auftrag` and `nicht` to the model and takes `adresse` from here, never from the model. Every list in scripts/w3c_listwatch.py LISTS needs an entry (tests/test_listen_leser.py).",
+  "_herkunft": "ops LISTEN-INHALT-1228, 29.12.2026. Per watched list: the address a contribution goes to and what the group is there for, read on 29.12.2026 from the charter, the BoF request or the group page. agents/listen_leser.py gives `auftrag` and `nicht` to the model and takes `adresse` from here, never from the model. Every list in scripts/w3c_listwatch.py LISTS needs an entry (tests/test_listen_leser.py). openid-aiim and itu-fg-tida added 31.12.2026 (ops FADEN-RADAR-0101) from the group page on openid.net and the WG2 charter in fg-tida-wg2/wg2-ibea-charter; itu-fg-tida has no public archive and comes from the mailbox, only agents/faden_radar.py reads it.",
   "public-agent-conformance": {
     "adresse": "public-agent-conformance@w3.org",
     "auftrag": "W3C Agent Conformance CG: measurement methods, conformance test suites, reproducibility of results, crosswalks between specifications",
@@ -79,5 +79,15 @@
     "adresse": "public-atp@w3.org",
     "auftrag": "W3C Agent Trust Protocol CG: did:atp, trust scoring with Verifiable Credentials, privacy, conformance suite",
     "nicht": "products"
+  },
+  "openid-aiim": {
+    "adresse": "openid-aiim@lists.openid.net",
+    "auftrag": "OpenID Foundation AI Identity Management CG: use cases, threat model, taxonomy and standards gaps for identity, delegated authority and authorization of AI agents",
+    "nicht": "developing protocol specifications, which go to a working group of the OpenID Foundation or a liaison; products"
+  },
+  "itu-fg-tida": {
+    "adresse": "tsbfgtida@itu.int",
+    "auftrag": "ITU-T Focus Group TIDA, WG2 Identity, Behaviour and Enforcement for AI Agents (provisional charter): the mismatch between an agent's identity, its behaviour and the enforcement of the authority it acts under, shared evaluation fixtures",
+    "nicht": "release authority for escalated actions and human oversight operations, which are another theme of the focus group; products"
   }
 }
