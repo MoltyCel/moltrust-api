@@ -109,7 +109,7 @@ def test_the_invariant_is_quiet_after_a_run_and_red_for_a_later_card_without_a_v
 def test_the_invariant_catches_a_build_that_writes_no_verdict_at_all():
     MA._schreiben_json(MA.VORSCHLAEGE, {"a" * 32: dict(KARG, erstellt_at="2026-12-29T00:00:00+00:00")})
     assert MA.pruefe_urteil() == []
-    MA._schreiben_json(MA.VORSCHLAEGE, {"a" * 32: dict(KARG, erstellt_at="2027-01-03T00:00:00+00:00")})
+    MA._schreiben_json(MA.VORSCHLAEGE, {"a" * 32: dict(KARG, erstellt_at="2027-01-10T00:00:00+00:00")})
     assert len(MA.pruefe_urteil()) == 1
 
 

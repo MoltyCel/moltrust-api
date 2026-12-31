@@ -27,6 +27,6 @@ herkunft: >
   the guard over the stored points and over its own two lists, sentences it has
   to object to and sentences it has to leave alone, and it checks that a
   released acknowledgement still matches its release. It counts from the first
-  proposal of the new kind, at the latest from 02.01.2027, so a build that
+  proposal of the new kind, at the latest from 09.01.2027, so a build that
   writes none is caught as well. Exit 1 lists the findings. No autofix: a card
   is what Lars decides on.

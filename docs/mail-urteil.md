@@ -112,10 +112,10 @@ examples is always `erst prüfen`, and a worker reproduces it first.
 
 The card of such a report may carry the one finished text there is: the
 acknowledgement of receipt from `config/mail_eingangsbestaetigung.json`. It
-says that the report arrived and when. It says nothing about a fix, a severity,
+thanks for the report and says that it arrived and when. It says nothing about a fix, a severity,
 an amount, a credit or a date. Lars releases the wording once; the file then
-names his comment and the hash of the texts. Until then, and after any later
-change to a text, the card shows no text and says why. Nothing sends it.
+names his comment and the hash of the texts (released on 30.12.2026). After any
+later change to a text the card shows no text and says why. Nothing sends it.
 
 ## What watches it
 

@@ -1,7 +1,7 @@
 # BACKLOG.md — MolTrust Open Items
 
 **Status:** V1.30, lebendiges Dokument
-**Letzte Aktualisierung:** 2026-09-26
+**Letzte Aktualisierung:** 2026-12-31
 **Geltungsbereich:** Alle MolTrust-Repos (moltstack, moltguard, moltrust-protocol)
 **Definiert durch:** WORKFLOW.md Sektion 1.7
 
@@ -774,6 +774,13 @@ Konsolidierter Stand fürs nächste Sprint; gegen `git log` + PR-Listen verifizi
 - **Added:** 2026-05-28
 - **Source:** Opus-4.8-Session 2026-05-28
 - **Details:** Annahme/Memory referenziert `~/moltstack/moltrust-api/docs/WORKFLOW.md`; kanonischer Pfad ist `~/moltstack/docs/WORKFLOW.md` (kein `moltrust-api/`-Unterverzeichnis — `~/moltstack` IST der moltrust-api-Checkout, siehe WORKFLOW.md §1.2.1-Changelog). Memory-Eintrag korrigieren.
+
+### @moltrust/verify — offene Minor aus dem §12-Review zu 1.2.1
+- **Status:** Open
+- **Aufwand:** M
+- **Added:** 2026-12-31
+- **Source:** §12-Review von `@moltrust/verify` 1.2.1, zwei Läufe am 30.12.2026 (ops DEFEKT-VERIFY-V2-DATUM-1230). Kein Blocker, alle Major behandelt.
+- **Details:** Repo `MoltyCel/moltrust-verify`. (1) `engines` und `exports` in `package.json` fehlen. (2) `checks.notExpired` meint den ganzen Gültigkeitszeitraum, der Name sagt nur das Ende. (3) Kein eigener Hinweis, wenn `validFrom` nach `validUntil` liegt; das Ergebnis ist richtig `valid: false`. (4) Keine Uhrentoleranz; Sekundenbruchteile unter einer Millisekunde gehen verloren. (5) `verifyCredentialWithKey`, `resolvePublicKey` und `verifyOutput` fehlen in der API-Referenz der README. (6) `resolveERC8004Agent` meldet RPC-Fehler als „existiert nicht". (7) `verifyCredentialWithKey` prüft nur selbst ausgestellte Credentials; ein Credential ohne `credentialSubject` wirft einen `TypeError`. (8) npm-Provenance fehlt, `npm test` baut nicht vorher. Ein weiterer Minor steht im internen Prüfbericht des Jobs.
 
 ### openclaw-plugin Test #1 — Own-DID Early-Exit Proof
 - **Status:** Open

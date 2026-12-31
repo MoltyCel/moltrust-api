@@ -148,10 +148,6 @@ def scan_pass(text):
     return {"gate1": {"g1a": "pass"}, "gate2": {"g2a": "pass", "g2f": "fail"}}
 
 
-def scan_block(text):
-    return {"gate1": {"g1a": "fail"}, "gate2": {}}
-
-
 # ── Classification: negative cases ──
 
 def test_phishing_gets_no_draft_and_no_model_call():

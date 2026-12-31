@@ -21,6 +21,7 @@ import json
 import os
 import re
 
+from agents import chat_eingang
 from agents import mail_urteil as MU
 
 # Written into every proposal of this kind; the checks read only those.
@@ -402,6 +403,10 @@ def _zeilen_kopf(v: dict, postfach: str) -> list[str]:
             f"Betreff: {_h(_kurz(v.get('betreff'), 200))}" + (f" · an {_h(', '.join(alle))}" if alle else "")
             + f" · {_h(v.get('prioritaet') or '')}, {_h(v.get('kategorie') or '')}"
             + (f" · Fassung {v['fassung']}" if v.get("fassung", 1) > 1 else "") + _vorlage(v)
+            # The short name is the one in the chat's INDEX.md, and the channel says whether
+            # the mail stands in a public archive (ops DEFEKT-CHATEINGANG-1223).
+            + f" · {chat_eingang.kuerzel(v)}"
+            + (f" · Kanal: {_h(chat_eingang.kanal_text(v, karte=True))}" if v.get("kanal") else "")
             + f" · Vorschlag {_h(str(v.get('id') or '')[:12])}",
             f"<b>{_h(u)}</b>", _h(_kurz(faden, KOPF_FADEN_MAX))]
 
@@ -437,6 +442,11 @@ def _zeilen_fuss(v: dict, postfach: str) -> list[str]:
     if v.get("entwurf") and not v.get("probe"):
         out.append("Ein alter Antwortentwurf zu dieser Mail ist nicht freigegeben und steht deshalb nicht hier.")
     return out
+
+
+def fuss_text(v: dict, postfach: str) -> str:
+    """Verdict and what follows from it, without markup, for the chat's file."""
+    return "\n".join([MU.karten_zeile(v) or "Ohne Urteil."] + [_flach(z) for z in _zeilen_fuss(v, postfach)])
 
 
 def teile(v: dict, postfach: str) -> list[str]:

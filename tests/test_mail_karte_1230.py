@@ -256,10 +256,16 @@ def test_a_template_that_says_more_than_the_receipt_is_locked_even_when_released
         K.vorlage_laden()
 
 
-def test_the_template_in_the_repository_says_the_receipt_only():
+def test_the_template_in_the_repository_is_the_wording_lars_released():
+    """Released on 30.12.2026 with a line of thanks (ops MAIL-AGENT-KARTE-1230)."""
     with open(K.VORLAGE, encoding="utf-8") as fh:
         assert K.vorlage_befunde(json.load(fh)["texte"]) == []
     assert K.vorlage_pruefen() == []
+    v = {"eingang": {"datum": "2026-12-30T10:00:00+00:00", "schluss": "Lars"}}
+    assert K.eingang_text(dict(v, sprache="de")) == (
+        "Guten Tag,\n\nvielen Dank für Ihre Meldung. Sie ist am 30.12.2026 bei uns eingegangen und liegt uns vor.\n\nLars")
+    assert K.eingang_text(dict(v, sprache="en")) == (
+        "Hello,\n\nthank you for your report. It reached us on 30 December 2026 and is on file with us.\n\nLars")
 
 
 # ── "an Chat" and the digest work with the new card ──
