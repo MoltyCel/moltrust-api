@@ -19,7 +19,7 @@ import uuid
 
 import pytest
 
-from scripts import agents1000_runde, wm3_growth
+from scripts import agents1000_runde, agents_woche, wm3_growth
 from tests.test_adopt4_count import AS_OF, SCHEMA_SQL, SQL, SQL_PATH, TRUSTSCOUT, _psql_target
 
 # did, platform, source, expected bucket
@@ -27,6 +27,10 @@ CASES = [
     ("did:moltrust:00000000000000d1", "custom", "agents1000-1", "bounty"),
     ("did:moltrust:00000000000000d2", "usage-api", "wm3-bounty-1", "bounty"),
     ("did:moltrust:00000000000000d3", "a2a", "agents1000-1", "bounty"),
+    # the weekly rounds (ops AGENTS-LAUFEND-1229)
+    ("did:moltrust:00000000000000da", "custom", "agents-w01", "bounty"),
+    ("did:moltrust:00000000000000db", "usage-api", "agents-w04", "bounty"),
+    ("did:moltrust:00000000000000dc", "custom", "agents-web", "organic"),
     # not from a paid round: the platform decides, as before
     ("did:moltrust:00000000000000d4", "custom", None, "organic"),
     ("did:moltrust:00000000000000d5", "custom", "moltbook", "organic"),
@@ -47,6 +51,8 @@ def test_the_paid_rounds_are_a_positive_list_that_covers_the_measured_ones():
     assert wm3_growth.ROUND_PREFIX in listed
     assert wm3_growth.BOUNTY_PREFIX in listed
     assert any(agents1000_runde.SOURCE.startswith(p) for p in listed)
+    for source in agents_woche.ROUNDS:
+        assert any(source.startswith(p) for p in listed), source
 
 
 @pytest.fixture(scope="module")

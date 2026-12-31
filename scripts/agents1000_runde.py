@@ -133,7 +133,7 @@ def artefakt(roh) -> dict | None:
     return {"did": did, "public_key": key, "operator_did": op}
 
 
-def grund(eintrag: dict, register: dict | None, ausgeschlossen: set) -> str | None:
+def grund(eintrag: dict, register: dict | None, ausgeschlossen: set, source: str = SOURCE) -> str | None:
     """The first failed condition of one entry on its own, or None.
 
     `register` is what the database knows about the DID: source, public_key,
@@ -143,7 +143,7 @@ def grund(eintrag: dict, register: dict | None, ausgeschlossen: set) -> str | No
     a = eintrag.get("artefakt")
     if a is None:
         return "artefakt_ungueltig"
-    if (register is None or register.get("source") != SOURCE
+    if (register is None or register.get("source") != source
             or (register.get("public_key") or "").lower() != a["public_key"]):
         return "nicht_registriert"
     if register.get("revoked"):
@@ -165,7 +165,7 @@ def grund(eintrag: dict, register: dict | None, ausgeschlossen: set) -> str | No
 
 
 def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
-               einheiten: int = BUDGET_UNITS) -> list[dict]:
+               einheiten: int = BUDGET_UNITS, grund_fn=grund, wartbar=()) -> list[dict]:
     """Settle or reject, per entry, in entry order.
 
     `eintraege`: [{"worker", "payout", "entered_at", "artefakt" (raw), "net24"}]
@@ -173,6 +173,10 @@ def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
     one row per entry: worker, payout, did, entscheidung (settle, reject,
     wartet), klasse (the refusal class or None) and, for a shared /24, the
     note `netz_geteilt`. `wartet` is a valid entry beyond the budget.
+
+    `grund_fn` replaces the condition check (scripts/agents_woche.py adds one).
+    A class in `wartbar` can still be met while the register says
+    `window_closed` is False: that entry is `offen`, not rejected.
     """
     if ausgeschlossen is None:
         ausgeschlossen = G.ausgeschlossene()
@@ -184,7 +188,8 @@ def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
     for e in sorted(eintraege, key=lambda x: str(x.get("entered_at") or "")):
         e = dict(e, artefakt=artefakt(e.get("artefakt")))
         a = e["artefakt"]
-        klasse = grund(e, register.get(a["did"]) if a else None, ausgeschlossen)
+        fakten = register.get(a["did"]) if a else None
+        klasse = grund_fn(e, fakten, ausgeschlossen)
         # The DID first: a DID carries its one key, so a repeated DID would
         # otherwise always read as a repeated key.
         if klasse is None and a["did"] in dids:
@@ -203,6 +208,8 @@ def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
                 bezahlt += 1
                 if op:
                     je_betreiber[op] = je_betreiber.get(op, 0) + 1
+        elif klasse in wartbar and fakten.get("window_closed") is False:
+            entscheidung = "offen"
         else:
             entscheidung = "reject"
         netz = e.get("net24")

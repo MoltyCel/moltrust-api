@@ -25,6 +25,7 @@ def runner(groups=(), registered=666, rate=14, cost="0", cohort=("0", "0", "0", 
         g.Q_BOUNTY_COHORT: [list(cohort)],
         g.Q_ROUND_COST: [[round_cost]],
         g.Q_ROUND_COHORT: [list(round_cohort)],
+        g.agents_woche.Q_BUCH: [],  # no weekly round: no line (tests/test_agents_woche.py)
     }
     return lambda sql: answers[sql]
 

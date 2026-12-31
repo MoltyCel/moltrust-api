@@ -56,6 +56,7 @@ own_agents(did, why) AS (VALUES
 -- platform missing from bucket_map still produces no row.
 paid_rounds(prefix, why) AS (VALUES
   ('agents1000', 'taskmarket campaign AGENTS-1000, paid per entry'),
+  ('agents-w0', 'weekly taskmarket rounds agents-w01 to agents-w04, paid per entry'),
   ('wm3-bounty', 'WM-3 rounds, paid per registration')
 ),
 anch AS (
