@@ -4,6 +4,20 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops VERIFIKATION-NULL-1231 — checking an agent, a credential or a delegation costs no credits
+
+Live since 31.12.2026 (16:23 UTC):
+
+- `GET /identity/verify/{did}`, `POST /credentials/verify` and `POST /delegation/verify`
+  cost 0 credits, with an API key as without one. Until now a call with a key cost 1, 2
+  and 1 credits, for a registered agent once its 60 free calls of the hour were used.
+  `POST /delegation/verify` still needs a key.
+- The three routes no longer count against the 60 free calls an hour, which stay for the
+  priced reads.
+- The rate limit of the three routes stays at 30 calls a minute.
+- A key of the basic version reaches `POST /delegation/verify` too. Until now the answer
+  was `403`.
+
 ## Live with the deploy of ops EINSTIEG-UMSETZUNG-1225 — the root names three ways in, a hex signature is named as such
 
 Live since 31.12.2026 (09:10 UTC):
