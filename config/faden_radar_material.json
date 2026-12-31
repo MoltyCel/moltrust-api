@@ -1,0 +1,28 @@
+{
+  "_herkunft": "ops FADEN-RADAR-0101, 31.12.2026. Published material a weekly proposal may rest on. agents/faden_radar.py reads tag, licence and head of each repository from GitHub at every weekly run and leaves an entry out that does not answer; nothing outside this file is offered to the model as ours. `einladung` marks what others can run or send cases to.",
+  "vektoren": {
+    "repo": "MoltyCel/aae-conformance-vectors",
+    "einladung": true,
+    "was": "Conformance vectors for draft-kroehl-agentic-trust-aae-03 with a reference verifier. Families: native (delegation, revocation, validity window, single use, action grants), enforce (action binding, constraints, verdicts, ratification), resume (retry after interruption), ete, and composition with draft-yossif-psea-02 (mandate and human approval over the same action). Two runners, Python and TypeScript, send every native, enforce and resume vector to an implementation through a small adapter. External suites can be contributed under interop/."
+  },
+  "draft": {
+    "url": "https://datatracker.ietf.org/doc/draft-kroehl-agentic-trust-aae/03/",
+    "einladung": false,
+    "was": "draft-kroehl-agentic-trust-aae-03, Internet-Draft, published 2026-11-15: mandate, constraints, validity, nine-step verification, action binding, delegation chains and their revocation, verdicts and ratification."
+  },
+  "laeufe": {
+    "repo": "MoltyCel/reproduction-runs",
+    "einladung": false,
+    "was": "Recorded runs that recompute results published by others: foreign code pinned by commit, per-case records, an own recount, digests of the input, the environment, and what the run does not show."
+  },
+  "berichtsformat": {
+    "repo": "MoltyCel/reporting-format-v01-reader",
+    "einladung": true,
+    "was": "A reader for the Agent Conformance Reporting Format v0.1, written from the specification text alone: accept, reject or cannot-tell per report object, with the line of the text that decides, a list of readings and a list of open points."
+  },
+  "a2a": {
+    "repo": "MoltyCel/aae-a2a-extension",
+    "einladung": true,
+    "was": "An extension profile (draft v1) that carries an AAE in A2A messages and has the receiving agent verify it before a skill runs, with cross-run cases for a second implementation. Built against draft -02."
+  }
+}

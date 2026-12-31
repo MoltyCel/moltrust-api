@@ -1,0 +1,26 @@
+id: c-faden-radar-runs
+titel: Der Faden-Radar laeuft taeglich, bewertet jeden Faden und stellt seine Berichte zu
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/faden_radar_check.py --hours 48
+erwartung:
+  operator: contains
+  wert: "faden-radar-stuck=0 "
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  31.12.2026 (ops FADEN-RADAR-0101). Zwei Faeden ueber Freigabebindung standen
+  in der Mail-Sammelmeldung nur als Zeile "Liste: Absender - Betreff" und wurden
+  erst nach einer Namensnennung bewertet. Seitdem ordnet agents/faden_radar.py
+  jeden Faden nach Thema ein, und die Sammelmeldung nennt Listenbeitraege nur
+  noch als Zahl. Bliebe der Radar stehen, saehe Lars die Faeden gar nicht mehr.
+
+  Die Pruefung zaehlt Beitraege, die laenger als 48 Stunden nicht bewertet sind
+  (pending), Berichte, die so lange nicht gesendet oder nicht abgelegt sind
+  (undelivered), und meldet Wochenvorschlaege, die aelter als neun Tage sind
+  (week). Ohne Lauf in den letzten 26 Stunden antwortet sie UNREADABLE, das der
+  Runner als FAIL bucht. Negativfaelle: tests/test_faden_radar.py.

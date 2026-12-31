@@ -46,7 +46,8 @@ DIRS = ("agent", "agents", "app", "lib", "moltbook", "monitor", "operator", "ops
 
 # Files whose SQL goes to a SQLite store of their own, never to this database.
 # Their tables are not looked up here; the tests named run those statements.
-SQLITE = {"agents/listen_leser.py"}     # data/listen_inhalt.sqlite, tests/test_listen_leser.py
+# data/listen_inhalt.sqlite: tests/test_listen_leser.py, tests/test_faden_radar.py
+SQLITE = {"agents/listen_leser.py", "agents/faden_radar.py"}
 
 # Stands for a value an f-string fills in at run time.
 HOLE = "\x00"

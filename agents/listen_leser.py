@@ -133,7 +133,8 @@ CREATE TABLE IF NOT EXISTS laeufe (
 """
 # Status of a post: offen (not read yet), gelesen (a model returned a verdict),
 # eigen (Lars wrote it), dublette (same Message-ID under another list),
-# altbestand (was there before the list was read), kontext (fetched for a thread).
+# altbestand (was there before the list was read), kontext (fetched for a thread),
+# post (from the mailbox, list without an archive; only agents/faden_radar.py reads it).
 
 
 def oeffnen(pfad: str | None = None) -> sqlite3.Connection:
@@ -219,7 +220,8 @@ def aufnehmen(con, beitraege: list[dict], jetzt: dt.datetime) -> int:
 
 def _seite_holen(con, zeile, seite) -> bool:
     """Load the page of a stored post without a text. True when the text is there."""
-    quelle = "w3c" if "lists.w3.org" in (zeile["url"] or "") else "ietf"
+    url = zeile["url"] or ""
+    quelle = "w3c" if "lists.w3.org" in url else "openid" if "lists.openid.net" in url else "ietf"
     s = seite(zeile["url"], quelle)
     if not s or not (s.get("text") or "").strip():
         if zeile["status"] == "offen":

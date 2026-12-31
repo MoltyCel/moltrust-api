@@ -153,7 +153,10 @@ def test_only_a_table_its_own_writer_creates_may_be_missing():
 def test_a_file_left_out_writes_to_sqlite_and_nothing_else():
     for rel in check.SQLITE:
         source = (check.ROOT / rel).read_text(encoding="utf-8")
-        assert "sqlite3.connect(" in source
+        # agents/faden_radar.py works in the store that listen_leser opens, itself in this set.
+        assert "sqlite3.connect(" in source or (
+            "from agents import listen_leser as L" in source and "con = L.oeffnen(" in source
+            and "agents/listen_leser.py" in check.SQLITE)
         assert not any(word in source for word in ("asyncpg", "psycopg", "psql", "db_pool"))
         # Each table it writes is one it creates, so none belongs to PostgreSQL.
         assert check.on_demand(check.writes_in(source, rel)[0], {}, check.creators()) == {
