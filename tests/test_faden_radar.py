@@ -226,9 +226,29 @@ def test_published_cases_bring_one_job_draft(con):
     assert "### Entwurf" not in "".join(dateien.values())
 
 
-def test_a_case_set_with_a_job_gets_no_second_one(con):
-    _, _, dateien = lauf(con, _mit_faellen(con), gh=GitHub(auftrag="- Fallsatz: acme/cases sets/ab"))
+@pytest.mark.parametrize("pfad,kuerzel", [
+    ("sets/green-346/README.md", "KONFORMANZ-GREEN-346-1230"), ("tests/test_ab14.py", "KONFORMANZ-TEST-AB14-1230"),
+    ("README.md", "KONFORMANZ-CASES-1230"), ("", "KONFORMANZ-CASES-1230"),
+])
+def test_a_job_code_names_the_case_set(pfad, kuerzel):
+    m = {"repo": "acme/cases", "pfad": pfad, "pin": SHA, "kopf": "", "lizenz": "MIT"}
+    assert R.job_entwurf({"betreff": AB, "liste": "wimse", "url": "u"}, m, JETZT)[0] == kuerzel
+
+
+def test_model_text_carries_no_link_but_keeps_field_names():
+    assert R._sauber("See [here](https://evil.example/x) <b>now</b> (checked_at), @all") == "See here ( b now /b (checked_at), all"
+    assert R._sauber("Beitrag von Dana (29.12.)\nzweite Zeile") == "Beitrag von Dana (29.12.) zweite Zeile"
+
+
+@pytest.mark.parametrize("auftrag", ["- Fallsatz: acme/cases sets/ab", f"- Fallsatz C: Commit `{SHA}`, Verzeichnis `sets/ab`"])
+def test_a_case_set_with_a_job_gets_no_second_one(con, auftrag):
+    _, _, dateien = lauf(con, _mit_faellen(con), gh=GitHub(auftrag=auftrag))
     assert "### Entwurf" not in "".join(dateien.values()) and "steht schon im Masterauftrag" in "".join(dateien.values())
+
+
+def test_another_set_of_the_same_repository_gets_its_draft(con):
+    _, _, dateien = lauf(con, _mit_faellen(con), gh=GitHub(auftrag="- Fallsatz: acme/cases sets/other"))
+    assert "### Entwurf KONFORMANZ-AB-1230" in "".join(dateien.values())
 
 
 def test_an_unreadable_master_order_is_said(con):
@@ -356,7 +376,7 @@ def test_an_itu_post_is_judged_from_the_mailbox(con):
     # The reader of single posts leaves it alone, it has no archive page to link to.
     assert con.execute("SELECT COUNT(*) FROM beitraege WHERE status='offen'").fetchone()[0] == 0
     _, g, _ = lauf(con, Modell())
-    assert "[itu-fg-tida] FG-TIDA Delegation fixtures" in g[0] and R.POST_ORT in g[0] and "Ida Chair" in g[0]
+    assert "[itu-fg-tida] Delegation fixtures (1 neu" in g[0] and R.POST_ORT in g[0] and "Ida Chair" in g[0]
 
 
 def test_the_digest_counts_list_mail_only_while_the_radar_runs(con, tmp_path, monkeypatch):

@@ -213,7 +213,8 @@ empfehlung, exactly one:
   sentence, field, definition or fact for it.
 - "nur beobachten": none of these. This is the normal case.
 stichpunkte: two to four short German points on what exactly Lars could contribute and to which post or question
-it refers. No draft of an answer, no salutation. Empty for "nur beobachten".
+it refers. Name a post by its author and date; its number here means nothing to him. No draft of an answer, no
+  salutation. Empty for "nur beobachten".
 grenzthema: true when the main point is evidence that an action was actually executed, or enforcement inside an
 operating system kernel or enforcement core.
 
@@ -255,8 +256,11 @@ def anfrage(liste: str, gruppe: dict, beitraege: list, neu: set, urls: list[str]
 
 
 def _sauber(s: str, n: int = 400) -> str:
-    from agents.mail_agent import klartext
-    return klartext(s, n)
+    """One line without links, Markdown links or HTML. Parentheses and underscores stay: field names need them."""
+    s = re.sub(r"(?i)\bhttps?://\S+|\bwww\.\S+", " ", s or "")
+    s = re.sub(r"(^|\s)@+", r"\1", re.sub(r"[`*~#<>\[\]|\\{}]", " ", s))
+    s = re.sub(r"\s+([:;,.)])", r"\1", " ".join(s.split()))
+    return s if len(s) <= n else s[:n - 1].rstrip() + "…"
 
 
 def _verboten(*texte: str) -> bool:
@@ -370,7 +374,7 @@ def _faden(liste, kern, neu, alle, urls, d, gh) -> dict:
         gesehen.add(schluessel)
         material.append(dict(material_lesen(ziel, texte, gh) if ziel else {}, url=url, art=x["art"]))
     lars = [z for z in alle if L.NAME_LARS.search(z["autor"] or "")]
-    betreff = alle[0]["betreff"] or kern
+    betreff = re.sub(r"^\s*(\[[^\]]{1,40}\]\s*)+", "", alle[0]["betreff"] or "") or kern
     return dict(regeln(d, betreff, material), liste=liste, kern=kern, betreff=_sauber(betreff, 160), url=alle[-1]["url"],
                 neu=len(neu), gesamt=len(alle), themen=[t for t in THEMEN if t in d["themen"]], fuehrt=fuehrung(alle),
                 material=material, lars=L._tag(lars[-1]["datum"]) if lars else "")
@@ -380,9 +384,12 @@ def _faden(liste, kern, neu, alle, urls, d, gh) -> dict:
 
 def job_entwurf(f: dict, m: dict, jetzt: dt.datetime) -> tuple[str, str]:
     """(job code, text) of a job draft on the pattern of KONFORMANZ-FREMDLAUF-0101."""
-    name = re.sub(r"[^A-Z0-9]+", "-", (m["pfad"].rsplit("/", 1)[-1] or m["repo"].split("/")[1]).upper()).strip("-")
+    # A link to a README or a single file names its directory or itself without the ending.
+    pfad = re.sub(r"(?i)(^|/)readme(\.\w+)?$", "", m["pfad"])
+    name = re.sub(r"\.\w{1,5}$", "", pfad.rsplit("/", 1)[-1]) or m["repo"].split("/")[1]
+    name = re.sub(r"[^A-Z0-9]+", "-", name.upper()).strip("-")
     kuerzel = f"KONFORMANZ-{name[:28].strip('-')}-{jetzt:%m%d}"
-    ort = f"`{m['repo']}`" + (f", Verzeichnis `{m['pfad']}`" if m["pfad"] else "")
+    ort = f"`{m['repo']}`" + (f", Pfad `{m['pfad']}`" if m["pfad"] else "")
     pin = (f"Commit `{m['pin']}`" if m["pin"] else
            f"der Faden nennt keinen Commit, Kopf am {jetzt:%d.%m.%Y}: `{m['kopf'] or 'nicht lesbar'}`")
     lizenz = m["lizenz"]
@@ -432,7 +439,8 @@ def entwuerfe(con, faeden: list[dict], jetzt: dt.datetime, auftrag: str | None) 
             if any(ziel == v or ziel.startswith(v + "/") or v.startswith(ziel + "/") for v in vorhanden):
                 continue
             kuerzel, text = job_entwurf(f, m, jetzt)
-            if auftrag and m["repo"].lower() in auftrag.lower() and (
+            # Some jobs name a case set by its commit and leave the owner out.
+            if auftrag and (m["repo"].lower() in auftrag.lower() or m["pin"] and m["pin"] in auftrag) and (
                     not m["pfad"] or m["pfad"].rsplit("/", 1)[-1].lower() in auftrag.lower()):
                 kuerzel = "im Masterauftrag"
                 notizen.append(f"{ziel}: steht schon im Masterauftrag, kein Entwurf.")
