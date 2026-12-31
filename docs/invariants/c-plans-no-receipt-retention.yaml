@@ -20,5 +20,7 @@ herkunft: >
   receipt_retention_months 12 for Verifier Pro. MolTrust stores no receipts,
   and pricing.html says so. An agent that reads the plans took it for a promise
   and could have thrown its own copies away. A test pinned the 12, so the suite
-  held the wrong statement in place. Trigger and silence:
+  held the wrong statement in place. Since 31.12.2026 an archive "by separate
+  agreement" passes (ops WEB-ANGEBOT-PRUEFBERICHT-1231); a promise in a plan stays
+  red. Trigger and silence:
   tests/test_check_plans_receipt_retention.py.

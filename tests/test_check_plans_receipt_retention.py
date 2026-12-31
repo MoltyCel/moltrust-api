@@ -24,6 +24,9 @@ def doc(**pro):
     {"evidence_retention": "12 months"},
     {"note": "Receipts kept 12 months"},
     {"note": "Every receipt is stored for 2 years."},
+    {"note": "12-month archive of your receipts"},
+    {"note": "Includes a 12-month archive, longer periods by separate agreement"},
+    {"receipt_retention": "12 months, included; more by separate agreement"},
 ])
 def test_a_promise_is_reported(pro):
     assert len(c.check(doc(**pro))) == 1
@@ -37,6 +40,15 @@ def test_a_promise_is_reported(pro):
     {"note": "10,000 receipts per calendar month"},
 ])
 def test_no_promise_is_silent(pro):
+    assert c.check(doc(**pro)) == []
+
+
+@pytest.mark.parametrize("pro", [
+    {"note": "A 12-month archive of your own receipts is offered by separate agreement."},
+    {"note": "Receipts are archived for 12 months by separate agreement"},
+    {"receipt_retention": "by separate agreement"},
+])
+def test_an_offer_by_separate_agreement_is_silent(pro):
     assert c.check(doc(**pro)) == []
 
 
