@@ -185,7 +185,7 @@ def test_the_cuba_market_gives_a_draft_that_holds(offered, mg):
 
 def test_the_numbers_are_those_of_the_market(mg):
     scan = {"timestamp": NOW.isoformat()}
-    _, paragraphs, _ = mg.market_post(MARKET, scan, ["volume_spike"], NOW)
+    _, paragraphs, _ = mg.market_post(MARKET, scan, NOW)
     text = pe.body(paragraphs)
     # outcomePrices 0.045, oneDayPriceChange -0.0375, volume24hr 563,863, volume1wk 1,687,319
     assert "At 11:20 UTC on 27 December 2026, Polymarket priced Yes at 4.5%" in text
@@ -200,14 +200,14 @@ def test_the_numbers_are_those_of_the_market(mg):
 def test_a_market_without_a_deadline_is_not_explained_by_one(mg):
     m = dict(MARKET, description='This market will resolve to "Yes" if the price is above 5 on '
                                  'December 31, 2026. Otherwise, it will resolve to "No".')
-    _, paragraphs, _ = mg.market_post(m, {"timestamp": NOW.isoformat()}, [], NOW)
+    _, paragraphs, _ = mg.market_post(m, {"timestamp": NOW.isoformat()}, NOW)
     assert "deadline" not in pe.body(paragraphs) and "days are left" not in pe.body(paragraphs)
 
 
 @pytest.mark.parametrize("change", [
     {"closed": True}, {"outcomes": '["Up", "Down"]'}, {"oneDayPriceChange": None}, {"volume1wk": None}])
 def test_a_thin_reading_gives_no_post(mg, change):
-    assert mg.market_post(dict(MARKET, **change), {"timestamp": NOW.isoformat()}, [], NOW) is None
+    assert mg.market_post(dict(MARKET, **change), {"timestamp": NOW.isoformat()}, NOW) is None
 
 
 def test_a_price_that_moved_since_the_reading_stops_the_draft(offered, mg, monkeypatch, caplog):

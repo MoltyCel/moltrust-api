@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-from agents import post_evidence
+from agents import market_post_rules, post_evidence
 from app import social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
@@ -306,11 +306,19 @@ def _update_state(title: str):
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
-def put_before_lars(title, paragraphs, facts, submolt: str) -> tuple[str | None, str]:
-    """File the post as a draft (ops SOCIAL-FREIGABE-1226), if its evidence holds.
+def put_before_lars(title, paragraphs, facts, submolt: str, *, market: str | None) -> tuple[str | None, str]:
+    """File the post as a draft (ops SOCIAL-FREIGABE-1226), if it keeps the rules
+    of agents/market_post_rules.py and its evidence holds.
 
-    app/social_drafts.py calls post_to_moltbook() once Lars has released it.
+    `market` is the question of the market the post is about, None for a post
+    that names none. app/social_drafts.py calls post_to_moltbook() once Lars has
+    released the draft.
     """
+    broken = market_post_rules.problems(title[0], post_evidence.body(paragraphs), market)
+    if broken:
+        for b in broken:
+            log.error(f"draft refused: {b}")
+        return None, market_post_rules.REFUSED
     draft_id, why = post_evidence.offer("moltguard", title, paragraphs, facts,
                                         account="moltguard_v1", submolt=submolt,
                                         headline="Tagespost von moltguard_v1")
@@ -561,9 +569,6 @@ MARKET_URL = POLYMARKET_BASE + "/markets/{id}"
 PRICE_DRIFT, VOLUME_DRIFT = 0.01, 0.05
 SCAN_MAX_AGE = timedelta(hours=3)      # the scan runs every two hours
 ET = ZoneInfo("America/New_York")
-FLAG_WORDS = {"volume_spike": "a volume far above the average of the scanned markets",
-              "price_move": "a price move since the scan before",
-              "low_liquidity_surge": "a day with most of its volume so far"}
 
 
 def read_market(market_id: str) -> dict:
@@ -657,11 +662,12 @@ def _scan_problem(scan: dict) -> str | None:
     return f"the last scan is {age} old" if age > SCAN_MAX_AGE else None
 
 
-def market_post(m: dict, scan: dict, flags: list[str], now: datetime):
+def market_post(m: dict, scan: dict, now: datetime):
     """(title, paragraphs, facts) for one market, or None when the reading is too thin.
 
     Each sentence is its own fact: it repeats fields of the Gamma API answer or
-    what follows from them.
+    what follows from them. The post does not say that our scan flagged the
+    market: next to its name that reads as a suspicion (agents/market_post_rules.py).
     """
     price = _yes_price(m)
     change, week = m.get("oneDayPriceChange"), m.get("volume1wk")
@@ -707,21 +713,12 @@ def market_post(m: dict, scan: dict, flags: list[str], now: datetime):
                 f"data does not show what moved the rest.", "computed from the two prices"))
         paragraphs.append(third)
 
-    about = [say("MoltGuard, a MolTrust program, reads the public Gamma API of Polymarket every two "
-                 "hours and flags markets with unusual volume or price moves.",
-                 "agents/moltguard.py:analyze_markets, ops/crontab.txt", in_scan, ours=True)]
-    if flags:
-        at = datetime.fromisoformat(scan["timestamp"])
-        about.append(say(f"Its scan at {at:%H:%M} UTC flagged this market for "
-                         f"{' and '.join(FLAG_WORDS[f] for f in flags)}.",
-                         "data/moltguard_scan.json", in_scan, ours=True))
-    about.append(say("The data it reads holds totals per market and does not name the traders, so a "
-                     "flag leaves the cause open.", "agents/moltguard.py:analyze_markets", in_scan,
-                     ours=True))
-    paragraphs += [about, [
-        say(f"To repeat the reading, open {api} and compare outcomePrices, oneDayPriceChange, "
+    paragraphs.append([
+        say("MoltGuard, a MolTrust program, reads the public Gamma API of Polymarket every two hours.",
+            "agents/moltguard.py:analyze_markets, ops/crontab.txt", in_scan, ours=True),
+        say(f"The figures above stand at {api} in the fields outcomePrices, oneDayPriceChange, "
             f"volume24hr and volume1wk.", api),
-        say("If you know a public source for what moved this price, please post it here.", api)]]
+        say("If you know a public source for what moved this price, please post it here.", api)])
     return title, paragraphs, facts
 
 
@@ -741,15 +738,14 @@ def cmd_post_deep(market_id: str | None = None) -> str | None:
         log.error("Run done: no post, reason no_scan_data")
         return None
 
-    flagged = {str(a["market"]["id"]): list(dict.fromkeys(f["type"] for f in a["flags"]))
-               for a in scan.get("anomalies", [])}
-    ids = [market_id] if market_id else list(flagged)[:10]
+    ids = [market_id] if market_id else list(dict.fromkeys(
+        str(a["market"]["id"]) for a in scan.get("anomalies", [])))[:10]
     why = "no_market_to_describe"
     offered = _offered_titles(now)
     for i in ids:
         try:
             m = read_market(i)
-            post = market_post(m, scan, flagged.get(i, []), now)
+            post = market_post(m, scan, now)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
             log.warning(f"market {i} skipped, not readable: {type(e).__name__}: {e}")
             continue
@@ -761,8 +757,8 @@ def cmd_post_deep(market_id: str | None = None) -> str | None:
             log.info(f"market {i} skipped: offered within the last seven days")
             continue
         log.info(f"Market: {m['question'][:80]} ({i})")
-        draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt())
-        if why != post_evidence.REFUSED:
+        draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt(), market=m["question"])
+        if why not in (post_evidence.REFUSED, market_post_rules.REFUSED):
             return draft_id
     log.info(f"Run done: no post, reason {why}")
     return None
