@@ -113,6 +113,14 @@ def test_file_carries_the_verdict_and_the_points_of_the_card():
     assert "Entwurf" not in t and "Pflichtscan" not in t
 
 
+def test_file_of_a_reporter_mail_never_says_that_no_reply_is_due(monkeypatch):
+    monkeypatch.setattr(MA, "MELDER", {"anna@example.org": "anna"})
+    v = _v(mail(), Modell(kategorie="Sicherheitsmeldung"))
+    t = _text(v)
+    assert v["status"] == "ohne_vorschlag" and "keine Antwort nötig" not in t
+    assert "Urteil: erst prüfen." in t and "Lässt sich das Gemeldete nachstellen?" in t
+
+
 def test_long_mail_is_complete_in_the_file_and_cut_for_the_model():
     text = "Absatz mit Umlaut äöü. " * 4000 + "ENDE-DER-MAIL"
     m = mail(text=text)

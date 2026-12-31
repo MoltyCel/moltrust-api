@@ -2692,6 +2692,12 @@ def verarbeiten(mail: Mail, *, modell, kb: dict, vor: list[str],
     elif liste or nr:
         v["urteil"] = MU.fest(MU.NICHT, "Auf der Liste schreibt Lars selbst." if liste
                               else "Der Absender nimmt keine Antwort an.")
+    elif an_chat:
+        # No card, but the chat's file names the verdict: a report is always checked first.
+        v["urteil"] = MU.fest(MU.PRUEFEN, "Ein Melder von der Liste schreibt, die Mail geht ohne Karte an den Chat.")
+        v["pruefung"] = [MU.schritt("Lässt sich das Gemeldete nachstellen?",
+                                    "Schritte aus der Mail gegen den Stand auf main und den laufenden Dienst.",
+                                    "worker")]
     else:
         v["urteil"] = MU.fest(MU.KENNTNIS, "Nach der Einordnung ist keine Antwort nötig.")
     if formular:
