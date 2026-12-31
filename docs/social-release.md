@@ -51,6 +51,21 @@ is refused with `reason market_post_rule`, and the program tries the next market
 2. No advice to people who trade: what to watch, check, buy or avoid.
 3. No MolTrust product in a post with a suspicion against a named third party.
 
+A market about war, attacks, deaths or a person's health gets a post of its own
+kind (Lars 31.12.2026, ops TAGESPOST-SENSIBLE-MAERKTE-0101). It belongs to the group
+when its question uses one of the words or it has one of the Polymarket tags in
+`agents/sensitive_markets.py`. For these markets two more rules hold, and a report
+is needed:
+
+4. No question to the readers.
+5. No hint that a cause is open, that the situation is unclear or that the data does
+   not show who traded.
+
+The post cites a report of the last seven days with publisher, date and headline,
+found by `agents/event_report.py`. Without one there is no post that day, also not
+about another market: the log says `reason no_report_on_the_event`, and Lars gets a
+message (`tagespost-ohne-bericht`). A market whose tags cannot be read is skipped.
+
 The rules read words. A suspicion in other words, or a third party named only by its
 plain name, passes them.
 

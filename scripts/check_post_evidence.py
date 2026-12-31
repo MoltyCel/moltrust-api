@@ -3,8 +3,8 @@
 
     python3 scripts/check_post_evidence.py
 
-Ops TAGESPOST-QUALITAET-1227 and MOLTGUARD-POST-REGEL-1229. For the invariant
-c-daily-post-needs-evidence. Four things, each a finding of its own:
+Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229 and TAGESPOST-SENSIBLE-MAERKTE-0101.
+For the invariant c-daily-post-needs-evidence. Five things, each a finding of its own:
 
   * a file that calls `social_drafts.offer` without standing in OFFERS, so a new
     program cannot put unchecked drafts before Lars unnoticed. The two daily
@@ -14,7 +14,10 @@ c-daily-post-needs-evidence. Four things, each a finding of its own:
     refuses everything and a silent day proves nothing;
   * agents/moltguard.py does not ask agents/market_post_rules.py, or one of its
     three rules lets the market draft of 26 December through, or they refuse a
-    plain reading of a market.
+    plain reading of a market;
+  * agents/moltguard.py does not ask agents/sensitive_markets.py or
+    agents/event_report.py, the invasion of Iran is no sensitive market, a Bitcoin
+    market is one, or the sentences Lars dropped on 31 December pass.
 
 The last line is `daily posts <n>, findings <m>`. Exit 0 when m is 0, else 1, and
 2 when a daily post is not found or the voice rules cannot be read.
@@ -29,7 +32,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from agents import market_post_rules, post_evidence, voice_gate  # noqa: E402
+from agents import market_post_rules, post_evidence, sensitive_markets, voice_gate  # noqa: E402
 
 DAILY = {"agents/moltbook_poster.py", "agents/moltguard.py"}
 # Everybody else who puts drafts before Lars, and what checks the text there.
@@ -95,6 +98,26 @@ def market_rule_findings() -> list[str]:
     return out
 
 
+def sensitive_findings() -> list[str]:
+    path = REPO / "agents" / "moltguard.py"
+    out = [f"agents/moltguard.py does not ask {module}.{name}"
+           for module, name in (("sensitive_markets", "by_words"), ("sensitive_markets", "by_tags"),
+                                ("event_report", "find")) if not _calls(path, module, name)]
+    iran = "Will the U.S. invade Iran before 2027?"
+    if not sensitive_markets.by_words(iran) or not sensitive_markets.by_tags([{"slug": "military-strikes"}]):
+        out.append("the invasion of Iran is not a sensitive market")
+    if sensitive_markets.by_words("Will Bitcoin reach $55,000 in December?") \
+            or sensitive_markets.by_tags([{"slug": "multi-strikes"}]):
+        out.append("a Bitcoin market is a sensitive market")
+    for rule, text in (("rule 4", "If you know a public source for what moved this price, please post it here."),
+                       ("rule 5", "The market data does not show what moved the rest.")):
+        if not any(b.startswith(rule) for b in market_post_rules.problems("", text, iran, True)):
+            out.append(f"the draft of 31 December 2026 passes {rule}")
+    if market_post_rules.problems(f'A reading of the market "{iran}"', "Polymarket priced Yes at 0.4%.", iran, True):
+        out.append("a plain reading of a sensitive market is refused")
+    return out
+
+
 def main() -> int:
     try:
         voice_gate.load_rules(refresh=False)
@@ -111,7 +134,7 @@ def main() -> int:
                  if not refused(n)]
     if not passes():
         findings.append("a sentence that is its own fact is refused")
-    findings += market_rule_findings()
+    findings += market_rule_findings() + sensitive_findings()
     for f in findings:
         print(f"FINDING {f}")
     print(f"daily posts {len(DAILY)}, findings {len(findings)}")

@@ -25,8 +25,8 @@ from zoneinfo import ZoneInfo
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-from agents import market_post_rules, post_evidence
-from app import social_drafts, social_release
+from agents import event_report, market_post_rules, post_evidence, sensitive_markets
+from app import notify, social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
 # ---------------------------------------------------------------------------
@@ -306,7 +306,8 @@ def _update_state(title: str):
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
-def put_before_lars(title, paragraphs, facts, submolt: str, *, market: str | None) -> tuple[str | None, str]:
+def put_before_lars(title, paragraphs, facts, submolt: str, *, market: str | None,
+                    sensitive: bool = False) -> tuple[str | None, str]:
     """File the post as a draft (ops SOCIAL-FREIGABE-1226), if it keeps the rules
     of agents/market_post_rules.py and its evidence holds.
 
@@ -314,7 +315,7 @@ def put_before_lars(title, paragraphs, facts, submolt: str, *, market: str | Non
     that names none. app/social_drafts.py calls post_to_moltbook() once Lars has
     released the draft.
     """
-    broken = market_post_rules.problems(title[0], post_evidence.body(paragraphs), market)
+    broken = market_post_rules.problems(title[0], post_evidence.body(paragraphs), market, sensitive)
     if broken:
         for b in broken:
             log.error(f"draft refused: {b}")
@@ -577,6 +578,18 @@ def read_market(market_id: str) -> dict:
     return r.json()
 
 
+def read_tags(market_id: str) -> list[dict]:
+    r = httpx.get(MARKET_URL.format(id=market_id) + "/tags", timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def _sensitive_kinds(m: dict) -> frozenset[str]:
+    """What makes the market sensitive, empty when nothing does. Tags that cannot be
+    read raise, and the market is skipped: without them nobody knows."""
+    return sensitive_markets.by_words(m["question"]) or sensitive_markets.by_tags(read_tags(m["id"]))
+
+
 def _yes_price(m: dict) -> float | None:
     """The price of Yes in an open Yes/No market, else None."""
     outcomes, prices = m.get("outcomes"), m.get("outcomePrices")
@@ -662,12 +675,15 @@ def _scan_problem(scan: dict) -> str | None:
     return f"the last scan is {age} old" if age > SCAN_MAX_AGE else None
 
 
-def market_post(m: dict, scan: dict, now: datetime):
+def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report | None = None):
     """(title, paragraphs, facts) for one market, or None when the reading is too thin.
 
     Each sentence is its own fact: it repeats fields of the Gamma API answer or
     what follows from them. The post does not say that our scan flagged the
     market: next to its name that reads as a suspicion (agents/market_post_rules.py).
+
+    With `report` it is the post for a sensitive market: it cites the report, asks
+    the readers nothing and does not say that a part of the move is unexplained.
     """
     price = _yes_price(m)
     change, week = m.get("oneDayPriceChange"), m.get("volume1wk")
@@ -691,10 +707,15 @@ def market_post(m: dict, scan: dict, now: datetime):
     if m.get("oneWeekPriceChange"):
         earlier += f", and a week earlier {_pct(price - m['oneWeekPriceChange'])}"
     first.append(say(earlier + ".", "oneDayPriceChange, oneWeekPriceChange"))
-    paragraphs = [first, [
+    paragraphs = [first]
+    if report:
+        paragraphs.append([say(f'{report.publisher} reported on {_day(report.published)}: "{report.title}".',
+                               f"{report.publisher}, {report.published:%Y-%m-%d %H:%M} UTC, {report.link}",
+                               functools.cache(lambda: event_report.problem(m["question"], report)))])
+    paragraphs.append([
         say(f"Trading volume over the last 24 hours was ${volume:,.0f}.", "volume24hr"),
         say(f"Over the last seven days it averaged ${average:,.0f} a day, so the last day ran at "
-            f"{volume / average:.1f} times that average.", "volume24hr, volume1wk")]]
+            f"{volume / average:.1f} times that average.", "volume24hr, volume1wk")])
 
     deadline = _deadline(m, now)
     if deadline:
@@ -706,20 +727,42 @@ def market_post(m: dict, scan: dict, now: datetime):
             say(f"Such a price falls by itself as the time runs out. With an unchanged chance per "
                 f"day, one day less would have moved it from {_pct(before)} to {_pct(expected)}.",
                 "1 - (1 - p) ^ (days left / (days left + 1))")]
-        if price < expected:
+        if price < expected and not report:
             third.append(say(
                 f"The deadline explains {_points(before) - _points(expected):.1f} of the "
                 f"{_points(before) - _points(price):.1f} percentage points by which the price fell. The market "
                 f"data does not show what moved the rest.", "computed from the two prices"))
         paragraphs.append(third)
 
-    paragraphs.append([
+    last = [
         say("MoltGuard, a MolTrust program, reads the public Gamma API of Polymarket every two hours.",
             "agents/moltguard.py:analyze_markets, ops/crontab.txt", in_scan, ours=True),
         say(f"The figures above stand at {api} in the fields outcomePrices, oneDayPriceChange, "
-            f"volume24hr and volume1wk.", api),
-        say("If you know a public source for what moved this price, please post it here.", api)])
+            f"volume24hr and volume1wk.", api)]
+    if not report:
+        last.append(say("If you know a public source for what moved this price, please post it here.", api))
+    paragraphs.append(last)
     return title, paragraphs, facts
+
+
+NO_REPORT = "no_report_on_the_event"
+
+
+def _report_for(question: str, kinds: frozenset[str], now: datetime) -> event_report.Report | None:
+    """A report whose headline keeps the rules of the post it will stand in."""
+    return event_report.find(question, kinds, now,
+                             lambda title: not market_post_rules.problems("", title, question, True))
+
+
+def _tell_no_report(m: dict) -> None:
+    """There is no market post today, and Lars learns why (Lars 31.12.2026)."""
+    why = ("Die Nachrichtensuche war nicht lesbar." if event_report.search_failed()
+           else "Die Nachrichtensuche nennt keinen passenden Bericht der letzten sieben Tage.")
+    if not notify.send_telegram(
+            f"Keine Tagespost von moltguard_v1: kein datierter Bericht zum Ereignis.\n"
+            f"Markt {m['id']}: {m['question']}\n{why}",
+            channel=notify.STATS, art="tagespost-ohne-bericht"):
+        log.warning("the message about the missing report was not delivered")
 
 
 def _offered_titles(now: datetime) -> set[str]:
@@ -746,18 +789,28 @@ def cmd_post_deep(market_id: str | None = None) -> str | None:
         try:
             m = read_market(i)
             post = market_post(m, scan, now)
+            kinds = _sensitive_kinds(m) if post and post[0][0] not in offered else frozenset()
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
             log.warning(f"market {i} skipped, not readable: {type(e).__name__}: {e}")
             continue
         if post is None:
             log.info(f"market {i} skipped: closed, no Yes/No market or no change in a day")
             continue
-        title, paragraphs, facts = post
-        if title[0] in offered:
+        if post[0][0] in offered:
             log.info(f"market {i} skipped: offered within the last seven days")
             continue
+        if kinds:
+            report = _report_for(m["question"], kinds, now)
+            if not report:
+                # Not the next market: without a report there is no post today.
+                log.info(f"Run done: no post, reason {NO_REPORT}, market {i} ({', '.join(sorted(kinds))})")
+                _tell_no_report(m)
+                return None
+            post = market_post(m, scan, now, report)
+        title, paragraphs, facts = post
         log.info(f"Market: {m['question'][:80]} ({i})")
-        draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt(), market=m["question"])
+        draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt(),
+                                        market=m["question"], sensitive=bool(kinds))
         if why not in (post_evidence.REFUSED, market_post_rules.REFUSED):
             return draft_id
     log.info(f"Run done: no post, reason {why}")
