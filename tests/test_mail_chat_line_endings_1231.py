@@ -15,7 +15,7 @@ import pytest
 from agents import chat_eingang as CE
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import LARS, Modell, faden_ruhig, mail, scan_pass
+from tests.test_mail_agent import LARS, Modell, faden_ruhig, mail
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +32,7 @@ def _abgelegt(root, text: str):
     """File a mail whose full text is `text`; the bytes on disk."""
     m = mail()
     m.volltext = text
-    v = MA.verarbeiten(m, modell=Modell(kategorie="Partner"), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=Modell(kategorie="Partner"), kb={}, vor=[])
     return (root / "data" / "mail_agent" / CE.ORDNER / v["chat_datei"]).read_bytes()
 
 
