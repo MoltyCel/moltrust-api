@@ -237,8 +237,45 @@ def test_published_cases_bring_one_job_draft(con):
     ("README.md", "KONFORMANZ-CASES-1230"), ("", "KONFORMANZ-CASES-1230"),
 ])
 def test_a_job_code_names_the_case_set(pfad, kuerzel):
-    m = {"repo": "acme/cases", "pfad": pfad, "pin": SHA, "kopf": "", "lizenz": "MIT"}
+    m = {"repo": "acme/cases", "pfad": pfad, "pin": SHA, "kopf": "", "lizenz": "MIT", "satz": ""}
     assert R.job_entwurf({"betreff": AB, "liste": "wimse", "url": "u"}, m, JETZT)[0] == kuerzel
+
+
+HF = "https://huggingface.co/datasets/acme/checkers/"
+
+
+@pytest.mark.parametrize("url,satz,pin", [
+    (HF + "resolve/main/pin-pack-v0.4.0.zip", "huggingface.co/datasets/acme/checkers/pin-pack", ""),
+    (HF + "raw/563ca5d3d67272aa668b9318744e2c2c4a0b541d/matched/fixture.json",
+     "huggingface.co/datasets/acme/checkers/matched", "563ca5d3d67272aa668b9318744e2c2c4a0b541d"),
+    ("https://gist.github.com/acme/4ad558e1e577af12", "gist.github.com/acme/4ad558e1e577af12", ""),
+    ("https://acme.example/studio/checker", "", ""),
+])
+def test_a_set_outside_github(url, satz, pin):
+    m = R.web_material(url)
+    assert (m["satz"], m["pin"], m["lizenz"]) == (satz, pin, "nicht geprüft")
+
+
+def test_cases_outside_github_bring_a_draft_once_over_their_versions(con):
+    def lese(b, t):
+        return urteil(empfehlung=R.LAUFEN, links=[(1, "pruefprogramm")], punkte=["x"])
+    L.aufnehmen(con, [post("1", text=HF + "resolve/main/pin-pack-v0.3.0.zip")], JETZT)
+    d = "".join(lauf(con, Modell(lese))[2].values())
+    assert "### Entwurf KONFORMANZ-PIN-PACK-1230" in d and "Hash der Datei festhalten" in d and "nicht geprüft; vor der" in d
+    L.aufnehmen(con, [post("2", "Another thread", HF + "resolve/main/pin-pack-v0.4.0.zip")], JETZT)
+    assert "### Entwurf" not in "".join(lauf(con, Modell(lese), JETZT + dt.timedelta(days=1))[2].values())
+
+
+def test_a_whole_repository_does_not_hide_a_later_set_in_another_thread(con):
+    def lese(b, t):
+        return urteil(empfehlung=R.LAUFEN, links=[(1, "faelle")], punkte=["x"])
+    L.aufnehmen(con, [post("1", text="https://github.com/acme/cases")], JETZT)
+    lauf(con, Modell(lese))
+    L.aufnehmen(con, [post("2", "Re: " + AB, "https://github.com/acme/cases/tree/main/sets/ab"),
+                      post("3", "Second family", "https://github.com/acme/cases/tree/main/sets/cd")], JETZT)
+    d = "".join(lauf(con, Modell(lambda b, t: urteil(empfehlung=R.LAUFEN, punkte=["x"], links=[
+        (1, "faelle")])), JETZT + dt.timedelta(days=1))[2].values())
+    assert "KONFORMANZ-CD-1231" in d and "KONFORMANZ-AB-1231" not in d
 
 
 def test_model_text_carries_no_link_but_keeps_field_names():

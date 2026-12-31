@@ -76,7 +76,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS radar_beitraege (schluessel TEXT PRIMARY KEY, zeit TEXT);
 CREATE TABLE IF NOT EXISTS radar_faeden (
   id INTEGER PRIMARY KEY, zeit TEXT, liste TEXT, kern TEXT, betreff TEXT, url TEXT, inhalt TEXT);
-CREATE TABLE IF NOT EXISTS radar_entwuerfe (ziel TEXT PRIMARY KEY, zeit TEXT, kuerzel TEXT);
+CREATE TABLE IF NOT EXISTS radar_entwuerfe (ziel TEXT PRIMARY KEY, zeit TEXT, kuerzel TEXT, faden TEXT);
 CREATE TABLE IF NOT EXISTS radar_wochen (woche TEXT PRIMARY KEY, zeit TEXT, inhalt TEXT);
 CREATE TABLE IF NOT EXISTS radar_laeufe (
   zeit TEXT, faeden INTEGER, themen INTEGER, offen INTEGER, usd REAL, bericht TEXT);
@@ -131,6 +131,29 @@ def github_ziel(url: str) -> tuple[str, str, str] | None:
     return repo, "", ""
 
 
+_DATEI = re.compile(r"(?i)\.(zip|tgz|tar|gz|jsonl?|py|js|ts|csv|ya?ml)$")
+_VERSION = re.compile(r"(?i)[-_.]?v?\d+(\.\d+)+")
+
+
+def web_material(url: str) -> dict:
+    """A link outside GitHub: its pin when the address carries a commit, and the set it belongs to.
+
+    `satz` is the address without commit, branch and version: a directory, or
+    one archive over all its versions. It is empty for a page that is no file.
+    """
+    p = urllib.parse.urlsplit(url)
+    teile = [t for t in p.path.split("/") if t]
+    pin = next((t for t in teile[:-1] if _SHA.fullmatch(t)), "")
+    m = {"repo": "", "pfad": "", "pin": pin, "kopf": "", "lizenz": "nicht geprüft", "satz": ""}
+    if p.netloc.lower() == "gist.github.com" and len(teile) > 1:
+        return dict(m, satz=f"{p.netloc}/{teile[0]}/{teile[1]}")
+    if teile and _DATEI.search(teile[-1]):
+        stamm = teile[-1].split(".zip")[0].split(".t")[0] if re.search(r"(?i)\.(zip|tgz|tar|gz)$", teile[-1]) else ""
+        rest = [t for t in teile[:-1] if t != pin and t not in ("raw", "resolve", "blob", "main", "master")]
+        m["satz"] = "/".join([p.netloc, *rest, *([_VERSION.sub("", stamm)] if stamm else [])])
+    return m
+
+
 def material_lesen(ziel: tuple[str, str, str], texte: list[str], gh) -> dict:
     """Pin and licence of one repository, read from GitHub.
 
@@ -140,7 +163,7 @@ def material_lesen(ziel: tuple[str, str, str], texte: list[str], gh) -> dict:
     lesbar", never "keine".
     """
     repo, ref, pfad = ziel
-    m = {"repo": repo, "pfad": pfad, "pin": "", "kopf": "", "lizenz": "nicht lesbar"}
+    m = {"repo": repo, "pfad": pfad, "pin": "", "kopf": "", "lizenz": "nicht lesbar", "satz": ""}
 
     def commit(r):
         st, d = gh.anfrage("GET", f"/repos/{repo}/commits/{urllib.parse.quote(r, safe='')}")
@@ -368,12 +391,13 @@ def _faden(liste, kern, neu, alle, urls, d, gh) -> dict:
     for x in d["links"]:
         url = urls[x["nummer"] - 1]
         ziel = github_ziel(url)
+        web = {} if ziel else web_material(url)
         # Files side by side on a web site are one set; the first link stands for them.
-        schluessel = (ziel[0], ziel[2]) if ziel else (x["art"], url.rsplit("/", 1)[0])
+        schluessel = (ziel[0], ziel[2]) if ziel else (x["art"], web["satz"] or url)
         if x["art"] == "text" or schluessel in gesehen or (ziel and ziel[0].lower().startswith("moltycel/")):
             continue
         gesehen.add(schluessel)
-        material.append(dict(material_lesen(ziel, texte, gh) if ziel else {}, url=url, art=x["art"]))
+        material.append(dict(material_lesen(ziel, texte, gh) if ziel else web, url=url, art=x["art"]))
     lars = [z for z in alle if L.NAME_LARS.search(z["autor"] or "")]
     betreff = re.sub(r"^\s*(\[[^\]]{1,40}\]\s*)+", "", alle[0]["betreff"] or "") or kern
     return dict(regeln(d, betreff, material), liste=liste, kern=kern, betreff=_sauber(betreff, 160), url=alle[-1]["url"],
@@ -387,14 +411,15 @@ def job_entwurf(f: dict, m: dict, jetzt: dt.datetime) -> tuple[str, str]:
     """(job code, text) of a job draft on the pattern of KONFORMANZ-FREMDLAUF-0101."""
     # A link to a README or a single file names its directory or itself without the ending.
     pfad = re.sub(r"(?i)(^|/)readme(\.\w+)?$", "", m["pfad"])
-    name = re.sub(r"\.\w{1,5}$", "", pfad.rsplit("/", 1)[-1]) or m["repo"].split("/")[1]
+    name = re.sub(r"\.\w{1,5}$", "", pfad.rsplit("/", 1)[-1]) or (m["repo"] or m["satz"]).rsplit("/", 1)[-1]
     name = re.sub(r"[^A-Z0-9]+", "-", name.upper()).strip("-")
     kuerzel = f"KONFORMANZ-{name[:28].strip('-')}-{jetzt:%m%d}"
-    ort = f"`{m['repo']}`" + (f", Pfad `{m['pfad']}`" if m["pfad"] else "")
+    ort = f"`{m['repo']}`" + (f", Pfad `{m['pfad']}`" if m["pfad"] else "") if m["repo"] else m["url"]
     pin = (f"Commit `{m['pin']}`" if m["pin"] else
+           "der Faden nennt keinen Commit, beim Abruf Hash der Datei festhalten" if not m["repo"] else
            f"der Faden nennt keinen Commit, Kopf am {jetzt:%d.%m.%Y}: `{m['kopf'] or 'nicht lesbar'}`")
     lizenz = m["lizenz"]
-    if lizenz in ("keine erkannt", "nicht lesbar"):
+    if lizenz in ("keine erkannt", "nicht lesbar", "nicht geprüft"):
         lizenz += "; vor der Übernahme von Fällen klären"
     return kuerzel, f"""### Entwurf {kuerzel}
 
@@ -432,17 +457,21 @@ def entwuerfe(con, faeden: list[dict], jetzt: dt.datetime, auftrag: str | None) 
     texte, notizen = [], []
     for f in faeden:
         for m in f["material"]:
-            if m["art"] not in ("faelle", "pruefprogramm") or not m.get("repo") or f["gesperrt"]:
+            if m["art"] not in ("faelle", "pruefprogramm") or not (m["repo"] or m["satz"]) or f["gesperrt"]:
                 continue
-            ziel = f"{m['repo']}/{m['pfad']}".rstrip("/").lower()
-            vorhanden = {r["ziel"] for r in con.execute("SELECT ziel FROM radar_entwuerfe")}
-            # A checker inside a case directory, or the whole repository next to it, is one job.
-            if any(ziel == v or ziel.startswith(v + "/") or v.startswith(ziel + "/") for v in vorhanden):
+            ziel = (f"{m['repo']}/{m['pfad']}".rstrip("/") if m["repo"] else m["satz"]).lower()
+            faden = f"{f['liste']}/{f['kern']}"
+            vorhanden = {r["ziel"]: r["faden"] for r in con.execute("SELECT ziel, faden FROM radar_entwuerfe")}
+            # A checker inside a case directory, or the whole repository next to it, is one job
+            # within a thread. In another thread it is another set of the same repository.
+            if any(ziel == v or (fv == faden and (ziel.startswith(v + "/") or v.startswith(ziel + "/")))
+                   for v, fv in vorhanden.items()):
                 continue
             kuerzel, text = job_entwurf(f, m, jetzt)
             # Some jobs name a case set by its commit and leave the owner out.
-            if auftrag and (m["repo"].lower() in auftrag.lower() or m["pin"] and m["pin"] in auftrag) and (
-                    not m["pfad"] or m["pfad"].rsplit("/", 1)[-1].lower() in auftrag.lower()):
+            name = (m["pfad"] or m["satz"]).rsplit("/", 1)[-1].lower()
+            if auftrag and ((m["repo"] or m["satz"]).lower() in auftrag.lower() or m["pin"] and m["pin"] in auftrag) and (
+                    name in auftrag.lower()):
                 kuerzel = "im Masterauftrag"
                 notizen.append(f"{ziel}: steht schon im Masterauftrag, kein Entwurf.")
             else:
@@ -450,7 +479,7 @@ def entwuerfe(con, faeden: list[dict], jetzt: dt.datetime, auftrag: str | None) 
                 f.setdefault("entwuerfe", []).append(kuerzel)
                 if auftrag is None:
                     notizen.append(f"{kuerzel}: Masterauftrag nicht lesbar, auf doppelten Job nicht geprüft.")
-            con.execute("INSERT INTO radar_entwuerfe VALUES (?,?,?)", (ziel, jetzt.isoformat(), kuerzel))
+            con.execute("INSERT INTO radar_entwuerfe VALUES (?,?,?,?)", (ziel, jetzt.isoformat(), kuerzel, faden))
     con.commit()
     return texte, notizen
 
