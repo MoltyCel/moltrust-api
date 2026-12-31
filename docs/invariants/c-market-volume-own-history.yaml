@@ -1,0 +1,24 @@
+id: c-market-volume-own-history
+titel: The market scan judges volume against the market's own past and can read it
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_market_volume.py
+erwartung:
+  operator: contains
+  wert: "VOLUME JUDGED"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  30.12.2026 (ops MOLTGUARD-FLAG-KRITERIUM-1230, Lars). A draft called the volume of
+  a market unusual because it was far above the mean of the 500 scanned markets. That
+  mean says how large a market is, so the same large markets were flagged day after
+  day. agents/market_volume.py now compares a market with its own last 30 days, read
+  from the trade feed of Polymarket. If that feed fails, no market is flagged and the
+  scan looks like a quiet day; this check tells the two apart. Tests:
+  tests/test_market_volume.py.

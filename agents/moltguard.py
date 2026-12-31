@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-from agents import event_report, market_post_rules, post_evidence, sensitive_markets
+from agents import event_report, market_post_rules, market_volume, post_evidence, sensitive_markets
 from app import notify, social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
@@ -48,8 +48,7 @@ EVENTS_FILE = Path.home() / "moltguard" / "data" / "moltguard_events.json"
 STATE_FILE = DATA_DIR / "trustscout_state.json"
 LOG_FILE = Path.home() / "moltstack" / "logs" / "moltguard.log"
 
-# Anomaly thresholds
-ZSCORE_THRESHOLD = 3.0
+# Anomaly thresholds. The one for volume is in agents/market_volume.py.
 PRICE_MOVE_THRESHOLD = 0.15  # 15%
 LOW_LIQUIDITY_THRESHOLD = 10_000  # $10k
 EVENTS_VOLUME_THRESHOLD = 100_000  # $100k — skip events below this
@@ -390,11 +389,12 @@ def fetch_markets(client: httpx.Client) -> list[dict]:
     return markets
 
 
-def analyze_markets(markets: list[dict], previous: dict) -> dict:
+def analyze_markets(markets: list[dict], previous: dict, histories: dict | None = None) -> dict:
+    """`histories`: the past days of each market, from market_volume.read_histories()."""
     now = datetime.now(timezone.utc).isoformat()
     prev_prices = previous.get("prices", {})
+    histories = histories or {}
 
-    # Collect volume data for Z-score calculation
     volumes_24h = []
     market_data = []
     for m in markets:
@@ -430,61 +430,46 @@ def analyze_markets(markets: list[dict], previous: dict) -> dict:
         if vol_24h > 0:
             volumes_24h.append(vol_24h)
 
-    # Calculate Z-scores
     anomalies = []
-    if len(volumes_24h) >= 10:
-        mean_vol = statistics.mean(volumes_24h)
-        stdev_vol = statistics.stdev(volumes_24h) if len(volumes_24h) > 1 else 1
-        if stdev_vol == 0:
-            stdev_vol = 1
+    for md in market_data:
+        flags = []
 
-        for md in market_data:
-            flags = []
+        # Volume that is unusual for this market
+        spike = market_volume.spike(md["volume_24h"], histories.get(md["id"]))
+        if spike:
+            flags.append(spike)
 
-            # Volume spike detection
-            if md["volume_24h"] > 0:
-                zscore = (md["volume_24h"] - mean_vol) / stdev_vol
-                if zscore > ZSCORE_THRESHOLD:
-                    flags.append({
-                        "type": "volume_spike",
-                        "zscore": round(zscore, 2),
-                        "volume_24h": md["volume_24h"],
-                        "mean": round(mean_vol, 2),
-                    })
+        # Price movement detection
+        prev_p = prev_prices.get(md["id"])
+        if prev_p and md["prices"]:
+            for i, price in enumerate(md["prices"]):
+                if i < len(prev_p) and prev_p[i] > 0:
+                    move = abs(price - prev_p[i]) / prev_p[i]
+                    if move > PRICE_MOVE_THRESHOLD:
+                        flags.append({
+                            "type": "price_move",
+                            "outcome_index": i,
+                            "previous": round(prev_p[i], 4),
+                            "current": round(price, 4),
+                            "change_pct": round(move * 100, 1),
+                        })
 
-            # Price movement detection
-            prev_p = prev_prices.get(md["id"])
-            if prev_p and md["prices"]:
-                for i, price in enumerate(md["prices"]):
-                    if i < len(prev_p) and prev_p[i] > 0:
-                        move = abs(price - prev_p[i]) / prev_p[i]
-                        if move > PRICE_MOVE_THRESHOLD:
-                            flags.append({
-                                "type": "price_move",
-                                "outcome_index": i,
-                                "previous": round(prev_p[i], 4),
-                                "current": round(price, 4),
-                                "change_pct": round(move * 100, 1),
-                            })
-
-            # Low liquidity with unusual volume
-            if md["volume_total"] < LOW_LIQUIDITY_THRESHOLD and md["volume_24h"] > 0:
-                vol_ratio = md["volume_24h"] / max(md["volume_total"], 1)
-                if vol_ratio > 0.5:  # 24h volume is > 50% of total
-                    flags.append({
-                        "type": "low_liquidity_surge",
-                        "volume_24h": md["volume_24h"],
-                        "volume_total": md["volume_total"],
-                        "ratio": round(vol_ratio, 2),
-                    })
-
-            if flags:
-                anomalies.append({
-                    "market": md,
-                    "flags": flags,
+        # Low liquidity with unusual volume
+        if md["volume_total"] < LOW_LIQUIDITY_THRESHOLD and md["volume_24h"] > 0:
+            vol_ratio = md["volume_24h"] / max(md["volume_total"], 1)
+            if vol_ratio > 0.5:  # 24h volume is > 50% of total
+                flags.append({
+                    "type": "low_liquidity_surge",
+                    "volume_24h": md["volume_24h"],
+                    "volume_total": md["volume_total"],
+                    "ratio": round(vol_ratio, 2),
                 })
-    else:
-        log.warning(f"Not enough markets with volume for Z-score (got {len(volumes_24h)})")
+
+        if flags:
+            anomalies.append({
+                "market": md,
+                "flags": flags,
+            })
 
     # Store current prices for next comparison
     current_prices = {}
@@ -497,6 +482,8 @@ def analyze_markets(markets: list[dict], previous: dict) -> dict:
         "markets_scanned": len(markets),
         "markets_with_volume": len(volumes_24h),
         "mean_volume_24h": round(statistics.mean(volumes_24h), 2) if volumes_24h else 0,
+        "volume_histories_read": sum(h is not None for h in histories.values()),
+        "volume_histories_unread": sum(h is None for h in histories.values()),
         "anomalies": anomalies,
         "anomaly_count": len(anomalies),
         "prices": current_prices,
@@ -528,11 +515,14 @@ def cmd_scan():
             log.error("No markets fetched")
             return
 
-        result = analyze_markets(markets, previous)
+        histories = market_volume.read_histories(client, markets, time.time())
+        result = analyze_markets(markets, previous, histories)
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     SCAN_FILE.write_text(json.dumps(result, indent=2))
     log.info(f"Scan complete: {result['markets_scanned']} markets, {result['anomaly_count']} anomalies")
+    log.info(f"Volume histories: {result['volume_histories_read']} read, "
+             f"{result['volume_histories_unread']} not read")
 
     if result["anomalies"]:
         for a in result["anomalies"][:5]:
