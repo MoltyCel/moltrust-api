@@ -4,6 +4,21 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops EINSTIEG-UMSETZUNG-1225 — the root names three ways in, a hex signature is named as such
+
+Live since 31.12.2026 (09:10 UTC):
+
+- `GET /` answers `200` with the three offers for agents in one order: Check, Identity,
+  Trial access, each with its routes, and the spelling of key and signature. Until now it
+  was a `404`. `info.description` of `/openapi.json` and `register_hint.offers` of a
+  `401` carry the same offers.
+- `GET /identity/register-challenge` returns a new field `encoding`: `public_key` is hex,
+  `signature` is base64url without padding.
+- A signature in hex is refused with that reason on `POST /identity/register-pop`,
+  `POST /auth/signup-did`, `POST /identity/first-key` and `POST /identity/rotate-key`. It was
+  refused before as well, without that reason. The status codes of
+  register-pop (`401`) and signup-did (`400`) do not change.
+
 ## Live with the deploy of ops DEFEKT-ENDORSEMENT-AUSSTELLER-1224 — the issuer of an endorsement is the DID whose key signed
 
 Live since 30.12.2026 (19:02 UTC):

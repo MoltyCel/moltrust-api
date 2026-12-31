@@ -18,8 +18,9 @@ The wording is free; names, order and routes are not.
 Exit 0: all agree. Exit 1: a surface deviates. Exit 2: a surface could not be
 read, or answered in a form the check does not understand.
 
-A surface with `until` waits for a step outside this repository. --selftest
-prints it and does not count it before that date; a plain run counts it.
+A surface with `until` and `why` waits for a step outside this repository.
+--selftest prints it and does not count it before that date; a plain run counts
+it. No surface waits at present.
 """
 from __future__ import annotations
 
@@ -42,28 +43,21 @@ SECTION_CHARS = 4000
 REGISTER_ROUTE = re.compile(r"/auth/signup\b|/identity/register\b")
 WALLET = "0xd8f5bB747f7459BF3e1cc1aD041E2cA57B946C38"
 
-_CARD = "signature by Lars"
-_MCP = "moltrust-mcp-server#50 and its release, tag by Lars"
-_WEB = "website texts go to Lars before the merge"
 SURFACES = [
     {"name": "API root", "url": f"{API}/", "kind": "offers", "at": ["offers"]},
     {"name": "OpenAPI", "url": f"{API}/openapi.json", "kind": "text", "at": ["info", "description"]},
     {"name": "API 401", "url": f"{API}/agent/me", "kind": "offers", "at": ["register_hint", "offers"]},
     {"name": "MoltGuard 402", "url": f"{API}/guard/api/agent/score/{WALLET}", "kind": "offers",
-     "at": ["moltrustGate", "offers"], "until": "2026-12-31", "why": "deploy of MoltGuard"},
-    {"name": "API llms.txt", "url": f"{API}/llms.txt", "kind": "text", "until": "2027-01-15", "why": _WEB},
+     "at": ["moltrustGate", "offers"]},
+    {"name": "API llms.txt", "url": f"{API}/llms.txt", "kind": "text"},
     {"name": "agent card", "url": f"{API}/.well-known/agent-card.json", "kind": "offers",
-     "extension": "https://moltrust.ch/extensions/registration/v1", "at": ["params", "offers"],
-     "until": "2027-01-15", "why": _CARD},
-    {"name": "website llms.txt", "url": f"{WEB}/llms.txt", "kind": "text", "until": "2027-01-15", "why": _WEB},
-    {"name": "for-agents.html", "url": f"{WEB}/for-agents.html", "kind": "text", "until": "2027-01-15", "why": _WEB},
-    {"name": "developers.html", "url": f"{WEB}/developers.html", "kind": "text", "until": "2027-01-15", "why": _WEB},
-    {"name": "homepage", "url": f"{WEB}/", "kind": "link", "target": "/for-agents.html#get-access",
-     "until": "2027-01-15", "why": _WEB},
-    {"name": "moltrust_register", "url": f"{API}/mcp", "kind": "mcp_register",
-     "until": "2027-01-15", "why": _MCP},
-    {"name": "MCP card", "url": f"{WEB}/.well-known/mcp/server-card.json", "kind": "mcp_card",
-     "until": "2027-01-15", "why": _WEB},
+     "extension": "https://moltrust.ch/extensions/registration/v1", "at": ["params", "offers"]},
+    {"name": "website llms.txt", "url": f"{WEB}/llms.txt", "kind": "text"},
+    {"name": "for-agents.html", "url": f"{WEB}/for-agents.html", "kind": "text"},
+    {"name": "developers.html", "url": f"{WEB}/developers.html", "kind": "text"},
+    {"name": "homepage", "url": f"{WEB}/", "kind": "link", "target": "/for-agents.html#get-access"},
+    {"name": "moltrust_register", "url": f"{API}/mcp", "kind": "mcp_register"},
+    {"name": "MCP card", "url": f"{WEB}/.well-known/mcp/server-card.json", "kind": "mcp_card"},
 ]
 
 
