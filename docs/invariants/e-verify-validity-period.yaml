@@ -48,7 +48,7 @@ erwartung:
   operator: contains
   wert: "verify-validity-period=read;"
 detail_aus_wert: true
-schweregrad: warn
+schweregrad: fail
 autofix: none
 deckel: 0
 herkunft: >
@@ -56,6 +56,7 @@ herkunft: >
   validFrom and validUntil (app/credentials.py issue_credential), so the
   published verifier has to read the period under these names, with the v1
   names as fallback, as vc_valid_from and vc_valid_until do here. Change in
-  moltrust-verify#9; warn until that version is on npm, then fail. Same class
+  moltrust-verify#9; warn until that version was on npm, fail since
+  31.12.2026 (1.2.1 published 08:10Z). Same class
   as e-verify-credential-hash-anchor (21.12.2026): what the verifier reports
   has to follow from the credential it was given.
