@@ -57,8 +57,6 @@ _POST = {
     "/credentials/issue": (
         lambda a, o: {"subject_did": a}, {"delegation_chain": []},
         "SELECT count(*) FROM credentials WHERE subject_did = $1"),
-    "/credentials/verify": (
-        lambda a, o: {"credential": {"id": "urn:tc:1"}}, {"credential": {"id": "urn:tc:2"}}, None),
     "/canary/issue": (
         lambda a, o: {"counterparty_did": o, "mode": "decoy"}, {"on_leak": "none"},
         "SELECT count(*) FROM leak_canaries WHERE issuer_did = $1"),
@@ -77,8 +75,6 @@ _POST = {
     "/delegation/create": (
         lambda a, o: {"delegator_did": a, "audience_did": o,
                       "capabilities": {"tc:res": {"tc/read": [{}]}}}, {"ttl_seconds": 7200}, None),
-    "/delegation/verify": (
-        lambda a, o: {"token": "tc.one.x"}, {"token": "tc.two.x"}, None),
     "/reputation/rate": (
         lambda a, o: {"from_did": a, "to_did": o, "score": 5}, {"score": 1},
         "SELECT count(*) FROM ratings WHERE from_did = $1"),
@@ -301,7 +297,7 @@ async def test_the_key_belongs_to_the_caller_and_the_route(async_client, caller)
     await _once(one)
     await _once(two)
     elsewhere = await async_client.get(
-        f"/identity/verify/{one.did}", headers={"X-API-Key": one.key, "Idempotency-Key": one.idem})
+        f"/reputation/query/{one.did}", headers={"X-API-Key": one.key, "Idempotency-Key": one.idem})
     assert elsewhere.status_code == 200 and "idempotency-replayed" not in elsewhere.headers
 
 
@@ -575,7 +571,7 @@ async def app(scope, receive, send):
 '''
 # One that reads, one that writes again on every run, one that answers 409 to a
 # second run and withheld the first result, one behind another router.
-_KILLED = ["GET /identity/verify/{did}", "POST /compliance/incident", "POST /identity/register",
+_KILLED = ["GET /reputation/query/{did}", "POST /compliance/incident", "POST /identity/register",
            "POST /canary/issue"]
 
 

@@ -1304,7 +1304,7 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
         except Exception:
             pass
         if basic:
-            return _basic_version.insufficient_credits(resolve_endpoint_key(method, path))
+            return _basic_version.insufficient_credits()
         return JSONResponse(
             status_code=402,
             content=_register_hint.with_hint({
@@ -1348,7 +1348,7 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
         except Exception:
             pass
         if basic:
-            return _basic_version.insufficient_credits(resolve_endpoint_key(method, path))
+            return _basic_version.insufficient_credits()
         return JSONResponse(
             status_code=402,
             content=_register_hint.with_hint({
@@ -2844,8 +2844,9 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
     """One call: a did:moltrust and a free API key, no account, no key pair.
 
     Send an empty JSON body (or none). The answer carries a new DID and an API
-    key bound to it. The key reaches the free tier (60 free calls an hour on
-    read and verify endpoints) and holds zero spendable credits.
+    key bound to it. Checking agents, credentials and delegations costs no
+    credits. The key also reaches the free tier (60 free calls an hour on the
+    priced reads) and holds zero spendable credits.
 
     Idempotent per caller: the same client address with the same User-Agent
     gets the same DID back for 30 days. A repeat call answers 409 with that
@@ -2973,6 +2974,8 @@ async def verify_agent_wrong_method():
 async def verify_agent(request: Request, did: str = Path(
         max_length=128, examples=["did:moltrust:d34ed796a4dc4698"])):
     """Whether MolTrust issued this DID and what it holds for it.
+
+    Costs no credits, with an API key as without one.
 
     The DID goes in the path, not in a query parameter:
     `GET /identity/verify/did:moltrust:d34ed796a4dc4698`. Without a DID, with a
@@ -6433,6 +6436,10 @@ async def renew_credential(
 @app.post("/credentials/verify", responses={503: {"description": "hybrid credential whose ML-DSA-65 proof this server cannot check (verification_unavailable); no verdict"}})
 @limiter.limit("30/minute")
 async def verify_vc(request: Request, body: VerifyVCRequest, background_tasks: BackgroundTasks):
+    """Verify a credential: signature, expiry, revocation of the credential and
+    of its subject.
+
+    Costs no credits, with an API key as without one."""
     result = verify_credential(body.credential)
     # A hybrid credential whose ML-DSA leg this server cannot examine (no
     # native liboqs) is neither valid nor forged: 503 with the reason. Only
@@ -10846,6 +10853,8 @@ async def delegation_verify(request: Request, body: DelegationVerifyRequest,
                             api_key: str = Depends(verify_api_key)):
     """Verify a UCAN JWT + embedded proof chain: signature, time bounds, iss/aud
     chain alignment, attenuation monotonicity, and revocation.
+
+    Costs no credits. The call needs an API key.
 
     This is the token endpoint of the leak canary (ops LC-4): like
     POST /credentials/verify, every answer carries a `presentation` block, and

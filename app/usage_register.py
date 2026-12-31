@@ -12,7 +12,7 @@ What it gives and what it does not:
   no key binding, so nothing here can later be presented as proof of key
   possession; an agent that wants that registers through /identity/register-pop.
 - A free API key. The key reaches the free tier (app/free_tier.py: the hourly
-  allowance on read and verify endpoints) and grants zero spendable credits, as
+  allowance on the priced reads) and grants zero spendable credits, as
   keyless registration does. The monthly credit floor is not applied to these
   DIDs: a floor per anonymous one-call mint is farmable in the same way a
   registration grant would be (see `is_usage_registration`).

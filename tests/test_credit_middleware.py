@@ -1,6 +1,6 @@
 """Group A + B tests for credit_middleware after schema-alignment fix (V2.1 spec).
 
-Endpoint used throughout: GET /identity/verify/{did}, cost=1.
+Endpoint used in groups A and B: GET /reputation/query/{did}, cost=1.
 
 Group A (Tests 1-6) — single-request behavior matrix.
 Group B (Test 7) — concurrent-requests race-condition invariant.
@@ -18,7 +18,7 @@ async def test_smoke_paid_call_deducts(async_client, credit_test_agent):
     did, api_key = await credit_test_agent(balance=1000)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -73,7 +73,7 @@ async def test_deduct_insufficient_balance(async_client, credit_test_agent):
     did, api_key = await credit_test_agent(balance=0)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -121,7 +121,7 @@ async def test_deduct_unknown_did(async_client, credit_test_agent):
         await conn.execute("DELETE FROM credit_balances WHERE did = $1", did)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -154,7 +154,7 @@ async def test_ledger_consistency(async_client, credit_test_agent):
 
     for _ in range(5):
         resp = await async_client.get(
-            f"/identity/verify/{did}",
+            f"/reputation/query/{did}",
             headers={"X-API-Key": api_key},
         )
         assert resp.status_code < 400, f"unexpected {resp.status_code}: {resp.text[:120]}"
@@ -221,7 +221,7 @@ async def test_db_error_returns_500(async_client, credit_test_agent, monkeypatch
     monkeypatch.setattr(credits_mod, "resolve_endpoint_key", failing_resolve)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -260,7 +260,7 @@ async def test_error_body_no_balance_disclosure(async_client, credit_test_agent)
     did, api_key = await credit_test_agent(balance=0)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -285,7 +285,7 @@ async def test_error_body_no_balance_disclosure(async_client, credit_test_agent)
 # Group B — Test 7 — concurrency invariant: N parallel requests respect balance
 # ---------------------------------------------------------------------------
 async def test_concurrent_deducts_respect_balance(async_client, credit_test_agent):
-    """Race-Test: balance=3, N=10 parallele GETs an /identity/verify/{did}.
+    """Race-Test: balance=3, N=10 parallele GETs an /reputation/query/{did}.
 
     Alle 10 Requests nutzen dieselbe DID + denselben api_key. Alle passieren den
     advisory Pre-Check (zum Zeitpunkt des Pre-Checks ist balance noch > 0). Im
@@ -312,7 +312,7 @@ async def test_concurrent_deducts_respect_balance(async_client, credit_test_agen
 
     coros = [
         async_client.get(
-            f"/identity/verify/{did}",
+            f"/reputation/query/{did}",
             headers={"X-API-Key": api_key},
         )
         for _ in range(10)
@@ -392,7 +392,7 @@ async def test_key_without_an_agent_is_401_and_names_both_ways_out(async_client)
     API_KEYS.add(api_key)
     try:
         resp = await async_client.get(
-            f"/identity/verify/did:moltrust:{_uuid.uuid4().hex[:16]}",
+            f"/reputation/query/did:moltrust:{_uuid.uuid4().hex[:16]}",
             headers={"X-API-Key": api_key},
         )
         assert resp.status_code == 401, f"expected 401, got {resp.status_code}"

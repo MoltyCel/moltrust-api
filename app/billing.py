@@ -104,8 +104,9 @@ FREE_TIER = {
     "name": "MolTrust Free",
     "price": 0,
     "signup": ["email", "did_signature"],
-    "boundary": "Self-use is free: audit, verify and resolve your own agents and "
-                "skills. Paid is gate-use: a signed credential you show a third party.",
+    "boundary": "Checking is free: audit, verify and resolve agents, credentials and "
+                "delegations, your own and those of others. Paid is gate-use: a signed "
+                "credential you show a third party.",
     "free_calls_per_hour": FREE_CALLS_PER_HOUR,
     "monthly_credit_floor": FREE_MONTHLY_FLOOR,
     "floor_stacks": False,

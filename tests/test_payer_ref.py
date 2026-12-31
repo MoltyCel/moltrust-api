@@ -140,7 +140,7 @@ async def test_credits_bypass_paid_no_deduct(payer_env, async_client, credit_tes
     await payer_env.add_sub(pr, "base")
     await payer_env.link(did, pr)
 
-    resp = await async_client.get(f"/identity/verify/{did}", headers={"X-API-Key": key})
+    resp = await async_client.get(f"/reputation/query/{did}", headers={"X-API-Key": key})
     assert resp.status_code < 400, f"{resp.status_code} {resp.text[:200]}"
     async with _pool().acquire() as conn:
         bal = await conn.fetchval("SELECT balance FROM credit_balances WHERE did = $1", did)
@@ -152,7 +152,7 @@ async def test_credits_bypass_paid_no_deduct(payer_env, async_client, credit_tes
 # 6 — control: free agent (no payer link) still deducts normally
 async def test_free_agent_still_deducts(async_client, credit_test_agent):
     did, key = await credit_test_agent(balance=5)  # no account/payer link
-    resp = await async_client.get(f"/identity/verify/{did}", headers={"X-API-Key": key})
+    resp = await async_client.get(f"/reputation/query/{did}", headers={"X-API-Key": key})
     assert resp.status_code < 400
     async with _pool().acquire() as conn:
         bal = await conn.fetchval("SELECT balance FROM credit_balances WHERE did = $1", did)

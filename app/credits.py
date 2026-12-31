@@ -51,13 +51,19 @@ ENDPOINT_COSTS = {
     "GET /board": 0,
     "POST /board": 0,
 
+    # Free — checking an agent, a credential or a delegation, with a key as
+    # without one and however many calls (decision Lars, 31.12.2026, ops
+    # VERIFIKATION-NULL-1231). Issuing is what costs. The rate limit on each
+    # route holds the load. A caller with a key paid 1, 2 and 1 before.
+    "GET /identity/verify/{did}": 0,
+    "POST /credentials/verify": 0,
+    "POST /delegation/verify": 0,
+
     # Paid — Identity
     "POST /identity/register": 1,
-    "GET /identity/verify/{did}": 1,
 
     # Paid — Credentials (heavier compute)
     "POST /credentials/issue": 2,
-    "POST /credentials/verify": 2,
 
     # Renewal is free, and listed rather than left to the default below. An
     # unknown endpoint also costs 0, so the price of coming back would then rest
@@ -86,7 +92,6 @@ ENDPOINT_COSTS = {
 
     # Paid — Delegation (UCAN)
     "POST /delegation/create": 2,
-    "POST /delegation/verify": 1,
 
     # Paid — Reputation
     "GET /reputation/query/{did}": 1,

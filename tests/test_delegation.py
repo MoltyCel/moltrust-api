@@ -123,7 +123,7 @@ def test_chain_broken_alignment_rejected():
 def test_pricing_map_delegation_and_batch():
     from app.credits import get_endpoint_cost
     assert get_endpoint_cost("POST", "/delegation/create") == 2
-    assert get_endpoint_cost("POST", "/delegation/verify") == 1
+    assert get_endpoint_cost("POST", "/delegation/verify") == 0
     assert get_endpoint_cost("POST", "/reputation/batch-sync") == 2
 
 

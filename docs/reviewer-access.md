@@ -28,8 +28,9 @@ MolTrust sending them a key. Code: `app/reviewer_access.py`, list:
 | Credit transfer | yes | refused (402) |
 | On-chain anchoring | yes | skipped, platform `test` |
 
-Every other limit applies as to any key: 60 free read and verify calls an hour, 10
-free calls a month on the priced MoltGuard reads.
+Every other limit applies as to any key: checking agents, credentials and delegations
+costs no credits, the priced reads have 60 free calls an hour, the priced MoltGuard
+reads 10 a month.
 
 ## Limits against abuse
 

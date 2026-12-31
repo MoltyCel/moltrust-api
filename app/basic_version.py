@@ -76,6 +76,7 @@ FREE_SCOPE = frozenset({
     "POST /credentials/issue",
     "POST /credentials/verify",
     "POST /credentials/renew",
+    "POST /delegation/verify",
     "POST /credits/transfer",
     "POST /billing/checkout",
     "POST /billing/portal",
@@ -166,17 +167,14 @@ def _plan_hint() -> dict:
     return {"plans": PLANS_URL, "checkout": CHECKOUT, "basic_version": notice()}
 
 
-def insufficient_credits(endpoint_key: str) -> JSONResponse:
+def insufficient_credits() -> JSONResponse:
     """The 402 for a basic DID. The standard one explains how to bind a wallet."""
-    body = {
+    return JSONResponse(status_code=402, content={
         "error": "insufficient_credits",
         "detail": "The basic version has no free calls and no credits. "
                   "An agent plan, paid by card, covers this call.",
         **_plan_hint(),
-    }
-    if endpoint_key in ("GET /identity/verify/{did}", "POST /credentials/verify"):
-        body["without_key"] = "The same call is free without X-API-Key."
-    return JSONResponse(status_code=402, content=body)
+    })
 
 
 async def scope_refusal(conn, did: str, method: str, path: str) -> dict | None:

@@ -127,9 +127,9 @@ def test_renewal_is_priced_at_zero_and_says_so():
     assert credits.get_endpoint_cost("POST", renewal.RENEW_PATH) == 0
 
 
-def test_the_other_credential_endpoints_keep_their_price():
+def test_issuing_keeps_its_price_and_verifying_has_none():
     assert credits.get_endpoint_cost("POST", "/credentials/issue") == 2
-    assert credits.get_endpoint_cost("POST", "/credentials/verify") == 2
+    assert credits.get_endpoint_cost("POST", "/credentials/verify") == 0
 
 
 # --- A renewal call counts as activity ---------------------------------------
