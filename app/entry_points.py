@@ -43,7 +43,7 @@ def root() -> dict:
 
 def markdown() -> str:
     """The description of the OpenAPI document."""
-    spelling, companies = _SOURCE["encoding"], _SOURCE["companies"]
+    spelling = _SOURCE["encoding"]
     lines = [_SOURCE["about"], "", "## Get access", ""]
     for i, o in enumerate(_SOURCE["offers"], 1):
         steps = ", then ".join(f"`{s}`" for s in o["steps"]) if o["id"] != "check" \
@@ -51,6 +51,5 @@ def markdown() -> str:
         more = " ".join(o[k] for k in ("then", "limits") if k in o)
         lines.append(f"{i}. **{o['name']}**: {steps}. {o['gives']} Needs {o['needs']}. {more}".rstrip())
     lines += ["", f"`public_key` is {spelling['public_key']}. `signature` is {spelling['signature']} "
-                  f"What you sign: {spelling['signed']}.",
-              "", f"Companies: {companies['text']} {companies['url']}"]
+                  f"What you sign: {spelling['signed']}."]
     return "\n".join(lines)

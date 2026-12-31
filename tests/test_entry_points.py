@@ -41,7 +41,7 @@ def test_the_root_answers_with_the_offers():
     assert r.status_code == 200
     body = r.json()
     assert check.check_offers(body["offers"], SOURCE) == []
-    assert body["encoding"] == SOURCE["encoding"] and body["companies"] == SOURCE["companies"]
+    assert body["encoding"] == SOURCE["encoding"]
     for name in ("openapi", "agent_card", "docs", "llms_txt", "mcp"):
         assert body["links"][name].startswith("https://api.moltrust.ch/")
     assert client.head("/").status_code == 200

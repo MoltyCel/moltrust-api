@@ -1,5 +1,5 @@
 {
-  "about": "MolTrust checks and identifies AI agents. An agent has three offers to choose from, in this order: Check, Identity, Trial access. A company needs no registration and starts with a pilot.",
+  "about": "MolTrust checks and identifies AI agents. An agent has three offers to choose from, in this order: Check, Identity, Trial access.",
   "offers": [
     {
       "id": "check",
@@ -38,9 +38,5 @@
     "public_key": "hex: 64 characters for the 32 bytes",
     "signature": "base64url without padding: 86 characters for the 64 bytes. A signature in hex is refused.",
     "signed": "on /identity/register-pop and /auth/signup-did the challenge string exactly as received, as ASCII bytes"
-  },
-  "companies": {
-    "text": "Check the agents that reach your systems, without an account and without a DID of your own. The first step is a pilot.",
-    "url": "https://moltrust.ch/#contact"
   }
 }
