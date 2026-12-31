@@ -236,7 +236,7 @@ empfehlung, exactly one:
   sentence, field, definition or fact for it.
 - "nur beobachten": none of these. This is the normal case.
 stichpunkte: two to four short German points on what exactly Lars could contribute and to which post or question
-it refers. Name a post by its author and date; its number here means nothing to him. No draft of an answer, no
+it refers. Name a post by its author and date; the numbers of posts and links here mean nothing to him. No draft of an answer, no
   salutation. Empty for "nur beobachten".
 grenzthema: true when the main point is evidence that an action was actually executed, or enforcement inside an
 operating system kernel or enforcement core.
@@ -533,6 +533,9 @@ Per proposal:
   a thread of its own is justified next to them. If a running thread is the better place, do not
   propose a new one.
 
+The L and T numbers stand only in lars_nummern and faden_nummern. In the texts name a post by list and date and a
+thread by its subject.
+
 Do not repeat an earlier proposal (blocks "frueher"). Nothing about evidence that an action was executed, nothing
 about enforcement inside a kernel or enforcement core, nothing about unpublished revisions of our draft. Our draft is
 -03. MolTrust is a participant among others: no advertising, no claim to be first.
@@ -596,6 +599,8 @@ def woche_pruefen(vorschlaege: list[dict], material: dict, n_lars: int, n_faeden
             f.append(f"proposal {i} has an empty field")
         if any(not 1 <= x <= n_lars for x in v["lars_nummern"]) or any(not 1 <= x <= n_faeden for x in v["faden_nummern"]):
             f.append(f"proposal {i} names a post or thread that does not exist")
+        if re.search(r"\b[LT]\d+\b", text):
+            f.append(f"proposal {i} has an L or T number in a text")
         if _verboten(text):
             f.append(f"proposal {i} names something unpublished or forbidden")
         if _GRENZE.search(text):

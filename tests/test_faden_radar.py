@@ -338,6 +338,7 @@ def test_no_proposal_without_the_earlier_posts(con):
     ([vorschlag(material=[])], "names no material"),
     ([vorschlag(lars_nummern=[2])], "does not exist"),
     ([vorschlag(nutzen=" ")], "empty field"),
+    ([vorschlag(lars_abgleich="L34 behandelt den Lauf.")], "L or T number"),
     ([vorschlag(inhalt="Die -" + "04 des draft-kroehl-agentic-trust-aae-" + "04 regelt das.")], "unpublished"),
     ([vorschlag(inhalt="Es geht um execution receipts.")], "execution evidence"),
     ([vorschlag(inhalt="Wir haben 731 Fälle.")], "no source: 731"),
