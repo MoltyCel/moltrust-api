@@ -8,7 +8,11 @@ keeps them, and pricing.html says so.
 Problems are:
 
   - a field whose name contains "retention", with any value but 0 or null
-  - a text that says receipts are kept, stored or retained for a number of months or years
+  - a text that says receipts are kept, stored or retained for a number of months or years,
+    or that names an archive of that length
+
+An archive "by separate agreement" is an offer to one customer and passes (ops
+WEB-ANGEBOT-PRUEFBERICHT-1231). It does not pass in a text that also calls it included.
 
 Last line is PLANS PROMISE NO RETENTION, or the number of problems. Exit 0, 1, and 2 when
 the answer cannot be read or lacks the plans or verifier block: then nothing was checked.
@@ -22,19 +26,26 @@ import sys
 # "You store the receipts" and "not kept for 12 months" name no promise of ours.
 KEPT = re.compile(r"\breceipts?\b[^.;]{0,40}?\b(?:kept|stored|retained|archived)\b[^.;]{0,20}?"
                   r"\b\d+[- ](?:month|year)s?\b", re.I)
+ARCHIVE = re.compile(r"\b(?:\d+|twelve)[- ](?:month|year)s?\s+(?:\w+\s+){0,2}archiv\w+", re.I)
+AGREEMENT = re.compile(r"\bseparate (?:written )?agreement\b", re.I)
+INCLUDED = re.compile(r"\b(?:included|includes?|comes? with|part of|every plan)\b", re.I)
 NEGATION = re.compile(r"\b(?:not|never|no)\b", re.I)
+
+
+def offered(text) -> bool:
+    return isinstance(text, str) and bool(AGREEMENT.search(text)) and not INCLUDED.search(text)
 
 
 def problems(node, at="") -> list[str]:
     if isinstance(node, dict):
         out = [f"{at}/{k}: {v!r}" for k, v in node.items()
-               if "retention" in k.lower() and v not in (0, None)]
+               if "retention" in k.lower() and v not in (0, None) and not offered(v)]
         return out + [p for k, v in node.items() for p in problems(v, f"{at}/{k}")]
     if isinstance(node, list):
         return [p for i, v in enumerate(node) for p in problems(v, f"{at}/{i}")]
     if isinstance(node, str):
-        hit = KEPT.search(node)
-        if hit and not NEGATION.search(hit.group(0)):
+        hit = KEPT.search(node) or ARCHIVE.search(node)
+        if hit and not NEGATION.search(node[max(0, hit.start() - 20):hit.end()]) and not offered(node):
             return [f"{at}: {hit.group(0)!r}"]
     return []
 
