@@ -155,6 +155,12 @@ def test_the_report_names_lead_pin_licence_and_one_recommendation(con):
     assert g[0].count("Empfehlung: ") == 1 and "- Fall 3 laufen lassen" in g[0]
 
 
+def test_files_side_by_side_are_one_line(con):
+    L.aufnehmen(con, [post("1", text="https://a.example/v2/A.json https://a.example/v2/B.json https://a.example/v2/check.py")], JETZT)
+    _, g, _ = lauf(con, Modell(lambda b, t: urteil(links=[(1, "faelle"), (2, "faelle"), (3, "pruefprogramm")])))
+    assert g[0].count("Fälle: https://a.example/") == 1 and g[0].count("Prüfprogramm: https://a.example/v2/check.py") == 1
+
+
 def test_a_day_of_watching_does_not_go_to_telegram(con):
     from app import meldungsarten
     L.aufnehmen(con, [post("1")], JETZT)

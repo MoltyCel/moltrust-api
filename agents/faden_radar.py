@@ -294,7 +294,7 @@ def fuehrung(beitraege: list) -> str:
     meist = max(zahl, key=lambda a: zahl[a])
     kopf = ("ältester gelesener Beitrag von" if L.ist_antwort(erster["betreff"] or "") else "begonnen von")
     text = f"{kopf} {_sauber(erster['autor'] or '?', 60)} am {L._tag(erster['datum'])}"
-    if len(beitraege) > 1:
+    if zahl[meist] > 1:
         text += f", die meisten Beiträge von {_sauber(meist, 60)} ({zahl[meist]} von {len(beitraege)})"
     return text
 
@@ -368,7 +368,8 @@ def _faden(liste, kern, neu, alle, urls, d, gh) -> dict:
     for x in d["links"]:
         url = urls[x["nummer"] - 1]
         ziel = github_ziel(url)
-        schluessel = (ziel[0], ziel[2]) if ziel else url
+        # Files side by side on a web site are one set; the first link stands for them.
+        schluessel = (ziel[0], ziel[2]) if ziel else (x["art"], url.rsplit("/", 1)[0])
         if x["art"] == "text" or schluessel in gesehen or (ziel and ziel[0].lower().startswith("moltycel/")):
             continue
         gesehen.add(schluessel)
