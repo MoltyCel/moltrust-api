@@ -727,3 +727,63 @@ def test_no_write_without_charge_invariant_is_catalogued():
     for table in ("sports_predictions", "compliance_assessments", "credit_transactions"):
         assert table in inv["abfrage"]["wert"]
     assert "api_refund" in inv["abfrage"]["wert"]
+
+
+# ---------------------------------------------------------------------------
+# Group D — verification costs nothing (ops VERIFIKATION-NULL-1231)
+# ---------------------------------------------------------------------------
+# Decision Lars, 31.12.2026: whoever only checks an agent, a credential or a
+# delegation pays nothing, with a key as without one, however many calls.
+# credit_test_agent starts with the hourly free calls spent and the monthly
+# floor claimed, so a price on one of these routes shows at once.
+
+_VERIFY_ROUTES = {
+    "GET /identity/verify/{did}": None,
+    "POST /credentials/verify": {"credential": {"id": "urn:tc:1"}},
+    "POST /delegation/verify": {"token": "tc.one.x"},
+}
+
+
+async def _verify(client, route, did, api_key):
+    method, path = route.split(" ")
+    return await client.request(method, path.replace("{did}", did),
+                                json=_VERIFY_ROUTES[route],
+                                headers={"X-API-Key": api_key})
+
+
+@pytest.mark.parametrize("balance", [0, 5])
+@pytest.mark.parametrize("route", _VERIFY_ROUTES)
+async def test_verification_takes_no_credits(
+        async_client, credit_test_agent, _write_route_rig, route, balance):
+    """Answered at balance 0, and a balance stays what it was."""
+    from app.main import db_pool
+
+    did, api_key = await credit_test_agent(balance=balance)
+    for _ in range(3):
+        resp = await _verify(async_client, route, did, api_key)
+        assert resp.status_code == 200, f"{route}: {resp.status_code} {resp.text[:200]}"
+
+    async with db_pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT balance FROM credit_balances WHERE did = $1", did) == balance
+        assert await conn.fetchval(
+            "SELECT count(*) FROM credit_transactions WHERE $1 IN (from_did, to_did)", did) == 0
+        assert await conn.fetchval(
+            "SELECT count(*) FROM insufficient_credit_events WHERE did = $1", did) == 0
+
+
+@pytest.mark.parametrize("route", _VERIFY_ROUTES)
+async def test_verification_keeps_its_rate_limit(
+        async_client, credit_test_agent, monkeypatch, route):
+    """30 calls a minute per caller address, with a key and credits as well."""
+    import app.main as m
+
+    did, api_key = await credit_test_agent(balance=1000)
+    monkeypatch.setattr(m.limiter, "enabled", True, raising=False)
+    m.limiter.reset()
+    try:
+        codes = [(await _verify(async_client, route, did, api_key)).status_code
+                 for _ in range(32)]
+    finally:
+        m.limiter.reset()
+    assert codes == [200] * 30 + [429] * 2
