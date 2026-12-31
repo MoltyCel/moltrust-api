@@ -34,7 +34,12 @@ router = APIRouter(tags=["AWS Marketplace"])
 AWS_MP_REGION = "us-east-1"
 PRODUCT_CODE = "74az0btybm649octamy0sktos"
 SIGNUP_URL = "https://moltrust.ch/developers.html"
-SUPPORT_EMAIL = "support@moltrust.ch"
+PRICING_URL = "https://moltrust.ch/pricing.html"
+API_DOCS_URL = "https://api.moltrust.ch/docs"
+MCP_URL = "https://api.moltrust.ch/mcp"
+# The contact in the public AWS listing (prodview-baivobboznn4q). A buyer has to
+# find the same address here. Guard: c-aws-welcome-text.
+SUPPORT_EMAIL = "hello@moltrust.ch"
 
 STATUS_PENDING = "pending"
 STATUS_ACTIVE = "active"
@@ -95,6 +100,7 @@ _PAGE_SHELL = """<!doctype html>
   p{color:#CBD5E1;line-height:1.65}
   a{color:#E85D26}
   a.btn{display:inline-block;margin-top:1.6rem;background:#E85D26;color:#fff;text-decoration:none;padding:.75rem 1.7rem;border-radius:8px;font-weight:600}
+  ol{color:#CBD5E1;line-height:1.65;text-align:left;padding-left:1.3rem}
   .sub{font-size:.85rem;color:#94A3B8;margin-top:1.9rem}
 </style></head>
 <body><div class="card">
@@ -103,25 +109,32 @@ __BODY__
 </div></body></html>"""
 
 _LANDING_BODY = """  <h1>Welcome to MolTrust</h1>
-  <p>Your AWS Marketplace subscription is confirmed. To finish setup, create your MolTrust account and connect your agents &mdash; billing runs through AWS.</p>
-  <a class="btn" href="__SIGNUP__">Set up your MolTrust account &rarr;</a>"""
+  <p>Your AWS Marketplace subscription is registered. It is free. Paid plans are separate and sold on <a href="__PRICING__">moltrust.ch</a>.</p>
+  <ol>
+    <li>Get a free API key with your email address. The key is in the answer to the signup call and is shown once, so save it.</li>
+    <li>Make your first call with the <a href="__SIGNUP__">quickstart</a>. The endpoints are described in the <a href="__DOCS__">API documentation</a>.</li>
+    <li>To use MolTrust from an MCP client, add this server address: <code>__MCP__</code></li>
+  </ol>
+  <a class="btn" href="__SIGNUP__">Get your free API key &rarr;</a>"""
 
 # Only reachable when ResolveCustomer returns no account id — the buyer is not
 # held here in the normal flow. There is deliberately no link back to this URL:
 # the route is POST-only, and an <a href=""> issued a GET, which returned 405
 # "Method Not Allowed" to buyers who clicked it during the 2026-08-19 review.
 _PENDING_BODY = """  <h1>We could not finish setting up your subscription</h1>
-  <p>Your AWS Marketplace purchase went through, but we could not read the
-  registration details. Return to AWS Marketplace and choose &ldquo;Set up your
+  <p>AWS Marketplace sent you here, but we could not read the registration
+  details. Return to AWS Marketplace and choose &ldquo;Set up your
   account&rdquo; again, or get in touch and we will finish it for you.</p>"""
 
-_CANCELLED_BODY = """  <h1>This subscription has ended</h1>
-  <p>Your AWS Marketplace subscription for MolTrust is no longer active. If you
+_CANCELLED_BODY = """  <h1>This subscription is not active</h1>
+  <p>Your AWS Marketplace subscription for MolTrust is not active. If you
   believe this is wrong, or you would like to resubscribe, get in touch.</p>"""
 
 _LANDING_HTML = _PAGE_SHELL.replace("__TITLE__", "Welcome to MolTrust").replace(
     "__BODY__", _LANDING_BODY
-).replace("__SUPPORT__", SUPPORT_EMAIL)  # __SIGNUP__ rendered per-request (carries aws_ref)
+).replace("__SUPPORT__", SUPPORT_EMAIL).replace("__PRICING__", PRICING_URL).replace(
+    "__DOCS__", API_DOCS_URL
+).replace("__MCP__", MCP_URL)  # __SIGNUP__ rendered per-request (carries aws_ref)
 
 _PENDING_HTML = _PAGE_SHELL.replace("__TITLE__", "MolTrust — confirming your subscription").replace(
     "__BODY__", _PENDING_BODY
@@ -548,19 +561,44 @@ async def _persist_subscriber(conn, account_id, customer_identifier, license_arn
     return row["subscription_status"] if row else STATUS_PENDING
 
 
+_NOT_CONFIGURED_HTML = (
+    "<h1>MolTrust marketplace integration is not configured yet.</h1>"
+    "<p>Please contact " + SUPPORT_EMAIL + ".</p>"
+)
+
+
+def welcome_html(account_id):
+    """The page a registered buyer gets."""
+    # Attribution: carry the resolved AWS account id into the signup CTA. The
+    # query has to come before the fragment, or the browser never sends it.
+    return _LANDING_HTML.replace(
+        "__SIGNUP__", f"{SIGNUP_URL}?aws_ref={account_id}#quickstart")
+
+
+def all_pages():
+    """Every page of the route by name, for scripts/check_aws_welcome.py."""
+    return {
+        "welcome": welcome_html("000000000000"),
+        "pending": _PENDING_HTML,
+        "not active": _CANCELLED_HTML,
+        "token error": _TOKEN_ERROR_HTML,
+        "not configured": _NOT_CONFIGURED_HTML,
+    }
+
+
 @router.post("/aws/fulfillment", response_class=HTMLResponse)
 async def aws_fulfillment(
-    x_amzn_marketplace_token: str = Form(..., alias="x-amzn-marketplace-token"),
+    x_amzn_marketplace_token: str = Form("", alias="x-amzn-marketplace-token"),
 ):
+    if not x_amzn_marketplace_token:
+        # A person can end up here without a token. Until 31.12.2026 they read
+        # FastAPI's JSON about a missing field.
+        return HTMLResponse(_TOKEN_ERROR_HTML, status_code=422)
     try:
         resp = await run_in_threadpool(_resolve_customer, x_amzn_marketplace_token)
     except RuntimeError:
         log.error("AWS_MP credentials not configured — cannot fulfill marketplace token")
-        return HTMLResponse(
-            "<h1>MolTrust marketplace integration is not configured yet.</h1>"
-            "<p>Please contact " + SUPPORT_EMAIL + ".</p>",
-            status_code=503,
-        )
+        return HTMLResponse(_NOT_CONFIGURED_HTML, status_code=503)
     except (ClientError, BotoCoreError) as e:
         log.warning("resolve_customer failed: %s", e)
         return HTMLResponse(_TOKEN_ERROR_HTML, status_code=400)
@@ -607,10 +645,4 @@ async def aws_fulfillment(
     # end the 2026-08-19 review flagged. subscription_status stays as
     # bookkeeping — set by apply_license_event, read for revocation — not as a
     # lock on the signup.
-    #
-    # Attribution: carry the resolved AWS account id into the signup CTA so the
-    # eventual account can stamp accounts.aws_customer_identifier. Billing
-    # still runs via Stripe.
-    sep = "&" if "?" in SIGNUP_URL else "?"
-    signup_url = f"{SIGNUP_URL}{sep}aws_ref={account_id}" if account_id else SIGNUP_URL
-    return HTMLResponse(_LANDING_HTML.replace("__SIGNUP__", signup_url), status_code=200)
+    return HTMLResponse(welcome_html(account_id), status_code=200)

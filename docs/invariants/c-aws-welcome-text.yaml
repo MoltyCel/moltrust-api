@@ -1,0 +1,23 @@
+id: c-aws-welcome-text
+titel: The pages after an AWS Marketplace signup name no billing through AWS and the contact of the listing, and their links answer
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_aws_welcome.py
+erwartung:
+  operator: contains
+  wert: "AWS WELCOME PAGES AS EXPECTED"
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  31.12.2026 (ops AWS-BEGRUESSUNG-1231). The offer on AWS Marketplace is free,
+  but the page a buyer reads right after subscribing said "billing runs through
+  AWS", and every page of the route named support@moltrust.ch while the listing
+  names hello@moltrust.ch. The page is only reachable with a token from AWS, so
+  nobody saw it when the listing changed. This check renders all pages from the
+  deployed code, opens their links, and asks the running API without a token.

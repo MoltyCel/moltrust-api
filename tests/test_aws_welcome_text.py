@@ -92,3 +92,13 @@ async def test_welcome_leads_to_key_quickstart_mcp_and_plans(async_client, monke
 def test_the_billing_pattern_finds_the_old_sentence_and_leaves_the_new_one():
     assert _BILLING.search("connect your agents &mdash; billing runs through AWS.")
     assert not _BILLING.search("This subscription is free. Paid plans are sold on moltrust.ch.")
+
+
+def test_the_guard_passes_the_pages_and_catches_the_old_text():
+    from scripts import check_aws_welcome as check
+    pages = awsmp.all_pages()
+    assert [p for name, html in pages.items() for p in check.judge(name, html)] == []
+    assert "https://moltrust.ch/pricing.html" in check.links(pages)
+    old = "billing runs through AWS. Support: support@moltrust.ch"
+    assert len(check.judge("welcome", old)) == 2
+    assert check.judge("welcome", "no contact at all") != []
