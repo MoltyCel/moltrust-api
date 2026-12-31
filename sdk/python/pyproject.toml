@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "moltrust-enforce"
-version = "0.12.1"
-description = "Reference client for the MolTrust enforce-mode runtime check, ratification and attested-evidence replay"
+version = "0.12.2"
+description = "Decide whether an AI agent may execute an action: PERMIT, DENY or PENDING against its mandate, recomputable offline"
 readme = "README.md"
 requires-python = ">=3.10"
 # Klassische License-Metadaten (CLAUDE.md Python-Package-Standard): text + leere
@@ -13,7 +13,21 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 license-files = []
 authors = [{ name = "Lars Kroehl", email = "lars@moltrust.ch" }]
-keywords = ["moltrust", "agent", "authorization", "enforcement", "aae", "aer", "dsse", "x402"]
+keywords = [
+    "agent-authorization",
+    "ai-agents",
+    "authorization",
+    "policy-enforcement",
+    "mandate",
+    "offline-verification",
+    "aae",
+    "aer",
+    "dsse",
+    "x402",
+    "enforcement",
+    "agent",
+    "moltrust",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

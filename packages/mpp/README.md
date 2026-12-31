@@ -1,12 +1,31 @@
-# @moltrust/mpp
+# @moltrust/mpp: check who is paying before your MPP endpoint takes the money
 
-Trust score middleware for MPP (Machine Payments Protocol) endpoints.
-Works alongside `mppx` — one line of code.
+Turn away paying wallets whose trust score is below your limit, with one Express middleware in front of `mppx.charge`.
 
-## Install
+```bash
+npm install @moltrust/mpp express
 ```
-npm install @moltrust/mpp
+
+```js
+const express = require('express');
+const { requireScore } = require('@moltrust/mpp');
+
+const app = express();
+app.get('/paid', requireScore({ minScore: 60 }), (req, res) => res.json(req.moltrust));
+
+const server = app.listen(0, async () => {
+  const url = `http://127.0.0.1:${server.address().port}/paid`;
+  const credential = Buffer.from(JSON.stringify(
+    { source: 'did:pkh:eip155:8453:0x0000000000000000000000000000000000000001' })).toString('base64');
+  for (const headers of [{}, { Authorization: `Payment ${credential}` }]) {
+    const res = await fetch(url, { headers });
+    console.log(res.status, await res.text());
+  }
+  server.close();
+});
 ```
+
+This middleware does not verify the payment. Keep `mppx.charge` behind it on the same route, because the payment check is what ties the wallet to the payer. If the score service cannot be reached, requests pass unless you set `failBehavior: 'closed'`.
 
 ## Usage
 ```javascript

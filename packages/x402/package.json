@@ -1,7 +1,7 @@
 {
   "name": "@moltrust/x402",
-  "version": "3.0.1",
-  "description": "Verify the paying agent before an x402 payment settles: offline MolTrust identity and mandate checks for Express, Hono, resource servers and facilitators",
+  "version": "3.0.2",
+  "description": "x402 middleware that verifies the AI agent paying you: identity, trust score and payment mandate, checked offline before settlement",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
@@ -11,14 +11,50 @@
     "url": "git+https://github.com/MoltyCel/moltrust-api.git",
     "directory": "packages/x402"
   },
-  "keywords": ["x402", "moltrust", "trust", "agent", "middleware", "ed25519", "jws", "did", "x401", "erc-8004", "kya", "know-your-agent", "agent-identity", "payer-verification", "counterparty", "facilitator", "express", "hono", "mandate", "ap2"],
+  "keywords": [
+    "x402",
+    "x402-middleware",
+    "agent-verification",
+    "verify-agent",
+    "ai-agent",
+    "ai-agents",
+    "agent-identity",
+    "agent-trust",
+    "trust-score",
+    "agent-authorization",
+    "payer-verification",
+    "know-your-agent",
+    "kya",
+    "counterparty",
+    "mandate",
+    "ap2",
+    "erc-8004",
+    "express",
+    "hono",
+    "middleware",
+    "facilitator",
+    "did",
+    "ed25519",
+    "jws",
+    "moltrust",
+    "trust"
+  ],
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "test": "node test/index.test.js && node test/invite.test.js && node test/autoregister.test.js && node --test test/x402-gate.test.js"
   },
-  "files": ["index.js", "autoregister.js", "index.d.ts", "x402-gate.js", "x402-gate.d.ts", "enforce-core.js", "README.md", "CHANGELOG.md"],
+  "files": [
+    "index.js",
+    "autoregister.js",
+    "index.d.ts",
+    "x402-gate.js",
+    "x402-gate.d.ts",
+    "enforce-core.js",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "peerDependencies": {
     "express": ">=4.0.0"
   },

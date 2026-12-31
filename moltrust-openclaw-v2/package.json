@@ -1,16 +1,22 @@
 {
   "name": "@moltrust/openclaw-plugin",
-  "version": "2.0.0-alpha.5",
-  "description": "MolTrust v2 trust-provider plugin for OpenClaw — lifecycle hooks for install / tool-call / inbound / gateway-start gating, plus W3C DID identity verification, trust scoring, sybil detection. Fail-closed by default.",
+  "version": "2.0.0-alpha.6",
+  "description": "Block OpenClaw payment tool calls and incoming messages that involve an AI agent with a low or unknown trust score",
   "keywords": [
     "openclaw",
-    "moltrust",
+    "openclaw-plugin",
+    "agent-verification",
+    "agent-identity",
+    "agent-trust",
+    "trust-score",
+    "ai-agents",
+    "guardrail",
     "did",
     "verifiable-credentials",
-    "agent-trust",
-    "trust-provider",
     "sybil-detection",
-    "x402"
+    "x402",
+    "moltrust",
+    "trust-provider"
   ],
   "homepage": "https://moltrust.ch",
   "repository": {

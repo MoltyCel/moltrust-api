@@ -1,29 +1,32 @@
-# @moltrust/x402
+# @moltrust/x402: verify the agent before its x402 payment settles
 
-An offline trust gate for x402 endpoints. Charge less, or open a route at all,
-for an agent that can prove who it is and what MolTrust says about it — without
-your server calling ours on the request path.
+Let an x402 endpoint refuse or discount agents by who they are and what they may pay, without a call to our server while the request is being served.
 
 ```bash
-npm install @moltrust/x402
-curl -fsS https://api.moltrust.ch/.well-known/jwks.json > /etc/moltrust/jwks.json
+npm install @moltrust/x402 express
 ```
-
-Five lines put it in front of a route:
 
 ```js
-const { requireMolTrust, loadJwks } = require('@moltrust/x402');
-const jwks = loadJwks('/etc/moltrust/jwks.json');
+const express = require('express');
+const { requireMolTrust } = require('@moltrust/x402');
 
-app.post('/audit', requireMolTrust({ minScore: 60, jwks }), handler);
-// req.moltrust.did and req.moltrust.trustScore are set on a caller that passed.
+(async () => {
+  const jwks = await (await fetch('https://api.moltrust.ch/.well-known/jwks.json')).json();
+
+  const app = express();
+  app.post('/audit', requireMolTrust({ minScore: 60, jwks }), (req, res) => res.json(req.moltrust));
+
+  const server = app.listen(0, async () => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/audit`, { method: 'POST' });
+    console.log(res.status, await res.text()); // an agent without proof is turned away
+    server.close();
+  });
+})();
 ```
 
-The Python package `moltrust-x402` exposes the same names and replays the same
-test vectors — both the gate's and the invite's — so a mixed stack answers a
-caller the same way in both languages.
+`requireMolTrust` checks who is calling. To check whether this particular payment is covered by the agent's mandate, register `requireMoltrustVerdict` before verify and before settle (below). A gate built without `operatorDid` registers one DID for your installation in the background; `MOLTRUST_NO_AUTO_REGISTER=1` turns that off.
 
-> **Security advisory 2026-10-25:** self-issued credential types in gate attestations, `@moltrust/x402` 2.0.0 with `credentialType` or `requiredCredentials`. [Advisory](../../sdk/python/SECURITY-ADVISORY-2026-10-25.md)
+> **Security advisory 2026-10-25:** self-issued credential types in gate attestations, `@moltrust/x402` 2.0.0 with `credentialType` or `requiredCredentials`. [Advisory](https://github.com/MoltyCel/moltrust-api/blob/main/sdk/python/SECURITY-ADVISORY-2026-10-25.md)
 
 ## How do I verify the counterparty agent in x402?
 
