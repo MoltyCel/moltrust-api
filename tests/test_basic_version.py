@@ -324,7 +324,7 @@ async def test_no_answer_names_a_wallet_or_a_stablecoin(lab):
         await post("/credentials/renew", headers=key, json={"did": did}),
         await post("/credentials/issue", headers=key,
                    json={"subject_did": did, "credential_type": "AgentTrustCredential"}),
-        await get(f"/identity/verify/{did}", headers=key),
+        await get(f"/reputation/query/{did}", headers=key),
         await post("/enforce/check", headers=key, json={}),
         await post("/credits/deposit", headers=key, json={"tx_hash": "0x" + "a" * 64, "did": did}),
         await get("/identity/nonce", params={"did": did}),
@@ -413,23 +413,32 @@ async def test_one_key_has_one_version(lab):
 
 async def test_no_free_call_and_none_after_registering_again(lab):
     """Rows "free calls per hour" and "registering again"."""
-    credential = None
     for _ in range(3):
         agent = await lab.with_key()
-        credential = credential or agent.answer.json()["credential"]
         assert agent.signup.json()["free_calls_per_hour"] == 0
-        for r in (await lab.client.get(f"/identity/verify/{agent.did}", headers=agent.headers),
-                  await lab.client.post("/credentials/verify", headers=agent.headers,
-                                        json={"credential": credential})):
+        for path in ("/reputation/query/", "/a2a/agent-card/"):
+            r = await lab.client.get(path + agent.did, headers=agent.headers)
             assert r.status_code == 402, r.text
-            assert r.json()["without_key"]
+
+
+async def test_checking_costs_nothing_in_the_basic_version_either(lab):
+    """No price, so no allowance and no plan is needed (ops VERIFIKATION-NULL-1231)."""
+    agent = await lab.with_key()
+    credential = agent.answer.json()["credential"]
+    for r in (await lab.client.get(f"/identity/verify/{agent.did}", headers=agent.headers),
+              await lab.client.post("/credentials/verify", headers=agent.headers,
+                                    json={"credential": credential}),
+              await lab.client.post("/delegation/verify", headers=agent.headers,
+                                    json={"token": "a.b.c"})):
+        assert r.status_code == 200, r.text
+    assert await lab.balance(agent.did) == 0
 
 
 async def test_no_monthly_credits(lab):
     """Row "credits per month"."""
     agent = await lab.with_key()
     assert agent.signup.json()["monthly_credit_floor"] == 0
-    await lab.client.get(f"/identity/verify/{agent.did}", headers=agent.headers)
+    await lab.client.get(f"/reputation/query/{agent.did}", headers=agent.headers)
     assert await lab.balance(agent.did) == 0
 
 
@@ -449,7 +458,7 @@ async def test_the_standard_allowances_stay(lab):
     r = await lab.client.post("/credentials/issue", headers=agent.headers,
                               json={"subject_did": agent.did, "credential_type": "AgentTrustCredential"})
     assert r.status_code == 200, r.text
-    r = await lab.client.get(f"/identity/verify/{agent.did}", headers=agent.headers)
+    r = await lab.client.get(f"/reputation/query/{agent.did}", headers=agent.headers)
     assert r.status_code == 200, r.text
 
 
@@ -518,8 +527,7 @@ async def test_the_scope_covers_every_route_that_costs_credits():
     assert not basic_version.FREE_SCOPE & basic_version.CHAIN_CALLS
     priced = {k for k, cost in ENDPOINT_COSTS.items() if cost}
     assert priced & basic_version.FREE_SCOPE == {
-        "GET /identity/verify/{did}", "GET /a2a/agent-card/{did}", "GET /reputation/query/{did}",
-        "POST /credentials/issue", "POST /credentials/verify"}
+        "GET /a2a/agent-card/{did}", "GET /reputation/query/{did}", "POST /credentials/issue"}
     assert "POST /enforce/check-with-evidence" not in known
 
 

@@ -210,12 +210,12 @@ def test_h1_ort_im_anderen_absatz_traegt_nicht():
 
 
 def test_h2_freie_aufrufe_mit_endpunkt_gehen_durch():
-    t = "A registered DID gets 60 free calls an hour on /identity/verify/{did}."
+    t = "A registered DID gets 60 free calls an hour on /reputation/query/{did}."
     assert stand(V.h2_zahl_ohne_messung(t)) == V.GRUEN
 
 
 def test_h2_falsche_zahl_freier_aufrufe_ist_rot():
-    t = "A registered DID gets 100 free calls an hour on /identity/verify/{did}."
+    t = "A registered DID gets 100 free calls an hour on /reputation/query/{did}."
     assert stand(V.h2_zahl_ohne_messung(t)) == V.ROT
 
 

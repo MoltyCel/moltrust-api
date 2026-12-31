@@ -1,6 +1,6 @@
 """Group A + B tests for credit_middleware after schema-alignment fix (V2.1 spec).
 
-Endpoint used throughout: GET /identity/verify/{did}, cost=1.
+Endpoint used in groups A and B: GET /reputation/query/{did}, cost=1.
 
 Group A (Tests 1-6) — single-request behavior matrix.
 Group B (Test 7) — concurrent-requests race-condition invariant.
@@ -18,7 +18,7 @@ async def test_smoke_paid_call_deducts(async_client, credit_test_agent):
     did, api_key = await credit_test_agent(balance=1000)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -73,7 +73,7 @@ async def test_deduct_insufficient_balance(async_client, credit_test_agent):
     did, api_key = await credit_test_agent(balance=0)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -121,7 +121,7 @@ async def test_deduct_unknown_did(async_client, credit_test_agent):
         await conn.execute("DELETE FROM credit_balances WHERE did = $1", did)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -154,7 +154,7 @@ async def test_ledger_consistency(async_client, credit_test_agent):
 
     for _ in range(5):
         resp = await async_client.get(
-            f"/identity/verify/{did}",
+            f"/reputation/query/{did}",
             headers={"X-API-Key": api_key},
         )
         assert resp.status_code < 400, f"unexpected {resp.status_code}: {resp.text[:120]}"
@@ -221,7 +221,7 @@ async def test_db_error_returns_500(async_client, credit_test_agent, monkeypatch
     monkeypatch.setattr(credits_mod, "resolve_endpoint_key", failing_resolve)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -260,7 +260,7 @@ async def test_error_body_no_balance_disclosure(async_client, credit_test_agent)
     did, api_key = await credit_test_agent(balance=0)
 
     resp = await async_client.get(
-        f"/identity/verify/{did}",
+        f"/reputation/query/{did}",
         headers={"X-API-Key": api_key},
     )
 
@@ -285,7 +285,7 @@ async def test_error_body_no_balance_disclosure(async_client, credit_test_agent)
 # Group B — Test 7 — concurrency invariant: N parallel requests respect balance
 # ---------------------------------------------------------------------------
 async def test_concurrent_deducts_respect_balance(async_client, credit_test_agent):
-    """Race-Test: balance=3, N=10 parallele GETs an /identity/verify/{did}.
+    """Race-Test: balance=3, N=10 parallele GETs an /reputation/query/{did}.
 
     Alle 10 Requests nutzen dieselbe DID + denselben api_key. Alle passieren den
     advisory Pre-Check (zum Zeitpunkt des Pre-Checks ist balance noch > 0). Im
@@ -312,7 +312,7 @@ async def test_concurrent_deducts_respect_balance(async_client, credit_test_agen
 
     coros = [
         async_client.get(
-            f"/identity/verify/{did}",
+            f"/reputation/query/{did}",
             headers={"X-API-Key": api_key},
         )
         for _ in range(10)
@@ -392,7 +392,7 @@ async def test_key_without_an_agent_is_401_and_names_both_ways_out(async_client)
     API_KEYS.add(api_key)
     try:
         resp = await async_client.get(
-            f"/identity/verify/did:moltrust:{_uuid.uuid4().hex[:16]}",
+            f"/reputation/query/did:moltrust:{_uuid.uuid4().hex[:16]}",
             headers={"X-API-Key": api_key},
         )
         assert resp.status_code == 401, f"expected 401, got {resp.status_code}"
@@ -727,3 +727,63 @@ def test_no_write_without_charge_invariant_is_catalogued():
     for table in ("sports_predictions", "compliance_assessments", "credit_transactions"):
         assert table in inv["abfrage"]["wert"]
     assert "api_refund" in inv["abfrage"]["wert"]
+
+
+# ---------------------------------------------------------------------------
+# Group D — verification costs nothing (ops VERIFIKATION-NULL-1231)
+# ---------------------------------------------------------------------------
+# Decision Lars, 31.12.2026: whoever only checks an agent, a credential or a
+# delegation pays nothing, with a key as without one, however many calls.
+# credit_test_agent starts with the hourly free calls spent and the monthly
+# floor claimed, so a price on one of these routes shows at once.
+
+_VERIFY_ROUTES = {
+    "GET /identity/verify/{did}": None,
+    "POST /credentials/verify": {"credential": {"id": "urn:tc:1"}},
+    "POST /delegation/verify": {"token": "tc.one.x"},
+}
+
+
+async def _verify(client, route, did, api_key):
+    method, path = route.split(" ")
+    return await client.request(method, path.replace("{did}", did),
+                                json=_VERIFY_ROUTES[route],
+                                headers={"X-API-Key": api_key})
+
+
+@pytest.mark.parametrize("balance", [0, 5])
+@pytest.mark.parametrize("route", _VERIFY_ROUTES)
+async def test_verification_takes_no_credits(
+        async_client, credit_test_agent, _write_route_rig, route, balance):
+    """Answered at balance 0, and a balance stays what it was."""
+    from app.main import db_pool
+
+    did, api_key = await credit_test_agent(balance=balance)
+    for _ in range(3):
+        resp = await _verify(async_client, route, did, api_key)
+        assert resp.status_code == 200, f"{route}: {resp.status_code} {resp.text[:200]}"
+
+    async with db_pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT balance FROM credit_balances WHERE did = $1", did) == balance
+        assert await conn.fetchval(
+            "SELECT count(*) FROM credit_transactions WHERE $1 IN (from_did, to_did)", did) == 0
+        assert await conn.fetchval(
+            "SELECT count(*) FROM insufficient_credit_events WHERE did = $1", did) == 0
+
+
+@pytest.mark.parametrize("route", _VERIFY_ROUTES)
+async def test_verification_keeps_its_rate_limit(
+        async_client, credit_test_agent, monkeypatch, route):
+    """30 calls a minute per caller address, with a key and credits as well."""
+    import app.main as m
+
+    did, api_key = await credit_test_agent(balance=1000)
+    monkeypatch.setattr(m.limiter, "enabled", True, raising=False)
+    m.limiter.reset()
+    try:
+        codes = [(await _verify(async_client, route, did, api_key)).status_code
+                 for _ in range(32)]
+    finally:
+        m.limiter.reset()
+    assert codes == [200] * 30 + [429] * 2
