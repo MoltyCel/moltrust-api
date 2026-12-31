@@ -111,8 +111,18 @@ def test_the_published_text_passes_the_precheck(runde):
     assert json.loads(body)["source"] == runde
 
 
-def test_the_first_round_has_a_text():
-    assert (ROOT / "config" / "rounds" / f"{R1}.txt").exists()
+def test_every_round_has_a_text():
+    assert [r for r in W.ROUNDS if not (ROOT / "config" / "rounds" / f"{r}.txt").exists()] == []
+
+
+@pytest.mark.parametrize("runde", W.ROUNDS[1:])
+def test_the_text_names_the_units_held_by_pending_entries(runde):
+    """agents-w01 showed unitsLeft 50 with 23 entries pending (31.12.2026). The
+    market stops once pending entries hold every unit, so unitsLeft alone
+    does not say whether an entry is still taken."""
+    text = (ROOT / "config" / "rounds" / f"{runde}.txt").read_text(encoding="utf-8")
+    assert "Once pendingCount has reached unitsLeft, the market takes no further entry" in text
+    assert "If unitsLeft is zero" not in text
 
 
 def test_the_precheck_is_red_without_the_second_day_or_with_another_source():
