@@ -26,6 +26,11 @@ herkunft: >
   was offered to Lars names a file, the file is there until it is 30 days old,
   and no file waits longer than 48 hours for the Mac. The 48 hours cover a
   night and a day with the Mac asleep. Before the first pickup nothing is filed
-  and the check is silent; submissions of our web forms are never filed. Exit 1
-  lists the finding. No autofix: the text of a mail that was
+  and the check is silent; submissions of our web forms are never filed.
+  31.12.2026: a mail with three carriage returns in its file was refused by the
+  Mac in every run, because the list named the checksum of the bytes and the
+  text went out with its line endings changed. The check would have said so
+  after 48 hours at the earliest, and only once the Mac had stopped asking. It
+  now compares the text of every file with the checksum in the list, so such a
+  file is a finding within the hour. Exit 1 lists the finding. No autofix: the text of a mail that was
   not filed has to be read from the mailbox again.
