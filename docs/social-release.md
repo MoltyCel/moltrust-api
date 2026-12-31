@@ -40,6 +40,20 @@ above the text. A day without a draft is normal: `Run done: no post, reason
 evidence_missing`. `scripts/check_post_evidence.py` watches this (invariant
 `c-daily-post-needs-evidence`, hourly).
 
+The market post of moltguard_v1 also keeps three rules (ops
+MOLTGUARD-POST-REGEL-1229, `agents/market_post_rules.py`). A draft that breaks one
+is refused with `reason market_post_rule`, and the program tries the next market:
+
+1. Next to a named running market there is no word about manipulation, collusion or
+   wash trading, not even a denial, and no mention of its traders. The post does not
+   say either that our scan flagged the market. Figures over several markets without
+   a name, and texts about a method, may use these words.
+2. No advice to people who trade: what to watch, check, buy or avoid.
+3. No MolTrust product in a post with a suspicion against a named third party.
+
+The rules read words. A suspicion in other words, or a third party named only by its
+plain name, passes them.
+
 A sentence that rearranges the words of a true fact into a false one passes the
 check. That is what Lars reads for.
 

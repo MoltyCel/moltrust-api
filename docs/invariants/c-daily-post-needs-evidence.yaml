@@ -25,3 +25,8 @@ herkunft: >
   drafts without being listed, and runs the two drafts of that time through the
   check, together with one that has to pass. Tests: tests/test_post_evidence.py,
   tests/test_daily_post_refused.py, tests/test_check_post_evidence.py.
+  Since ops MOLTGUARD-POST-REGEL-1229 (Lars 29.12.2026) the check also runs the
+  market draft of that time through the three rules of agents/market_post_rules.py
+  (no suspicion and no traders next to a named market, no advice, no product next
+  to a suspicion), checks that agents/moltguard.py asks them, and that a plain
+  reading of a market passes.
