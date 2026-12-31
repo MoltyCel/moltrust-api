@@ -100,7 +100,8 @@ def test_checking_costs_nothing_and_says_so_everywhere():
         operation = paths[path][method.lower()]
         assert "Costs no credits" in operation["description"], key
         assert "Idempotency-Key" not in [p["name"] for p in operation.get("parameters", [])], key
-    assert "checking is free" in FREE_TIER["boundary"].lower()
+    # Names the three, not "checking" at large: other reads still cost credits.
+    assert "verifying an agent, a credential or a delegation is free" in FREE_TIER["boundary"].lower()
 
 
 def test_no_priced_route_says_it_is_free():
