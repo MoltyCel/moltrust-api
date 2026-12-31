@@ -132,6 +132,8 @@ NUR_MESSBERICHT = {
 BLEIBT = {
     ("agent/ambassador.py", "check_milestones"): (
         1, "Asks Lars whether to post a manual X draft for the milestone."),
+    ("agents/moltguard.py", "_tell_no_report"): (
+        1, "No market post today because a market about war, deaths, attacks or health had no dated report; Lars asked to be told (ops TAGESPOST-SENSIBLE-MAERKTE-0101)."),
     ("agents/moltbook_drafts.py", "offer"): (
         1, "A reply draft with Send and Drop buttons; Lars decides."),
     ("agents/mail_agent.py", "anbieten"): (
