@@ -132,6 +132,8 @@ def test_handover_goes_to_the_coordination_issue_with_needs_chat():
 
     class Gh(MA.GitHub):
         def anfrage(self, methode, pfad, **kw):
+            if methode == "GET" and pfad.endswith("/issues"):      # the coordination issue, by label
+                return 200, [{"number": 31}]
             aufrufe.append((methode, pfad, kw.get("json_body")))
             return (201, {"html_url": "https://github.com/x/1#c"}) if pfad.endswith("/comments") else (200, [])
 

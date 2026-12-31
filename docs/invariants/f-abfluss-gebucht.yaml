@@ -1,0 +1,32 @@
+id: f-abfluss-gebucht
+titel: Every USDC transfer out of a governed wallet has its own row in pool_spend
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 600
+  # The last line is the exit code of the reconciliation, the lines before name
+  # each transfer without a booking. Exit 2 means one side could not be read.
+  wert: |
+    cd /home/moltstack/moltstack || { echo "UNREADABLE no checkout"; exit 0; }
+    out=$(timeout 540 ./venv/bin/python scripts/wallet_reconcile.py 2>&1); rc=$?
+    case "$rc" in 2|124) echo "UNREADABLE $(printf '%s\n' "$out" | tail -1 | cut -c1-200)"; exit 0 ;; esac
+    printf '%s\n' "$out" | grep -E '^ALARM|^  ohne Buchung|^  Betrag weicht ab' | head -20
+    echo "$rc"
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  23.12.2026 (ops GELD-ABGLEICH-1216). The weekly reconciliation compared two
+  sums. Booked transfers between our own wallets were in the book and not in
+  the chain total, so the book was ahead by a constant amount, and only a chain
+  that runs ahead raised the alarm. 1.17 USDC in 15 transfers since 21.09. had
+  no row of their own, and every run ended with exit 0. The script now pairs
+  each booking with its transfer (hash, EIP-3009 nonce or relay) and fails on
+  any transfer left over. This check runs it daily, because the weekly run
+  writes to a log file that nobody is told to read. The comparison is held by
+  tests/test_wallet_booking_match.py.

@@ -16,9 +16,11 @@ Direction 1 alone would call a deploy healthy that refuses everything. Direction
 together say the door is shut and the key opens it.
 
 Direction 2 is a real evaluation: the server writes one aae_evaluations row per
-run. It names the stored envelope moltrust:aae:v6-guard-probe, whose single
-constraint is an allowlist holding the API host, and it sends exactly that host,
-so the verdict is ALLOW and no run writes a violation row. A verdict other than
+run. It names the stored envelope moltrust:aae:v6-guard-probe-2, whose mandate
+holds one action and whose single constraint is an allowlist holding the API host.
+It sends exactly that action and that host, so the verdict is ALLOW and no run
+writes a violation row. The first envelope, moltrust:aae:v6-guard-probe, names no
+actions and is denied since ops FIX-EVALUATE-MANDAT-1230. A verdict other than
 ALLOW is therefore red here: it means the envelope is gone, expired or no longer
 matches, and every further run would log a violation against the probe DID. The
 envelope's validity ends on 2030-01-01; after that the guard turns red on
@@ -50,17 +52,19 @@ PATH = "/vc/aae/evaluate"
 PROBE_DID = "did:moltrust:a2f9415d27094890"
 KEY_FILE = os.path.expanduser("~/.moltrust_testdids/a2f9415d27094890.ed25519")
 COMPONENTS = ("@method", "@path", "x-moltrust-did", "content-digest")
-# The stored envelope this probe evaluates against, and the host its allowlist
-# holds. Sending that host is what turns the evaluation into an ALLOW.
-AAE_REF = "sha256:d2e7b99d884a741ae04d908a3c046429d3da8c7d2a0596d542e4dd7940c291e2"
-AAE_ID = "moltrust:aae:v6-guard-probe"
+# The stored envelope this probe evaluates against, the action its mandate names and
+# the host its allowlist holds. Sending both is what turns the evaluation into an ALLOW.
+AAE_REF = "sha256:6dd8208752dde28e61a4764f0b1efc314c8665d51079940ae1ff726dae2a2995"
+AAE_ID = "moltrust:aae:v6-guard-probe-2"
+PROBE_ACTION = "v6-guard-probe"
 PROBE_DOMAIN = "api.moltrust.ch"
 
 
 def body_for(did: str, nonce: str, *, domain: str = PROBE_DOMAIN) -> bytes:
     return json.dumps({"aae_ref": AAE_REF,
                        "action_context": {"agent_did": did, "nonce": nonce,
-                                          "vc_id": AAE_ID, "domain": domain}}).encode()
+                                          "vc_id": AAE_ID, "action": PROBE_ACTION,
+                                          "domain": domain}}).encode()
 
 
 def signed_headers(priv, did: str, path: str, body: bytes, *, created=None, nonce=None) -> dict:

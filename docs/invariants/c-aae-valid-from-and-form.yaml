@@ -1,5 +1,5 @@
 id: c-aae-valid-from-and-form
-titel: Ein AAE vor seinem validFrom oder mit falsch geformten Feldern wird beim Einreichen und Auswerten abgelehnt
+titel: Ein AAE vor seinem validFrom, ohne not_before oder not_after oder mit falsch geformten Feldern wird beim Einreichen und Auswerten abgelehnt
 kategorie: "C"
 tempo: daily
 abfrage:
@@ -39,5 +39,18 @@ herkunft: >
   und validity vorhanden sind, aber nicht ihre Form. Ein mandate als Text endete
   in einer unbehandelten Ausnahme (500), eine delegation als Text galt als nicht
   weitergegeben und wurde gespeichert. Beides ist jetzt 422 mit Grund.
-  Verhalten an den Endpunkten: tests/test_aae_valid_from.py, beide Proben fuer
-  diesen Pruefer: tests/test_check_aae_valid_from_and_form.py.
+
+  27.12.2026, FIX-AAE-VALIDITY-END-1227 (Beobachtung aus FIX-AAE-VALIDFROM-1225):
+  -03 §2.4 verlangt validity.not_before und validity.not_after. submit speicherte
+  einen AAE ohne Kette auch ohne sie, und evaluate uebersprang die fehlende
+  Grenze. Eine Vollmacht ohne not_after lief damit nie ab. Seitdem antwortet
+  submit 422, auch wenn eine Grenze kein RFC-3339-Zeitstempel mit Offset ist.
+  Bestand: evaluate antwortet fuer schon gespeicherte AAE ohne eine der Grenzen
+  DENY mit validity_bound_missing (Klasse O, der Agent hat sie nicht
+  weggelassen). Der Speicher ist nur anfuegbar und die Grenze steht in den
+  signierten Bytes, nachtragen kann sie also niemand: Der Inhaber laesst den AAE
+  unter neuer Kennung mit beiden Grenzen ausstellen.
+
+  Verhalten an den Endpunkten: tests/test_aae_valid_from.py und
+  tests/test_aae_validity_bounds.py, beide Proben fuer diesen Pruefer:
+  tests/test_check_aae_valid_from_and_form.py.

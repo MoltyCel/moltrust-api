@@ -1,0 +1,76 @@
+# Social posts wait for Lars
+
+Decision Lars, 26.12.2026 (ops SOCIAL-FREIGABE-1226): „kein automatisches Posten
+ohne meine Zustimmung“. No program and no session publishes a post, a reply or an
+article in a social channel without his release of that very text. This ends the
+standing permission of 08.10.2026 for the digest, the syndication, the weekly
+proof and the Ambassador.
+
+## The way of a post
+
+1. A program drafts a text and calls `social_drafts.offer()`. The draft is filed
+   in `data/social_drafts/<number>.json`, with its image beside it.
+2. Lars gets it on Telegram: channel, full text, image, and a line to copy:
+   `BEITRAG-3F9A0C71DE FREI`. With `WEG` instead of `FREI` the draft is dropped.
+3. `agents/reply_radar.py --consume` runs every five minutes, reads his answer
+   and calls `social_drafts.run()`, which posts the draft and reports the link.
+4. Without an answer the draft is void after seven days. A decided or void draft
+   is deleted after 60 days.
+
+LinkedIn drafts, Moltbook replies from `agents/moltbook_drafts.py` and X replies
+keep their buttons. A button carries a mark of the text above it, so a button
+under an old version posts nothing.
+
+## What a daily post needs before Lars sees it
+
+`agents/moltbook_poster.py` and `agents/moltguard.py` go through
+`post_evidence.offer()` (ops TAGESPOST-QUALITAET-1227). Each sentence names the
+facts it rests on. The draft is refused, and the log says why, when
+
+- a sentence has a number, a content word or a negation its facts do not have,
+- a sentence about MolTrust cites no fact about MolTrust,
+- a fact does not hold right now: the code or the live route is missing, the quote
+  is not at its source, the market reads differently on a second look,
+- `agents/voice_gate.py` finds something.
+
+The facts of the MolTrust post stand in `config/post_facts.json`. A new one about
+MolTrust needs its place in the code and a live route or answer. The market post
+is written by the program from one answer of the Gamma API. Lars gets the sources
+above the text. A day without a draft is normal: `Run done: no post, reason
+evidence_missing`. `scripts/check_post_evidence.py` watches this (invariant
+`c-daily-post-needs-evidence`, hourly).
+
+A sentence that rearranges the words of a true fact into a false one passes the
+check. That is what Lars reads for.
+
+## What stops a post
+
+The number is a digest of channels, texts, title, target, image and time. It is
+computed again right before the post. Nothing goes out when
+
+- there is no answer, or it does not read exactly like the line above,
+- the answer names another draft, or the draft was changed after Lars saw it,
+- the answer did not come from Lars in his chat, or came after seven days,
+- the draft file or the image cannot be read,
+- a run died while sending. It is reported and never repeated.
+
+Below that, every function that writes to a channel asks
+`social_release.refusal(channel, text)` before its request. It answers yes only
+inside `social_release.released()`, for that channel and that text.
+`scripts/check_social_release.py` finds a writer that does not ask, and a program
+that opens a release for itself (invariant `c-social-post-needs-release`, hourly).
+
+## Adding a writer
+
+Draft with `social_drafts.offer()`, add a publisher to `social_drafts.PUBLISHERS`
+if the channel is new, and ask `refusal()` in the function that sends. Upvotes on
+Moltbook publish no text and are not covered. dev.to and GitHub Discussions have
+no publisher: `scripts/devto_publish.sh --draft` uploads unpublished.
+
+## What „gepostet“ means on Moltbook
+
+Moltbook gives a new post an id and hides it until a challenge is answered.
+`app/social_drafts.py` therefore reads the post without a key
+(`lib/moltbook_visible.py`) and reports it as posted only when its
+`verification_status` is `verified` and it is neither deleted nor marked as
+spam. Otherwise Lars reads why, with the link, and there is no second attempt.

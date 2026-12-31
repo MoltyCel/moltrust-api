@@ -33,7 +33,7 @@ from app.enforcement.jws_common import (
     split_kid,
 )
 from app.enforcement.delegation_chain import (
-    DelegationChainError, _parse_rfc3339, verify_delegation_chain,
+    DelegationChainError, _parse_rfc3339, constraint_list, verify_delegation_chain,
 )
 from app.enforcement.did_key import KeyResolutionError, require_current_key
 from app.enforcement.subject_binding import SubjectBindingError, verify_subject_binding
@@ -66,8 +66,7 @@ async def _resolve_moltrust_ed25519(signing_did: str, kid: str, conn) -> bytes:
         raise AcceptanceError(f"signing DID: {e}")
 
 
-_MEMBER_TYPES = (("mandate", dict, "an object"), ("constraints", list, "an array"),
-                 ("validity", dict, "an object"))
+_MEMBER_TYPES = (("mandate", dict, "an object"), ("validity", dict, "an object"))
 
 
 def _require_member_types(aae: dict) -> None:
@@ -153,6 +152,10 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     if not isinstance(aae, dict) or not all(k in aae for k in ("mandate", "constraints", "validity")):
         raise AcceptanceError("credentialSubject.aae must contain mandate, constraints, validity")
     _require_member_types(aae)
+    try:  # an array from here on; payload_bytes keeps the form that was signed
+        aae["constraints"] = constraint_list(aae["constraints"])
+    except DelegationChainError as e:
+        raise AcceptanceError(f"credentialSubject.{e}")
 
     # --- signing-authority: the signing DID MUST equal the VC issuer. A delegated AAE
     # narrows this further in Step 9, where both must also equal delegator_did. ---
@@ -162,18 +165,34 @@ async def _verify_envelope_core(aae_jws: str, conn) -> tuple[dict, str, bytes, s
     return vc, signing_did, payload_bytes, issuer_trust_tier
 
 
+def _require_timestamp(vc: dict, value, name: str) -> None:
+    """Anything but a timestamp is a rejection: nobody could say whether it has been
+    reached."""
+    try:
+        _parse_rfc3339(value, name)
+    except DelegationChainError as e:
+        raise AcceptanceError(f"AAE {vc['id']}: {e}")
+    except OverflowError:  # year 1 or 9999 with an offset that leaves the calendar
+        raise AcceptanceError(f"AAE {vc['id']}: {name} is out of range")
+
+
+def _require_bounds(vc: dict) -> None:
+    """validity.not_before and validity.not_after, both REQUIRED (§2.4). Without an end an
+    authorization never ends. null counts as absent. The ancestors of a delegated AAE are
+    held to the same in the Step 9 walk, which compares their windows."""
+    validity = vc["credentialSubject"]["aae"]["validity"]
+    for name in ("not_before", "not_after"):
+        if validity.get(name) is None:
+            raise AcceptanceError(f"AAE {vc['id']}: validity.{name} is required")
+        _require_timestamp(vc, validity[name], f"validity.{name}")
+
+
 def _valid_from(vc: dict) -> str | None:
     """The validFrom of the credential (§2.4), None when it carries none. null counts as
-    absent, as in envelope_proof.py. Anything but a timestamp is a rejection: nobody
-    could say whether it has been reached."""
+    absent, as in envelope_proof.py."""
     value = vc.get("validFrom")
     if value is not None:
-        try:
-            _parse_rfc3339(value, "validFrom")
-        except DelegationChainError as e:
-            raise AcceptanceError(f"AAE {vc['id']}: {e}")
-        except OverflowError:  # year 1 or 9999 with an offset that leaves the calendar
-            raise AcceptanceError(f"AAE {vc['id']}: validFrom is out of range")
+        _require_timestamp(vc, value, "validFrom")
     return value
 
 
@@ -199,7 +218,8 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
     Returns the verified envelope fields (incl. raw_canonical = exact signed bytes,
     issuer_trust_tier) on success; raises AcceptanceError (fail-closed) on any failure.
 
-    SCOPE: the validity window (§5 Step 3), single_use (Step 5), action and constraint
+    SCOPE: both bounds of the validity window have to be there and readable; comparing them
+    with the clock (§5 Step 3), single_use (Step 5), action and constraint
     evaluation (Step 6+7) are enforced by the Evaluator at evaluate-time, and so is the
     revocation status (Step 8) of the presented AAE. The status of the ancestors is not
     asked here, because this function holds a database connection: `ancestors` lists what
@@ -212,7 +232,9 @@ async def verify_aae_jws(aae_jws: str, conn, *, subject_challenge_jws: str | Non
     vc, signing_did, payload_bytes, issuer_trust_tier = await _verify_envelope_core(aae_jws, conn)
     cs = vc["credentialSubject"]
     aae = cs["aae"]
-    valid_from = _valid_from(vc)  # before Step 4: a form error does not cost the nonce
+    # Both before Step 4: a form error does not cost the nonce.
+    _require_bounds(vc)
+    valid_from = _valid_from(vc)
 
     # --- Step 4: subject-binding challenge-response (holder proof-of-possession) ---
     if not isinstance(subject_challenge_jws, str) or not subject_challenge_jws:

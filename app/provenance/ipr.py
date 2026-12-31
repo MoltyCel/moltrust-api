@@ -9,6 +9,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import jcs
@@ -62,6 +63,9 @@ CREATE TABLE IF NOT EXISTS interaction_proof_records (
 -- Set at intake once agent_signature verified against the agent's registered
 -- key. NULL on rows from before the check: those were never verified.
 ALTER TABLE interaction_proof_records ADD COLUMN IF NOT EXISTS signature_verified_at TIMESTAMPTZ;
+-- produced_at as the agent wrote it. The signature covers that spelling, and
+-- TIMESTAMPTZ keeps the instant only.
+ALTER TABLE interaction_proof_records ADD COLUMN IF NOT EXISTS produced_at_signed TEXT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ipr_agent_output
   ON interaction_proof_records(agent_did, output_hash);
@@ -76,9 +80,15 @@ CREATE INDEX IF NOT EXISTS idx_ipr_failed
 """
 
 
+# The guard on the leaf fields of a record that was anchored.
+ONCE_ANCHORED_SQL = Path(__file__).resolve().parents[1] / "sql" / "ipr_once_anchored.sql"
+
+
 async def ensure_table(conn):
     """Create the IPR table if it doesn't exist."""
     await conn.execute(ENSURE_TABLE_SQL)
+    # On its own: a guard that cannot be replaced must not take the columns with it.
+    await conn.execute(ONCE_ANCHORED_SQL.read_text(encoding="utf-8"))
 
 
 # --- JCS Canonical Payload ---
@@ -151,6 +161,57 @@ def verify_agent_signature(data: dict, produced_at_as_sent: str, public_key_hex:
             "agent_signature does not verify: Ed25519 over the JCS payload (aae_ref, agent_did, "
             "confidence, confidence_basis, output_hash, output_type, produced_at, schema_version, "
             "source_hashes sorted) with the agent's registered key")
+
+
+def _produced_at_spellings(record: dict) -> list[str]:
+    """produced_at in the spelling the agent signed. Empty when the stored
+    spelling names another instant than the record's produced_at.
+
+    A record without a stored spelling (from before the column) is tried in the
+    usual UTC spellings of its instant; the signature decides."""
+    at = datetime.fromisoformat(record["produced_at"])
+    sent = record.get("produced_at_signed")
+    if sent is not None:
+        try:
+            return [sent] if datetime.fromisoformat(sent.replace("Z", "+00:00")) == at else []
+        except ValueError:
+            return []
+    forms = {at.isoformat(timespec=t) for t in ("auto", "milliseconds", "microseconds")}
+    same = sorted(f for f in forms if datetime.fromisoformat(f) == at)
+    return same + [f.replace("+00:00", "Z") for f in same]
+
+
+async def signing_keys(conn, record: dict) -> list[str]:
+    """The keys agent_signature may be by: the agent's registered key, and a
+    key retired since the record was taken in."""
+    if not record.get("signature_verified_at"):
+        return []
+    rows = await conn.fetch(
+        """SELECT public_key_hex FROM agents
+            WHERE did = $1 AND public_key_hex IS NOT NULL
+           UNION
+           SELECT h.public_key_hex FROM agent_key_history h
+             JOIN interaction_proof_records r ON r.agent_did = h.did
+            WHERE r.id = $2 AND h.revoked_at >= r.signature_verified_at""",
+        record["agent_did"], parse_ipr_id(record["id"]))
+    return [r["public_key_hex"] for r in rows]
+
+
+def signature_covers_record(record: dict, keys: list[str]) -> bool:
+    """Does agent_signature verify over the record's fields as they are now?
+
+    Only for a record whose signature was checked at intake: one from before
+    that check stays unverified."""
+    if not record.get("signature_verified_at"):
+        return False
+    for sent in _produced_at_spellings(record):
+        for key in keys:
+            try:
+                verify_agent_signature(record, sent, key)
+                return True
+            except SignatureRefused:
+                continue
+    return False
 
 
 def compute_payload_hash(data: dict) -> str:
@@ -256,6 +317,7 @@ def validate_ipr_input(data: dict) -> dict:
         "aae_ref": aae_ref,
         "agent_signature": sig,
         "produced_at": datetime.fromisoformat(produced_at.replace("Z", "+00:00")) if isinstance(produced_at, str) else produced_at,
+        "produced_at_signed": produced_at,
     }
 
 
@@ -282,14 +344,16 @@ async def insert_ipr(conn, data: dict) -> dict:
         """INSERT INTO interaction_proof_records
            (id, schema_version, agent_did, output_hash, output_type,
             source_hashes, source_refs, confidence, confidence_basis,
-            aae_ref, agent_signature, produced_at, signature_verified_at)
+            aae_ref, agent_signature, produced_at, signature_verified_at,
+            produced_at_signed)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                   CASE WHEN $13 THEN now() END)""",
+                   CASE WHEN $13 THEN now() END, $14)""",
         ipr_id, SCHEMA_VERSION, data["agent_did"], data["output_hash"],
         data["output_type"], json.dumps(data["source_hashes"]),
         json.dumps(data["source_refs"]), data["confidence"],
         data["confidence_basis"], data["aae_ref"], data["agent_signature"],
         data["produced_at"], bool(data.get("signature_verified")),
+        data.get("produced_at_signed"),
     )
     return {
         "ipr_id": str(ipr_id),

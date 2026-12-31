@@ -1,0 +1,64 @@
+id: c-signature-spelling-named
+titel: The registration challenge names both spellings, and a signature in hex is refused with that reason
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # One challenge, then one refused call each to register-pop and signup-did. The
+  # signature is 64 fixed bytes in hex and belongs to no key, so it can never
+  # verify and nothing is written. A 429 or no answer is UNREADABLE, not green.
+  # /identity/first-key and /identity/rotate-key need an API key;
+  # tests/test_signature_spelling.py covers them.
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I -c '
+    import hashlib, json, sys, urllib.error, urllib.request
+    api = "https://api.moltrust.ch"
+    def call(route, body=None):
+        req = urllib.request.Request(api + route, json.dumps(body).encode() if body else None,
+                                     {"Content-Type": "application/json",
+                                      "User-Agent": "moltrust-selftest/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                print("UNREADABLE %s: %d" % (route, e.code))
+                sys.exit(2)
+            return e.code, json.load(e)
+        except OSError as e:
+            print("UNREADABLE %s: %s" % (route, type(e).__name__))
+            sys.exit(2)
+    bad = 0
+    status, ch = call("/identity/register-challenge")
+    spelling = ch.get("encoding") or {}
+    if not (str(spelling.get("public_key")).startswith("hex")
+            and str(spelling.get("signature")).startswith("base64url")):
+        bad += 1
+        print("register-challenge does not name both spellings")
+    seed, bits, n = ch["pow"]["seed"], ch["pow"]["difficulty_bits"], 0
+    while int.from_bytes(hashlib.sha256((seed + "%x" % n).encode()).digest(), "big") >> (256 - bits):
+        n += 1
+    body = {"public_key": "00" * 32, "challenge": ch["challenge"], "signature": "ab" * 64,
+            "pow_nonce": "%x" % n}
+    for route, extra in (("/identity/register-pop", {"display_name": "selftest", "platform": "test"}),
+                         ("/auth/signup-did", {})):
+        status, answer = call(route, {**body, **extra})
+        detail = str(answer.get("detail"))
+        if status not in (400, 401) or "base64url" not in detail or "hex" not in detail:
+            bad += 1
+            print("%s answered %d without the reason" % (route, status))
+    print(bad)
+    '
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops EINSTIEG-UMSETZUNG-1225, found in EINSTIEG-STRATEGIE-1223). In
+  the discovery test of 23.12.2026 all six model runs that registered with a key
+  of their own failed first on the spelling: public_key is hex, signature is
+  base64url, and only the OpenAPI document said so. A signature in hex is valid
+  base64url of 96 other bytes, so the answer was "signature does not verify" and
+  the caller looked for the mistake in the key.

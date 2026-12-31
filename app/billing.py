@@ -22,8 +22,10 @@ from datetime import datetime, timezone
 import stripe
 from fastapi import APIRouter, HTTPException, Request, Header
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import EmailStr, Field
 from typing import Optional
+
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 from app.credits import grant_credits, ensure_balance_row
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
@@ -885,6 +887,9 @@ async def _upsert_subscription(conn, sub: dict, active: bool):
         referral_source,
         _sub_quantity(sub),
     )
+    if active and payer_ref and tier in ("base", "scale"):
+        from app.accounts import link_buyer
+        await link_buyer(conn, payer_ref)
     from app import subscriptions as _subs
     await _subs.record_status(conn, sub)
     logger.info(

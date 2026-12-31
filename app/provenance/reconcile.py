@@ -6,6 +6,7 @@ A. DB says 'anchored' but TX not on chain
 B. DB says 'pending' but TX already on chain
 C. Merkle proof doesn't verify
 """
+import asyncio
 import json
 from typing import Optional
 
@@ -31,6 +32,14 @@ def _proof_root(merkle_proof) -> Optional[str]:
             return None
     root = merkle_proof.get("root") if isinstance(merkle_proof, dict) else None
     return root if isinstance(root, str) and root else None
+
+
+async def record_chain_status(record: dict) -> str:
+    """Does the record's anchor transaction carry the root its proof leads to?
+    The answers of _check_tx_on_chain; 'not_found' without a transaction."""
+    if not record.get("anchor_tx"):
+        return "not_found"
+    return await _check_tx_on_chain(record["anchor_tx"], _proof_root(record.get("merkle_proof")))
 
 
 async def check_ipr_status(conn, ipr_id: str) -> dict:
@@ -166,6 +175,11 @@ async def _check_tx_on_chain(tx_hash: str, expected_root: Optional[str]) -> str:
     transaction confirmed any record (K6-19), and a missing BASE_RPC fell back
     to the public node.
     """
+    # web3 blocks; in a thread a slow node holds up this answer and no other.
+    return await asyncio.to_thread(_read_anchor, tx_hash, expected_root)
+
+
+def _read_anchor(tx_hash: str, expected_root: Optional[str]) -> str:
     from app.base_rpc import BaseRpcNotConfigured, base_rpc_url
     try:
         url = base_rpc_url()
@@ -173,7 +187,9 @@ async def _check_tx_on_chain(tx_hash: str, expected_root: Optional[str]) -> str:
         return "unknown"
     try:
         from web3 import Web3
-        w3 = Web3(Web3.HTTPProvider(url))
+        # One try of ten seconds: a caller is waiting, and 'unknown' is an answer.
+        w3 = Web3(Web3.HTTPProvider(url, request_kwargs={"timeout": 10},
+                                    exception_retry_configuration=None))
         receipt = w3.eth.get_transaction_receipt(tx_hash)
         if not receipt or receipt.status != 1:
             return "not_found"

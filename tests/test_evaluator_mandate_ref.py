@@ -24,6 +24,8 @@ from app.enforcement.verdict_sign import verify_verdict
 
 DB = dict(host="localhost", database=os.getenv("DB_NAME", "moltstack"), user="moltstack")
 AGENT = "did:moltrust:test_v5_agent"
+# validity needs both bounds (draft -03 §2.4); a test names only what it is about.
+WINDOW = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2098-01-01T00:00:00Z"}
 RL_ONE = [{"type": "rate_limit", "value": 1, "window": "PT1H", "required": True}]
 
 
@@ -40,13 +42,14 @@ async def tx_conn():
 
 
 async def _envelope(conn, *, constraints, validity):
-    raw = json.dumps({"id": uuid.uuid4().hex}).encode()
+    raw = json.dumps({"id": uuid.uuid4().hex, "credentialSubject": {"id": AGENT}}).encode()
     return await conn.fetchval(
         "INSERT INTO aae_envelopes (aae_id, issuer_did, envelope_signature, mandate_scope, "
         "constraints, validity, scope_canonical, aae_version, taxonomy_version, raw_canonical) "
-        "VALUES ($1,'did:moltrust:test_issuer','sig','{}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
+        "VALUES ($1,'did:moltrust:test_issuer','sig','{\"actions\": [\"pay\"]}'::jsonb,$2::jsonb,$3::jsonb,$4,'1.0','1.0',$5) "
         "RETURNING aae_ref",
-        f"test:vc:v5{uuid.uuid4().hex[:10]}", json.dumps(constraints), json.dumps(validity),
+        f"test:vc:v5{uuid.uuid4().hex[:10]}", json.dumps(constraints),
+        json.dumps({**WINDOW, **validity}),
         b"scope-" + raw, raw)
 
 
@@ -56,7 +59,7 @@ def _foreign_ref() -> str:
 
 def _ctx(**kw):
     """An action_context WITHOUT aae_ref unless the test puts one in."""
-    base = {"agent_did": AGENT, "vc_id": "vc1", "nonce": uuid.uuid4().hex}
+    base = {"agent_did": AGENT, "vc_id": "vc1", "action": "pay", "nonce": uuid.uuid4().hex}
     base.update(kw)
     return base
 
@@ -128,6 +131,7 @@ async def test_inputs_mark_established_and_asserted(tx_conn):
     assert res["inputs"] == {
         "aae_ref": E,
         "action_context.aae_ref": A,
+        "action_context.action": A,
         "action_context.agent_did": E,
         "action_context.currency": A,
         "action_context.domain": A,
@@ -171,5 +175,5 @@ async def test_inputs_are_signed_and_stored(tx_conn):
         {"aae_ref": "established", "action_context.agent_did": "asserted"}]
     # a changed provenance breaks the signature like any other change to the record
     forged = json.loads(json.dumps(res["record"]))
-    forged["evaluations"][0]["inputs"]["action_context.agent_did"] = "established"
+    _one(forged, "rate_limit")["inputs"]["action_context.agent_did"] = "established"
     assert not verify_verdict(forged, res["verdict_signature"])

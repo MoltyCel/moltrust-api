@@ -38,6 +38,7 @@ import functools
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import time
 
@@ -146,6 +147,24 @@ def normalise_public_key(value: str) -> str:
     return v.lower()
 
 
+_HEX_SIGNATURE = re.compile(r"(?:0x)?[0-9a-f]{128}", re.IGNORECASE)
+
+
+def hex_signature_problem(signature: str) -> str | None:
+    """Why a signature sent in hex cannot verify, or None for any other.
+
+    128 hex characters are valid base64url as well: they decode to 96 bytes, and
+    the caller read "signature does not verify". All six model runs of the
+    discovery test of 2026-12-23 that used their own key went that way, because
+    public_key is hex, and looked for the mistake in the key. A signature in
+    base64url has 86 characters, so no valid one is refused here.
+    """
+    if _HEX_SIGNATURE.fullmatch((signature or "").strip()):
+        return ("signature is in hex; send the same 64 bytes as base64url without padding "
+                "(86 characters). Only public_key is hex.")
+    return None
+
+
 def verify_pop(public_key_hex: str, challenge: str, signature_b64url: str) -> tuple[bool, str]:
     """Verify an Ed25519 signature over `challenge` by `public_key_hex`.
 
@@ -158,6 +177,9 @@ def verify_pop(public_key_hex: str, challenge: str, signature_b64url: str) -> tu
         return False, "public_key must be hex"
     if len(pk_raw) != 32:
         return False, "public_key must be a 32-byte Ed25519 key (64 hex chars)"
+    problem = hex_signature_problem(signature_b64url)
+    if problem:
+        return False, problem
     try:
         sig = _b64url_decode(signature_b64url.strip())
     except Exception:

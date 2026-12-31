@@ -74,7 +74,7 @@ def psql(sql: str, **params) -> list[list[str]]:
     for name, value in params.items():
         binds += ["-v", f"{name}={value}"]
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-F", "\t", "-t", *binds, "-f", "-"],
         input=sql, capture_output=True, text=True, timeout=120)
     if out.returncode:

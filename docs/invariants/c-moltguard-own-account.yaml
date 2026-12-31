@@ -26,4 +26,7 @@ herkunft: >
   reports it afterwards. Once it exists, the check compares account, role, rights,
   file modes and MoltGuard's own copy of the payment address every day. Account,
   unit and grants live on the host, so only the host can answer. The code side is
-  held by src/invariants/db-role.test.ts in moltguard.
+  held by src/invariants/db-role.test.ts in moltguard. 28.12.2026 (ops
+  SALESGUARD-DOMAIN-NACHWEIS-1223): the check read only grants on one line and
+  reported three rights on brands that the role file does grant. It now reads
+  grants over several lines and is UNREADABLE when it cannot read one.

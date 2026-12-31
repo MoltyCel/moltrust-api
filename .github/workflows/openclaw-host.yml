@@ -71,3 +71,29 @@ jobs:
           tgz=$(ls "$RUNNER_TEMP"/pack/*.tgz)
           node moltrust-openclaw-v2/tests/host/host-lab.mjs \
             "$RUNNER_TEMP/host/node_modules/openclaw" "npm-pack:$tgz" "$RUNNER_TEMP/state"
+
+  # The short command, `openclaw plugins install @moltrust/openclaw-plugin`,
+  # against the release that is live on ClawHub (ops CLAWHUB-PLUGIN-1223). It
+  # tests the published release, not the change in a pull request. It runs there
+  # as well because a change to host-lab.mjs or to this file can break it. It is
+  # not a required check: ClawHub being down must not hold up a merge.
+  clawhub:
+    name: short install name from ClawHub
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: install the host
+        run: |
+          mkdir -p "$RUNNER_TEMP/host" && cd "$RUNNER_TEMP/host"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund openclaw@latest
+      - name: run the gate inside the gateway
+        run: |
+          node moltrust-openclaw-v2/tests/host/host-lab.mjs \
+            "$RUNNER_TEMP/host/node_modules/openclaw" "@moltrust/openclaw-plugin" "$RUNNER_TEMP/state"

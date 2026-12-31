@@ -1,0 +1,30 @@
+id: c-ads-http-error-named
+titel: ads_check names the plan limit or outage, not a verdict that does not recompute
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Runs the regression test against the deployed checkout. A mock transport
+  # answers 402 and 503; no running service is called and no verdict is counted.
+  # The last test is the silence probe: a server PERMIT still allows.
+  wert: |
+    cd /home/moltstack/moltstack/sdk/python && \
+    /home/moltstack/moltstack/venv/bin/python -m pytest -q -p no:cacheprovider -o pythonpath=src \
+      tests/test_adapter_amazon_ads_http_error.py >/tmp/inv-ads-http-error-named.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-ads-http-error-named.out; echo "ads-http-error-named-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "ads-http-error-named-rc=0"
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  25.12.2026 (ops FIX-ADS-GRUND-1223). When /enforce/check answered 402 because
+  the plan limit was reached, ads_check said "server verdict DENY does not
+  recompute (local PERMIT)". The client turns an HTTP error into a local DENY,
+  and AmazonAdsGuard.decide compared that DENY with the local recompute as if
+  the server had given it. The call was blocked, for a reason that points at a
+  wrong verdict instead of the plan. The same happened on 503 and on a failed
+  connection. The MCP tool itself is covered by
+  tests/test_ads_mcp_tools.py::test_run_check_names_the_http_error in CI.

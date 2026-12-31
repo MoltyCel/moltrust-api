@@ -7,13 +7,21 @@ abfrage:
   # Keys are minted as "mt_" + 32 hex characters (app/main.py,
   # app/usage_register.py). Quotes in docs keep the prefix only (mt_859040…).
   # Reads the deployed checkout; a value is never printed, only the count and
-  # the file names.
+  # where it stands (file:line).
+  #
+  # Two values are exempt, each spelled out in full: all zeros, and the counting
+  # pattern 00 11 22 … ff, the test vector shared with moltguard. Exempt by value
+  # and not by path, so a real key in tests/ still counts. A new test vector
+  # takes one of these two.
   wert: |
     co="$HOME/moltstack"
     if ! git -C "$co" rev-parse HEAD >/dev/null 2>&1; then echo "UNREADABLE: kein Checkout unter $co"; exit 0; fi
-    hits=$(git -C "$co" grep -IlE 'mt_[0-9a-fA-F]{32}' HEAD -- . | sed 's/^HEAD://' | tr '\n' ' ')
-    n=$(git -C "$co" grep -IoE 'mt_[0-9a-fA-F]{32}' HEAD -- . | grep -vcE ':mt_0{32}$')
-    echo "key-shaped=$n; files: ${hits:-none}"
+    all=$(git -C "$co" grep -InoE 'mt_[0-9a-fA-F]{32}' HEAD -- .); rc=$?
+    # 1 is "no match"; anything above is a search that did not finish.
+    if [ "$rc" -gt 1 ]; then echo "UNREADABLE: git grep endet mit Exit $rc"; exit 0; fi
+    at=$(printf '%s\n' "$all" | grep -vE '(^|:mt_(0{32}|00112233445566778899aabbccddeeff))$' | sed -E 's/^HEAD://; s/:mt_[0-9a-fA-F]{32}$//')
+    n=$(printf '%s' "$at" | grep -c '')
+    echo "key-shaped=$n; at: $(printf '%s' "${at:-none}" | tr '\n' ' ')"
 erwartung:
   operator: contains
   wert: "key-shaped=0;"
@@ -27,3 +35,10 @@ herkunft: >
   partner's own public comment). The key was deactivated on 17.12.2026 and the
   quote cut to its prefix (moltrust-api#1203); history was not rewritten. This
   check fails when a key-shaped string lands in the deployed tree again.
+
+  28.12.2026 (ops FIX-API-KEY-IM-REPO-1228): red on a false alarm. The only hit
+  was the counting pattern in tests/test_api_key_storage.py, in the tree since
+  moltrust-api#1297 (23.12.2026); nobody was issued it and the API refuses it.
+  It is exempt now. The same change closes a gap the other way: a git grep that
+  failed was read as "no key". Both probes, and the run over this repository
+  before a merge: tests/test_no_api_key_in_repo.py.

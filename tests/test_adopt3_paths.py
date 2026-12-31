@@ -236,6 +236,7 @@ class TestAgentMe:
 
     def test_no_key_is_401_unknown_key_403(self, monkeypatch):
         monkeypatch.setattr(main, "db_pool", None)
+        monkeypatch.setattr(main, "_api_keys_loaded", True)
         assert _client().get("/agent/me").status_code == 401
         assert _client().get("/agent/me", headers={"X-API-Key": "nope"}).status_code == 403
 

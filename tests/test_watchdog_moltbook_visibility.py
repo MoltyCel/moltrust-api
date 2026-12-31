@@ -20,6 +20,7 @@ import pytest
 
 from agents import watchdog as wd
 from app import meldungsarten as MA, notify
+from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 7, 6, 39, tzinfo=UTC)

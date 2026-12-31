@@ -69,8 +69,9 @@ def test_both_parts_go_through_the_scan_as_a_thread(run_digest_source):
 
 
 def test_the_thread_is_posted_as_a_reply_chain(run_digest_source):
-    assert "x_post.post_thread([hook, body]" in run_digest_source
-    assert "x_post.post(tweet" not in run_digest_source
+    # As one draft of two parts; app/social_drafts.py posts them as a thread.
+    assert '"digest", ["x"], [hook, body]' in run_digest_source
+    assert "x_post.post" not in run_digest_source
 
 
 # ---------------------------------------------------------------------------

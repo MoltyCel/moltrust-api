@@ -651,6 +651,8 @@ def test_look_back_offers_only_sofort_on_its_own(root):
     _lauf(Imap(uidnext=21, mails={6: roh(mid="<s-1@x.org>")}),
           modell=Modell(prioritaet="sofort"), anbieten_fn=lambda x: angeboten.append(x) or True)
     assert len(angeboten) == 1
+    with MA._vorschlaege_gesperrt() as d:       # what anbieten() records
+        d[angeboten[0]]["status"] = "offen"
     _stand_ohne_rueckblick(root)
     _lauf(Imap(uidnext=21, mails={7: roh(mid="<s-2@x.org>")}),
           modell=Modell(prioritaet="Woche"), anbieten_fn=lambda x: angeboten.append(x) or True)
@@ -756,7 +758,7 @@ def test_scan_reads_the_draft_without_closing_and_signature():
     gesehen = []
     v = MA.verarbeiten(mail(), modell=Modell(antwort=entwurf), kb={}, vor=[],
                        scan=lambda t: gesehen.append(t) or scan_pass(t))
-    assert gesehen == ["Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."]
+    assert set(gesehen) == {"Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."}
     assert v["entwurf"].endswith("Lars Kroehl\nMolTrust")      # the mail keeps its signature
 
 

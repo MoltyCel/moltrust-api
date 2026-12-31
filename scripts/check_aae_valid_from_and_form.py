@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""An AAE is refused before its validFrom and with a member of the wrong JSON type.
+"""An AAE is refused before its validFrom, without both bounds of its validity window and
+with a member of the wrong JSON type.
 
 draft-kroehl-agentic-trust-aae-03 §2.4, §5 steps 2 and 9. Until ops
 FIX-AAE-VALIDFROM-1225 POST /vc/aae/submit and POST /vc/aae/evaluate read only
 validity.not_before, and submit did not look at the type of mandate, validity and
-delegation. Two halves, neither needs a database or the network:
+delegation. Until ops FIX-AAE-VALIDITY-END-1227 an AAE that is not delegated was stored
+without validity.not_before or validity.not_after and allowed, without not_after for
+ever. Two halves, neither needs a database or the network:
 
 - Behaviour: a chain of two envelopes, signed with a key made here, goes through the
   acceptance gate and the comparison submit answers with; only the registry lookup and
   the holder's challenge are replaced. The functions evaluate runs get a stored envelope
   and the recorded ancestors. Each case has its expected answer, the last ones are silent.
 - Wiring, read from the source (AST): POST /vc/aae/submit acts on the denial before
-  persist_envelope; evaluate_envelope reads the validFrom of the stored envelope and of
-  its ancestors.
+  persist_envelope; evaluate_envelope reads the window and the validFrom of the stored
+  envelope and the validFrom of its ancestors.
 
 Prints one line per finding and the count last, which is what scripts/selftest.py
 reads. Exit 0 with none, 1 with some, 2 when a source cannot be read.
@@ -52,6 +55,14 @@ def _valid_from(value):
     return lambda vc: vc.__setitem__("validFrom", value)
 
 
+def _root(**validity):
+    """Not delegated, with this window: in a chain the walk asks for the bounds as well."""
+    def change(vc):
+        del _aae(vc)["mandate"]["delegation"]
+        _aae(vc)["validity"] = validity
+    return change
+
+
 # (case, change to the parent, change to the presented AAE, expected code or REJECTED)
 SUBMIT = (
     ("presented AAE before its validFrom", None, _valid_from(FUTURE), "valid_from_in_future"),
@@ -63,6 +74,11 @@ SUBMIT = (
     ("delegation is a string", None, _delegation(A), REJECTED),
     ("mandate of the parent is a string", _set("mandate", "read"), None, REJECTED),
     ("delegation of the parent has no depth", _delegation({"delegator_did": A}), None, REJECTED),
+    ("no not_after", None, _root(not_before=PAST), REJECTED),
+    ("no not_before", None, _root(not_after=FUTURE), REJECTED),
+    ("not_after is null", None, _root(not_before=PAST, not_after=None), REJECTED),
+    ("not_after is no timestamp", None, _root(not_before=PAST, not_after="never"), REJECTED),
+    ("both bounds", None, _root(not_before=PAST, not_after=FUTURE), None),
     ("validFrom has passed", _valid_from(PAST), _valid_from(PAST), None),
     ("no validFrom", None, None, None),
 )
@@ -80,6 +96,14 @@ EVALUATE = (
     ("stored chain whose validFrom has passed", json.dumps({"validFrom": PAST}).encode(),
      [{**RECORD, "valid_from": PAST}], []),
     ("stored chain without validFrom", b"{}", [{**RECORD, "valid_from": None}], []),
+)
+
+# (case, stored validity, expected code of the denial, None for an allowed one)
+WINDOWS = (
+    ("stored AAE without not_after", {"not_before": PAST}, "validity_bound_missing"),
+    ("stored AAE without not_before", {"not_after": FUTURE}, "validity_bound_missing"),
+    ("stored AAE without a window", {}, "validity_bound_missing"),
+    ("stored AAE with both bounds", {"not_before": PAST, "not_after": FUTURE}, None),
 )
 
 
@@ -148,6 +172,11 @@ def behaviour() -> list[str]:
         got = [v["code"] for v in verdicts if v and v["verdict"] == "DENY"]
         if got != expected:
             out.append(f"evaluate, {name}: {got}, expected {expected}")
+    for name, validity, expected in WINDOWS:
+        v = evaluator._eval_validity_window(validity, now)
+        got = (v["code"] or v["reason"]) if v and v["verdict"] == "DENY" else None
+        if got != expected:
+            out.append(f"evaluate, {name}: {got}, expected {expected}")
     return out
 
 
@@ -161,7 +190,8 @@ def wiring(main_source: str, evaluator_source: str) -> list[str]:
         out.append("aae_submit: handler or its persist_envelope not found")
     elif not _refuses_before(submit, stores[0].lineno, ("valid_from_denial",)):
         out.append("aae_submit: no refusal over validFrom before persist_envelope")
-    for caller, callee in (("evaluate_envelope", "_eval_stored_valid_from"),
+    for caller, callee in (("evaluate_envelope", "_eval_validity_window"),
+                           ("evaluate_envelope", "_eval_stored_valid_from"),
                            ("evaluate_envelope", "_eval_stored_ancestors"),
                            ("_eval_stored_ancestors", "_eval_ancestor_valid_from")):
         fn = _function(evaluator_source, caller)

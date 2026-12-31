@@ -9,8 +9,10 @@
  *
  * Strategy:
  *   - cfg.minTrustScore <= 0 → no-op
- *   - the sender is gated when event.senderId is a DID. The event carries no
- *     other identity, so a phone number or a chat handle passes.
+ *   - the sender is gated when event.senderId starts with `did:`. The event
+ *     carries no other identity, so a phone number or a chat handle passes.
+ *   - a sender id that starts with `did:` and is no complete DID is refused
+ *     without a lookup, whatever cfg.failOpen says; so is one the API rejects
  *   - score below the threshold → claim the message with a warning
  *   - a withheld, missing or non-numeric score counts as below the threshold,
  *     whatever cfg.failOpen says (gateScore() in client.ts)
@@ -21,7 +23,7 @@
  * message through, so every failure has to end in a return value here.
  * See ADR 0001 + README "Security Posture & Roadmap".
  */
-import { gateScore, type MolTrustClient } from "../client.js";
+import { gateScore, isRejectedDid, type MolTrustClient } from "../client.js";
 import type {
   BeforeDispatchContext,
   BeforeDispatchEvent,
@@ -29,7 +31,7 @@ import type {
   MolTrustConfig,
   OpenClawLogger,
 } from "../openclaw-types.js";
-import { isLikelyDid } from "../utils.js";
+import { claimsDid, isCompleteDid, shown } from "../utils.js";
 
 export interface BeforeDispatchDeps {
   cfg: Required<MolTrustConfig>;
@@ -47,13 +49,16 @@ export function makeBeforeDispatchHandler(deps: BeforeDispatchDeps) {
     if (cfg.minTrustScore <= 0) return undefined;
 
     const senderDid = event.senderId;
-    if (!senderDid || !isLikelyDid(senderDid)) return undefined;
+    if (!senderDid || !claimsDid(senderDid)) return undefined;
 
+    const complete = isCompleteDid(senderDid);
     const refuse = (why: string): BeforeDispatchResult => {
-      const reason = `Inbound message from ${senderDid} blocked: ${why}`;
+      const reason = `Inbound message from ${complete ? senderDid : shown(senderDid)} blocked: ${why}`;
       logger.warn(`[moltrust] ${reason}`);
       return { handled: true, text: `⚠️ ${reason}` };
     };
+
+    if (!complete) return refuse("the sender id is not a complete DID");
 
     try {
       const score = gateScore(await client.getTrustScore(senderDid));
@@ -62,6 +67,7 @@ export function makeBeforeDispatchHandler(deps: BeforeDispatchDeps) {
       }
     } catch (err) {
       const msg = (err as Error).message;
+      if (isRejectedDid(err)) return refuse(`no trust score for this DID: ${msg}`);
       if (!cfg.failOpen) {
         return refuse(`trust score lookup failed and failOpen=false: ${msg}`);
       }

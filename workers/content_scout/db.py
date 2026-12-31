@@ -6,9 +6,8 @@ import asyncpg
 from . import config
 
 
-async def connect(secrets: dict):
-    return await asyncpg.connect(host=config.DB_HOST, database=config.DB_NAME,
-                                 user=config.DB_USER, password=secrets.get("MOLTSTACK_DB_PW", ""))
+async def connect():
+    return await asyncpg.connect(database=config.DB_NAME, user=config.DB_USER)
 
 
 async def seen_refs(conn) -> set:

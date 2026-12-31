@@ -3,6 +3,9 @@
 import requests, os, sys
 from requests_oauthlib import OAuth1
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app import social_release  # noqa: E402
+
 # Wrapped into main() on 2026-10-09 (WORKFLOW 18): until then this file
 # acted when merely loaded — it posted a public tweet on X. A module body defines; it does not act.
 
@@ -26,6 +29,10 @@ def main():
 
     #AIAgents #W3C #DID #Base #OpenSource"""
 
+    refused = social_release.refusal("x", text)
+    if refused:
+        print(refused)
+        sys.exit(1)
     resp = requests.post("https://api.twitter.com/2/tweets", json={"text": text}, auth=auth, timeout=15)
     data = resp.json()
     if resp.status_code in (200, 201):

@@ -1,0 +1,29 @@
+id: c-ipr-verify-binds-chain
+titel: POST /vc/ipr/verify sagt nur dann verified, wenn Signatur, Merkle-Beweis und Transaktion auf Base zum gespeicherten Eintrag passen
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 120
+  # Faehrt den Regressionstest gegen den deployten Checkout: eine Wurzel, die
+  # die Transaktion nicht traegt, und ein Feld, das die Signatur nicht deckt,
+  # ergeben verified=false; ein Knoten ohne Antwort ergibt 503. Ein
+  # unveraenderter Eintrag bleibt verified (Schweigeprobe). Ohne Datenbank und
+  # ohne Netz.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    venv/bin/python -m pytest -q -p no:cacheprovider tests/test_ipr_verify_binds_chain.py >/tmp/inv-ipr-verify-chain.out 2>&1; \
+    rc=$?; tail -1 /tmp/inv-ipr-verify-chain.out; echo "ipr-verify-chain-rc=$rc"
+erwartung:
+  operator: contains
+  wert: "ipr-verify-chain-rc=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  28.12.2026, ops FIX-IPR-VERIFY-ANKER-1228, eigener Prueflauf. Die Zusage an
+  POST /vc/ipr/verify nennt Signatur, On-Chain-Anker und Merkle-Beweis. Seit dem
+  Fix liest die Route den Anker von der Kette (_check_tx_on_chain in
+  app/provenance/reconcile.py) und prueft die Signatur des Agenten ueber die
+  Felder, wie sie heute gespeichert sind. Test:
+  tests/test_ipr_verify_binds_chain.py.

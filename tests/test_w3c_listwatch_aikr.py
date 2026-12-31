@@ -34,6 +34,11 @@ def lw(tmp_path, monkeypatch):
                                        ("public-aikr", "w3c")])
     monkeypatch.setattr(mod, "load_secrets_into_env", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    # The reader has its own tests (tests/test_listen_leser.py).
+    monkeypatch.setenv("MOLTRUST_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(mod, "house_rules", lambda: "")
+    monkeypatch.setattr(mod.listen_leser, "lauf", lambda *a, **k: {
+        "neu": 0, "gelesen": 0, "offen": 0, "usd": 0.0, "gesendet": None, "bericht": "Leser"})
     yield mod
     sys.modules.pop("w3c_listwatch", None)
 
@@ -83,6 +88,8 @@ def _run(lw, monkeypatch, lists, state):
         return True
     monkeypatch.setattr(lw.notify, "send_telegram", fake_send)
     rc = lw.main()
+    # The reader files its own report after this one.
+    sent = [(a, t) for a, t in sent if t != "Leser"]
     report = next((t for a, t in sent if a == "pipeline-bericht"), "")
     return rc, report, sent, fetched
 
@@ -193,16 +200,27 @@ def test_same_author_and_subject_with_another_message_id_is_reported(lw, monkeyp
 
 
 def test_a_message_without_id_is_reported(lw, monkeypatch, caplog):
-    # A page that cannot be read gives no Message-ID; reporting twice is the
+    # A page without a Message-ID cannot be matched; reporting twice is the
     # cheaper error than dropping.
     cur = lw.month_keys("w3c")[1]
     subj, auth = "Trust KR task force", "Paola Di Maio"
     rc, report, _, _ = _run(lw, monkeypatch, {
         "public-agent-identity": ([("0049", subj, auth)], {"0049": _page("X2@mail")}),
-        "public-aikr": ([("0072", subj, auth)], {}),
+        "public-aikr": ([("0072", subj, auth)], {"0072": _page("")}),
     }, {"lists": {"public-agent-identity": {cur: ["0049"]}, "public-aikr": {}}})
     assert "[public-aikr] 1 new" in report
     assert f"decision public-aikr/{cur}/0072: reported" in caplog.text
+
+
+def test_a_page_that_does_not_answer_is_named_and_stays_unseen(lw, monkeypatch):
+    # Until ops LISTEN-INHALT-1228 it was reported with an empty body and
+    # counted as seen, so the upgrade rule never saw its text.
+    cur = lw.month_keys("w3c")[1]
+    rc, report, _, _ = _run(lw, monkeypatch, {
+        "public-aikr": ([("0072", "Trust KR task force", "Paola Di Maio")], {}),
+    }, {"lists": {"public-agent-identity": {}, "public-aikr": {}}})
+    assert "1 message(s) not fetched" in report and "Trust KR task force (HTTP 404)" in report
+    assert json.loads(lw.STATE_FILE.read_text())["lists"]["public-aikr"][cur] == []
 
 
 # --- relevance -------------------------------------------------------------------

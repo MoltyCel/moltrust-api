@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import sys
 import time
@@ -99,8 +98,7 @@ def main(argv=None) -> int:
 
     import psycopg2
 
-    conn = psycopg2.connect(host="localhost", dbname="moltstack", user="moltstack",
-                            password=os.environ.get("MOLTSTACK_DB_PW", ""))
+    conn = psycopg2.connect(dbname="moltstack", user="moltstack")
     conn.set_session(readonly=not args.apply)
     cur = conn.cursor()
     cur.execute("SELECT to_regclass('public.vc_archive') IS NOT NULL")

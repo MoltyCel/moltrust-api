@@ -4,8 +4,8 @@ Proprietary event protocol, name-inspired by OpenID-CAEP. NOT a SET/RFC 8417
 implementation.
 
 Event types: see EVENT_TYPES. The table's CHECK constraint carries the same
-list (migrations/2026-12-13_caep_event_types.sql); tests/test_caep_emitters.py
-keeps the two equal.
+list; ensure_event_types brings it up to date at every start of the API, and
+tests/test_caep_emitters.py keeps the two equal.
 Soft-ack model with 90d retention before hard-delete.
 
 Every write goes through emit_caep_event (or emit_caep_event_logged). A direct
@@ -41,9 +41,33 @@ EVENT_TYPES = (
     "key_rotated",
     "spiffe_bound",
     "spiffe_unbound",
+    "credential_revoked",
 )
 
 router = APIRouter(tags=["caep"])
+
+
+_CHECK_NAME = "caep_events_event_type_check"
+
+
+async def ensure_event_types(conn: asyncpg.Connection) -> None:
+    """Let the CHECK of caep_events name every type in EVENT_TYPES.
+
+    A type it does not name is refused by the database, and the event is lost
+    (ops CAEP-EXPIRES). Changes nothing when the list is complete. The API's role
+    owns the table.
+    """
+    async with conn.transaction():
+        await conn.execute("SET LOCAL lock_timeout = '5s'")
+        check = await conn.fetchval(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = 'caep_events'::regclass AND conname = $1", _CHECK_NAME)
+        if check is not None and all(f"'{t}'" in check for t in EVENT_TYPES):
+            return
+        types = ", ".join(f"'{t}'" for t in EVENT_TYPES)
+        await conn.execute(f"ALTER TABLE caep_events DROP CONSTRAINT IF EXISTS {_CHECK_NAME}")
+        await conn.execute(f"ALTER TABLE caep_events ADD CONSTRAINT {_CHECK_NAME} "
+                           f"CHECK (event_type IN ({types}))")
 
 
 # ── Service: emit / query / ack ─────────────────────────────────────────────
@@ -257,6 +281,33 @@ def _require_api_key(x_api_key: str = Header(alias="X-API-Key")) -> str:
     return verify_api_key(x_api_key)
 
 
+def pending_event(row, did: str) -> dict:
+    """One row of caep_events as GET /caep/pending answers it.
+
+    @moltrust/agent-firewall drops an event without subject_did or emitted_at
+    and acts on a revocation only as did_revoked. The table keeps
+    agent_revoked: the once-per-revocation rule above reads it.
+
+    Herkunft: ops DEFEKT-FIREWALL-CAEP-1229, external report 29.12.2026.
+    """
+    event_type, payload = row["event_type"], row["payload"]
+    if not isinstance(payload, dict):
+        payload = json.loads(payload)
+    created_at = row["created_at"].isoformat()
+    if event_type == "agent_revoked":
+        event_type = "did_revoked"
+        payload = {"revoked_at": created_at, **payload}
+    return {
+        "event_id": row["event_id"],
+        "event_type": event_type,
+        "subject_did": did,
+        "payload": payload,
+        "emitted_at": created_at,
+        "created_at": created_at,
+        "expires_at": row["expires_at"].isoformat(),
+    }
+
+
 @router.get("/caep/pending/{did:path}")
 @_caep_limiter.limit("120/hour")
 async def caep_pending(
@@ -273,16 +324,7 @@ async def caep_pending(
     async with db_pool.acquire() as conn:
         events, has_more = await get_pending_events(conn, did, limit=limit, since_event_id=since)
 
-    formatted = [
-        {
-            "event_id": e["event_id"],
-            "event_type": e["event_type"],
-            "payload": e["payload"] if isinstance(e["payload"], dict) else json.loads(e["payload"]),
-            "created_at": e["created_at"].isoformat(),
-            "expires_at": e["expires_at"].isoformat(),
-        }
-        for e in events
-    ]
+    formatted = [pending_event(e, did) for e in events]
     return {
         "did": did,
         "events": formatted,

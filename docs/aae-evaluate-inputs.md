@@ -15,6 +15,7 @@ is which, and every stored evaluation says it for the inputs it read.
   "action_context.agent_did": "established",
   "action_context.vc_id": "established",
   "action_context.timestamp": "established",
+  "action_context.action": "asserted",
   "action_context.nonce": "asserted",
   "action_context.domain": "asserted",
   "action_context.value": "asserted",
@@ -39,6 +40,7 @@ computed from the same sets and can be recomputed from the stored `action_contex
 | `action_context.vc_id` | established | It has to equal the stored envelope's `aae_id`, or the request is refused (422). |
 | `action_context.timestamp` | established | The server overwrites it with its own clock before any check. |
 | `action_context.nonce` | asserted | The caller's replay token. A second use of the same `(agent_did, nonce)` is refused. That binds the value to one use; it does not make it the server's. |
+| `action_context.action` | asserted | Required, a non-empty string (422 otherwise). Compared with `mandate.actions` of the envelope, exactly. Nothing checks that the agent then does this action. |
 | `action_context.value`, `.currency` | asserted | Checked for form (integer minor units, bounded) and compared with the envelope, never against a payment rail. |
 | `action_context.value_source` | asserted | The caller writes it. A `required` `max_transaction_value` needs `rail_verified`, and nothing in this service establishes that value. |
 | `action_context.domain` | asserted | Compared with the envelope's allowlist. Nothing checks that the action goes to that domain. |
@@ -47,6 +49,25 @@ computed from the same sets and can be recomputed from the stored `action_contex
 A field this service has never heard of is `asserted`. The default is the caller's word,
 and a name becomes `established` only where the code above checks it
 (`app/main.py`, `aae_evaluate`; `app/enforcement/evaluator.py`, `evaluate_envelope`).
+
+## Subject and action
+
+Two entries of `evaluations` come from the envelope itself (draft-kroehl-agentic-trust-aae-03
+§5 steps 4 and 6):
+
+- `subject`: ALLOW when `agent_did` equals `credentialSubject.id` of the signed envelope,
+  octet for octet. Codes: `agent_not_subject`, `subject_unreadable`.
+- `action`: ALLOW when `action_context.action` is a member of `mandate.actions`. Codes:
+  `action_not_in_mandate`, `action_missing`, `mandate_without_actions`,
+  `mandate_actions_malformed`, `mandate_malformed`, and `mandate_grants_not_evaluated` for a
+  mandate that carries `grants`. This endpoint does not evaluate grants, and §2.2.1 does not
+  let it fall back to `actions`. `POST /enforce/check` evaluates them from `aae_jws`.
+
+Both denials are penalty class O and move no trust score. A denied call uses up neither
+`single_use` nor `rate_limit`. No reason repeats the requested action, because
+`GET /aae/evaluations/{did}` is public.
+
+Tests: `tests/test_aae_evaluate_mandate.py`.
 
 ## single_use and rate_limit count over the stored envelope
 

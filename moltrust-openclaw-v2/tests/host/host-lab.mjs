@@ -4,7 +4,8 @@
 //   node host-lab.mjs <openclaw package dir> <plugin> <empty state dir> [node binary]
 //
 // <plugin> is a package directory (loaded through plugins.load.paths), or
-// npm:<spec> / npm-pack:<tgz>, which runs `openclaw plugins install` first.
+// npm:<spec> / npm-pack:<tgz>, which runs `openclaw plugins install` first. A
+// bare @scope/name is installed the same way; the host looks it up on ClawHub.
 //
 // Origin: 23.12.2026, ops DEFEKT-OPENCLAW-HOST-1223. 2.0.0-alpha.3 passed its
 // unit tests and an invariant that called the hook functions directly. A
@@ -28,13 +29,13 @@ import { fileURLToPath } from "node:url";
 const [hostArg, pluginArg, stateArg, nodeArg] = process.argv.slice(2);
 if (!hostArg || !pluginArg || !stateArg) {
   console.error(
-    "usage: host-lab.mjs <openclaw package dir> <plugin dir | npm:spec | npm-pack:tgz> <empty state dir> [node binary]",
+    "usage: host-lab.mjs <openclaw package dir> <plugin dir | npm:spec | npm-pack:tgz | @scope/name> <empty state dir> [node binary]",
   );
   process.exit(2);
 }
 const hostDir = path.resolve(hostArg);
 const stateDir = path.resolve(stateArg);
-const spec = /^npm(-pack)?:/.test(pluginArg) ? pluginArg : null;
+const spec = /^(npm(-pack)?:|@[^/]+\/)/.test(pluginArg) ? pluginArg : null;
 const pluginDir = spec ? null : path.resolve(pluginArg);
 const nodeBin = nodeArg ? path.resolve(nodeArg) : process.execPath;
 const probeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "payprobe");
@@ -43,9 +44,13 @@ const pkg = (d) => JSON.parse(readFileSync(path.join(d, "package.json"), "utf8")
 const GOOD = "did:moltrust:probegood00000001";
 const LOW = "did:moltrust:probelow000000001";
 const WITHHELD = "did:moltrust:probewithheld0001";
+// More than three parts (ops DEFEKT-OPENCLAW-DID-1230, 30.12.2026).
+const GOOD_WEB = "did:web:example.com:agents:good";
+const WITHHELD_WEB = "did:web:example.com:agents:withheld";
 const WITHHELD_BODY = { trust_score: null, grade: "N/A", withheld: true, flags: [] };
 const bodies = {
   [GOOD]: { trust_score: 85.0, grade: "A", withheld: false, flags: [] },
+  [GOOD_WEB]: { trust_score: 85.0, grade: "A", withheld: false, flags: [] },
   [LOW]: { trust_score: 10.0, grade: "D", withheld: false, flags: [] },
 };
 let lookups = 0;
@@ -186,10 +191,17 @@ if (up) {
   await check("pay_send to score 85 goes through", "pay_send", { to: GOOD, amount: 1 }, 1, answers(`sent to ${GOOD}`));
   await check("a payment tool of an MCP server is blocked", "wallet__pay_send", { to: LOW, amount: 1 }, 1, blocked);
   await check("a payment tool of an MCP server goes through at 85", "wallet__pay_send", { to: GOOD, amount: 1 }, 1, answers(`sent to ${GOOD}`));
+  await check("pay_send to a multi-part DID without a score is blocked", "pay_send", { to: WITHHELD_WEB, amount: 1 }, 1, blocked);
+  await check("pay_send to a multi-part DID at 85 goes through", "pay_send", { to: GOOD_WEB, amount: 1 }, 1, answers(`sent to ${GOOD_WEB}`));
+  await check("pay_send to more than a DID is blocked", "pay_send", { to: `${GOOD}#key-1`, amount: 1 }, 0, blocked);
   await check("moltrust_trust_score answers", "moltrust_trust_score", { identifier: GOOD }, 1, answers("85/100"));
   await check("message from score 10 is refused", "probe_inbound", { senderId: LOW }, 1, refused(LOW));
   await check("message from a withheld score is refused", "probe_inbound", { senderId: WITHHELD }, 1, refused(WITHHELD));
   await check("message from score 85 reaches the agent", "probe_inbound", { senderId: GOOD }, 1, answers(REACHED));
+  await check("message from a multi-part DID without a score is refused", "probe_inbound", { senderId: WITHHELD_WEB }, 1, refused(WITHHELD_WEB));
+  await check("message from a multi-part DID at 85 reaches the agent", "probe_inbound", { senderId: GOOD_WEB }, 1, answers(REACHED));
+  await check("message from more than a DID is refused", "probe_inbound", { senderId: `${LOW}#key-1` }, 0,
+    (o) => o.status === 200 && o.text.includes("is not a complete DID") && !o.text.includes(REACHED));
   await check("message without a sender DID reaches the agent", "probe_inbound", { senderId: "+41000000000" }, 0, answers(REACHED));
   await check("/trustscore answers in chat", "probe_inbound", { senderId: "+41000000000", text: `/trustscore ${GOOD}` }, 1, answers("85/100"));
   const before = lookups;

@@ -134,6 +134,30 @@ INCIDENT_CATEGORIES = {
 INCIDENT_SEVERITIES = ("low", "medium", "high", "critical")
 
 
+# Clock skew allowed between the caller and us before an awareness date counts
+# as lying in the future.
+AWARENESS_FUTURE_SKEW = datetime.timedelta(minutes=5)
+
+
+def parse_awareness_date(value: str, now: datetime.datetime) -> datetime.datetime:
+    """An incident awareness date as a naive UTC datetime, the form this module computes in.
+
+    `now` is naive UTC. An explicit offset is converted to UTC instead of being
+    dropped; a value without one is read as UTC, as the field documents. A date in
+    the future is refused: it would push the Art 73 deadline out and report a
+    late incident as on track. Raises ValueError with a message fit for a 400.
+    """
+    try:
+        dt = datetime.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("awareness_date must be ISO8601") from None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    if dt > now + AWARENESS_FUTURE_SKEW:
+        raise ValueError("awareness_date must not lie in the future")
+    return dt
+
+
 def incident_deadline(category: str, awareness_date: datetime.datetime) -> dict:
     """Compute the Art 73 reporting deadline for a serious incident."""
     days, art3_pin, art73_pin = INCIDENT_CATEGORIES[category]
@@ -401,8 +425,11 @@ def _esc(v) -> str:
 
 def render_report_html(*, did: str, identity: dict, assessment: dict | None,
                        declarations: list[dict], trust_score: dict | None,
-                       audit_summary: dict) -> str:
-    """Render the GET /compliance/report/{did} HTML v1 report."""
+                       audit_summary: dict, revoked: dict | None = None) -> str:
+    """Render the GET /compliance/report/{did} HTML v1 report.
+
+    `revoked` is `{at, reason}` for a revoked DID (app/revocation.py): the report
+    says so under the DID and shows no score."""
     def rows(pairs):
         return "".join(
             f"<tr><th>{_esc(k)}</th><td>{_esc(v)}</td></tr>" for k, v in pairs
@@ -437,9 +464,14 @@ def render_report_html(*, did: str, identity: dict, assessment: dict | None,
     ts_html = "<p>No trust score available.</p>"
     if trust_score:
         ts_html = "<table class='kv'>" + rows([
-            ("Trust score", trust_score.get("score")),
+            ("Trust score", "REVOKED" if revoked else trust_score.get("score")),
             ("Total ratings", trust_score.get("total_ratings")),
         ]) + "</table>"
+
+    revoked_html = ""
+    if revoked:
+        revoked_html = (f'\n<p><span class="tier tier-prohibited">REVOKED</span> This DID was revoked at '
+                        f'{_esc(revoked.get("at"))}. Reason: {_esc(revoked.get("reason") or "not stated")}</p>')
 
     generated = datetime.datetime.utcnow().isoformat() + "Z"
     return f"""<!doctype html>
@@ -459,7 +491,7 @@ table.kv{{border-collapse:collapse;width:100%}}table.kv th{{text-align:left;widt
 footer{{margin-top:2rem;color:#57606a;font-size:.85rem}}
 </style></head><body>
 <h1>MolTrust EU AI Act Compliance Report</h1>
-<p><code>{_esc(did)}</code></p>
+<p><code>{_esc(did)}</code></p>{revoked_html}
 <div class="card"><h2 style="border:0;margin-top:0">Risk classification {tier_badge}</h2>
 <table class="kv">{rows([
     ("Display name", identity.get("display_name")),

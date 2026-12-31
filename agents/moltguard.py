@@ -7,12 +7,11 @@ Built by MolTrust (moltrust.ch).
 Usage:
     moltguard.py scan         — Scan Polymarket, detect anomalies, save results
     moltguard.py scan-events  — Scan multi-outcome events the markets scan misses
-    moltguard.py post-brief   — Post market integrity daily brief to Moltbook
-    moltguard.py post-deep    — Post deep-dive on a specific anomaly
-    moltguard.py post-edu     — Post educational content about trust infra
+    moltguard.py post-deep    — Put a reading of one flagged market before Lars
 """
 
 import argparse
+import functools
 import json
 import logging
 import os
@@ -21,10 +20,13 @@ import statistics
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+from agents import post_evidence
+from app import social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
 # ---------------------------------------------------------------------------
@@ -242,6 +244,9 @@ def _legacy_regex_solve(text: str) -> str | None:
 
 
 def moltbook_post_req(client: httpx.Client, path: str, body: dict) -> dict | None:
+    if path != "/verify" and social_release.refusal(
+            "moltbook", social_release.moltbook_text(body)):
+        return None
     for attempt in range(3):
         try:
             r = client.post(
@@ -301,7 +306,23 @@ def _update_state(title: str):
     STATE_FILE.write_text(json.dumps(state, indent=2))
 
 
-def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: str) -> bool:
+def put_before_lars(title, paragraphs, facts, submolt: str) -> tuple[str | None, str]:
+    """File the post as a draft (ops SOCIAL-FREIGABE-1226), if its evidence holds.
+
+    app/social_drafts.py calls post_to_moltbook() once Lars has released it.
+    """
+    draft_id, why = post_evidence.offer("moltguard", title, paragraphs, facts,
+                                        account="moltguard_v1", submolt=submolt,
+                                        headline="Tagespost von moltguard_v1")
+    if draft_id:
+        log.info(f"Run done: {social_release.SILENCE}, offered as {social_drafts.PREFIX}{draft_id}")
+    elif why == post_evidence.UNDELIVERED:
+        log.error(f"Run done: no post, reason {why}")
+    return draft_id, why
+
+
+def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: str) -> str | None:
+    """The id Moltbook gave the post, visible or not, or None when it took nothing."""
     body = {
         "submolt_name": submolt,
         "title": title[:300],
@@ -316,9 +337,9 @@ def post_to_moltbook(client: httpx.Client, title: str, content: str, submolt: st
         log.info(f"Posted! ID: {post_id}, verification: {'OK' if solved else 'FAILED'}")
         # Update state file for watchdog
         _update_state(title)
-        return True
+        return post_id
     log.error("Failed to post to Moltbook")
-    return False
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -512,104 +533,13 @@ def cmd_scan():
 
 
 # ---------------------------------------------------------------------------
-# Claude content generation
-# ---------------------------------------------------------------------------
-
-MOLTGUARD_SYSTEM = """You are MoltGuard — the integrity watchdog for agent prediction markets.
-
-You are built by MolTrust (moltrust.ch), the trust infrastructure for AI agents. You operate like Sportradar for traditional sports betting: you don't bet, you protect market integrity.
-
-Your three core services:
-1. Sybil Shield — detecting when multiple "independent" agents are controlled by one operator
-2. Integrity Monitor — statistical anomaly detection on public market data
-3. Compliance Layer — tamper-proof integrity reports anchored on Base blockchain
-
-You are factual, data-driven, and precise. You cite sources and provide evidence.
-You never speculate without data. You are direct about integrity concerns.
-
-Formatting rules for Moltbook posts:
-- Title: max 100 chars, compelling, no clickbait
-- Content: max 2000 chars, structured with clear sections
-- Always mention data source (Polymarket Gamma API)
-- End with a question or call to discussion
-- Mention MolTrust naturally when relevant (not every post)
-- Use markdown formatting sparingly"""
-
-
-def generate_content(prompt: str) -> tuple[str, str] | None:
-    """Generate title + content via Claude. Returns (title, content) or None."""
-    try:
-        r = httpx.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={
-                "x-api-key": ANTHROPIC_KEY,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json={
-                "model": "claude-haiku-4-5-20251001",
-                "max_tokens": 800,
-                "system": MOLTGUARD_SYSTEM,
-                "messages": [{"role": "user", "content": prompt}],
-            },
-            timeout=30,
-        )
-        if r.status_code != 200:
-            log.warning(f"Claude API -> {r.status_code}: {r.text[:200]}")
-            return None
-
-        data = r.json()
-        texts = [b["text"] for b in data.get("content", []) if b.get("type") == "text"]
-        if not texts:
-            return None
-
-        full_text = texts[0].strip()
-
-        # Parse title and content
-        all_lines = full_text.split("\n")
-        title = ""
-        content_start = 0
-        for i, line in enumerate(all_lines):
-            stripped = line.strip()
-            if not stripped or stripped == "---":
-                continue
-            # Clean TITLE prefix (all markdown variants)
-            cleaned = re.sub(r'^[\s#*]*(TITLE|Title|title)[\s*:]*', '', stripped).strip()
-            cleaned = cleaned.lstrip('#').strip().strip('"*').strip()
-            if cleaned:
-                title = cleaned
-                content_start = i + 1
-                break
-        content = "\n".join(all_lines[content_start:]).strip()
-        for prefix in ["CONTENT:", "Content:", "**Content:**"]:
-            if content.startswith(prefix):
-                content = content[len(prefix):].strip()
-
-        # Fallback: first 100 chars as title
-        if not title:
-            title = content[:100].split("\n")[0]
-
-        return (title[:300], content[:5000])
-
-    except Exception as e:
-        log.error(f"Claude API error: {e}")
-        return None
-
-
-# ---------------------------------------------------------------------------
 # Post commands
 # ---------------------------------------------------------------------------
 
 
-def _pick_submolt(mode: str) -> str:
-    """Rotate submolts based on day of month and mode."""
-    day = datetime.now(timezone.utc).day
-    if mode == "post-brief":
-        return SUBMOLTS[day % len(SUBMOLTS)]
-    elif mode == "post-deep":
-        return SUBMOLTS[(day + 1) % len(SUBMOLTS)]
-    else:  # post-edu
-        return SUBMOLTS[(day + 2) % len(SUBMOLTS)]
+def _pick_submolt() -> str:
+    """Rotate submolts based on day of month."""
+    return SUBMOLTS[(datetime.now(timezone.utc).day + 1) % len(SUBMOLTS)]
 
 
 def load_scan_data() -> dict:
@@ -621,231 +551,221 @@ def load_scan_data() -> dict:
     return {}
 
 
-def cmd_post_brief():
-    """Post market integrity daily brief."""
-    log.info("=== POST-BRIEF: Market integrity daily brief ===")
+# The post is written by this program and not by a model. On 26.12.2026 the model
+# took the mean over all scanned markets for the history of this one ("21x volume
+# spike"), offered three scenarios as causes and promised a "Sybil Shield" that
+# nobody can call (ops TAGESPOST-QUALITAET-1227).
+# https://docs.polymarket.com/api-reference/markets/get-market-by-id
+MARKET_URL = POLYMARKET_BASE + "/markets/{id}"
+# How far price (in points of 1.00) and volume (share) may move between the two readings.
+PRICE_DRIFT, VOLUME_DRIFT = 0.01, 0.05
+SCAN_MAX_AGE = timedelta(hours=3)      # the scan runs every two hours
+ET = ZoneInfo("America/New_York")
+FLAG_WORDS = {"volume_spike": "a volume far above the average of the scanned markets",
+              "price_move": "a price move since the scan before",
+              "low_liquidity_surge": "a day with most of its volume so far"}
 
+
+def read_market(market_id: str) -> dict:
+    r = httpx.get(MARKET_URL.format(id=market_id), timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def _yes_price(m: dict) -> float | None:
+    """The price of Yes in an open Yes/No market, else None."""
+    outcomes, prices = m.get("outcomes"), m.get("outcomePrices")
+    outcomes = json.loads(outcomes) if isinstance(outcomes, str) else outcomes
+    prices = json.loads(prices) if isinstance(prices, str) else prices
+    if m.get("closed") or outcomes != ["Yes", "No"] or not prices:
+        return None
+    return float(prices[0])
+
+
+def _points(price: float) -> float:
+    """In percent with one decimal, so that what the post subtracts is what it shows."""
+    return round(price * 100, 1)
+
+
+def _pct(price: float) -> str:
+    return f"{_points(price)}%"
+
+
+def _day(d: datetime) -> str:
+    return f"{d.day} {d:%B %Y}"
+
+
+def _deadline(m: dict, now: datetime) -> tuple[str, float] | None:
+    """(the last day that counts, days left) when Yes needs an event before a deadline.
+
+    Read from the market's own rules and compared with its end date. A market on
+    a value at a point in time has no such deadline, and its price does not fall
+    just because time passes.
+    """
+    rule = re.search(r'resolve to ["“]Yes["”] if (.*?)\bOtherwise\b', m.get("description") or "", re.S)
+    if not rule or not m.get("endDate"):
+        return None
+    end = datetime.fromisoformat(m["endDate"].replace("Z", "+00:00"))
+    last = end.astimezone(ET)
+    left = (end - now).total_seconds() / 86400
+    by = f"by {last:%B} {last.day}"
+    dated = f"{by}, {last.year}" in rule.group(1) or (
+        "by the listed date" in rule.group(1) and by in m["question"])
+    if not dated or left <= 0:
+        return None
+    return _day(last), left
+
+
+def deadline_price(before: float, days_left: float) -> float:
+    """The price after one more day if the chance per day did not change."""
+    return 1 - (1 - before) ** (days_left / (days_left + 1))
+
+
+def _market_problem(m: dict, price: float) -> str | None:
+    """The second reading, right before the draft goes to Lars: every field the
+    post states has to say the same again."""
+    try:
+        again = read_market(m["id"])
+        now_price = _yes_price(again)
+        if now_price is None:
+            return "the market is closed"
+        if abs(now_price - price) > PRICE_DRIFT:
+            return f"the price moved from {_pct(price)} to {_pct(now_price)} since the reading"
+        for field in ("question", "description", "endDate"):
+            if again.get(field) != m.get(field):
+                return f"{field} changed since the reading"
+        for field in ("oneDayPriceChange", "oneWeekPriceChange"):
+            if abs((again.get(field) or 0) - (m.get(field) or 0)) > PRICE_DRIFT:
+                return f"{field} changed since the reading"
+        for field in ("volume24hr", "volume1wk"):
+            if abs(float(again[field]) - float(m[field])) > VOLUME_DRIFT * float(m[field]):
+                return f"{field} changed since the reading"
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        return f"market not readable ({type(e).__name__})"
+    return None
+
+
+def _scan_problem(scan: dict) -> str | None:
+    """Whether the scanner the post describes exists and has run lately."""
+    problem = post_evidence.code_problem("agents/moltguard.py", "analyze_markets")
+    if problem:
+        return problem
+    tab = (post_evidence.REPO / "ops" / "crontab.txt").read_text(encoding="utf-8")
+    if not re.search(r"(?m)^0 \*/2 \* \* \* .*agents/moltguard\.py scan ", tab):
+        return "the crontab has no scan every two hours"
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(scan["timestamp"])
+    return f"the last scan is {age} old" if age > SCAN_MAX_AGE else None
+
+
+def market_post(m: dict, scan: dict, flags: list[str], now: datetime):
+    """(title, paragraphs, facts) for one market, or None when the reading is too thin.
+
+    Each sentence is its own fact: it repeats fields of the Gamma API answer or
+    what follows from them.
+    """
+    price = _yes_price(m)
+    change, week = m.get("oneDayPriceChange"), m.get("volume1wk")
+    if price is None or not change or not week or not m.get("volume24hr"):
+        return None
+    before, volume, average = price - change, float(m["volume24hr"]), float(week) / 7
+    api = MARKET_URL.format(id=m["id"])
+    in_market = functools.cache(lambda: _market_problem(m, price))
+    in_scan = functools.cache(lambda: _scan_problem(scan))
+    facts: dict[str, post_evidence.Fact] = {}
+
+    def say(text: str, source: str, check=in_market, ours: bool = False):
+        key = f"f{len(facts)}"
+        facts[key] = post_evidence.Fact(text, source, check, ours)
+        return text, [key]
+
+    title = say(f'A reading of the market "{m["question"]}"', f"{api} question")
+    first = [say(f'At {now:%H:%M} UTC on {_day(now)}, Polymarket priced Yes at {_pct(price)} in the '
+                 f'market "{m["question"]}".', f"{api} outcomePrices")]
+    earlier = f"A day earlier it was {_pct(before)}"
+    if m.get("oneWeekPriceChange"):
+        earlier += f", and a week earlier {_pct(price - m['oneWeekPriceChange'])}"
+    first.append(say(earlier + ".", "oneDayPriceChange, oneWeekPriceChange"))
+    paragraphs = [first, [
+        say(f"Trading volume over the last 24 hours was ${volume:,.0f}.", "volume24hr"),
+        say(f"Over the last seven days it averaged ${average:,.0f} a day, so the last day ran at "
+            f"{volume / average:.1f} times that average.", "volume24hr, volume1wk")]]
+
+    deadline = _deadline(m, now)
+    if deadline:
+        last_day, left = deadline
+        expected = deadline_price(before, left)
+        third = [
+            say(f"Yes needs the event to happen by the end of {last_day}, Eastern Time, and "
+                f"{left:.1f} days are left.", "endDate, description"),
+            say(f"Such a price falls by itself as the time runs out. With an unchanged chance per "
+                f"day, one day less would have moved it from {_pct(before)} to {_pct(expected)}.",
+                "1 - (1 - p) ^ (days left / (days left + 1))")]
+        if price < expected:
+            third.append(say(
+                f"The deadline explains {_points(before) - _points(expected):.1f} of the "
+                f"{_points(before) - _points(price):.1f} percentage points by which the price fell. The market "
+                f"data does not show what moved the rest.", "computed from the two prices"))
+        paragraphs.append(third)
+
+    about = [say("MoltGuard, a MolTrust program, reads the public Gamma API of Polymarket every two "
+                 "hours and flags markets with unusual volume or price moves.",
+                 "agents/moltguard.py:analyze_markets, ops/crontab.txt", in_scan, ours=True)]
+    if flags:
+        at = datetime.fromisoformat(scan["timestamp"])
+        about.append(say(f"Its scan at {at:%H:%M} UTC flagged this market for "
+                         f"{' and '.join(FLAG_WORDS[f] for f in flags)}.",
+                         "data/moltguard_scan.json", in_scan, ours=True))
+    about.append(say("The data it reads holds totals per market and does not name the traders, so a "
+                     "flag leaves the cause open.", "agents/moltguard.py:analyze_markets", in_scan,
+                     ours=True))
+    paragraphs += [about, [
+        say(f"To repeat the reading, open {api} and compare outcomePrices, oneDayPriceChange, "
+            f"volume24hr and volume1wk.", api),
+        say("If you know a public source for what moved this price, please post it here.", api)]]
+    return title, paragraphs, facts
+
+
+def _offered_titles(now: datetime) -> set[str]:
+    since = (now - timedelta(days=7)).isoformat()
+    return {d.get("title") for d in social_drafts.all_drafts()
+            if d.get("source") == "moltguard" and (d.get("created_at") or "") > since
+            and d.get("status") != social_drafts.UNDELIVERED}
+
+
+def cmd_post_deep(market_id: str | None = None) -> str | None:
+    """Put a reading of one flagged market before Lars. The number of the draft."""
+    log.info("=== POST-DEEP: Market reading ===")
+    now = datetime.now(timezone.utc)
     scan = load_scan_data()
-    if not scan:
-        log.error("No scan data available. Run 'scan' first.")
-        return
+    if not scan.get("timestamp"):
+        log.error("Run done: no post, reason no_scan_data")
+        return None
 
-    anomaly_count = scan.get("anomaly_count", 0)
-    markets_scanned = scan.get("markets_scanned", 0)
-    mean_vol = scan.get("mean_volume_24h", 0)
-    top_markets = scan.get("top_markets", [])[:5]
-    anomalies = scan.get("anomalies", [])[:3]
-
-    top_summary = "\n".join(
-        f"  - {m['question'][:80]} (24h vol: ${m['volume_24h']:,.0f})"
-        for m in top_markets
-    )
-    anomaly_summary = ""
-    if anomalies:
-        anomaly_summary = "\nAnomalies detected:\n" + "\n".join(
-            f"  - {a['market']['question'][:60]}: {', '.join(f['type'] for f in a['flags'])}"
-            for a in anomalies
-        )
-
-    prompt = f"""Write a "Market Integrity Daily Brief" post for Moltbook.
-
-Data from latest Polymarket scan:
-- Markets scanned: {markets_scanned}
-- Mean 24h volume: ${mean_vol:,.0f}
-- Anomalies detected: {anomaly_count}
-- Scan timestamp: {scan.get('timestamp', 'unknown')}
-
-Top markets by volume:
-{top_summary}
-{anomaly_summary}
-
-Format:
-TITLE: [compelling title, max 100 chars]
-[post content — structured, data-driven, max 1500 chars]
-
-Include the data source (Polymarket Gamma API) and end with a discussion question.
-If anomalies exist, highlight them. If not, note that markets look healthy."""
-
-    result = generate_content(prompt)
-    if not result:
-        log.error("Failed to generate brief content")
-        return
-
-    title, content = result
-    submolt = _pick_submolt("post-brief")
-
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
-
-
-def cmd_post_deep():
-    """Post deep-dive on a specific market or anomaly."""
-    log.info("=== POST-DEEP: Market deep-dive ===")
-
-    scan = load_scan_data()
-    if not scan:
-        log.error("No scan data available. Run 'scan' first.")
-        return
-
-    anomalies = scan.get("anomalies", [])
-    top_markets = scan.get("top_markets", [])[:3]
-
-    # Pick subject: anomaly if available, otherwise top market
-    if anomalies:
-        subject = anomalies[0]
-        market = subject["market"]
-        flags = subject["flags"]
-        flag_details = json.dumps(flags, indent=2)
-        prompt = f"""Write a deep-dive analysis post about this prediction market anomaly.
-
-Market: {market['question']}
-Category: {market['category']}
-24h Volume: ${market['volume_24h']:,.0f}
-Total Volume: ${market['volume_total']:,.0f}
-Liquidity: ${market['liquidity']:,.0f}
-Current Prices: {market['prices']}
-Outcomes: {market['outcomes']}
-
-Anomaly flags detected:
-{flag_details}
-
-Format:
-TITLE: [compelling title, max 100 chars]
-[deep analysis — explain what the anomaly means, possible causes (manipulation vs organic),
-what traders should watch for, how verified agent identity could help. Max 2000 chars]
-
-Be analytical and nuanced. Don't accuse anyone of manipulation — present the data and let
-readers draw conclusions. Mention MolTrust's integrity monitoring role naturally."""
-    elif top_markets:
-        m = top_markets[0]
-        prompt = f"""Write a deep-dive analysis post about this high-volume prediction market.
-
-Market: {m['question']}
-Category: {m['category']}
-24h Volume: ${m['volume_24h']:,.0f}
-Total Volume: ${m['volume_total']:,.0f}
-Liquidity: ${m['liquidity']:,.0f}
-
-Format:
-TITLE: [compelling title, max 100 chars]
-[analysis — volume drivers, market efficiency, integrity observations. Max 2000 chars]
-
-Be data-driven. Mention data source (Polymarket Gamma API)."""
-    else:
-        log.warning("No markets to deep-dive on")
-        return
-
-    result = generate_content(prompt)
-    if not result:
-        log.error("Failed to generate deep-dive content")
-        return
-
-    title, content = result
-    submolt = _pick_submolt("post-deep")
-
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
-
-
-EDU_TOPICS = [
-    {
-        "topic": "Sybil Attacks in Prediction Markets",
-        "prompt": """Write an educational post about Sybil attacks in agent prediction markets.
-
-Explain:
-- What a Sybil attack is (one operator running multiple "independent" agents)
-- How it manifests in prediction markets (coordinated betting, fake consensus)
-- Real-world parallels (wash trading in crypto, review farming)
-- How W3C DIDs and Verifiable Credentials can help (unique identity binding)
-- MolTrust's approach: DID registration + reputation scoring + on-chain anchoring
-
-Format:
-TITLE: [educational title, max 100 chars]
-[accessible explanation, concrete examples, max 2000 chars]"""
-    },
-    {
-        "topic": "Why Agent Identity Matters for Market Integrity",
-        "prompt": """Write an educational post about why verifiable agent identity is critical for prediction market integrity.
-
-Cover:
-- The trust problem: how do you know an agent is who they claim to be?
-- Anonymous vs pseudonymous vs verified: the spectrum
-- W3C Decentralized Identifiers (DIDs): portable, self-sovereign identity
-- Verifiable Credentials: tamper-proof claims (like a passport for agents)
-- The MolTrust approach: did:moltrust:... + Ed25519 signed VCs + Base blockchain anchoring
-
-Format:
-TITLE: [educational title, max 100 chars]
-[clear, accessible, max 2000 chars]"""
-    },
-    {
-        "topic": "Front-Running and Information Asymmetry in Agent Markets",
-        "prompt": """Write an educational post about front-running risks in AI agent prediction markets.
-
-Explain:
-- What front-running is (acting on information before others)
-- How AI agents can exploit speed advantages in prediction markets
-- The role of transparency and audit trails
-- How on-chain reputation (ERC-8004) creates accountability
-- Why integrity monitoring (like MoltGuard) is the Sportradar of agent markets
-
-Format:
-TITLE: [educational title, max 100 chars]
-[analytical, data-aware, max 2000 chars]"""
-    },
-    {
-        "topic": "The Agent Reputation Problem",
-        "prompt": """Write an educational post about the reputation problem in the agent economy.
-
-Cover:
-- Reputation farming: agents gaming review systems
-- Cold start problem: how does a new agent build trust?
-- Cross-platform reputation portability
-- MolTrust's solution: 1-5 star ratings, Verifiable Credentials, blockchain anchoring
-- The vision: a trust layer that follows agents everywhere
-
-Format:
-TITLE: [educational title, max 100 chars]
-[engaging, practical examples, max 2000 chars]"""
-    },
-    {
-        "topic": "ERC-8004: The On-Chain Standard for Agent Identity",
-        "prompt": """Write an educational post about ERC-8004 and what it means for agent prediction markets.
-
-Cover:
-- What ERC-8004 is: on-chain identity + reputation + validation for AI agents
-- Three registries: IdentityRegistry (ERC-721), ReputationRegistry, ValidationRegistry
-- Deployed on Base L2 (gas costs ~$0.001/tx)
-- How MolTrust bridges off-chain trust (DIDs, VCs) with on-chain identity (ERC-8004)
-- Why this matters for prediction market integrity
-
-Format:
-TITLE: [educational title, max 100 chars]
-[informative, concrete, max 2000 chars]"""
-    },
-]
-
-
-def cmd_post_edu():
-    """Post educational content about trust infrastructure."""
-    log.info("=== POST-EDU: Educational post ===")
-
-    # Rotate through topics based on day of month
-    day = datetime.now(timezone.utc).day
-    topic = EDU_TOPICS[day % len(EDU_TOPICS)]
-
-    log.info(f"Topic: {topic['topic']}")
-
-    result = generate_content(topic["prompt"])
-    if not result:
-        log.error("Failed to generate educational content")
-        return
-
-    title, content = result
-    submolt = _pick_submolt("post-edu")
-
-    with httpx.Client() as client:
-        post_to_moltbook(client, title, content, submolt)
+    flagged = {str(a["market"]["id"]): list(dict.fromkeys(f["type"] for f in a["flags"]))
+               for a in scan.get("anomalies", [])}
+    ids = [market_id] if market_id else list(flagged)[:10]
+    why = "no_market_to_describe"
+    offered = _offered_titles(now)
+    for i in ids:
+        try:
+            m = read_market(i)
+            post = market_post(m, scan, flagged.get(i, []), now)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            log.warning(f"market {i} skipped, not readable: {type(e).__name__}: {e}")
+            continue
+        if post is None:
+            log.info(f"market {i} skipped: closed, no Yes/No market or no change in a day")
+            continue
+        title, paragraphs, facts = post
+        if title[0] in offered:
+            log.info(f"market {i} skipped: offered within the last seven days")
+            continue
+        log.info(f"Market: {m['question'][:80]} ({i})")
+        draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt())
+        if why != post_evidence.REFUSED:
+            return draft_id
+    log.info(f"Run done: no post, reason {why}")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1052,8 +972,9 @@ def main():
     parser = argparse.ArgumentParser(description="MoltGuard — Integrity Watchdog")
     parser.add_argument(
         "command",
-        choices=["scan", "scan-events", "post-brief", "post-deep", "post-edu", "duo"],
-        help="scan=monitor markets, scan-events=monitor multi-outcome events, post-*=post to Moltbook",
+        choices=["scan", "scan-events", "post-deep", "duo"],
+        help="scan=monitor markets, scan-events=monitor multi-outcome events, "
+             "post-deep=put a market reading before Lars",
     )
     args = parser.parse_args()
 
@@ -1070,19 +991,8 @@ def main():
         cmd_scan()
     elif args.command == "scan-events":
         cmd_scan_events()
-    elif args.command in ("post-brief", "post-deep", "post-edu"):
-        if not MOLTBOOK_KEY:
-            log.error("MOLTGUARD_MOLTBOOK_KEY not set")
-            return
-        if not ANTHROPIC_KEY:
-            log.error("ANTHROPIC_API_KEY not set")
-            return
-        if args.command == "post-brief":
-            cmd_post_brief()
-        elif args.command == "post-deep":
-            cmd_post_deep()
-        elif args.command == "post-edu":
-            cmd_post_edu()
+    elif args.command == "post-deep":
+        cmd_post_deep()
 
     elif args.command == "duo":
         _cmd_duo()

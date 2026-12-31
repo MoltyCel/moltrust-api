@@ -31,9 +31,10 @@ from datetime import datetime, timezone, timedelta
 
 import bcrypt
 from fastapi import APIRouter, BackgroundTasks, Request, Response, HTTPException, Depends
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app import password_policy, reseller_totp, session_policy, totp
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 log = logging.getLogger("reseller")
 
@@ -41,7 +42,7 @@ SESSION_TTL_HOURS = int(os.getenv("RESELLER_SESSION_TTL_HOURS", "24"))
 # DID accepted for onboarding. Resellers may bring external agents, so this is
 # the generic DID shape, not the moltrust-only pattern. Bounded length keeps it
 # index-friendly and rejects junk.
-_DID_RE = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._%:-]{1,180}$")
+_DID_RE = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._%:-]{1,180}\Z")
 
 # Precomputed hash used to keep failed-login timing roughly uniform (a real
 # bcrypt verify is spent whether or not the login exists). checkpw needs a full

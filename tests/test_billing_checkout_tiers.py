@@ -58,6 +58,7 @@ def test_positive_list_has_the_tiers_of_the_report():
 def client(monkeypatch):
     fake = FakeDB()
     monkeypatch.setattr(main, "db_pool", fake.pool())
+    monkeypatch.setattr(main, "_api_keys_loaded", True)
     main.limiter.reset()
     yield TestClient(main.app, raise_server_exceptions=False)
     main.limiter.reset()

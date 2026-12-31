@@ -68,8 +68,10 @@ async def test_bind_works_as_described(async_client, credit_test_agent, monkeypa
         if "nonce" in answer:
             known["nonce"] = answer["nonce"]
     assert answer["status"] == "bound"
+    # Stored in the one spelling every lookup compares (ops KLASSEN-SWEEP-1219, K5).
     async with m.db_pool.acquire() as conn:
-        assert await conn.fetchval("SELECT wallet_address FROM agents WHERE did = $1", did) == wallet.address
+        stored = await conn.fetchval("SELECT wallet_address FROM agents WHERE did = $1", did)
+    assert stored == wallet.address.lower()
 
 
 def test_every_call_fits_the_api():

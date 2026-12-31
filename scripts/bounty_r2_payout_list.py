@@ -67,7 +67,7 @@ def psql(sql, **params):
     for name, value in params.items():
         binds += ["-v", f"{name}={value}"]
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack", "-X", "-A",
+        ["psql", "-U", "moltstack", "-d", "moltstack", "-X", "-A",
          "-F", "\t", "-t", *binds, "-f", "-"], input=sql,
         capture_output=True, text=True, timeout=180)
     if out.returncode:
@@ -243,7 +243,8 @@ def main() -> int:
 
     if args.emit_command:
         with open(args.emit_command, "w") as f:
-            f.write(f"taskmarket task accept-submissions {TASK} \\\n  "
+            f.write("python3 scripts/taskmarket_pay.py --purpose 'bounty-r2 Annahme' -- \\\n  "
+                    f"taskmarket task accept-submissions {TASK} \\\n  "
                     + " \\\n  ".join(f"--winner {m['addr']}:{m['bps']}" for m in payees) + "\n")
         print(f"Befehl geschrieben: {args.emit_command}")
 

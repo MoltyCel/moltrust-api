@@ -11,7 +11,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
+# Request models refuse NaN and the infinities (app/finite_model.py, ops K4).
+from app.finite_model import FiniteModel as BaseModel, require_finite_json, json_safe as _json_safe
 from typing import Annotated
 import uuid, datetime; import datetime as _dt; import httpx, os, re, asyncpg, json, asyncio, logging, time, hashlib, secrets, urllib.parse
 
@@ -32,8 +34,10 @@ from app.internal_error import (
 from app.did_web_identity import require_document_for as require_did_web_document_for
 from app import ignored_fields as _ignored_fields
 from app import ip_anon as _ip_anon
+from app import entry_points as _entry_points
 from app import register_hint as _register_hint
 from app import slot_gate as _slot_gate
+from app import basic_version as _basic_version
 from app import accounts as _accounts
 from app import subscriptions as _subs
 from app import usage_register as _usage_register
@@ -45,6 +49,7 @@ from app import vc_archive as _vc_archive
 from app import sign_guard as _sign_guard
 from app import revocation_guard as _revocation_guard
 from app import status_list as _status_list
+from app import credential_revocation as _credential_revocation
 from app import jsonld_contexts as _jsonld_contexts
 from app import board as _board
 from app import oauth_flow as _oauth_flow
@@ -61,12 +66,13 @@ from app.revocation import (
     REVOKED_GRADE, revocation_of, revocation_for_did, revoked_among, revalidated_response,
 )
 # Every CAEP event goes through app/caep.py, which sets expires_at.
-from app.caep import emit_caep_event_logged
+from app.caep import emit_caep_event_logged, ensure_event_types as _ensure_event_types
 from app.settlement import run_settlement_cycle, settle_prediction as _settle_prediction_fn
 from app.signals import (
     ensure_signal_table, generate_provider_id, compute_credential_hash,
     insert_provider, get_provider_by_id, get_provider_by_did,
     get_track_record, get_recent_signals, get_leaderboard, generate_badge_svg,
+    generate_revoked_badge_svg,
 )
 from app.fantasy import (
     ensure_fantasy_table, compute_lineup_hash, compute_fantasy_commitment_hash,
@@ -110,7 +116,7 @@ from app.enforcement import envelope_proof as _envelope
 from app.enforcement import receipt as _receipt
 from app.a2a_server import mount_a2a
 from app.did_patterns import DID_ISSUE_PATTERN, DID_RESOLVE_PATTERN  # noqa: F401
-from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key
+from app.keyless_register import make_challenge, verify_challenge, verify_pop, pow_seed, verify_pow, POW_DIFFICULTY_BITS, normalise_public_key, hex_signature_problem
 from app.did_derivation import derive_did
 from app import key_rotation as _key_rotation
 from app.free_tier import FREE_CALLS_PER_HOUR, FREE_MONTHLY_FLOOR
@@ -149,7 +155,8 @@ from app.moltguard_discovery import (
     build_moltguard_discovery_skill as _build_moltguard_discovery_skill,
 )
 
-app = FastAPI(title="MolTrust API", version="2.5", docs_url=None)
+app = FastAPI(title="MolTrust API", version="2.5", docs_url=None,
+              description=_entry_points.markdown())
 # Before the first route: a priced route records its answer (app/paid_calls.py).
 app.router.route_class = _paid_calls.PaidRoute
 
@@ -171,6 +178,12 @@ _app_logging.configure()
 
 # Custom Swagger UI with dark mode
 from fastapi.responses import HTMLResponse as _HTMLResp
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def api_root():
+    """The three offers and where to read on. Agents start here: 3,469 calls in 30 days met a 404."""
+    return _entry_points.root()
+
 
 @app.get("/docs", include_in_schema=False)
 async def custom_swagger_ui():
@@ -283,6 +296,9 @@ API_KEYS = set(os.getenv("MOLTRUST_API_KEYS").split(","))
 # Digests of the keys in api_keys (app/api_key_store.py): filled at startup and at
 # every issuance. The keys themselves are held nowhere after they were handed out.
 API_KEY_DIGESTS: set[str] = set()
+# True once load_api_keys has read them. Until then a key that is not in memory
+# is not known to be wrong (_known_api_key).
+_api_keys_loaded = False
 # Use a benign default for DATABASE_URL — the previous default contained a
 # `$(...)` shell-injection antipattern that did nothing because the value
 # was never shelled out, but was confusing on review.
@@ -377,6 +393,7 @@ async def startup():
         try:
             async with db_pool.acquire() as conn:
                 await _status_list.ensure_table(conn)
+                await _credential_revocation.ensure_tables(conn)
             print("Credential status table ready")
         except Exception as e:
             print(f"Credential status table warning: {e}")
@@ -427,6 +444,7 @@ async def startup():
                 await ensure_reseller_tables(conn)
                 await ensure_reseller_admin_tables(conn)
                 await ensure_caep_table(conn)
+                await _ensure_event_types(conn)
                 await ensure_key_history_table(conn)
             print("Billing tables ready")
         except Exception as e:
@@ -445,6 +463,15 @@ async def startup():
             print("First key table ready")
         except Exception as e:
             print(f"First key table warning: {e}")
+
+        # The DIDs without an anchor (ops CHINA-BASIC-1226). Without the table
+        # such a registration fails instead of being anchored.
+        try:
+            async with db_pool.acquire() as conn:
+                await _basic_version.ensure_table(conn)
+            print("Basic version table ready")
+        except Exception as e:
+            print(f"Basic version table warning: {e}")
 
         try:
             async with db_pool.acquire() as conn:
@@ -630,7 +657,13 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         )
     else:
         logger.info("422 on %s %s: reason=%s", request.method, request.url.path, reason)
-    return await request_validation_exception_handler(request, exc)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        # The echoed input holds a NaN or an Infinity, which JSONResponse cannot
+        # render; the refusal stays a 422 instead of becoming a 500 (ops K4).
+        return JSONResponse(status_code=422,
+                            content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 # --- Stripe Error Handler ---
 # Registered ahead of the catch-all so payment-provider errors keep their real
@@ -1097,10 +1130,19 @@ async def credit_middleware(request: Request, call_next):
             # request passes, and the identity is already resolved here, so
             # `last_seen` is maintained here rather than in whichever handlers
             # happened to remember it.
+            outside = None
             if caller_did:
                 await touch_last_seen(conn, caller_did)
+                # A DID of the basic version reaches what that version contains
+                # (app/basic_version.py).
+                if await _basic_version.is_basic(conn, caller_did):
+                    request.scope["moltrust_basic_version"] = True
+                    outside = await _basic_version.scope_refusal(
+                        conn, caller_did, method, path)
         request.scope["moltrust_agent_did"] = caller_did
         request.scope["moltrust_key_fp"] = key_fingerprint(api_key)
+        if outside:
+            return JSONResponse(status_code=403, content=outside)
 
     if cost == 0:
         return await call_next(request)
@@ -1169,6 +1211,7 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
     """Who pays for this call, then the call. Runs the handler at most once: until
     25.12.2026 a handler that raised on a plan or on the free tier was caught by
     the check in front of it and run again, the second time against credits."""
+    from app.credits import resolve_endpoint_key
     method, path, caller_did = request.method, request.url.path, call.did
 
     # --- Paid-tier credits bypass (Phase 2) --------------------------------
@@ -1199,6 +1242,9 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
     # Both are best-effort: a failure here must not turn a working call into a
     # 402, so the request falls through to the ordinary credit path.
     free = claimed = covered = False
+    # No allowance hangs on a DID of the basic version: registering again would
+    # renew it (app/basic_version.py).
+    basic = bool(request.scope.get("moltrust_basic_version"))
     try:
         from app.free_tier import (
             consume_free_call, apply_monthly_floor, covered_by_free_tier,
@@ -1208,20 +1254,19 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
         # the step that makes an agent legible to a gate at all, so charging an
         # agent that already spent its one free issuance elsewhere would put a
         # price on being seen.
-        if method == "POST" and path == "/credentials/track-record":
+        if not basic and method == "POST" and path == "/credentials/track-record":
             async with db_pool.acquire() as conn:
                 free = await track_record_is_free(conn, caller_did)
         # One credential issuance per DID, free. An agent should be able to hold
         # the thing it came for before deciding whether to pay for more of them.
-        if method == "POST" and path == "/credentials/issue":
+        if not basic and method == "POST" and path == "/credentials/issue":
             async with db_pool.acquire() as conn:
                 claimed = await claim_first_credential(conn, caller_did)
         # The connection is released before the request goes downstream. Holding
         # it across call_next pins a pool slot for the whole request, and the
         # handler then blocks acquiring its own — a deadlock the size of the
         # pool, which is exactly how the credit-middleware CI job hung.
-        if not (free or claimed):
-            from app.credits import resolve_endpoint_key
+        if not (basic or free or claimed):
             eligible = covered_by_free_tier(resolve_endpoint_key(method, path))
             async with db_pool.acquire() as conn:
                 covered = eligible and await consume_free_call(conn, caller_did)
@@ -1258,6 +1303,8 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
                 )
         except Exception:
             pass
+        if basic:
+            return _basic_version.insufficient_credits(resolve_endpoint_key(method, path))
         return JSONResponse(
             status_code=402,
             content=_register_hint.with_hint({
@@ -1300,6 +1347,8 @@ async def _charge_and_run(request: Request, call_next, call, cost: int):
                 )
         except Exception:
             pass
+        if basic:
+            return _basic_version.insufficient_credits(resolve_endpoint_key(method, path))
         return JSONResponse(
             status_code=402,
             content=_register_hint.with_hint({
@@ -1425,7 +1474,7 @@ def validate_did(did: str) -> str:
 # endpoints after the bare identifier.
 _DID_IDCHAR = r"(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})"
 DID_ANY_METHOD_PATTERN = re.compile(
-    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+$"
+    rf"^did:[a-z0-9]+:(?:{_DID_IDCHAR}*:)*{_DID_IDCHAR}+\Z"
 )
 MAX_DID_LENGTH = 256
 
@@ -1495,15 +1544,16 @@ async def key_required_handler(request: Request, exc: KeyRequired):
     return JSONResponse(status_code=401, content=content)
 
 
-def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
-    # Declaring the header without a default made FastAPI answer a missing
-    # X-API-Key with 422, a schema error. Agents read that as "my body is
-    # wrong" and start editing the body. Say what is actually missing.
-    if x_api_key is None:
-        raise KeyRequired("X-API-Key header required. Get a key in one call: "
-                          "POST /identity/register-usage (or POST /auth/signup-did)")
+def _known_api_key(x_api_key: str) -> bool:
+    """Whether this is one of our keys. 503 while the keys are not loaded.
+
+    Every comparison with the keys goes through here
+    (scripts/check_keys_need_database.py): if the database was not there at the
+    start, a key that is missing from memory may well be a customer's (ops
+    FIX-SCHLUESSEL-503-1225).
+    """
     if len(x_api_key) > 128:
-        raise HTTPException(403, "Invalid API key")
+        return False
     # Set membership compares byte by byte and stops at the first difference,
     # so the time taken depends on how much of a guess was right. Compare
     # against every key without short-circuiting instead. The key set comes
@@ -1516,26 +1566,29 @@ def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
             matched = True
     if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
         matched = True
-    if not matched:
+    if not matched and not _api_keys_loaded:
+        raise HTTPException(
+            503, "API keys not loaded: the database was unreachable when the API started. "
+                 "This says nothing about your key. Keep it and try again.",
+            headers={"Retry-After": str(DB_RETRY_SECONDS)})
+    return matched
+
+
+def verify_api_key(x_api_key: str | None = Header(None, alias="X-API-Key")):
+    # Declaring the header without a default made FastAPI answer a missing
+    # X-API-Key with 422, a schema error. Agents read that as "my body is
+    # wrong" and start editing the body. Say what is actually missing.
+    if x_api_key is None:
+        raise KeyRequired("X-API-Key header required. Get a key in one call: "
+                          "POST /identity/register-usage (or POST /auth/signup-did)")
+    if not _known_api_key(x_api_key):
         raise HTTPException(403, "Invalid API key")
     return x_api_key
 
 
 def _api_key_auth(x_api_key: str) -> dict:
-    """{"auth_method": "api_key", "key_id"} for a known key, else 401.
-
-    Compared against every key without short-circuiting, as in verify_api_key.
-    """
-    if len(x_api_key) > 128:
-        raise HTTPException(401, "Invalid API key")
-    provided = x_api_key.encode("utf-8", "surrogateescape")
-    matched = False
-    for known in API_KEYS:
-        if secrets.compare_digest(provided, known.encode("utf-8", "surrogateescape")):
-            matched = True
-    if _api_key_store.matches(x_api_key, API_KEY_DIGESTS):
-        matched = True
-    if not matched:
+    """{"auth_method": "api_key", "key_id"} for a known key, else 401."""
+    if not _known_api_key(x_api_key):
         raise HTTPException(401, "Invalid API key")
     return {"auth_method": "api_key", "key_id": x_api_key}
 
@@ -1558,6 +1611,12 @@ async def _signature_auth(request: Request) -> dict:
                 headers=request.headers, body=body)
         except _request_signature.SignatureError as e:
             raise HTTPException(401, f"request signature rejected: {e}")
+        # The same scope as with a key (credit_middleware).
+        if await _basic_version.is_basic(conn, proof["did"]):
+            outside = await _basic_version.scope_refusal(
+                conn, proof["did"], request.method, request.url.path)
+            if outside:
+                raise HTTPException(403, outside)
     proof["request_body"] = body.decode("utf-8", "replace")
     return {"auth_method": "signature", "did": proof["did"], "proof": proof}
 
@@ -1670,8 +1729,22 @@ def _verify_nonce(did: str, nonce: str, max_age: int = 300) -> bool:
     except Exception:
         return False
 
-def _verify_wallet_signature(did: str, wallet_address: str, chain: str, nonce: str, signature: str) -> bool:
-    message = f"MolTrust DID Binding\nDID: {did}\nWallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}"
+def _bridge_message(did: str, external_did: str, wallet_address: str, nonce: str, chain: str) -> str:
+    """The message a wallet signs for POST /identity/bridge.
+
+    It names the external DID the bridge records, so a signature for one
+    external DID (or the bind message, which names none) proves no other.
+    """
+    return (f"MolTrust DID Bridge\nDID: {did}\nExternal DID: {external_did}\n"
+            f"Wallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}")
+
+
+def _verify_wallet_signature(did: str, wallet_address: str, chain: str, nonce: str, signature: str,
+                             external_did: str | None = None) -> bool:
+    if external_did is None:
+        message = f"MolTrust DID Binding\nDID: {did}\nWallet: {wallet_address}\nNonce: {nonce}\nChain: {chain}"
+    else:
+        message = _bridge_message(did, external_did, wallet_address, nonce, chain)
     if chain == "solana":
         import nacl.signing, nacl.exceptions, base58
         try:
@@ -2213,6 +2286,14 @@ class CreditTransferRequest(BaseModel):
 @app.post("/identity/register")
 @limiter.limit("10/minute")
 async def register_agent(request: Request, body: RegisterRequest, api_key: str = Depends(verify_api_key)):
+    """Register a DID with an API key you already hold.
+
+    The DID is assigned and has no key of its own; POST /identity/first-key
+    enters your Ed25519 key once. Without an API key there are two ways in:
+    Identity, a DID derived from your own key (GET /identity/register-challenge,
+    then POST /identity/register-pop), and Trial access, a DID and an API key in
+    one call (POST /identity/register-usage).
+    """
     check_registration_rate(api_key)
     agent_did = f"did:moltrust:{uuid.uuid4().hex[:16]}"
     reg_ip = _anonymize_ip(_get_client_ip(request))
@@ -2371,7 +2452,8 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
         examples=["469c5b9f3a3cf1295cd33bddbcb40fc03ad8e163f443218fac4fadf0951ee65f"],
     )
     challenge: str = Field(max_length=256, description="Challenge from GET /identity/register-challenge")
-    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string")
+    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string, "
+                                                       "86 characters without padding. Not hex.")
     pow_nonce: str = Field(max_length=64, description="PoW nonce: sha256(pow_seed || nonce) must have >= difficulty_bits leading zero bits")
     display_name: str = Field(default="anonymous", min_length=1, max_length=64)
     platform: str = Field(default="a2a", max_length=32)
@@ -2397,6 +2479,14 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
     @classmethod
     def _validate_referrer_did(cls, v):
         return _referral.referrer_did_shape(v)
+
+    # The basic version (ops CHINA-BASIC-1226, app/basic_version.py).
+    anchor: _basic_version.Anchor = Field(
+        default="base",
+        description="base (default): MolTrust records the registration and the credentials on the "
+                    "Base blockchain. none: the basic version. Nothing is ever written to a "
+                    "blockchain for this DID, and it has no free calls. The choice is made once "
+                    "per key. " + _basic_version.LIMITATION)
 
     # Optional self-description. Unverified by construction — an agent can claim
     # any framework it likes — so it is stored apart from anything we observe
@@ -2471,21 +2561,34 @@ class PopRegisterRequest(_ignored_fields.NamesIgnoredFields):
 
 @app.get("/identity/register-challenge")
 @limiter.limit("60/minute")
-async def register_challenge(request: Request):
-    """Issue a stateless PoP challenge for keyless registration (no API key)."""
+async def register_challenge(
+        request: Request,
+        anchor: _basic_version.Anchor = Query(
+            default="base", description="none: the next steps for the basic version")):
+    """Issue a stateless PoP challenge for keyless registration (no API key).
+
+    The challenge is the same for both values of `anchor`; the choice is made in
+    the registration.
+    """
     ch = make_challenge()
-    return {
+    out = {
         "challenge": ch["challenge"],
         "expires_at": ch["expires_at"],
         "algorithm": "Ed25519",
+        "encoding": _entry_points.encoding(),
         "pow": {
             "difficulty_bits": POW_DIFFICULTY_BITS,
             "seed": pow_seed(ch["challenge"]),
             "rule": "find pow_nonce (<=64 chars) such that sha256(seed + pow_nonce) has >= difficulty_bits leading zero bits",
         },
-        "message": "Generate an Ed25519 keypair, sign this exact challenge string, solve the PoW, then POST {public_key, challenge, signature, pow_nonce, display_name} to /identity/register-pop. No API key required.",
+        "message": "Generate an Ed25519 keypair, sign this exact challenge string, solve the PoW, then POST {public_key, challenge, signature, pow_nonce, display_name} to /identity/register-pop: public_key in hex, signature in base64url. No API key required.",
         "after_registration": "register-pop returns a DID and no API key. Binding a wallet (/identity/bind) and writing a track record (/credentials/track-record) both need one: POST /auth/signup-did with the same keypair and proof.",
     }
+    if anchor == _basic_version.ANCHOR_NONE:
+        out["after_registration"] = (
+            'Send "anchor": "none" in the body of /identity/register-pop. It returns a DID and a '
+            "signed credential. Checking an agent needs no key: GET /identity/verify/{did}.")
+    return out
 
 
 @app.post("/identity/register-pop")
@@ -2521,6 +2624,10 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
     # The keyless routes keep assigning opaque identifiers because they hold
     # no proved key.
     agent_did = derive_did(pub_hex)
+    basic = body.anchor == _basic_version.ANCHOR_NONE
+    if basic and not db_pool:
+        # The choice could not be stored, and an anchor batch would not know it.
+        raise HTTPException(503, "Database unavailable")
     if db_pool:
         async with db_pool.acquire() as conn:
             # One transaction: _name_gate locks the name until the row is there.
@@ -2550,12 +2657,18 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
                     refusal = _referral.refusal(body.referrer_did, agent_did, exists, revoked)
                     if refusal:
                         raise HTTPException(400, f"invalid referrer_did: {refusal}")
-                reg_ip = _anonymize_ip(_get_client_ip(request))
+                # The basic version keeps no network address with the agent. The
+                # row has no end date, and the cap that reads the address
+                # (_credited_registration_gate) protects credits this DID does
+                # not get.
+                reg_ip = None if basic else _anonymize_ip(_get_client_ip(request))
                 await conn.execute(
                     "INSERT INTO agents (did, display_name, platform, agent_type, created_at, registration_ip, public_key_hex) "
                     "VALUES ($1, $2, $3, 'external', $4, $5, $6)",
                     agent_did, body.display_name, body.platform, datetime.datetime.utcnow(), reg_ip, pub_hex,
                 )
+                if basic:
+                    await _basic_version.mark(conn, agent_did)
             # The agent's own claims about itself, in the role-owned side table.
             # Separate from the INSERT above because `agents` is postgres-owned
             # and cannot take new columns, and separate from the nightly
@@ -2584,7 +2697,9 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
                 )
     badge = f"✓ Verified by MolTrust | {agent_did} | Register with this agent as referrer: https://api.moltrust.ch/join?ref={agent_did}"
     ts = datetime.datetime.utcnow().isoformat()
-    tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
+    tx_hash = anchor_status = None
+    if not basic:
+        tx_hash, anchor_status = await anchor_registration(body.platform, agent_did, ts)
     if tx_hash and db_pool:
         async with db_pool.acquire() as conn:
             await conn.execute("UPDATE agents SET base_tx_hash = $1 WHERE did = $2", tx_hash, agent_did)
@@ -2633,8 +2748,10 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
         "badge": badge,
         "credential": auto_vc,
         "credits": {"balance": credits_granted, "currency": "CREDITS"},
-        "base_anchor": {"tx_hash": tx_hash, "chain": "base", "status": anchor_status,
-                        "explorer": f"https://basescan.org/tx/{tx_hash}" if tx_hash else None},
+        "base_anchor": _basic_version.registration_anchor() if basic else {
+            "tx_hash": tx_hash, "chain": "base", "status": anchor_status,
+            "explorer": f"https://basescan.org/tx/{tx_hash}" if tx_hash else None},
+        **({"basic_version": _basic_version.notice()} if basic else {}),
         "headers": {"X-MolTrust-DID": agent_did},
         # Named back only when one was named and taken, so a caller can tell an
         # accepted referral from a typo it got away with.
@@ -2647,6 +2764,10 @@ async def register_agent_pop(request: Request, body: PopRegisterRequest):
         # /auth/issue-key and /auth/api-key — which is what happened on
         # 2026-10-04, nine bind retries and a give-up.
         "next_step": {
+            "why": "Checking an agent needs no API key. An agent plan, paid by card, needs one.",
+            "how": "POST /auth/signup-did with the same keypair and proof used here, then "
+                   "POST /billing/checkout.",
+        } if basic else {
             "why": "This DID carries no API key. /identity/bind and /credentials/track-record require one.",
             "how": "POST /auth/signup-did with the same keypair and proof used here.",
         },
@@ -2805,7 +2926,8 @@ async def register_on_use(request: Request, body: UsageRegisterRequest | None = 
         "upgrade": {
             "why": "This DID is not bound to a key you hold, so it cannot prove key possession.",
             "how": "GET /identity/register-challenge, then POST /identity/first-key with this API key. "
-                   "It enters your own Ed25519 key for this DID, once.",
+                   "It enters your own Ed25519 key for this DID, once. "
+                   "A credential and an anchor do not follow from it.",
         },
         "note": "Save this key. It is shown once.",
         **_ignored_fields.answer(body),
@@ -2913,6 +3035,9 @@ async def verify_agent(request: Request, did: str = Path(
                         "caip": f"{ERC8004_AGENT_REGISTRY_ID}:{row['erc8004_agent_id']}",
                     }
                 result["registration_tx"] = row["base_tx_hash"]
+                basic = await _basic_version.is_basic(conn, did)
+                if basic:
+                    result["basic_version"] = _basic_version.notice()
 
                 # Every credential this DID holds, with the transaction that
                 # anchors it. A signature says we issued it; the anchor is what
@@ -2943,7 +3068,7 @@ async def verify_agent(request: Request, did: str = Path(
                     "verifiable": not c["unverifiable"],
                     **({"verification_note": "not verifiable with the current issuer keys"}
                        if c["unverifiable"] else {}),
-                    "anchor": {
+                    "anchor": _basic_version.credential_anchor() if basic else {
                         "tx_hash": c["anchor_tx_hash"],
                         "block": c["anchor_block"],
                         "status": "anchored" if c["anchor_tx_hash"] else "pending",
@@ -3225,7 +3350,18 @@ async def get_reputation(request: Request, did: str = Path(max_length=128)):
             if row:
                 result["score"] = round(float(row["avg_score"]), 2)
                 result["total_ratings"] = int(row["total"])
+            _state_revocation(result, await revocation_for_did(conn, did))
     return result
+
+
+def _state_revocation(rating: dict, revoked: dict | None) -> None:
+    """Put the revocation into a {score, total_ratings} answer. `score` stays a
+    number, as the contract promises: 0.0 with grade REVOKED for a revoked DID.
+    `revoked` is null only after a lookup that found none."""
+    rating["revoked"] = revoked
+    if revoked:
+        rating["score"] = 0.0
+        rating["grade"] = REVOKED_GRADE
 
 @app.post("/reputation/rate")
 @limiter.limit("10/minute")
@@ -3446,6 +3582,10 @@ async def get_trust_score(request: Request, did: str):
             }
             # CAEP: alias valid_until = cache_valid_until (keep both, non-breaking)
             score_response["valid_until"] = score_response["cache_valid_until"]
+            if await _basic_version.is_basic(conn, did):
+                score_response["basic_version"] = _basic_version.notice()
+                # Always 0.0 here: no wallet can be bound to such a DID.
+                score_response["breakdown"].pop("wallet_bonus", None)
             # F2 cold-start: surface a public-data-derived starting score for
             # agents that have not yet collected any endorsements. Honest
             # nulls when no public data exists — see app/cold_start.py.
@@ -3603,6 +3743,7 @@ async def trust_gate(
              cold_start_score >= min_score                              → ALLOW (cold_start)
              cold_start_score <  min_score                              → DENY  insufficient_trust_score (cold_start)
     """
+    from app.basic_version import is_basic, with_notice
     from app.swarm.trust_score import compute_phase2_score
 
     # Validated before the lookup: _log_gate_event writes a row per call, so an
@@ -3649,6 +3790,7 @@ async def trust_gate(
                 "verified_at": verified_at,
             }
 
+        basic = await is_basic(conn, did)
         result = await compute_phase2_score(did, conn)
         score = result.get("score")
         withheld = result.get("withheld", False)
@@ -3660,19 +3802,19 @@ async def trust_gate(
                     conn, did, "ALLOW", None, "behavioral", float(score),
                     min_score, allow_cold_start, context, caller_ip,
                 )
-                return {
+                return with_notice(basic, {
                     "did": did,
                     "decision": "ALLOW",
                     "trust_score": float(score),
                     "min_score_required": min_score,
                     "score_source": "behavioral",
                     "verified_at": verified_at,
-                }
+                })
             await _log_gate_event(
                 conn, did, "DENY", "insufficient_trust_score", "behavioral",
                 float(score), min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "insufficient_trust_score",
@@ -3680,7 +3822,7 @@ async def trust_gate(
                 "min_score_required": min_score,
                 "score_source": "behavioral",
                 "register_url": REGISTER_URL,
-            }
+            })
 
         # Path 3 — withheld. Cold-start is opt-in, and only for a DID without
         # endorsers (app/cold_start.py contract); a missing count counts as
@@ -3690,14 +3832,14 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", None, None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "score_withheld",
                 "trust_score": None,
                 "min_score_required": min_score,
                 "register_url": REGISTER_URL,
-            }
+            })
 
         from app.cold_start import get_cold_start_score
         cold = await get_cold_start_score(did, conn)
@@ -3708,7 +3850,7 @@ async def trust_gate(
                 conn, did, "DENY", "score_withheld", "cold_start", None,
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "DENY",
                 "reason": "score_withheld",
@@ -3717,14 +3859,14 @@ async def trust_gate(
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
                 "register_url": REGISTER_URL,
-            }
+            })
 
         if cs_score >= min_score:
             await _log_gate_event(
                 conn, did, "ALLOW", None, "cold_start", float(cs_score),
                 min_score, allow_cold_start, context, caller_ip,
             )
-            return {
+            return with_notice(basic, {
                 "did": did,
                 "decision": "ALLOW",
                 "trust_score": float(cs_score),
@@ -3732,13 +3874,13 @@ async def trust_gate(
                 "score_source": "cold_start",
                 "cold_start_basis": cold.get("cold_start_basis"),
                 "verified_at": verified_at,
-            }
+            })
 
         await _log_gate_event(
             conn, did, "DENY", "insufficient_trust_score", "cold_start",
             float(cs_score), min_score, allow_cold_start, context, caller_ip,
         )
-        return {
+        return with_notice(basic, {
             "did": did,
             "decision": "DENY",
             "reason": "insufficient_trust_score",
@@ -3747,7 +3889,7 @@ async def trust_gate(
             "score_source": "cold_start",
             "cold_start_basis": cold.get("cold_start_basis"),
             "register_url": REGISTER_URL,
-        }
+        })
 
 
 # ---------------------------------------------------------------------------
@@ -4517,7 +4659,10 @@ async def resolve_did(request: Request, did: str):
                     # our own conformance run looked it up.
                     erc_state = (await _erc8004_binding.link_state(conn, did)
                                  if row["erc8004_agent_id"] is not None else None)
-                    return _build_did_document(row, await _key_history(conn, did), erc_state)
+                    doc = _build_did_document(row, await _key_history(conn, did), erc_state)
+                    if await _basic_version.is_basic(conn, did):
+                        doc["metadata"]["basicVersion"] = _basic_version.notice()
+                    return doc
         # The most-called public path, and until now its miss said nothing.
         #
         # Shaped as a DID resolution result, because that is what a resolver
@@ -4576,6 +4721,7 @@ async def get_agent_public_key(request: Request, did: str):
             "            THEN NULL ELSE base_tx_hash END AS base_tx_hash "
             "FROM agents WHERE did = $1", did
         )
+        basic = await _basic_version.is_basic(conn, did)
     if not row:
         raise HTTPException(404, "DID not found")
     if not row["public_key_hex"]:
@@ -4591,6 +4737,7 @@ async def get_agent_public_key(request: Request, did: str):
     # different transactions, so the block is left out when we fall back.
     anchor_block = row["key_anchor_block"] if row["key_anchor_tx"] else None
     return {
+        **({"basic_version": _basic_version.notice()} if basic else {}),
         "did": row["did"],
         "public_key_hex": row["public_key_hex"],
         "key_anchor_tx": anchor_tx,
@@ -4615,7 +4762,7 @@ class WalletBindRequest(BaseModel):
     @field_validator("did")
     @classmethod
     def validate_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
 
@@ -4623,7 +4770,7 @@ class WalletBindRequest(BaseModel):
     @classmethod
     def validate_wallet(cls, v):
         # EVM: 0x + 40 hex chars; Solana: base58 32-44 chars
-        if not (re.match(r"^0x[0-9a-fA-F]{40}$", v) or re.match(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
+        if not (re.fullmatch(r"^0x[0-9a-fA-F]{40}$", v) or re.fullmatch(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", v)):
             raise ValueError("Invalid wallet address (EVM or Solana)")
         return v
 
@@ -4646,9 +4793,16 @@ async def get_binding_nonce(request: Request, did: str = Query(max_length=128),
         raise HTTPException(503, "Nonce service not configured")
     if chain not in ("base", "ethereum", "polygon", "arbitrum", "optimism", "solana"):
         raise HTTPException(400, "Unsupported chain")
+    if db_pool:
+        async with db_pool.acquire() as conn:
+            if await _basic_version.is_basic(conn, did):
+                return JSONResponse(status_code=403, content=await _basic_version.scope_refusal(
+                    conn, did, "GET", "/identity/nonce"))
     nonce = _generate_nonce(did)
     msg_template = f"MolTrust DID Binding\nDID: {did}\nWallet: <your-wallet>\nNonce: {nonce}\nChain: {chain}"
-    result = {"nonce": nonce, "expires_in": 300, "chain": chain, "message_template": msg_template}
+    result = {"nonce": nonce, "expires_in": 300, "chain": chain, "message_template": msg_template,
+              # POST /identity/bridge signs this one: it names the external DID.
+              "bridge_message_template": _bridge_message(did, "<external-did>", "<your-wallet>", nonce, chain)}
     if chain == "solana":
         result["instructions"] = "Sign this message with your Solana wallet (Ed25519)"
     return result
@@ -4676,6 +4830,9 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if caller_did != body.did:
             raise HTTPException(403, "API key does not own this DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Check DID exists
         agent = await conn.fetchrow(
@@ -4694,11 +4851,23 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
             if bound_at >= issued_at:
                 raise HTTPException(409, "Nonce already used: request a new one from /identity/nonce")
 
-        # Check wallet not already bound to another DID
-        existing = await conn.fetchval(
-            "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
-            body.wallet_address, body.did
-        )
+        # Check wallet not already bound to another DID. The signature above
+        # covers the caller's spelling; what is compared and stored is the
+        # canonical one (app/wallet_address.py), so another spelling of the
+        # same EVM address is the same wallet. Rows written before the
+        # canonical form are matched case-insensitively.
+        from app.wallet_address import canonical_wallet_address, is_evm_address
+        wallet = canonical_wallet_address(body.wallet_address)
+        if is_evm_address(wallet):
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE lower(wallet_address) = $1 AND did != $2",
+                wallet, body.did
+            )
+        else:
+            existing = await conn.fetchval(
+                "SELECT did FROM agents WHERE wallet_address = $1 AND did != $2",
+                wallet, body.did
+            )
         if existing:
             raise HTTPException(409, "Wallet already bound to another DID")
 
@@ -4709,7 +4878,7 @@ async def bind_wallet(request: Request, body: WalletBindRequest, api_key: str = 
                SET wallet_address = $1, wallet_chain = $2,
                    wallet_bound_at = $3, wallet_signature = $4
                WHERE did = $5""",
-            body.wallet_address, body.wallet_chain, now, body.wallet_signature, body.did
+            wallet, body.wallet_chain, now, body.wallet_signature, body.did
         )
 
         # D: a wallet that is already registered on ERC-8004 brings that
@@ -4988,7 +5157,12 @@ async def payment_webhook(request: Request):
     except Exception:
         raise HTTPException(400, "Invalid JSON")
 
-    tx_hash = str(data.get("txHash", ""))[:66]
+    # payment_events is UNIQUE on tx_hash: one spelling, as the poller writes it.
+    from app.usdc import canonical_tx_hash
+    try:
+        tx_hash = canonical_tx_hash(data.get("txHash"))
+    except ValueError:
+        raise HTTPException(400, "txHash must be 32 bytes as hex")
     from_address = str(data.get("from", ""))[:64]
     to_address = str(data.get("to", ""))[:64]
     value = data.get("value", "0")
@@ -5074,7 +5248,7 @@ class DIDBridgeRequest(BaseModel):
     @field_validator("moltrust_did")
     @classmethod
     def validate_moltrust_did(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid MolTrust DID format")
         return v
 
@@ -5083,21 +5257,41 @@ class DIDBridgeRequest(BaseModel):
     def validate_external_did(cls, v):
         if not v.startswith("did:"):
             raise ValueError("External DID must start with did:")
+        # One line of the signed bridge message: no line break, no control character.
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+            raise ValueError("External DID must not contain control characters")
         return v
+
+
+# The range each system reports in; _map_meeet_score maps 0-1100, the others 0-1.
+_EXTERNAL_SCORE_RANGE = {"meeet": (0.0, 1100.0), "generic": (0.0, 1.0), "aeoess": (0.0, 1.0),
+                         "agentid": (0.0, 1.0), "agentnexus": (0.0, 1.0)}
+# The score is reported by the caller and no proof from the external system is
+# checked, so it weighs at most what the admin batch import gives an imported
+# score (POST /identity/register-batch).
+SELF_REPORTED_IMPORT_WEIGHT = 0.3
+
+
+def _import_weight(mapped_score: float) -> float:
+    return round(SELF_REPORTED_IMPORT_WEIGHT * min(max(mapped_score, 0.0), 100.0) / 100.0, 4)
 
 
 class ScoreImportRequest(BaseModel):
     moltrust_did: str = Field(max_length=128)
     external_did: str = Field(max_length=256)
-    external_score: float = Field(ge=0)
+    external_score: float = Field(ge=0, allow_inf_nan=False)
     external_system: str = Field(max_length=32)
     proof: str = Field(default="", max_length=512)
 
     @field_validator("external_system")
     @classmethod
-    def validate_system(cls, v):
-        if v not in ("meeet", "generic", "aeoess", "agentid", "agentnexus"):
+    def validate_system(cls, v, info):
+        if v not in _EXTERNAL_SCORE_RANGE:
             raise ValueError("Unsupported external system")
+        score = info.data.get("external_score")
+        low, high = _EXTERNAL_SCORE_RANGE[v]
+        if score is not None and not (low <= score <= high):
+            raise ValueError(f"external_score for {v} must be between {low:g} and {high:g}")
         return v
 
 
@@ -5123,6 +5317,9 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if caller_did != body.moltrust_did:
             raise HTTPException(403, "API key does not own this MolTrust DID")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Verify wallet is bound to this DID
         agent = await conn.fetchrow(
@@ -5131,25 +5328,31 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
         )
         if not agent:
             raise HTTPException(404, "MolTrust DID not found")
-        if not agent["wallet_address"] or agent["wallet_address"] != body.wallet_address:
+        # /identity/bind stores the canonical spelling (app/wallet_address.py);
+        # the caller may present the wallet in another one.
+        from app.wallet_address import canonical_wallet_address
+        if not agent["wallet_address"] or (canonical_wallet_address(agent["wallet_address"])
+                                           != canonical_wallet_address(body.wallet_address)):
             raise HTTPException(400, "Wallet not bound to this DID")
+
+        # did:pkh and did:ethr name their account: only that wallet proves them.
+        if _bridge_proof.names_other_address(body.external_did, body.wallet_address):
+            raise HTTPException(403, "This external DID names another address; bind and sign with that wallet")
 
         # Verify nonce
         if not _verify_nonce(body.moltrust_did, body.nonce):
             raise HTTPException(400, "Invalid or expired nonce")
 
-        # Verify signature over bridge message
-        bridge_msg = f"MolTrust DID Binding\nDID: {body.moltrust_did}\nWallet: {body.wallet_address}\nNonce: {body.nonce}\nChain: {body.chain}"
-        if not _verify_wallet_signature(body.moltrust_did, body.wallet_address, body.chain, body.nonce, body.proof):
+        # Verify signature over the bridge message, which names the external DID
+        if not _verify_wallet_signature(body.moltrust_did, body.wallet_address, body.chain, body.nonce, body.proof,
+                                        external_did=body.external_did):
             raise HTTPException(401, "Bridge signature verification failed")
 
         # Check for existing bridge. A row without a control proof (bridge-simple,
         # wallet_address '') never blocks this proven bridge: it is replaced.
         # A proven row of another DID stays (docs/invariants/c-bridge-proof-precedence.yaml).
-        existing = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1",
-            body.external_did
-        )
+        # One row per external DID in every spelling (app/external_did.py).
+        existing = await _bridge_row(conn, body.external_did)
         if existing and existing["moltrust_did"] == body.moltrust_did \
                 and _bridge_proof.has_control_proof(existing):
             return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": body.moltrust_did}
@@ -5163,7 +5366,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
                 "UPDATE did_bridges SET moltrust_did = $2, chain = $3, wallet_address = $4 "
                 "WHERE external_did = $1 AND coalesce(btrim(wallet_address), '') = '' "
                 "RETURNING moltrust_did",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                existing["external_did"], body.moltrust_did, body.chain, body.wallet_address
             )
             if replaced is None:
                 raise HTTPException(409, "External DID already bridged to another MolTrust DID")
@@ -5171,7 +5374,7 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
             # Create bridge
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                body.external_did, body.moltrust_did, body.chain, body.wallet_address
+                canonical_external_did(body.external_did), body.moltrust_did, body.chain, body.wallet_address
             )
 
     return {
@@ -5183,6 +5386,20 @@ async def bridge_did(request: Request, body: DIDBridgeRequest, api_key: str = De
 
 
 from app import bridge_proof as _bridge_proof  # noqa: E402 - next to the bridge routes that use it
+from app.external_did import canonical_external_did, stored_spellings  # noqa: E402
+
+
+async def _bridge_row(conn, external_did: str):
+    """The bridge of an external DID, a proven one first. Rows are written in the
+    canonical form; one from before 25.12.2026 is found under the DID as sent."""
+    return await conn.fetchrow(
+        "SELECT external_did, moltrust_did, chain, wallet_address, created_at FROM did_bridges "
+        "WHERE external_did = ANY($1::text[]) "
+        "ORDER BY coalesce(btrim(wallet_address), '') = '', external_did LIMIT 1",
+        stored_spellings(external_did)
+    )
+
+
 from app import text_fields as _text_fields  # noqa: E402 - used by the request models below
 
 
@@ -5226,20 +5443,21 @@ async def bridge_did_simple(request: Request, body: SimpleBridgeRequest, api_key
         caller_did = await resolve_did_from_api_key(conn, api_key)
         if not caller_did:
             raise HTTPException(403, "No agent linked to this API key")
+        refused = await _revocation_guard.refusal(conn, caller_did)
+        if refused:
+            return refused
 
         # Check for existing bridge
-        existing = await conn.fetchval(
-            "SELECT moltrust_did FROM did_bridges WHERE external_did = $1", body.external_did
-        )
+        existing = await _bridge_row(conn, body.external_did)
         if existing:
-            if existing == caller_did:
+            if existing["moltrust_did"] == caller_did:
                 return {"status": "already_bridged", "external_did": body.external_did, "moltrust_did": caller_did}
             raise HTTPException(409, "External DID already bridged to another MolTrust DID")
 
         # Create bridge
         await conn.execute(
             "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-            body.external_did, caller_did, body.platform, "",
+            canonical_external_did(body.external_did), caller_did, body.platform, "",
         )
 
         # Update agent label if provided
@@ -5268,10 +5486,7 @@ async def resolve_external_did(request: Request, external_did: str):
         raise HTTPException(503, "Database unavailable")
 
     async with db_pool.acquire() as conn:
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, chain, wallet_address, created_at FROM did_bridges WHERE external_did = $1",
-            external_did
-        )
+        bridge = await _bridge_row(conn, external_did)
     if not bridge:
         raise HTTPException(404, "No bridge found for this external DID")
 
@@ -5319,23 +5534,23 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
 
         # Verify bridge exists and carries a control proof (app/bridge_proof.py).
         # A bridge from /identity/bridge-simple is a label, not a proof.
-        bridge = await conn.fetchrow(
-            "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1 AND moltrust_did = $2",
-            body.external_did, body.moltrust_did
-        )
-        if not bridge:
+        bridge = await _bridge_row(conn, body.external_did)
+        if not bridge or bridge["moltrust_did"] != body.moltrust_did:
             raise HTTPException(400, "No valid bridge between these DIDs")
         if not _bridge_proof.has_control_proof(bridge):
             raise HTTPException(
                 403,
                 "Bridge carries no control proof; a score import needs a bridge made via POST /identity/bridge",
             )
+        # evidence_hash below names the external DID: one import per DID, not per spelling.
+        body = body.model_copy(update={"external_did": canonical_external_did(body.external_did)})
 
         # Map score
         if body.external_system == "meeet":
             mapped_score = _map_meeet_score(body.external_score)
         else:
             mapped_score = round(50 + (min(body.external_score, 1.0) * 50), 1)
+        weight = _import_weight(mapped_score)
 
         # Store as external endorsement in trust_score_cache
         # This gives a cross-vertical bonus via the swarm scoring
@@ -5347,7 +5562,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
                    VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW() + interval '90 days')""",
                 "did:moltrust:external_import", body.moltrust_did,
                 "general", hashlib.sha256(f"{body.external_did}:{body.external_system}".encode()).hexdigest(),
-                datetime.datetime.utcnow(), "core", min(mapped_score / 100.0, 1.0),
+                datetime.datetime.utcnow(), "core", weight,
             )
         except Exception as e:
             if "unique" in str(e).lower():
@@ -5364,6 +5579,7 @@ async def import_external_score(request: Request, body: ScoreImportRequest,
         "external_score": body.external_score,
         "external_system": body.external_system,
         "mapped_score": mapped_score,
+        "weight": weight,
     }
 
 
@@ -5597,10 +5813,8 @@ async def register_batch(request: Request):
     async with db_pool.acquire() as conn:
         for entry in body.agents:
             # Check if external DID already bridged
-            existing = await conn.fetchval(
-                "SELECT moltrust_did FROM did_bridges WHERE external_did = $1",
-                entry.external_did
-            )
+            row = await _bridge_row(conn, entry.external_did)
+            existing = row["moltrust_did"] if row else None
             if existing:
                 results.append({
                     "label": entry.label,
@@ -5630,13 +5844,13 @@ async def register_batch(request: Request):
             # 3. Bridge external DID
             await conn.execute(
                 "INSERT INTO did_bridges (external_did, moltrust_did, chain, wallet_address) VALUES ($1, $2, $3, $4)",
-                entry.external_did, agent_did, body.external_system, ""
+                canonical_external_did(entry.external_did), agent_did, body.external_system, ""
             )
 
             # 4. Score import (default mapping: generic 50+score*50, capped 100)
             mapped_score = round(50 + (min(1.0, 1.0) * 50), 1)  # default grade 1 = 100.0
             try:
-                evidence_hash = hashlib.sha256(f"{entry.external_did}:{body.external_system}".encode()).hexdigest()
+                evidence_hash = hashlib.sha256(f"{canonical_external_did(entry.external_did)}:{body.external_system}".encode()).hexdigest()
                 await conn.execute(
                     """INSERT INTO endorsements
                        (endorser_did, endorsed_did, skill, evidence_hash,
@@ -5776,8 +5990,8 @@ class IssueVCRequest(BaseModel):
 async def _credential_revoked_at(credential: dict) -> str | None:
     """When the registry revoked this credential, or None if it was not.
 
-    Matched on the persisted Ed25519 proofValue (credentials.proof_value). A
-    credential we never stored has no row and is not revoked by us."""
+    Matched on the persisted Ed25519 proofValue (credentials.proof_value), and
+    for a credential without a row there on its position in the status lists."""
     if not db_pool or not isinstance(credential, dict):
         return None
     try:
@@ -5788,8 +6002,8 @@ async def _credential_revoked_at(credential: dict) -> str | None:
         row = await conn.fetchrow(
             "SELECT revoked_at FROM credentials WHERE proof_value = $1 AND revoked IS TRUE "
             "ORDER BY revoked_at DESC NULLS LAST LIMIT 1", proof_value)
-    if row is None:
-        return None
+        if row is None:
+            return await _credential_revocation.revoked_at_of(conn, credential)
     return row["revoked_at"].isoformat() + "Z" if row["revoked_at"] else "unknown"
 
 
@@ -6201,6 +6415,7 @@ async def renew_credential(
             json.dumps(vc),
         )
         await _vc_archive.archive(conn, vc, "renewal")
+        basic = await _basic_version.is_basic(conn, did)
 
     return {
         "renewed": True,
@@ -6208,7 +6423,7 @@ async def renew_credential(
         "renewed_from": str(due["id"]),
         "previous_expires_at": due["expires_at"].isoformat() if due["expires_at"] else None,
         "cost_credits": 0,
-        "anchor": {
+        "anchor": _basic_version.credential_anchor() if basic else {
             "status": "pending",
             "detail": "anchored in the next batch, which runs every two hours.",
         },
@@ -6253,6 +6468,11 @@ async def verify_vc(request: Request, body: VerifyVCRequest, background_tasks: B
         if subject_revoked:
             result = {**result, "valid": False,
                       "error": "the credential subject's DID has been revoked"}
+        if db_pool:
+            async with db_pool.acquire() as conn:
+                if await _basic_version.is_basic(
+                        conn, _revocation_guard.subject_did_of(body.credential)):
+                    result["basic_version"] = _basic_version.notice()
     # What the presentation was authenticated with: the API key's DID and an
     # optional RFC 9421 holder signature (ops V6 profile). Checked for every
     # presentation and returned in every answer under the same fields.
@@ -6431,7 +6651,13 @@ async def compliance_declaration(request: Request, body: ComplianceDeclarationRe
         except Exception as e:
             logger.warning("compliance_declaration persist failed for %s: %s", body.subject_did, type(e).__name__)
     resp = {"declaration": vc}
-    if body.anchor:
+    basic = False
+    if body.anchor and db_pool:
+        async with db_pool.acquire() as conn:
+            basic = await _basic_version.is_basic(conn, body.subject_did)
+    if basic:
+        resp["anchoring"] = {"requested": True, **_basic_version.credential_anchor()}
+    elif body.anchor:
         import hashlib
         commitment = hashlib.sha256(json.dumps(vc, sort_keys=True).encode()).hexdigest()
         resp["anchoring"] = {
@@ -6462,10 +6688,11 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         # ratings aggregate below, not from any agents.reputation_score column,
         # which the live schema no longer carries.)
         agent = await conn.fetchrow(
-            "SELECT did, display_name, created_at, last_seen "
+            "SELECT did, display_name, created_at, last_seen, revoked_at, revocation_reason "
             "FROM agents WHERE did = $1", did)
         if not agent:
             raise HTTPException(404, "Agent not found")
+        revoked = revocation_of(agent)
         # Classification columns are migration-added; tolerate their absence
         # (e.g. a sandbox/init schema that predates the migration).
         cls = {}
@@ -6503,6 +6730,8 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         for d in decls
     ]
     trust_score = {"score": round(float(rrow["avg"]), 2), "total_ratings": int(rrow["total"])} if rrow else None
+    if revoked and trust_score:
+        trust_score["score"] = None
     audit_summary = {
         "credentials_total": cred_count or 0,
         "conformity_declarations": len(declarations),
@@ -6512,12 +6741,12 @@ async def compliance_report(request: Request, did: str, api_key: str = Depends(v
         "last_seen": agent["last_seen"].isoformat() if agent["last_seen"] else None,
     }
     if format == "json":
-        return {"did": did, "identity": identity, "assessment": assessment,
+        return {"did": did, "revoked": revoked, "identity": identity, "assessment": assessment,
                 "declarations": declarations, "trust_score": trust_score, "audit_summary": audit_summary}
     from fastapi.responses import HTMLResponse
     return HTMLResponse(content=_compliance.render_report_html(
         did=did, identity=identity, assessment=assessment, declarations=declarations,
-        trust_score=trust_score, audit_summary=audit_summary))
+        trust_score=trust_score, audit_summary=audit_summary, revoked=revoked))
 
 # --- Multi-Platform OAuth ---
 
@@ -6625,27 +6854,28 @@ async def signup_for_api_key(request: Request, body: SignupRequest):
 
     The mail address is stored and not checked, so it proves nothing: it neither
     refuses a signup nor opens an account that already exists."""
+    if not db_pool:
+        # A key nobody stored would never work (ops FIX-SCHLUESSEL-503-1225).
+        raise HTTPException(503, "Database unavailable")
     key = f"mt_{secrets.token_hex(16)}"
     email_norm = _normalize_email(body.email)
-    payer_ref = None
-    if db_pool:
-        async with db_pool.acquire() as conn:
-            # No lookup by address (ops FIX-SIGNUP-MAIL-1224). Until 25.12.2026 one
-            # key per normalized address was the rule, and whoever named an address
-            # first kept its holder from signing up. It never slowed anybody who
-            # invents addresses; the limits that do are the rate limit above and
-            # the caps in /identity/register. Guard:
-            # docs/invariants/c-unconfirmed-mail-has-no-effect.yaml.
-            await conn.execute(
-                "INSERT INTO api_keys (key, email, email_normalized) VALUES ($1, $2, $3)",
-                _api_key_store.stored_form(key), body.email, email_norm,
-            )
-            API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
-            # Mint the paying-account edge (payer_ref) at key issuance.
-            from app.accounts import create_account_for_key
-            payer_ref = await create_account_for_key(
-                conn, key, body.email, None
-            )
+    async with db_pool.acquire() as conn:
+        # No lookup by address (ops FIX-SIGNUP-MAIL-1224). Until 25.12.2026 one
+        # key per normalized address was the rule, and whoever named an address
+        # first kept its holder from signing up. It never slowed anybody who
+        # invents addresses; the limits that do are the rate limit above and
+        # the caps in /identity/register. Guard:
+        # docs/invariants/c-unconfirmed-mail-has-no-effect.yaml.
+        await conn.execute(
+            "INSERT INTO api_keys (key, email, email_normalized) VALUES ($1, $2, $3)",
+            _api_key_store.stored_form(key), body.email, email_norm,
+        )
+        API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
+        # Mint the paying-account edge (payer_ref) at key issuance.
+        from app.accounts import create_account_for_key
+        payer_ref = await create_account_for_key(
+            conn, key, body.email, None
+        )
     return {"status": "created", "api_key": key, "email": body.email, "payer_ref": payer_ref, "rate_limit": "100 requests/day", "note": "Save this key - it cannot be recovered."}
 
 class DidSignupRequest(BaseModel):
@@ -6655,8 +6885,9 @@ class DidSignupRequest(BaseModel):
                     "the same key the DID was registered with.",
         examples=["469c5b9f3a3cf1295cd33bddbcb40fc03ad8e163f443218fac4fadf0951ee65f"],
     )
-    challenge: str = Field(max_length=256)
-    signature: str = Field(max_length=256)
+    challenge: str = Field(max_length=256, description="Challenge from GET /identity/register-challenge")
+    signature: str = Field(max_length=256, description="base64url Ed25519 signature over the challenge string, "
+                                                       "86 characters without padding. Not hex.")
     pow_nonce: str = Field(max_length=64)
 
     @field_validator("public_key", mode="before")
@@ -6719,14 +6950,17 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
             _api_key_store.stored_form(key), did,
         )
         API_KEY_DIGESTS.add(_api_key_store.stored_form(key))
+        basic = await _basic_version.is_basic(conn, did)
 
     return {
         "status": "created",
         "api_key": key,
         "did": did,
         "signup_method": "did_signature",
-        "free_calls_per_hour": FREE_CALLS_PER_HOUR,
-        "monthly_credit_floor": FREE_MONTHLY_FLOOR,
+        "free_calls_per_hour": 0 if basic else FREE_CALLS_PER_HOUR,
+        "monthly_credit_floor": 0 if basic else FREE_MONTHLY_FLOOR,
+        **({"basic_version": _basic_version.notice(), "plans": _basic_version.PLANS_URL}
+           if basic else {}),
         "note": "Save this key - it cannot be recovered.",
     }
 
@@ -6735,6 +6969,7 @@ async def signup_by_signature(request: Request, body: DidSignupRequest):
 @app.on_event("startup")
 async def load_api_keys() -> bool:
     """Whether the keys were read. If not although there is a pool, it is tried again."""
+    global _api_keys_loaded
     if db_pool:
         try:
             async with db_pool.acquire() as conn:
@@ -6742,6 +6977,7 @@ async def load_api_keys() -> bool:
                 for row in rows:
                     API_KEY_DIGESTS.add(_api_key_store.as_stored(row["key"]))
                 print(f"Loaded {len(rows)} API keys from DB")
+            _api_keys_loaded = True
             return True
         except Exception as e:
             print(f"Could not load API keys: {e}")
@@ -6922,19 +7158,21 @@ async def erc8004_register_for_platform(platform, agent_did: str) -> dict:
 # The doors below are for routes that act for an agent that already exists, so
 # the request carries no platform. Each takes the DIDs the transaction would be
 # for (the caller, and the subject where there is one) and signs nothing when
-# any of them is a test agent (app/anchor_guard.py any_test_agent).
+# any of them is a test agent or registered in the basic version
+# (app/anchor_guard.py skip_status).
 
-async def _skip_for_test_agents(conn, dids) -> bool:
-    if await _anchor_guard.any_test_agent(conn, dids):
-        logger.info("anchor skipped: platform=test")
-        return True
-    return False
+async def _anchor_skip_status(conn, dids) -> str | None:
+    status = await _anchor_guard.skip_status(conn, dids)
+    if status:
+        logger.info("anchor %s", status)
+    return status
 
 
 async def anchor_for_agents(conn, dids, payload: str, timestamp: str) -> tuple:
     """`anchor_to_base` for an existing agent. Returns (tx_hash, status)."""
-    if await _skip_for_test_agents(conn, dids):
-        return None, _anchor_guard.ANCHOR_SKIPPED_TEST
+    skipped = await _anchor_skip_status(conn, dids)
+    if skipped:
+        return None, skipped
     tx_hash = await anchor_to_base(payload, timestamp)
     return tx_hash, (_anchor_guard.ANCHOR_DONE if tx_hash else _anchor_guard.ANCHOR_NOT_DONE)
 
@@ -6945,8 +7183,9 @@ async def anchor_calldata_for_agents(conn, dids, calldata: str) -> tuple:
     With no slot from today's budget the status is the refusal reason
     (app/anchor_guard.py SLOT_REFUSAL_REASONS) and nothing was signed.
     """
-    if await _skip_for_test_agents(conn, dids):
-        return None, _anchor_guard.ANCHOR_SKIPPED_TEST
+    skipped = await _anchor_skip_status(conn, dids)
+    if skipped:
+        return None, skipped
     try:
         tx_hash = await anchor_single_calldata(calldata)
     except _anchor_guard.AnchorSlotRefused as exc:
@@ -6965,8 +7204,9 @@ async def reputation_feedback_for_agents(conn, dids, erc8004_agent_id: int,
     the status is the refusal reason (app/anchor_guard.py SLOT_REFUSAL_REASONS)
     and nothing is signed; the rating itself is stored either way.
     """
-    if await _skip_for_test_agents(conn, dids):
-        return {"tx_hash": None, "status": _anchor_guard.ANCHOR_SKIPPED_TEST}
+    skipped = await _anchor_skip_status(conn, dids)
+    if skipped:
+        return {"tx_hash": None, "status": skipped}
     allowed, used = await _claim_anchor_slot()
     if not allowed:
         _log_refused_slot(used, f"ERC-8004 feedback for agent {erc8004_agent_id}")
@@ -7037,7 +7277,9 @@ async def agent_me(request: Request, api_key: str = Depends(verify_api_key)):
             subs = await _aw.list_for_did(conn, did)
         except asyncpg.PostgresError as e:
             subs, subs_error = None, f"subscription store unavailable ({type(e).__name__})"
+        basic = await _basic_version.is_basic(conn, did)
     return {
+        **({"basic_version": _basic_version.notice()} if basic else {}),
         "did": did,
         "balance": {"credits": balance, "currency": "CREDITS"},
         "plan": ({"tier": plan["tier"], "active": True,
@@ -7792,7 +8034,9 @@ async def a2a_trust_card(request: Request, did: str = Path(max_length=128)):
         rating_count = await conn.fetchval("SELECT COUNT(*) FROM ratings WHERE to_did=$1", did)
         cred_count = await conn.fetchval("SELECT COUNT(*) FROM credentials WHERE subject_did=$1", did)
         cred = {"total": cred_count}
+        basic = await _basic_version.is_basic(conn, did)
     return {
+        **({"basic_version": _basic_version.notice()} if basic else {}),
         "name": agent["display_name"],
         "did": did,
         "platform": agent["platform"],
@@ -8021,7 +8265,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, RedirectResponse
 
 #: The did:moltrust shape a referral link may carry. The register decides
 #: whether the DID is real; the shape only keeps a lookup from running on junk.
-_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}$")
+_JOIN_REF_RE = re.compile(r"^did:moltrust:[A-Za-z0-9]{8,64}\Z")
 #: The channel a referral link may name (ops AMB-1), e.g. `moltbook`. Lower
 #: case, digits and hyphens, at most 32 characters: a label that ends up in
 #: agent_source, not free text. Anything else is dropped, never refused — a
@@ -8241,7 +8485,7 @@ class ERC8004RegisterRequest(_ignored_fields.NamesIgnoredFields):
     @field_validator("wallet_address")
     @classmethod
     def check_wallet(cls, v):
-        if v is not None and not re.match(r"^0x[a-fA-F0-9]{40}$", v):
+        if v is not None and not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", v):
             raise ValueError("Invalid Ethereum address")
         return v
 
@@ -8348,16 +8592,19 @@ async def erc8004_dual_register(request: Request, body: ERC8004RegisterRequest, 
 @limiter.limit("30/minute")
 async def erc8004_resolve_by_address(request: Request, address: str = Path(max_length=42)):
     """Resolve ERC-8004 identity by Base wallet address."""
-    if not re.match(r"^0x[a-fA-F0-9]{40}$", address):
+    if not re.fullmatch(r"^0x[a-fA-F0-9]{40}$", address):
         raise HTTPException(400, "Invalid Ethereum address")
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # Any spelling of the address names the same wallet (app/wallet_address.py).
+    # Should one wallet still sit on several rows, a revoked one answers first.
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT did, display_name, erc8004_agent_id, base_tx_hash, created_at, "
-            "revoked_at, revocation_reason FROM agents WHERE wallet_address = $1",
-            address
+            "revoked_at, revocation_reason FROM agents WHERE lower(wallet_address) = $1 "
+            "ORDER BY (revoked_at IS NULL), created_at LIMIT 1",
+            address.lower()
         )
     if not row:
         raise HTTPException(404, "No agent registered with this wallet address")
@@ -8459,9 +8706,17 @@ class PredictionCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:moltrust:[a-f0-9]{16}$", v):
+        if not re.fullmatch(r"^did:moltrust:[a-f0-9]{16}$", v):
             raise ValueError("Invalid DID format")
         return v
+
+    # The prediction is hashed, anchored on Base and then stored as jsonb. A NaN
+    # or an Infinity in it fails only at the insert, after the anchor slot is
+    # spent, so it is refused here, before the handler runs (ops K4-09).
+    @field_validator("prediction")
+    @classmethod
+    def check_prediction_finite(cls, v):
+        return require_finite_json(v)
 
     @field_validator("event_start")
     @classmethod
@@ -8744,7 +8999,7 @@ class SignalProviderRegisterRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did_format(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format (expected did:moltrust:... or did:web:...)")
         return v
 
@@ -8833,8 +9088,13 @@ async def signal_provider_verify(request: Request, provider_id: str = Path(max_l
         track = await get_track_record(conn, provider["agent_did"])
         calibration = await compute_calibration_score(conn, provider["agent_did"])
         recent = await get_recent_signals(conn, provider["agent_did"])
+        revoked = await revocation_for_did(conn, provider["agent_did"])
 
     track["calibration_score"] = calibration
+    if revoked:
+        # The counts are history; the ratings drawn from them no longer stand.
+        for rating in ("accuracy", "roi_estimate", "avg_confidence", "calibration_score"):
+            track[rating] = None
 
     sport_focus = provider["sport_focus"]
     if isinstance(sport_focus, str):
@@ -8845,6 +9105,8 @@ async def signal_provider_verify(request: Request, provider_id: str = Path(max_l
         "provider_id": provider["provider_id"],
         "provider_name": provider["provider_name"],
         "agent_did": provider["agent_did"],
+        "verified": not revoked,
+        "revoked": revoked,
         "provider_url": provider["provider_url"],
         "sport_focus": sport_focus,
         "description": provider["description"],
@@ -8902,13 +9164,17 @@ async def signal_provider_badge(request: Request, provider_id: str = Path(max_le
             raise HTTPException(404, "Signal provider not found")
 
         track = await get_track_record(conn, provider["agent_did"])
+        revoked = await revocation_for_did(conn, provider["agent_did"])
 
-    accuracy = track["accuracy"] if track["settled"] > 0 else None
-    svg = generate_badge_svg(provider["provider_name"], accuracy)
+    if revoked:
+        svg = generate_revoked_badge_svg(provider["provider_name"])
+    else:
+        accuracy = track["accuracy"] if track["settled"] > 0 else None
+        svg = generate_badge_svg(provider["provider_name"], accuracy)
 
-    from starlette.responses import Response
-    return Response(content=svg, media_type="image/svg+xml; charset=utf-8",
-                    headers={"Cache-Control": "public, max-age=300"})
+    # Revalidated on every use, like the identity badges: a page that embeds
+    # this one must not keep drawing it after the revocation.
+    return revalidated_response(request, svg.encode(), "image/svg+xml; charset=utf-8")
 
 
 # --- Endpoint Costs for Signals ---
@@ -8932,9 +9198,16 @@ class FantasyLineupCommitRequest(BaseModel):
     @field_validator("agent_did")
     @classmethod
     def check_did(cls, v):
-        if not re.match(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
+        if not re.fullmatch(r"^did:(moltrust:[a-f0-9]{16}|web:.+)$", v):
             raise ValueError("Invalid DID format")
         return v
+
+    # Same reason as PredictionCommitRequest.prediction: the lineup is hashed,
+    # anchored, put into a credential and stored as jsonb, in that order (ops K4-08).
+    @field_validator("lineup")
+    @classmethod
+    def check_lineup_finite(cls, v):
+        return require_finite_json(v)
 
     @field_validator("contest_start_iso")
     @classmethod
@@ -9099,11 +9372,21 @@ async def fantasy_lineup_verify(request: Request, commitment_hash: str = Path(ma
 
 
 class FantasySettleRequest(BaseModel):
-    actual_score: float
-    rank: int | None = Field(default=None)
-    total_entries: int | None = Field(default=None)
-    prize_usd: float | None = Field(default=None, ge=0)
+    # Reported by the lineup's agent, stored once, then summed and averaged in
+    # /sports/fantasy/history. rank and total_entries are integer columns.
+    actual_score: float = Field(ge=-1_000_000, le=1_000_000)
+    rank: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    total_entries: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    prize_usd: float | None = Field(default=None, ge=0, le=1_000_000_000)
     percentile: float | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("total_entries")
+    @classmethod
+    def rank_within_entries(cls, v, info):
+        rank = info.data.get("rank")
+        if v is not None and rank is not None and rank > v:
+            raise ValueError("rank must not be greater than total_entries")
+        return v
 
 
 @app.patch("/sports/fantasy/lineups/settle/{commitment_hash}")
@@ -9868,6 +10151,9 @@ async def rotate_key(
         new_hex = _key_rotation.decode_public_key(body.new_public_key)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    problem = hex_signature_problem(body.signature)
+    if problem:
+        raise HTTPException(401, problem)
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -9978,6 +10264,9 @@ async def first_key(
     ok, err = verify_challenge(body.challenge)
     if not ok:
         raise HTTPException(400, f"invalid challenge: {err}")
+    problem = hex_signature_problem(body.signature)
+    if problem:
+        raise HTTPException(401, problem)
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -10154,7 +10443,8 @@ async def get_delegations(request: Request, did: str):
 # SPIFFE BRIDGE (ZeroID Feature 3) — Lightweight SPIFFE ↔ MolTrust DID mapping
 # ═══════════════════════════════════════════════════════════════════════════════
 
-SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*$")
+# \Z, not $: `$` also matches in front of a final "\n" (scripts/check_identifier_canonical.py).
+SPIFFE_URI_PATTERN = re.compile(r"^spiffe://[a-z0-9][a-z0-9.-]*(/[a-zA-Z0-9._~:@!$&'()*+,;=-]+)*\Z")
 
 
 class SpiffeChallengeRequest(BaseModel):
@@ -10332,6 +10622,10 @@ async def spiffe_bind(request: Request, body: SpiffeBindRequest, api_key: str = 
                 "code": "not_did_owner",
                 "message": "body.did must be the DID of the calling API key",
             })
+        # The admin key binds for another DID, so that one is asked about too.
+        refused = await _revocation_guard.refusal(conn, caller_did, {"subject": body.did})
+        if refused:
+            return refused
 
         # Verify agent exists
         agent = await conn.fetchrow("SELECT did FROM agents WHERE did = $1", body.did)
@@ -10450,7 +10744,10 @@ async def configure_delegation(request: Request, api_key: str = Depends(verify_a
     # pro Agent, eine Spalte) — dafuer braucht es getrennte Felder (eigener Durchlauf).
     if constraint_mode not in ("inherit", "restrict", "none", "enforce"):
         raise HTTPException(400, "Invalid constraint_mode")
-    if not isinstance(max_depth_val, int) or max_depth_val < 0 or max_depth_val > 8:
+    # Truthiness would read the string "false" as permission.
+    if not isinstance(permitted, bool):
+        raise HTTPException(400, "delegation_permitted must be true or false")
+    if type(max_depth_val) is not int or max_depth_val < 0 or max_depth_val > 8:
         raise HTTPException(400, "max_depth must be 0-8")
 
     if not db_pool:
@@ -10620,6 +10917,9 @@ async def reputation_batch_sync(request: Request, body: ReputationBatchRequest, 
                 scores[r["to_did"]] = {"did": r["to_did"],
                                        "score": round(float(r["avg"]), 2),
                                        "total_ratings": int(r["total"])}
+            revoked = await revoked_among(conn, valid_dids)
+        for d in valid_dids:
+            _state_revocation(scores[d], revoked.get(d))
     return {"count": len(body.dids), "results": [scores[d] for d in body.dids]}
 
 
@@ -10722,9 +11022,9 @@ async def compliance_incident(request: Request, body: ComplianceIncidentRequest,
     aware = now
     if body.awareness_date:
         try:
-            aware = datetime.datetime.fromisoformat(body.awareness_date.replace("Z", ""))
-        except ValueError:
-            raise HTTPException(400, "awareness_date must be ISO8601")
+            aware = _compliance.parse_awareness_date(body.awareness_date, now)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     dl = _compliance.incident_deadline(body.category, aware)
     status = _compliance.deadline_status(dl["reporting_deadline"], now)
     incident_id = None
@@ -10782,13 +11082,13 @@ class MusicCredentialRequest(BaseModel):
     agent_did: str = Field(max_length=128)
     tool: str = Field(max_length=128)
     human_oversight: str = Field(max_length=16)
-    genre: str = Field(default=None, max_length=64)
+    genre: str | None = Field(default=None, max_length=64)
     rights: str = Field(max_length=64)
     track_title: str = Field(max_length=256)
-    track_description: str = Field(default=None, max_length=1024)
-    human_name: str = Field(default=None, max_length=128)
-    session: str = Field(default=None, max_length=128)
-    isrc: str = Field(default=None, max_length=15)
+    track_description: str | None = Field(default=None, max_length=1024)
+    human_name: str | None = Field(default=None, max_length=128)
+    session: str | None = Field(default=None, max_length=128)
+    isrc: str | None = Field(default=None, max_length=15)
 
     @field_validator("human_oversight")
     @classmethod
@@ -10844,13 +11144,15 @@ def _build_music_vc(row) -> dict:
 
 
 async def schedule_music_anchor(conn, dids, track_hash: str, credential_id: str) -> str | None:
-    """Start the background music anchor, unless a test agent is involved.
+    """Start the background music anchor, unless a test agent or an agent of the
+    basic version is involved.
 
     Returns the skip status, or None when the anchor was started (its result
     lands in music_credentials.anchor_tx later).
     """
-    if await _skip_for_test_agents(conn, dids):
-        return _anchor_guard.ANCHOR_SKIPPED_TEST
+    skipped = await _anchor_skip_status(conn, dids)
+    if skipped:
+        return skipped
     asyncio.create_task(_anchor_music_vc(track_hash, credential_id))
     return None
 
@@ -11115,6 +11417,7 @@ async def aae_submit(request: Request, body: dict = Depends(strict_json_body),
     "ancestor_jws": ["<compact JWS>", ...]}. The challenge nonce comes from
     POST /vc/aae/challenge and is single-use. `ancestor_jws` carries the parent
     AAEs of a delegated envelope inline; retrieval over delegator_aae_uri is deferred.
+    validity.not_before and validity.not_after are required, RFC 3339 with offset.
     422 invalid/unverifiable, 409 single_use collision. The revocation_check of every
     ancestor is looked up: 422 with `code` ancestor_revoked or
     ancestor_revocation_unknown, and the id of that AAE in `ancestor`. Before the
@@ -11233,7 +11536,12 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
     """Evaluate a geplante Aktion (action_context) gegen einen gespeicherten AAE-Envelope.
 
     Boundary-Validierung (Defense-in-Depth zum fail-closed Core): nonce-missing->422,
-    Schema/Size/Format-Checks, agent_did==auth-principal, vc_id<->Envelope-Binding.
+    action-missing->422, Schema/Size/Format-Checks, agent_did==auth-principal,
+    vc_id<->Envelope-Binding.
+
+    `action_context.action` is required. ALLOW needs it in `mandate.actions`, compared
+    exactly, and `agent_did` equal to `credentialSubject.id`. An AAE whose mandate carries
+    `grants` is answered with DENY; send it as `aae_jws` to POST /enforce/check.
     Verdict (ALLOW/DENY) kommt signiert aus dem Evaluator-Core; das eval-row ist persistiert.
     """
     if not db_pool:
@@ -11253,6 +11561,12 @@ async def aae_evaluate(request: Request, body: dict = Depends(strict_json_body),
     nonce = action_context.get("nonce")
     if not isinstance(nonce, str) or not nonce.strip():
         raise HTTPException(422, "action_context.nonce required (client replay-token)")
+    # Without the action there is nothing to compare with mandate.actions (-03 §5 step 6).
+    # Refused here and not as a DENY row, which would log a violation on the agent.
+    action = action_context.get("action")
+    if not isinstance(action, str) or not action.strip():
+        raise HTTPException(422, "action_context.action required (the action to be checked "
+                                 "against mandate.actions, a non-empty string)")
     # numeric-hardening am Boundary: value (falls vorhanden) muss endliche Zahl sein (kein NaN/Inf/str)
     if "value" in action_context:
         v = action_context["value"]
@@ -11520,7 +11834,14 @@ async def enforce_check_with_evidence_endpoint(request: Request,
     /enforce/check; `receipt.authenticity` says whether that happened and carries the
     envelopes, so moltrust-verify repeats the check (V5).
     Logic: app/enforcement/receipt.py.
+    The API key of a revoked DID gets no receipt (403); a request signed by a revoked
+    DID is refused in verify_api_key_or_did. X-MolTrust-DID alone proves no DID and is
+    not asked about.
     """
+    if auth.get("auth_method") == "api_key":
+        refused = await _revocation_guard.refuse_revoked_key(db_pool, auth["key_id"])
+        if refused:
+            return refused
     now = _receipt.decision_time()
     raw = await request.body()
     if len(raw) > _receipt.MAX_BODY_BYTES:
@@ -11731,8 +12052,18 @@ async def ipr_submit(request: Request, api_key: str = Depends(verify_api_key)):
         data["signature_verified"] = True
 
         result = await insert_ipr(conn, data)
+        await _show_not_anchored(conn, data["agent_did"], [result])
 
     return result
+
+
+async def _show_not_anchored(conn, did, records: list, field: str = "anchor_status") -> None:
+    """The table stores "pending" for a record that is never anchored. For an agent
+    of the basic version the answer says so (app/basic_version.py)."""
+    if any(r.get(field) == "pending" for r in records) and await _basic_version.is_basic(conn, did):
+        for r in records:
+            if r.get(field) == "pending":
+                r[field] = _basic_version.NOT_ANCHORED
 
 
 @app.get("/vc/ipr/stats", tags=["Output Provenance"],
@@ -11759,6 +12090,7 @@ async def ipr_by_agent(did: str, limit: int = Query(20, le=100), offset: int = Q
 
     async with db_pool.acquire() as conn:
         records = await get_iprs_by_agent(conn, did, limit, offset)
+        await _show_not_anchored(conn, did, records)
     return {"agent_did": did, "count": len(records), "records": records}
 
 
@@ -11771,6 +12103,8 @@ async def ipr_get(ipr_id: str):
     try:
         async with db_pool.acquire() as conn:
             record = await get_ipr(conn, ipr_id)
+            if record:
+                await _show_not_anchored(conn, record.get("agent_did"), [record])
     except InvalidIprId as e:
         # A malformed id is the caller's mistake, and a 500 tells them it is
         # ours. That misreading cost an auditor a bug report.
@@ -11799,6 +12133,10 @@ async def ipr_status(ipr_id: str):
     try:
         async with db_pool.acquire() as conn:
             result = await check_ipr_status(conn, ipr_id)
+            if result and result["db_status"] == "pending":
+                await _show_not_anchored(conn, await conn.fetchval(
+                    "SELECT agent_did FROM interaction_proof_records WHERE id = $1::uuid",
+                    ipr_id), [result], "db_status")
     except InvalidIprId as e:
         raise HTTPException(400, str(e))
 
@@ -11811,6 +12149,10 @@ async def ipr_status(ipr_id: str):
 @app.post("/vc/ipr/verify", tags=["Output Provenance"])
 async def ipr_verify(request: Request):
     """Verify an IPR: check signature, anchor, and Merkle proof."""
+    from app.provenance.anchor import replay_proof
+    from app.provenance.ipr import leaf_reproduces, signature_covers_record, signing_keys
+    from app.provenance.reconcile import record_chain_status
+
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
@@ -11822,6 +12164,7 @@ async def ipr_verify(request: Request):
     try:
         async with db_pool.acquire() as conn:
             record = await get_ipr(conn, ipr_id)
+            keys = await signing_keys(conn, record) if record else []
     except InvalidIprId as e:
         raise HTTPException(400, str(e))
 
@@ -11832,9 +12175,6 @@ async def ipr_verify(request: Request):
     # column. Neither says the proof is correct, and a record whose content
     # changed after anchoring passed both. The proof is now replayed and the
     # leaf recomputed from the record's own fields.
-    from app.provenance.ipr import leaf_reproduces
-    from app.provenance.anchor import replay_proof
-
     anchored = record.get("anchor_status") == "anchored"
     leaf_ok = leaf_reproduces(record)
     proof_ok = replay_proof(record.get("merkle_proof"))
@@ -11842,11 +12182,23 @@ async def ipr_verify(request: Request):
     if leaf_ok is False and not integrity:
         integrity = "integrity_mismatch"
 
-    # The agent's signature is checked at intake against the key on record
-    # (POST /vc/ipr/submit); rows from before that check carry no timestamp and
-    # are not reported as verified.
-    signature_ok = record.get("signature_verified_at") is not None
+    # The agent's signature is checked at intake (POST /vc/ipr/submit) and here
+    # again over the fields as they are now; rows from before the intake check
+    # carry no timestamp and are not reported as verified.
+    signature_ok = signature_covers_record(record, keys)
     verified = bool(anchored and leaf_ok and proof_ok and signature_ok and not integrity)
+    # What the database says about its own anchor counts only if the
+    # transaction carries the root the proof leads to. Asked last, and only
+    # when the answer depends on it.
+    chain_status = "not_checked"
+    if verified:
+        chain_status = await record_chain_status(record)
+        if chain_status == "unknown":
+            raise HTTPException(503, "The anchor transaction could not be read from Base; "
+                                     "no verdict without it. Try again later.")
+        if chain_status == "mismatch":
+            integrity = "integrity_mismatch"
+        verified = chain_status == "confirmed"
     checks = {
         "exists": True,
         "anchored": anchored,
@@ -11856,6 +12208,7 @@ async def ipr_verify(request: Request):
         "leaf_matches_record": leaf_ok,
         "merkle_proof_replays": proof_ok,
         "anchor_tx": record.get("anchor_tx"),
+        "chain_status": chain_status,
     }
     if integrity:
         checks["integrity_status"] = integrity
@@ -13438,7 +13791,7 @@ async def dashboard_journal_entry(request: Request, date: str):
 
 class JournalAppendRequest(BaseModel):
     text: str = Field(max_length=2000)
-    date: str = Field(default=None, max_length=10)
+    date: str | None = Field(default=None, max_length=10)
 
 @app.post("/admin/journal/append", include_in_schema=False)
 async def journal_append(request: Request, body: JournalAppendRequest):
@@ -14122,25 +14475,50 @@ async def wallet_shadow_score(request: Request, address: str = Path(max_length=6
     if not db_pool:
         raise HTTPException(503, "Database unavailable")
 
+    # An EVM address is the same wallet in any case (app/wallet_address.py):
+    # payment_events holds it in lower case, agents.wallet_address in the
+    # canonical form or, on older rows, as the caller sent it. A Solana
+    # address is case-sensitive and is matched exactly.
+    from app.wallet_address import is_evm_address
+    evm = is_evm_address(address)
+    key = address.lower() if evm else address
     async with db_pool.acquire() as conn:
         # Payment activity
-        payments = await conn.fetchrow("""
-            SELECT COUNT(*) as tx_count,
-                   COALESCE(SUM(amount_usdc), 0) as total_usdc,
-                   MAX(received_at) as last_seen
-            FROM payment_events
-            WHERE to_address = $1 OR from_address = $1
-        """, address)
+        if evm:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE lower(to_address) = $1 OR lower(from_address) = $1
+            """, key)
+        else:
+            payments = await conn.fetchrow("""
+                SELECT COUNT(*) as tx_count,
+                       COALESCE(SUM(amount_usdc), 0) as total_usdc,
+                       MAX(received_at) as last_seen
+                FROM payment_events
+                WHERE to_address = $1 OR from_address = $1
+            """, key)
 
         tx_count = payments["tx_count"] if payments else 0
         total_usdc = float(payments["total_usdc"]) if payments else 0.0
         last_seen = payments["last_seen"]
 
-        # Check if wallet is registered to a DID
-        agent = await conn.fetchrow(
-            "SELECT did, display_name, revoked_at, revocation_reason "
-            "FROM agents WHERE wallet_address = $1", address
-        )
+        # Check if wallet is registered to a DID. Should one wallet still sit
+        # on several rows, a revoked one answers first.
+        if evm:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE lower(wallet_address) = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
+        else:
+            agent = await conn.fetchrow(
+                "SELECT did, display_name, revoked_at, revocation_reason "
+                "FROM agents WHERE wallet_address = $1 "
+                "ORDER BY (revoked_at IS NULL), created_at LIMIT 1", key
+            )
 
         # Trust score if registered -- and not revoked: the wallet of a revoked
         # DID gets no grade and is not verified.
@@ -14224,6 +14602,9 @@ app.include_router(public_usage_router)
 # Test accounts for teams that review MCP servers for a catalog (ops ARCADE-KATALOG-1223).
 from app.reviewer_access import router as reviewer_access_router  # noqa: E402
 app.include_router(reviewer_access_router)
+# Revoke one credential, and the status lists for MoltGuard (ops STATUSLISTE-MG-1223).
+app.include_router(_credential_revocation.router)
+app.include_router(_credential_revocation.internal)
 
 # MolCheck (formerly MoltProof): /molcheck/* plus the deprecated /proof/* alias.
 from app.molcheck import router as molcheck_router
@@ -14336,9 +14717,7 @@ async def _resolve_to_moltrust_did(did: str, conn) -> str | None:
         return row["did"] if row else None
     # External DID — look up bridge. Only a proven bridge or the harness shadow
     # DID resolves here (app/bridge_proof.py); a bridge-simple label does not.
-    bridge = await conn.fetchrow(
-        "SELECT moltrust_did, wallet_address FROM did_bridges WHERE external_did = $1", did
-    )
+    bridge = await _bridge_row(conn, did)
     return _bridge_proof.resolves_for_endorsement(did, bridge)
 
 

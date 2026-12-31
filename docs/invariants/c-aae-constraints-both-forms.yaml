@@ -1,0 +1,34 @@
+id: c-aae-constraints-both-forms
+titel: The constraints of an AAE get the same verdict as an array and as an object, and a required one is never skipped
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 300
+  # Runs the regression tests of the server and of moltrust-enforce against the
+  # deployed checkout. No database, no network, test keys only. Both halves run
+  # even if the first one fails.
+  wert: |
+    cd /home/moltstack/moltstack && PY=/home/moltstack/moltstack/venv/bin/python; \
+    $PY -m pytest -q -p no:cacheprovider --noconftest tests/test_aae_constraints_forms.py >/tmp/inv-constraints-server.out 2>&1; \
+    server=$?; tail -1 /tmp/inv-constraints-server.out; \
+    cd sdk/python && \
+    $PY -m pytest -q -p no:cacheprovider -o pythonpath=src tests/test_envelope.py >/tmp/inv-constraints-sdk.out 2>&1; \
+    sdk=$?; tail -1 /tmp/inv-constraints-sdk.out; echo "constraints-forms-rc=$server/$sdk"
+erwartung:
+  operator: contains
+  wert: "constraints-forms-rc=0/0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  29.12.2026 (ops FIX-CONSTRAINTS-OBJEKT-1229, found by AMEP-VERGLEICH-1228).
+  -03 §2.3 shows constraints as an object with the type as the key. The server and
+  moltrust-enforce took only an array, so an AAE built after the example of the
+  draft was refused as envelope_invalid. Both forms are now read into the array
+  directly behind the signature check. An entry that is not an object, or that
+  names another type than its key, stays refused: read as an unknown optional
+  constraint it would be skipped. In the same PR: the chain walk took a parent
+  constraint whose required member was no boolean ("true", 1, null) for optional
+  and let the child drop it; §2.3 lets only an explicit false do that. The
+  accepted envelopes in both suites are the silence probe.

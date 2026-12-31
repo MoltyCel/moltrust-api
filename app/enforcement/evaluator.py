@@ -193,21 +193,36 @@ async def _eval_single_use(validity: dict, mandate_ref: str | None, conn) -> Opt
     return _verdict(t, DENY, "single_use already consumed", 1, cnt, 1 - cnt)
 
 
-def _eval_validity_window(validity: dict, now: datetime) -> Optional[dict]:
+VALIDITY_BOUND_MISSING = "validity_bound_missing"
+
+
+def _eval_validity_window(validity: dict, now: datetime) -> dict:
+    """§5 step 3 over validity.not_before and validity.not_after, both REQUIRED (-03 §2.4).
+
+    Submit refuses an AAE without one of them since ops FIX-AAE-VALIDITY-END-1227; until
+    then it stored one that was not delegated. Such an envelope is denied here: the signed
+    bytes name no bound and nobody but the issuer can add one. Class O through
+    "fail-closed", because the agent did not leave it out.
+    """
     nb, na = validity.get("not_before"), validity.get("not_after")
     t = "validity"
+    window = {"not_before": nb, "not_after": na}
+    missing = " and ".join(f"validity.{name}" for name, value in window.items() if value is None)
+    if missing:
+        return _verdict(t, DENY, f"{missing} missing, but required -> fail-closed; have the AAE "
+                        "issued again under a new id with a complete validity window",
+                        window, now.isoformat(), code=VALIDITY_BOUND_MISSING)
     def _parse(x):
         return datetime.fromisoformat(x.replace("Z", "+00:00"))
     try:
-        if nb is not None and now < _parse(nb) - CLOCK_SKEW:
+        # The skew goes to the clock: added to a bound in year 9999 it leaves the calendar.
+        if now + CLOCK_SKEW < _parse(nb):
             return _verdict(t, DENY, "not yet valid (not_before)", nb, now.isoformat())
-        if na is not None and now > _parse(na) + CLOCK_SKEW:
+        if now - CLOCK_SKEW > _parse(na):
             return _verdict(t, DENY, "expired (not_after)", na, now.isoformat())
     except Exception:
-        return _verdict(t, DENY, "validity window unparseable", {"not_before": nb, "not_after": na})
-    if nb is None and na is None:
-        return None
-    return _verdict(t, ALLOW, "within validity window", {"not_before": nb, "not_after": na}, now.isoformat())
+        return _verdict(t, DENY, "validity window unparseable", window)
+    return _verdict(t, ALLOW, "within validity window", window, now.isoformat())
 
 
 # validFrom of the credential (-03 §2.4): the AAE does not count before the later of
@@ -452,6 +467,64 @@ def _subject_did(raw_canonical) -> str | None:
         return None
 
 
+# What the mandate itself says (-03 §2.2, §5 steps 4 and 6; ops FIX-EVALUATE-MANDAT-1230).
+# The codes are stable. No reason repeats the requested action or an entry of the
+# mandate: GET /aae/evaluations/{did} shows reasons to everybody. The types are in no
+# penalty class, so these denials move no trust score.
+SUBJECT_UNREADABLE = "subject_unreadable"
+AGENT_NOT_SUBJECT = "agent_not_subject"
+MANDATE_MALFORMED = "mandate_malformed"
+MANDATE_GRANTS_NOT_EVALUATED = "mandate_grants_not_evaluated"
+MANDATE_WITHOUT_ACTIONS = "mandate_without_actions"
+MANDATE_ACTIONS_MALFORMED = "mandate_actions_malformed"
+ACTION_MISSING = "action_missing"
+ACTION_NOT_IN_MANDATE = "action_not_in_mandate"
+
+
+def _nonblank(x: Any) -> bool:
+    return isinstance(x, str) and x.strip() != ""
+
+
+def _eval_subject(subject_did: str | None, agent_did: str) -> dict:
+    """§5 step 4: the agent is credentialSubject.id, compared as exact octets."""
+    if subject_did is None:
+        return _verdict("subject", DENY, "credentialSubject.id of the stored envelope could not "
+                        "be read -> fail-closed", code=SUBJECT_UNREADABLE)
+    if subject_did != agent_did:
+        return _verdict("subject", DENY, "agent_did is not the subject of the envelope",
+                        code=AGENT_NOT_SUBJECT)
+    return _verdict("subject", ALLOW, "agent_did is the subject of the envelope")
+
+
+def _eval_action(mandate: Any, action: Any) -> dict:
+    """§5 step 6: the requested action is a member of mandate.actions, compared exactly.
+
+    Grants are not evaluated here. §2.2.1 has an AAE that carries them rejected then, also
+    next to actions, because a grant may forbid what an action name allows.
+    """
+    def deny(reason: str, code: str) -> dict:
+        return _verdict("action", DENY, reason, code=code)
+
+    if not isinstance(mandate, dict):
+        return deny("mandate is not an object -> fail-closed", MANDATE_MALFORMED)
+    if "grants" in mandate:
+        return deny("the mandate carries grants, which this endpoint does not evaluate -> "
+                    "fail-closed; send the AAE as aae_jws to POST /enforce/check",
+                    MANDATE_GRANTS_NOT_EVALUATED)
+    if "actions" not in mandate:
+        return deny("the mandate names neither actions nor grants -> fail-closed",
+                    MANDATE_WITHOUT_ACTIONS)
+    actions = mandate["actions"]
+    if not (isinstance(actions, list) and actions and all(_nonblank(a) for a in actions)):
+        return deny("mandate.actions is not a non-empty array of strings -> fail-closed",
+                    MANDATE_ACTIONS_MALFORMED)
+    if not _nonblank(action):
+        return deny("missing/empty action", ACTION_MISSING)
+    if action not in actions:
+        return deny("the requested action is not in mandate.actions", ACTION_NOT_IN_MANDATE)
+    return _verdict("action", ALLOW, "the requested action is in mandate.actions")
+
+
 async def _dispatch_constraint(c: dict, ctx: dict, conn, mandate_ref: str | None = None) -> dict:
     ctype = c.get("type")
     required = _is_required(c)
@@ -504,6 +577,8 @@ _INPUTS_READ = {
     "agent_did": ("action_context.agent_did",),
     "nonce": ("action_context.nonce",),
     "envelope": ("aae_ref",),
+    "subject": ("aae_ref", "action_context.agent_did"),
+    "action": ("aae_ref", "action_context.action"),
     "revocation_check": ("aae_ref",),
     "ancestor_revocation": ("aae_ref",),
     "ancestor_validity": ("aae_ref", "action_context.timestamp"),
@@ -554,7 +629,7 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                             evaluator_version: str = "1.0",
                             request_proof: dict | None = None,
                             established_by_caller: frozenset[str] = frozenset()) -> dict:
-    """Orchestrator: laedt Envelope, evaluiert alle Constraints + VALIDITY, aggregiert,
+    """Orchestrator: laedt Envelope, evaluiert Subject, Mandat, alle Constraints + VALIDITY, aggregiert,
     schreibt signiertes eval-row — alles in EINER advisory-lock-Transaktion (TOCTOU-frei).
 
     Aggregation: EIN DENY -> Gesamt-DENY (Default-DENY-konform).
@@ -606,6 +681,12 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                         # the key of the stored row, never a value from action_context.
                         mandate_ref = env["aae_ref"]
                         established.add("aae_ref")
+                        subject_did = _subject_did(env["raw_canonical"])
+                        mandate = env["mandate_scope"]
+                        if isinstance(mandate, str):
+                            mandate = json.loads(mandate)
+                        evaluations.append(_eval_subject(subject_did, agent_did))
+                        evaluations.append(_eval_action(mandate, action_context.get("action")))
                         constraints = env["constraints"]
                         validity = env["validity"]
                         if isinstance(constraints, str):
@@ -618,17 +699,13 @@ async def evaluate_envelope(aae_ref: str, action_context: dict, conn,
                         for c in constraints:
                             evaluations.append(await _dispatch_constraint(c, action_context, conn, mandate_ref))
                         vw = _eval_validity_window(validity, now)
-                        if vw is None or vw["verdict"] == ALLOW:  # one verdict of type validity
+                        if vw["verdict"] == ALLOW:  # one verdict of type validity
                             vw = _eval_stored_valid_from(env["raw_canonical"], now) or vw
-                        if vw:
-                            evaluations.append(vw)
+                        evaluations.append(vw)
                         rc = await _eval_revocation_check(
-                            validity, env["aae_id"], _subject_did(env["raw_canonical"]))
+                            validity, env["aae_id"], subject_did)
                         if rc:
                             evaluations.append(rc)
-                        mandate = env["mandate_scope"]
-                        if isinstance(mandate, str):
-                            mandate = json.loads(mandate)
                         evaluations.extend(await _eval_stored_ancestors(
                             mandate, mandate_ref, conn, now))
                         su = await _eval_single_use(validity, mandate_ref, conn)

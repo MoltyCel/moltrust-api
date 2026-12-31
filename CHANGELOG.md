@@ -4,6 +4,248 @@ Changes to the public HTTP contract of `api.moltrust.ch`, newest first. Each
 entry names the date it went live, what a caller sees differently, and when a
 deprecated field goes away.
 
+## Live with the deploy of ops DEFEKT-ENDORSEMENT-AUSSTELLER-1224 — the issuer of an endorsement is the DID whose key signed
+
+Live since 30.12.2026 (19:02 UTC):
+
+- `issuer` of a new endorsement credential (`POST /skill/endorse`) is
+  `did:web:api.moltrust.ch`. Until now it was the endorsing agent, although the registry
+  signed it, and a W3C verifier library refused the credential.
+- The endorsing agent is `credentialSubject.endorser`, covered by the signature. A
+  caller who read it from `issuer` has to read it there.
+- The second `@context` entry is `https://api.moltrust.ch/contexts/trust/v2`
+  (`trust/v1` with `proof_format=hybrid`), as in our other credentials, instead of
+  `https://moltrust.ch/credentials/v1`.
+- `POST /credentials/verify` accepts endorsement credentials, new ones and those issued
+  before. Until now it refused every one of them.
+- Endorsement credentials issued before this date do not change and still name the
+  endorsing agent as `issuer`. `GET /skill/endorsements/*` and the score do not change.
+
+## Live with the deploy of ops FIX-EVALUATE-MANDAT-1230 — evaluate asks the mandate for the action, the grants and the subject
+
+Live since 30.12.2026 (02:06 UTC):
+
+- `POST /vc/aae/evaluate`: `action_context.action` is required, a non-empty string.
+  Without it the answer is `422` and nothing is recorded.
+- `ALLOW` needs the action in `mandate.actions` of the stored AAE, compared exactly
+  (draft-kroehl-agentic-trust-aae-03 §5 step 6). Any other action gets `DENY` with
+  `code: action_not_in_mandate` in the evaluation of type `action`. Until now the
+  action was not compared with the mandate.
+- An AAE whose mandate carries `grants` gets `DENY` with
+  `code: mandate_grants_not_evaluated`, also when it carries `actions` (§2.2.1).
+  Send it as `aae_jws` to `POST /enforce/check`, which evaluates grants.
+- An AAE whose mandate carries neither `actions` nor `grants` gets `DENY` with
+  `code: mandate_without_actions`.
+- `agent_did` has to equal `credentialSubject.id` of the AAE (§5 step 4). Another agent
+  gets `DENY` with `code: agent_not_subject` in the evaluation of type `subject`.
+- These denials move no trust score and use up neither `single_use` nor `rate_limit`.
+
+## Live with the deploy of ops DEFEKT-FIREWALL-CAEP-1229 — CAEP events reach the agent-firewall client
+
+Live since 30.12.2026 (01:10 UTC):
+
+- `GET /caep/pending/{did}`: every event carries `subject_did` and `emitted_at`,
+  the two fields `@moltrust/agent-firewall` requires. `emitted_at` equals
+  `created_at`. No field is removed.
+- A revocation is now `event_type: did_revoked`, until now `agent_revoked`. A
+  caller that compares against `agent_revoked` has to use the new name. Its
+  `payload` carries `revoked_at`.
+
+## Live with the deploy of ops FIX-KETTE-NUR-GRANTS-1229 and FIX-CONSTRAINTS-OBJEKT-1229 — chains of grants only, and `constraints` as an object
+
+Live since 29.12.2026 (17:44 UTC for the chains, 18:24 UTC for `constraints`), on
+`POST /vc/aae/submit`, `POST /enforce/check` and `POST /enforce/check-with-evidence`:
+
+- A delegation chain whose mandates carry only `grants` is accepted, as in
+  draft-kroehl-agentic-trust-aae-03 §2.2. Until now the chain check asked for `actions`
+  on both sides. A child with `actions` under a parent without them is refused.
+- `constraints` may be an array or an object with the type as the key, as in §2.3. Both
+  get the same answer. Until now the object was refused.
+- A constraint of the parent counts as optional only with `required: false`. With a value
+  that is no boolean a child could leave it out until now; such a chain is refused.
+- `moltrust-verify` and moltrust-enforce read both forms from 0.12.1.
+
+## Live with the deploy of ops FIX-WIDERRUF-ANZEIGE-1223 — a revocation is stated, a revoked DID gets no new binding
+
+Live since 29.12.2026 (20:38 UTC):
+
+- `GET /reputation/query/{did}` and `POST /reputation/batch-sync`: every rating
+  carries `revoked`, `null` or `{at, reason}`. For a revoked DID `score` is `0.0`
+  and `grade` is `REVOKED`.
+- `GET /compliance/report/{did}` states the revocation and shows no score for a
+  revoked DID.
+- `GET /sports/signals/verify/{provider_id}` carries `verified` and `revoked`.
+  For a revoked provider the accuracy, ROI, confidence and calibration values are
+  `null`.
+- `GET /sports/signals/leaderboard` leaves out revoked providers.
+- `GET /sports/signals/badge/{provider_id}.svg` reads `REVOKED` for a revoked
+  provider. Every provider badge is now revalidated on each use instead of being
+  cached for 300 seconds.
+- `POST /identity/bind`, `/identity/bridge`, `/identity/bridge-simple` and
+  `/identity/spiffe/bind` answer `403 did_revoked` for a revoked DID.
+- `POST /enforce/check-with-evidence` answers `403 did_revoked` to the API key of
+  a revoked DID.
+- When the revocation status cannot be read, these four binding routes and the
+  receipt route answer `503`.
+
+## Live with the deploy of ops FIX-IPR-VERIFY-ANKER-1228 — IPR verification reads the anchor from Base
+
+Live since 29.12.2026 (15:48 UTC):
+
+- `POST /vc/ipr/verify`: before it answers `verified: true`, it reads the anchor
+  transaction from Base and compares the root it carries with the root the
+  record's Merkle proof leads to. It also checks the agent's signature again over
+  the record as stored.
+- `checks.chain_status` is new: `confirmed`, `mismatch`, `not_found` or, when
+  another check failed first, `not_checked`.
+- When Base cannot be read, the answer is `503` without a verdict. Repeat the
+  call later.
+- `GET /vc/ipr/{ipr_id}` returns `produced_at_signed`, the timestamp in the
+  spelling the agent signed, so that a third party can check `agent_signature`.
+  It is `null` for records stored before.
+
+## Live with the deploy of ops FIX-AAE-VALIDITY-END-1227 — an AAE needs a start and an end
+
+Live since 27.12.2026 (23:55 UTC):
+
+- `POST /vc/aae/submit`: `validity.not_before` and `validity.not_after` are
+  required, as in draft-kroehl-agentic-trust-aae-03 §2.4. Without one of them, or
+  with a value that is no RFC 3339 timestamp with offset, the answer is `422` and
+  names the member. `null` counts as absent. Until now an AAE without a
+  delegation chain was stored without them.
+- `POST /vc/aae/evaluate`: an AAE stored without one of them gets `DENY` with
+  `code: validity_bound_missing` in the evaluation of type `validity`. Until now
+  the missing bound was skipped, and an AAE without `not_after` never ended. Have
+  such an AAE issued again under a new id with both members.
+- `not_after: "9999-12-31T23:59:59Z"` is accepted as an end. Until now evaluate
+  denied it as unparseable.
+
+## Live with the deploy of ops KLASSEN-SWEEP-1219 — one spelling per wallet and DID, finite numbers, and a bridge signature that names the external DID
+
+Live since 27.12.2026:
+
+- `POST /identity/bridge`: the wallet signs a new message that names the
+  external DID. `GET /identity/nonce` returns it as `bridge_message_template`.
+  A signature over the binding message, which was used until now, gets `401`. A
+  `did:pkh` or `did:ethr` is bridged only by the address it names, another
+  wallet gets `403`.
+- `POST /identity/import-score`: `external_score` has to lie in the range of its
+  system, 0 to 1100 for `meeet` and 0 to 1 for the others. The answer names the
+  `weight` of the import, at most 0.3. Until now a self-reported score could
+  weigh up to 1.0.
+- One external DID is one bridge in every spelling: hex addresses of `did:ethr`
+  and `did:pkh` and the domain of `did:web` are stored in one form. A bridge
+  made before is still found under the spelling it was made with.
+- `POST /identity/bind` stores an EVM address in lower case, and the same wallet
+  in another spelling counts as the same wallet. `GET /wallet/{address}` and
+  `GET /identity/erc8004/{address}` find it in any spelling.
+- The number fields that the OpenAPI schema lists for a request body have to be
+  finite: `NaN`, `Infinity` and values too large for a double get `422`.
+- `PATCH /sports/fantasy/lineups/settle/{commitment_hash}`: `rank` and
+  `total_entries` start at 1, `rank` is not above `total_entries`, and score,
+  prize and percentile are bounded.
+- `POST /delegation/configure`: `delegation_permitted` has to be `true` or
+  `false` as JSON. A string such as `"false"` was read as permission until now
+  and gets `400`.
+- `POST /compliance/incident` converts an offset in `awareness_date` to UTC and
+  refuses a date in the future with `400`.
+
+Live since 25.12.2026:
+
+- `POST /skill/interaction-proof` answers `base_tx_hash: null`,
+  `anchored_at: null` and `anchor_status: "not_anchored"`. These proofs are not
+  anchored on Base, and the hash the route returned until then belonged to no
+  transaction. `evidence_hash` and its use in `/skill/endorse` are unchanged.
+- `POST /reseller/agents` binds a registered agent only when the request also
+  carries that agent's own key in `X-API-Key`, otherwise it answers `403`. A DID
+  that is not registered yet can be assigned ahead, as before.
+- `POST /identity/erc8004/register`, and `/identity/register` with
+  `erc8004: true`: the ERC-8004 entry counts against the daily limit of on-chain
+  writes. When the limit is used up, the DID is registered without the entry and
+  `erc8004.status` names the reason.
+
+## Live with the deploy of ops FIX-SCHLUESSEL-503-1225 — 503 instead of "Invalid API key" while the keys are not loaded
+
+- Live since 27.12.2026. An API that started without its database has not read
+  the keys yet. In that state a call with a key it cannot confirm is answered
+  with `503` and `Retry-After`. The `detail` says that the keys are not loaded
+  and that this says nothing about your key: keep it and try again. Until now
+  the answer was `403` or `401` "Invalid API key", for a valid key too.
+- With the keys loaded nothing changes: an unknown key is still refused with
+  `403` or `401`, as before.
+- `POST /auth/signup` answers `503` when there is no database connection. Until
+  now it answered `created` with a key that nobody had stored.
+
+## Live with the deploy of ops MCP-V2-1225 — the MCP endpoint speaks 2026-07-28, and 45 of its 62 tools answer with fields
+
+- Live since 27.12.2026, at the hosted MCP endpoint
+  `https://api.moltrust.ch/mcp`, which now runs `moltrust-mcp-server` 1.4.0. A
+  request that names MCP 2026-07-28 in the `MCP-Protocol-Version` header and in
+  `_meta` is answered in that version, and `server/discover` lists it. That
+  version has no `initialize`: a client that still sends one gets 2025-11-25 at
+  most, and a client of 2025-11-25 or 2025-06-18 keeps its version.
+- An unknown method is answered with `-32601` (method not found). Until now it
+  was `-32602`, which still means wrong parameters.
+- 45 of the 62 tools list their fields in `outputSchema` and return them in
+  `structuredContent`, 13 did before. New are the 29 reading tools of the package
+  and `ads_onboard`, `ads_mandate_template` and `ads_check`. For these tools
+  `structuredContent.result`, the answer as one string, is gone. The text block
+  stays.
+- Every tool says in `openWorldHint` whether it reaches beyond MolTrust's own
+  records, for example to Base or Polymarket.
+- `mt_create_interaction_proof` takes a `timestamp` and names the one it used.
+  Both agents have to send the same one. Until now the tool took a new one in
+  every call, so the two records never matched.
+- What else changed in the tools of the package is in its
+  [changelog](https://github.com/MoltyCel/moltrust-mcp-server/blob/main/CHANGELOG.md).
+
+## Live with the deploy of ops FIX-NACHWEIS-FORMAT-1223 — the proof on a new credential follows the W3C cryptosuite eddsa-jcs-2022
+
+- Live since 27.12.2026. A new credential carries one `DataIntegrityProof` with
+  the cryptosuite `eddsa-jcs-2022`. `proofValue` is base58btc with the multibase
+  prefix `z`, and the `proof` object repeats the `@context` of the credential.
+- Before, the proof was named `Ed25519Signature2020`, was made over JCS and
+  written as hex, so a library that follows the name refused it.
+- New credentials name the context
+  `https://api.moltrust.ch/contexts/trust/v2`.
+- Credentials issued before do not change. `POST /credentials/verify` takes both
+  formats.
+- Code that expects the type `Ed25519Signature2020` or a hex `proofValue` has to
+  accept the new form.
+- Hybrid credentials (`proof_format: "hybrid"`) do not change.
+- `proof.created` stays equal to `validFrom`, so the leaf of an anchor is built
+  as before.
+- For a foreign verifier, ask `POST /credentials/issue` with
+  `Accept: application/vc`. The default answer carries `renew_at` and, where
+  pinned, `ipfs_cid` and `ipfs_url` beside the signed content, and they break
+  the signature.
+- Checked live with `@digitalbazaar/vc`: it accepts a new
+  `AgentTrustCredential` and refuses it once the subject's DID is revoked. It
+  reports the set bit under `statusResult` next to `verified: true`, so a
+  caller has to read both.
+
+## Live with the deploy of ops CHINA-BASIC-1226 — registration without a blockchain, and a plan covers the agent whose key bought it
+
+- Live since 26.12.2026. `POST /identity/register-pop` takes the field `anchor`.
+  `base` is the default and changes nothing. `none` selects the basic version:
+  the same DID and the same signed credential, and MolTrust never writes
+  anything about this agent to a blockchain. The choice is made once per key.
+- `GET /identity/register-challenge?anchor=none` names the next steps for it.
+- `GET /identity/verify/{did}`, `/identity/key/{did}`, `/skill/trust-score/{did}`,
+  `/trust/gate/{did}`, `/a2a/agent-card/{did}` and `POST /credentials/verify`
+  carry `basic_version` for such an agent, `/identity/resolve/{did}` carries
+  `metadata.basicVersion`. The answers for all other agents are unchanged.
+- The anchor of its credentials has the status `not_anchored`, with
+  `reason: basic_version`, and its interaction records show `not_anchored` as
+  well. `pending` still means that an anchor follows.
+- Such an agent has no hourly free calls, no monthly credits and no free further
+  credential. `403 not_in_basic_version` answers a call that needs an agent plan,
+  and a call that needs a blockchain, which no plan adds.
+- An agent registered with `POST /identity/register-pop` or
+  `/identity/register-usage` that bought Base or Scale with its own key was not
+  covered by that plan, and its calls went on costing credits. The plan covers
+  it now.
+
 ## Live with the deploy of ops FIX-API-WIEDERHOLUNG-1225 — a paid call sent again with the same Idempotency-Key is charged and run once
 
 - Live since 25.12.2026. The 21 routes that cost credits take the header
@@ -60,6 +302,29 @@ deprecated field goes away.
   reversed. The DID is not revoked. Until now these records did not change the
   score.
 - A score cached before the deploy was served for at most one more hour.
+
+## Live with the deploy of ops FIX-AAE-VALIDFROM-1225 — an AAE is refused before its validFrom
+
+- Live since 25.12.2026. `POST /vc/aae/submit` refuses an AAE whose `validFrom`
+  is ahead with `422` and `code` `valid_from_in_future`. If it is the
+  `validFrom` of an ancestor, the code is `ancestor_valid_from_in_future` and
+  `ancestor` holds the id of that AAE. Nothing is stored. The subject challenge
+  is used up by then; request a new one.
+- A `validFrom` that is not an RFC 3339 timestamp with an offset is a `422` too.
+  `null` counts as absent.
+- `POST /vc/aae/evaluate` answers `DENY` with the same codes, in an evaluation
+  of type `validity` for the presented AAE and `ancestor_validity` for an
+  ancestor. The clock skew is the 30 seconds of `not_before`. Until now both
+  routes read only `validity.not_before`.
+- AAEs stored before this deploy: the `validFrom` of the AAE itself is read from
+  its signed bytes. That of an ancestor was not recorded, so evaluate denies
+  such a delegated AAE with `ancestor_valid_from_not_recorded`. Have it issued
+  again under a new id and submit it with `ancestor_jws`.
+- `POST /vc/aae/submit` answers `422` with the reason when `mandate`,
+  `constraints`, `validity` or `mandate.delegation` has the wrong JSON type, or
+  when an ancestor has no usable `delegation.depth`. Until then some of these
+  ended in a server error, and a `delegation` that was not an object was stored
+  as not delegated.
 
 ## Live with the deploy of ops FIX-MAILLINK-KLICK-1225 — opening a confirmation link no longer confirms the address
 
@@ -205,6 +470,20 @@ deprecated field goes away.
 - The other tools of the endpoint come from the `moltrust-mcp-server` package and
   change with a later release of it.
 
+## Live with the deploy of ops FIX-SIGNUP-MAIL-1224 — `/auth/signup` issues a key on every call
+
+- Live since 25.12.2026. `POST /auth/signup` no longer looks up the mail address.
+  Every call answers `status: created` with a new key and an account of its own.
+  Until now a second signup with the same address, also written as
+  `name+tag@`, answered `status: exists` without a key.
+- Existing keys keep working.
+- The notice at 80 % of the monthly receipt quota goes only to an address
+  confirmed for that account. An unconfirmed address gets a confirmation link in
+  its place; once the address is confirmed, the next counted receipt sends the
+  notice.
+- `POST /billing/checkout` answers `429` when one network has already had five
+  confirmation links sent to the same mail address within 24 hours.
+
 ## Live with the deploy of ops ERSTSCHLUESSEL-1224 — a DID registered without a key enters one, once
 
 - Live since 25.12.2026. New: `POST /identity/first-key` enters the first
@@ -235,6 +514,15 @@ deprecated field goes away.
   `ignored_fields_total` gives the count when there were more. Values are never
   repeated.
 
+## Live with the deploy of ops ARCADE-KATALOG-1223 — test accounts for catalog reviewers
+
+- Live since 24.12.2026. `POST /auth/reviewer-access` with an address at the mail
+  domain of a listed MCP catalog sends a one-time code to that mailbox (202).
+  `POST /auth/reviewer-access/claim` with the code returns a DID, an API key for
+  30 days and 2,000 credits. Domains that are not listed get 403
+  `domain_not_listed`. Limits: `docs/reviewer-access.md`.
+- `POST /credits/transfer` refuses a transfer out of such an account with 402.
+
 ## Live with the deploy of ops VORSCHLAG-7990734355 — `register_url` names a route that exists
 
 - Live since 24.12.2026. `GET /trust/gate/{did}` (every denial except
@@ -257,6 +545,17 @@ deprecated field goes away.
 - At most 32 names are listed, each cut after 64 characters;
   `ignored_fields_total` gives the count when there were more. Values are never
   repeated.
+
+## Live with the deploy of ops DEFEKT-SCORE-NULL-1223 — a withheld score is no longer 0.0
+
+- Live since 23.12.2026. `GET /x402/verify` and `GET /a2a/agent-card/{did}`
+  answer a withheld score with `null` (`trust_score`, on the card `trust.score`)
+  and `"withheld": true`. Until now they answered `0.0`. The field `withheld` is
+  new on both, on the card inside `trust`.
+- A score of 0 is still `0.0`, with `"withheld": false`.
+- `GET /x402/verify` answers 503 when the score cannot be read from the
+  database. Until now it answered 200 with `trust_score: 0.0`.
+- For a revoked DID only the new field is added, with `"withheld": false`.
 
 ## Live with the deploy of ops FIX-IMPORT-REHAB-1223 — a confirmed violation lowers the score
 
@@ -291,9 +590,10 @@ deprecated field goes away.
   can be reserved. Nothing is signed, stored or charged then. On the
   registration routes the DID already exists at that point.
 - The proof on the credential itself keeps its current format.
-- In an endorsement credential the issuer is the endorsing agent, while the
-  status list is issued by MolTrust. A verifier library that requires both
-  issuers to match has to allow this for these credentials.
+- In an endorsement credential issued before 30.12.2026 (19:02 UTC) the issuer is
+  the endorsing agent, while the status list is issued by MolTrust. A verifier
+  library that requires both issuers to match has to allow this for these
+  credentials.
 - Credentials issued under `/guard` do not carry the field yet.
 
 ## Live with the deploy of ops DEFEKT-SPIFFE-SCORE-1223 — a withheld score is stated as withheld
@@ -394,6 +694,17 @@ deprecated field goes away.
   `did_revoked`. `GET /guard/skill/verify/{skillHash}` answers
   `verified: false` with `authorRevoked: {at, reason}` for a revoked author, and
   503 when the status cannot be read.
+
+## Live with the deploy of ops FIX-SLOT-DUAL-1219 — agent slots count on both register routes
+
+- Live since 23.12.2026. `POST /identity/erc8004/register` now counts against the
+  agent slots of a paid plan. When all slots are in use the answer is
+  `402 slot_limit_reached`, with the same body as on `POST /identity/register`,
+  and nothing is registered.
+- Agents registered there count for the account from then on. Agents registered
+  there earlier are not added.
+- Parallel registrations of one account can no longer share its last free slot.
+- Keys without a paid plan have no slot limit, as before.
 
 ## Live with the deploy of ops FREMDNACHWEIS-ENDPUNKT-1222 — a decision on foreign agent proofs
 

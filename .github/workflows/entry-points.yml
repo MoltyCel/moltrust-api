@@ -1,0 +1,27 @@
+# Do all public surfaces name the same offers, in the same order (ops
+# EINSTIEG-UMSETZUNG-1225)? Reads the live surfaces, so it says nothing about
+# the change in a pull request and is not a required check. It runs when the
+# check itself changes and by hand after a surface was deployed. The daily run
+# is the invariant c-entry-points-agree.
+name: entry points
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/check_entry_points.py
+      - .github/workflows/entry-points.yml
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: live surfaces name the same offers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - run: python scripts/check_entry_points.py

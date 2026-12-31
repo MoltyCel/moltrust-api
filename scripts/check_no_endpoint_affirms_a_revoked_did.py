@@ -50,12 +50,23 @@ stops within the selftest's time limit instead of being killed by it.
 /identity/erc8004/<address> takes only an EVM address, so a revoked DID with
 another kind of wallet is not asked there.
 
+Extended 2026-12-29 (ops FIX-WIDERRUF-ANZEIGE-1223): /reputation/query and the
+signal provider's verify, badge and leaderboard routes. A rating without the
+word "revoked" next to it is a finding (MUST_STATE_REVOKED), also when the score
+is 0; the leaderboard is a finding when it lists the provider. The provider
+routes are asked only for a revoked DID that is a signal provider.
+/compliance/report and /reputation/batch-sync take an API key, which this check
+does not hold: for them it reads app/main.py (nothing is imported) and reports a
+handler that no longer asks app/revocation.py (KEYED).
+
 Letzte Zeile ist die Zahl der Endpunkte, die bejahen. Exit 0 ohne, 1 mit,
 2 wenn die Frage nicht beantwortbar ist.
 """
 from __future__ import annotations
 
+import ast
 import json
+import pathlib
 import re
 import subprocess
 import time
@@ -90,10 +101,24 @@ ENDPOINTS = (
     ("/identity/erc8004/<address>", "/identity/erc8004/{evm_wallet}"),
     ("/resolve/erc8004/<agent_id>", "/resolve/erc8004/{erc8004}"),
     ("/attestations/<id>?did=<did>", "/attestations/{tail}?did={did}"),
+    ("/reputation/query/<did>", "/reputation/query/{did}"),
+    ("/sports/signals/verify/<id>", "/sports/signals/verify/{provider}"),
+    ("/sports/signals/badge/<id>.svg", "/sports/signals/badge/{provider}.svg"),
+    ("/sports/signals/leaderboard", "/sports/signals/leaderboard"),
 )
+# Asked only for a revoked DID that is a signal provider; the leaderboard names
+# no DID in its path, so the template alone does not say so.
+LEADERBOARD = "/sports/signals/leaderboard"
+# Routes whose answer is a rating without a grade or a `verified`: it must name
+# the revocation itself.
+MUST_STATE_REVOKED = {"/reputation/query/<did>", "/sports/signals/verify/<id>"}
+# Displays behind an API key, checked in the source: (method, path).
+KEYED = (("get", "/compliance/report/{did}"), ("post", "/reputation/batch-sync"))
+REVOCATION_READERS = {"revocation_of", "revocation_for_did", "revoked_among"}
 # Routes meant to be embedded or shown by a page: their answer must also not be
 # reusable from a cache once the DID is revoked.
-REVALIDATED = {"/identity/badge/<did>", "/identity/badge/<did>.svg", "/badge/<did>"}
+REVALIDATED = {"/identity/badge/<did>", "/identity/badge/<did>.svg", "/badge/<did>",
+               "/sports/signals/badge/<id>.svg"}
 # Directives that let some cache show a stored answer without asking first.
 _STALE_DIRECTIVES = ("s-maxage", "stale-while-revalidate", "stale-if-error", "immutable")
 # Not asked: /swarm/propagate/<did> deletes and rewrites the score cache, and a
@@ -119,6 +144,10 @@ ROUTE_LIMITS = {
     "/identity/erc8004/<address>": 30,
     "/resolve/erc8004/<agent_id>": 10,
     "/attestations/<id>?did=<did>": None,
+    "/reputation/query/<did>": 30,
+    "/sports/signals/verify/<id>": 60,
+    "/sports/signals/badge/<id>.svg": 120,
+    "/sports/signals/leaderboard": 30,
 }
 PACE_SHARE = 0.8
 # The limiter sends no Retry-After; its window is a minute, so one full window
@@ -148,7 +177,7 @@ NESTED = ("trust", "moltrust_trust_score")
 
 def psql(sql: str) -> list[list[str]]:
     out = subprocess.run(
-        ["psql", "-h", "localhost", "-U", "moltstack", "-d", "moltstack",
+        ["psql", "-U", "moltstack", "-d", "moltstack",
          "-X", "-A", "-t", "-F", "\x1f"],
         input=sql, capture_output=True, text=True, timeout=60)
     if out.returncode:
@@ -286,11 +315,49 @@ def affirms(payload: object, did: str | None = None) -> str | None:
     return None
 
 
+def shows_rating(name: str, payload: object, provider: str | None) -> str | None:
+    """Why this answer rates a revoked DID without saying so, or None."""
+    if not isinstance(payload, dict):
+        return None
+    if name in MUST_STATE_REVOKED and not payload.get("revoked"):
+        return "Bewertung ohne Widerruf"
+    if name == LEADERBOARD and any(
+            isinstance(p, dict) and p.get("provider_id") == provider
+            for p in payload.get("providers") or ()):
+        return "in der Rangliste"
+    return None
+
+
+def keyed_problems(source: str, keyed=KEYED) -> list[str]:
+    """The displays behind an API key whose handler does not ask app/revocation.py."""
+    handlers = {}
+    for node in ast.parse(source).body:
+        if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
+            continue
+        for d in node.decorator_list:
+            if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                    and d.args and isinstance(d.args[0], ast.Constant)):
+                handlers[(d.func.attr, d.args[0].value)] = node
+    problems = []
+    for method, path in keyed:
+        fn = handlers.get((method, path))
+        if fn is None:
+            problems.append(f"{path}: Handler nicht gefunden")
+        elif not any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                     and c.func.id in REVOCATION_READERS for c in ast.walk(fn)):
+            problems.append(f"{path} ({fn.name}) fragt den Widerruf nicht ab")
+    return problems
+
+
 def main() -> int:
     try:
-        rows = psql("SELECT did, coalesce(wallet_address, ''), "
-                    "coalesce(erc8004_agent_id::text, '') "
-                    "FROM agents WHERE revoked_at IS NOT NULL ORDER BY revoked_at")
+        source = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(
+            encoding="utf-8")
+        unasked = keyed_problems(source)
+        rows = psql("SELECT a.did, coalesce(a.wallet_address, ''), "
+                    "coalesce(a.erc8004_agent_id::text, ''), coalesce(p.provider_id, '') "
+                    "FROM agents a LEFT JOIN signal_providers p ON p.agent_did = a.did "
+                    "WHERE a.revoked_at IS NOT NULL ORDER BY a.revoked_at")
     except Exception as exc:  # noqa: BLE001
         print(f"UNREADABLE: {type(exc).__name__}: {exc}")
         print(-1)
@@ -300,6 +367,7 @@ def main() -> int:
          "wallet": r[1] if len(r) > 1 and r[1] else None,
          "erc8004": r[2] if len(r) > 2 and r[2] else None,
          "evm_wallet": r[1] if len(r) > 1 and _EVM_ADDRESS.match(r[1]) else None,
+         "provider": r[3] if len(r) > 3 and r[3] else None,
          "tail": r[0].rsplit(":", 1)[-1]}
         for r in rows if r and r[0].startswith("did:")
     ]
@@ -313,7 +381,9 @@ def main() -> int:
     print(f"{len(dids)} widerrufene DIDs, {len(ENDPOINTS)} Endpunkte")
     deadline = _clock() + RUN_BUDGET_S
     pacer = Pacer()
-    findings = 0
+    findings = len(unasked)
+    for problem in unasked:
+        print(f"  BEJAHT {problem}")
     unanswered = 0
     late = 0
     for subj in subjects:
@@ -321,7 +391,8 @@ def main() -> int:
         for name, tmpl in ENDPOINTS:
             if ("{wallet}" in tmpl and not subj["wallet"]) or \
                ("{evm_wallet}" in tmpl and not subj["evm_wallet"]) or \
-               ("{erc8004}" in tmpl and not subj["erc8004"]):
+               ("{erc8004}" in tmpl and not subj["erc8004"]) or \
+               (("{provider}" in tmpl or name == LEADERBOARD) and not subj["provider"]):
                 continue
             if _clock() >= deadline:
                 late += 1         # not asked in time is not answered
@@ -334,7 +405,7 @@ def main() -> int:
                 continue
             if status == 404:
                 continue          # nicht gefuehrt ist keine Bejahung
-            field = affirms(payload, did)
+            field = affirms(payload, did) or shows_rating(name, payload, subj["provider"])
             if not field and name in REVALIDATED:
                 field = cache_allows_stale(headers.get("cache-control"))
             if field:

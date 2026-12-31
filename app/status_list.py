@@ -9,25 +9,27 @@ lists sees the revocation with an ordinary W3C library.
 Two lists, because the standard gives the two cases different meanings
 (https://www.w3.org/TR/2025/REC-vc-bitstring-status-list-20250515/, 2.1):
 
-  revocation  the credential itself was revoked (`credentials.revoked`).
+  revocation  the credential itself was revoked (`credentials.revoked`, or a row
+              in `credential_revocations`, app/credential_revocation.py).
               "This status is not reversible."
   suspension  the DID of the subject is revoked (`agents.revoked_at`). It is
               "reversible", and so is our DID revocation: POST
               /identity/unrevoke/{did} takes it back.
 
 A credential stands when both bits are 0. That is the same question
-POST /credentials/verify answers from the same two columns.
+POST /credentials/verify answers from the same source. Credentials MoltGuard
+signs name positions in the same lists. Their issuer is did:web:moltrust.ch, not
+the issuer of the lists, which the standard allows.
 
 The register stays the only source. No bit is stored: each request for a list
-reads the two columns and builds the bits from them, so a revocation written by
+reads the register and builds the bits from it, so a revocation written by
 a route, a cascade, a script or by hand is in the next answer. What is stored
 is which position belongs to which subject (`credential_status_entries`).
 Positions are drawn at random, as the standard recommends, so that a position
 says nothing about when a credential was issued.
 
-The list is signed with eddsa-jcs-2022, a W3C cryptosuite, and not with the
-older proof format of our credentials, which no common library verifies. The
-key is the issuer key both use.
+The list is signed with eddsa-jcs-2022, like the credentials that name it
+(app/crypto/data_integrity.py), with the issuer key both use.
 
 If the position cannot be reserved, nothing is issued (StatusUnavailable, 503):
 a credential outside the list could not be revoked visibly. If the register
@@ -41,7 +43,6 @@ import asyncio
 import base64
 import datetime
 import gzip
-import hashlib
 import json
 import secrets
 from typing import Any, Iterable, Optional
@@ -195,7 +196,11 @@ async def set_positions(conn, purpose: str, list_no: int) -> set[int]:
             pos = position_of(json.loads(raw) if isinstance(raw, str) else raw, purpose)
             if pos is not None and pos[0] == list_no:
                 out.add(pos[1])
-        return out
+        # Every revocation made through POST /credentials/revoke, credentials of
+        # MoltGuard among them. A row here is never taken back.
+        rows = await conn.fetch(
+            "SELECT idx FROM credential_revocations WHERE list_no = $1", list_no)
+        return out | {r["idx"] for r in rows}
     raise ValueError(f"unknown status purpose {purpose!r}")
 
 
@@ -236,27 +241,10 @@ def list_credential(purpose: str, list_no: int, positions: Iterable[int],
 
 
 def sign_eddsa_jcs_2022(document: dict, signing_key, created: str) -> dict:
-    """`document` with a Data Integrity proof (VC-DI-EDDSA 3.3, eddsa-jcs-2022).
-
-    Signed are SHA-256 over the JCS form of the proof options followed by
-    SHA-256 over the JCS form of the document. `signing_key` is a
-    nacl.signing.SigningKey.
-    """
-    import jcs
-    from app.foreign_proof.common import b58encode
-
-    options = {
-        "type": "DataIntegrityProof",
-        "cryptosuite": "eddsa-jcs-2022",
-        "created": created,
-        "verificationMethod": VERIFICATION_METHOD,
-        "proofPurpose": "assertionMethod",
-        "@context": document["@context"],
-    }
-    payload = (hashlib.sha256(jcs.canonicalize(options)).digest()
-               + hashlib.sha256(jcs.canonicalize(document)).digest())
-    signature = signing_key.sign(payload).signature
-    return {**document, "proof": {**options, "proofValue": "z" + b58encode(signature)}}
+    """`document` with a Data Integrity proof, eddsa-jcs-2022."""
+    from app.crypto.data_integrity import eddsa_jcs_2022_proof
+    return {**document, "proof": eddsa_jcs_2022_proof(
+        document, signing_key, created=created, verification_method=VERIFICATION_METHOD)}
 
 
 #: (purpose, list_no) -> (positions, signed at, body). Saves a signature per

@@ -41,10 +41,12 @@ TESTS = ROOT / "tests"
 # test-mode proof (ops CHECKOUT-API-1216). foreign_proof_builder.py builds the
 # AP2 and ACK-ID proofs for the two decision suites (ops FREMDNACHWEIS-ENDPUNKT-1222).
 # svid_rig.py makes the CAs and SVIDs for the SPIFFE suites (ops FIX-ASVS-8).
-# reseller_login.py logs in to the portal with a code (ops FIX-ASVS-3).
+# payment_world.py is the book, chain and clock for the scripts that pay (ops
+# FIX-ZAHLUNG-BUCHEN-1223). reseller_login.py logs in to the portal with a code
+# (ops FIX-ASVS-3).
 NOT_A_SUITE = {"__init__.py", "conftest.py", "ads_fakes.py", "rfc9421_client.py",
                "subscriptions_fakes.py", "foreign_proof_builder.py", "svid_rig.py",
-               "reseller_login.py"}
+               "payment_world.py", "reseller_login.py"}
 
 # A run step may hold several commands. Only the ones that start a pytest are
 # of interest, and `python -m pytest` counts the same as a bare `pytest`.

@@ -1,5 +1,4 @@
 """scripts/ai_sicht.py: fixed questions, both ways, verbatim storage, cost cap (ops AI-SICHT)."""
-import datetime
 import importlib.util
 import json
 from pathlib import Path
@@ -205,11 +204,30 @@ def test_sentence_per_model_counts_named_answers():
     assert s == "claude (mit suche) nennt uns in A 1/2, B 0/1, C 0/0; Gruppe A: nicht_genannt 1, richtig 1."
 
 
-def test_due_every_28_days(tmp_path):
-    assert ai.faellig(tmp_path, datetime.date(2026, 11, 21))
-    (tmp_path / "2026-11-21").mkdir()
-    assert not ai.faellig(tmp_path, datetime.date(2026, 12, 18))
-    assert ai.faellig(tmp_path, datetime.date(2026, 12, 19))
+def _no_provider(monkeypatch, tmp_path):
+    """main() with keys present and every provider call counted instead of made."""
+    asked = []
+    monkeypatch.setattr(ai, "BASE_DIR", tmp_path)
+    for cfg in ai.MODELLE.values():
+        monkeypatch.setenv(cfg["key"], "x")
+    monkeypatch.setattr(ai, "befragen", lambda *a, **k: asked.append(1) or [])
+    monkeypatch.setattr(ai, "bewerten", lambda *a, **k: [])
+    monkeypatch.setattr(ai, "quellenliste", lambda *a, **k: "-")
+    return asked
+
+
+def test_the_cron_call_asks_nobody(monkeypatch, tmp_path, capsys):
+    # No earlier run at all: the state in which the old due rule always started one.
+    asked = _no_provider(monkeypatch, tmp_path)
+    assert ai.main(["--faellig"]) == 0
+    assert asked == [] and list(tmp_path.iterdir()) == []
+    assert "abgeloest durch SICHT-MESSUNG-1227" in capsys.readouterr().out
+
+
+def test_a_run_by_hand_still_works(monkeypatch, tmp_path):
+    asked = _no_provider(monkeypatch, tmp_path)
+    assert ai.main([]) == 0
+    assert asked == [1]
 
 
 def test_facts_load_both_files():

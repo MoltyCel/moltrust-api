@@ -132,10 +132,14 @@ async def test_bogus_content_length_is_refused(async_client):
 # ---------------------------------------------------------------------------
 # M11 / M4 — constant-time comparisons
 # ---------------------------------------------------------------------------
-def test_api_key_check_still_accepts_and_rejects():
+def test_api_key_check_still_accepts_and_rejects(monkeypatch):
     """M11 changed how the comparison is done, not what it decides."""
     from fastapi import HTTPException
+    from app import main
     from app.main import verify_api_key, API_KEYS
+
+    # No start here, so nobody read the keys; without this the answer is 503.
+    monkeypatch.setattr(main, "_api_keys_loaded", True)
 
     key = "mt_unit_" + uuid.uuid4().hex
     API_KEYS.add(key)
@@ -169,7 +173,7 @@ def test_verify_api_key_does_not_use_set_membership():
     """M11 — the set lookup short-circuits; the loop must not."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     source = open(os.path.join(root, "app", "main.py")).read()
-    start = source.index("def verify_api_key(")
+    start = source.index("def _known_api_key(")
     # The whole function, up to the next top-level def: a fixed character
     # window stopped matching once the function grew a comment block.
     body = source[start : source.index("\ndef ", start + 1)]

@@ -27,6 +27,7 @@ import httpx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agents import news_scout_github as github
+from agents import news_scout_services as services
 from app import gh, notify
 
 notify.silence_http_request_logs()
@@ -147,6 +148,14 @@ TOPICS = [
     {
         "emoji": "🐙",
         "name": "GitHub",
+        "keywords": [],
+        "feeds": [],
+    },
+    # Services: at most five new paid services for agents from the weekly list
+    # (ops DIENSTE-RADAR-1227). No feeds, no Google News.
+    {
+        "emoji": "🛒",
+        "name": "Services",
         "keywords": [],
         "feeds": [],
     },
@@ -485,6 +494,7 @@ def _has_ai_agent_context(low: str) -> bool:
 DEALS_TOPIC = "Deals"
 DACH_TOPIC = "DACH"
 GITHUB_TOPIC = "GitHub"
+SERVICES_TOPIC = "Services"
 OWN_FILTER_TOPICS = (DEALS_TOPIC, DACH_TOPIC)
 
 _ACQ_WORDS = (
@@ -834,6 +844,9 @@ def keep_item(item: dict, topic_name: str) -> bool:
         # The sources are picked by hand. The rules below are for news: "Travel
         # agent sample" is an AI agent in the AP2 repository.
         return github_relevant(item)
+    if topic_name == SERVICES_TOPIC:
+        # Filtered and ranked by the weekly run; a product page is the point here.
+        return services.relevant(item)
     if is_no_editorial(item):
         return False
     if is_imda_story(item):
@@ -1035,6 +1048,8 @@ def item_score(item: dict, topic: dict) -> int:
         return dach_score(item) if dach_relevant(item) else 0
     if topic["name"] == GITHUB_TOPIC:
         return github.score(item, watchlist()["github"]) if github_relevant(item) else 0
+    if topic["name"] == SERVICES_TOPIC:
+        return 10  # equal, so the order of the list stays
     return score_item(item, topic_keywords(topic))
 
 
@@ -1104,6 +1119,10 @@ def fetch_topic(topic: dict) -> list[dict]:
     if topic["name"] == GITHUB_TOPIC:
         since = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
         items, errors = github.fetch(watchlist()["github"], gh.token(), since, USER_AGENT)
+        FETCH_ERRORS.extend(errors)
+        return items
+    if topic["name"] == SERVICES_TOPIC:
+        items, errors = services.fetch(datetime.now(timezone.utc))
         FETCH_ERRORS.extend(errors)
         return items
     feeds, queries = topic_sources(topic)
@@ -1234,6 +1253,9 @@ def format_telegram(results: dict[str, list[dict]]) -> str:
             if topic_name == DEALS_TOPIC:
                 lines.extend(html_escape_lines(_deal_lines(item)))
                 continue
+            if topic_name == SERVICES_TOPIC:
+                lines.extend(html_escape_lines(services.lines(item)))
+                continue
             summary = html_escape(truncate(item.get("summary", ""), 90))
             if summary:
                 lines.append(f"  {summary}")
@@ -1249,6 +1271,9 @@ def format_telegram(results: dict[str, list[dict]]) -> str:
         reasons = ", ".join(sorted({reason for _, _, reason in unread}))
         lines.append(html_escape(f"GitHub: {len(unread)} Quellen nicht vollständig gelesen "
                                  f"({reasons})"))
+    missed = services.notice(FETCH_ERRORS)
+    if missed:
+        lines.append(html_escape(missed))
 
     return "\n".join(lines)
 

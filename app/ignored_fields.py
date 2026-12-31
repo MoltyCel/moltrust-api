@@ -27,7 +27,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import PrivateAttr, model_validator
+
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 
 # The names are the caller's text, up to the size of the request body, and every
 # answer runs through the patterns of scrub_secrets(). So the echo is short.

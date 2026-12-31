@@ -20,7 +20,7 @@
 -- Both reproduce exactly from this query by moving the cutoff. The figure that
 -- was actually wrong is neither: agents that made no request at all number 3.
 --
---   psql -h localhost -U moltstack -d moltstack -f app/sql/taskmarket_cohort.sql
+--   psql -U moltstack -d moltstack -f app/sql/taskmarket_cohort.sql
 --
 -- No LIMIT anywhere on purpose — see CLAUDE.md, "Vollständigkeit beim Lesen".
 

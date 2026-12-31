@@ -43,8 +43,9 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
+from app.finite_model import FiniteModel as BaseModel  # finite numbers only (ops K4)
 from app.paid_calls import PaidRoute
 from app.signature import canonicalize
 from app.registry_keys import REGISTRY_KID, get_private_key, get_public_key_bytes
@@ -74,7 +75,7 @@ TRIGGER_VERIFIER = "verifier_presentation"
 TRIGGER_TOKEN = "token_presentation"
 TRIGGER_PATHS = {TRIGGER_VERIFIER: "/credentials/verify", TRIGGER_TOKEN: "/delegation/verify"}
 
-_DID_RE = re.compile(r"^did:(moltrust|web|key):[A-Za-z0-9._:%-]{1,112}$")
+_DID_RE = re.compile(r"^did:(moltrust|web|key):[A-Za-z0-9._:%-]{1,112}\Z")
 _TYPE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{1,63}$")
 
 
