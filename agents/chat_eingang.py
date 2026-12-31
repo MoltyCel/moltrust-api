@@ -274,7 +274,9 @@ def eingerichtet() -> bool:
 
 
 def datei_lesen(name: str) -> str:
-    with open(_pfad(name), encoding="utf-8") as fh:
+    """The text as it is on disk. newline="" keeps CRLF and CR: the Mac compares
+    it with the checksum liste() takes over the bytes."""
+    with open(_pfad(name), encoding="utf-8", newline="") as fh:
         return fh.read()
 
 
@@ -287,11 +289,13 @@ def pruefen(d: dict, jetzt: dt.datetime | None = None) -> list[str]:
     since the first pickup (it carries "chat_auswahl") in one of the three classes,
     or one that was offered to Lars, has a file, and the file is there until
     its 30 days are over. And the Mac has fetched since: a file waiting longer
-    than ABHOLUNG_FRIST is a handover that does not arrive.
+    than ABHOLUNG_FRIST is a handover that does not arrive. So is a file whose
+    text does not match the checksum in the list: the Mac refuses it every time.
     """
     jetzt = jetzt or _jetzt()
     grenze = jetzt - dt.timedelta(days=TAGE)
     befunde, aelteste, abgeholt = [], None, abholung()
+    summen = {e["datei"]: e["sha256"] for e in liste(d)}
     for vid, v in d.items():
         if "chat_auswahl" not in v or v.get("liste") or v.get("probe"):
             continue
@@ -306,9 +310,13 @@ def pruefen(d: dict, jetzt: dt.datetime | None = None) -> list[str]:
         t = _namenszeit(name)
         if t < grenze + dt.timedelta(hours=1):      # deleted, or about to be
             continue
-        if not os.path.exists(_pfad(name)):
+        if name not in summen:
             befunde.append(f"Vorschlag {vid[:12]}: Datei {name} fehlt")
-        elif abgeholt and t > abgeholt and (aelteste is None or t < aelteste):
+            continue
+        if hashlib.sha256(datei_lesen(name).encode("utf-8")).hexdigest() != summen[name]:
+            befunde.append(f"Vorschlag {vid[:12]}: Datei {name} passt nicht zur Prüfsumme der Liste, "
+                           "der Mac nimmt sie nicht an")
+        if abgeholt and t > abgeholt and (aelteste is None or t < aelteste):
             aelteste = t
     if aelteste and jetzt - aelteste > ABHOLUNG_FRIST:
         befunde.append(f"Datei von {aelteste:%d.%m.%Y %H:%M}Z liegt unabgeholt, "
