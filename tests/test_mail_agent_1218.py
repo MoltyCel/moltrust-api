@@ -12,7 +12,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import ENV, Modell, faden_ruhig, mail, scan_pass
+from tests.test_mail_agent import ENV, Modell, faden_ruhig, mail
 
 FIVERR = dict(von="Fiverr <noreply@e.fiverr.com>", an="lars@moltrust.ch",
               betreff="You’ve got new messages from Plein Haus",
@@ -28,15 +28,6 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(MA, "fadenabgleich", faden_ruhig)  # own tests: test_mail_abgleich.py
     (tmp_path / "data" / "mail_agent").mkdir(parents=True, exist_ok=True)
     return tmp_path
-
-
-class Scan:
-    def __init__(self):
-        self.aufrufe = 0
-
-    def __call__(self, text):
-        self.aufrufe += 1
-        return scan_pass(text)
 
 
 @pytest.mark.parametrize("adr", [
@@ -62,11 +53,10 @@ def test_platform_is_the_domain_without_subdomain():
 
 
 def test_fiverr_case_of_18_12_gets_summary_and_platform_but_no_draft():
-    modell, scan = Modell(kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True), Scan()
-    v = MA.verarbeiten(mail(**FIVERR), modell=modell, kb={}, vor=[], scan=scan)
+    modell = Modell(kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True)
+    v = MA.verarbeiten(mail(**FIVERR), modell=modell, kb={}, vor=[])
     assert v["entwurf"] is None and v["scan"] is None and not v["scan_ok"]
-    assert scan.aufrufe == 0                                 # no Pflichtscan for a draft
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
     assert v["kurzfassung"] == "Will einen Testzugang."      # summary as before
     assert v["noreply"] == "fiverr.com"
     assert "fiverr.com" in v["hinweis"] and "noreply@e.fiverr.com" in v["hinweis"]
@@ -86,30 +76,26 @@ def test_github_notification_with_noreply_reply_to_gets_no_draft():
              kopf={"Reply-To": "MoltyCel/x <noreply@github.com>"})
     assert MA.reply_to(m) == ["noreply@github.com"]
     assert MA.noreply_adresse(m) == "noreply@github.com"     # Reply-To before From
-    scan = Scan()
-    v = MA.verarbeiten(m, modell=Modell(noetig=True), kb={}, vor=[], scan=scan)
-    assert v["entwurf"] is None and scan.aufrufe == 0
+    v = MA.verarbeiten(m, modell=Modell(noetig=True), kb={}, vor=[])
+    assert v["entwurf"] is None and v["stichpunkte"] == []
     assert v["noreply"] == "github.com" and v["reply_to"] == "noreply@github.com"
 
 
 def test_noreply_from_with_personal_reply_to_still_gets_no_draft():
     # _antwort_mail writes to From; a draft would reach the noreply address.
     m = mail(von="Form <no-reply@forms.example>", kopf={"Reply-To": "anna@example.org"})
-    v = MA.verarbeiten(m, modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=Modell(), kb={}, vor=[])
     assert v["entwurf"] is None and v["noreply"] == "forms.example"
 
 
-def test_ordinary_sender_still_gets_a_draft():
-    scan = Scan()
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan)
-    assert v["entwurf"] and v["scan_ok"] and scan.aufrufe == 1
-    assert v["noreply"] is None and v["status"] == "wartet"
+def test_ordinary_sender_still_gets_a_card_with_points():
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
+    assert v["stichpunkte"] and v["noreply"] is None and v["status"] == "wartet"
     assert MA.pruefe_noreply() == []
 
 
 def test_urgent_noreply_mail_is_offered_without_draft_and_without_edit_button():
-    v = MA.verarbeiten(mail(**FIVERR), modell=Modell(prioritaet="sofort"), kb={}, vor=[],
-                       scan=scan_pass)
+    v = MA.verarbeiten(mail(**FIVERR), modell=Modell(prioritaet="sofort"), kb={}, vor=[])
     assert v["status"] == "wartet" and v["entwurf"] is None
     markups = []
     assert MA.anbieten(v["id"], send=lambda t, **k: markups.append(k["reply_markup"]) or 5)
@@ -120,7 +106,7 @@ def test_urgent_noreply_mail_is_offered_without_draft_and_without_edit_button():
 
 
 def test_send_to_noreply_is_refused_even_with_a_draft():
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d[v["id"]].update({"status": "offen", "absender": "noreply@e.fiverr.com"})
     with pytest.raises(MA.VersandVerweigert, match="noreply"):
@@ -128,8 +114,8 @@ def test_send_to_noreply_is_refused_even_with_a_draft():
                   freigeschaltet=True)
 
 
-def test_invariant_finds_a_draft_or_a_send_to_noreply(root):
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+def test_invariant_finds_points_or_a_send_to_noreply(root):
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d[v["id"]]["reply_to"] = "noreply@github.com"
         # A proposal from before the fix (no "reply_to" key) is not judged.

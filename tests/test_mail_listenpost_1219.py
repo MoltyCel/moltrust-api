@@ -12,7 +12,7 @@ import pytest
 
 from agents import mail_agent as MA
 from app import notify
-from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, scan_pass, zugestellt
+from tests.test_mail_agent import KONTO, Modell, faden_ruhig, mail, roh, zugestellt
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +59,7 @@ FAELLE = [
 def test_the_two_agentproto_posts_of_18_12_are_list_mail(betreff, mid):
     m = agentproto(betreff, mid)
     modell = Modell(kategorie="Kunde/Anfrage", noetig=True)
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Liste" and v["liste"] == "agentproto.ietf.org"
     assert v["prioritaet"] == "ohne Antwort" and v["status"] == "ohne_vorschlag"
     assert v["entwurf"] is None and modell.aufrufe == []
@@ -126,14 +126,14 @@ def test_the_model_cannot_answer_liste():
 # ── The watch ──
 
 def test_watch_reports_list_mail_in_another_category(root):
-    v = MA.verarbeiten(agentproto(*FAELLE[0]), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(agentproto(*FAELLE[0]), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d[v["id"]]["kategorie"] = "Phishing-Verdacht"
     assert MA.pruefe_liste() and "als Phishing-Verdacht" in MA.pruefe_liste()[0]
 
 
 def test_watch_is_silent_on_normal_mail_and_old_records(root):
-    MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     with MA._vorschlaege_gesperrt() as d:
         d["alt"] = {"kategorie": "Phishing-Verdacht", "entwurf": None}   # before the fix: no key
     assert MA.pruefe_liste() == []

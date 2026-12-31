@@ -18,7 +18,7 @@ installed there, no copy of a mail is kept here that nobody fetches.
 Selected are the mails Lars has to act on, the categories Standards,
 Sicherheitsmeldung and Partner, and every direct mail from someone who writes
 in a list thread the agent has read. Submissions of our web forms are never
-filed. Selection only adds a file: category, priority, card and draft are
+filed. Selection only adds a file: category, priority, card and verdict are
 those of agents/mail_agent.py.
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def _flach(s, n: int = 300) -> str:
 
 
 def kuerzel(v: dict) -> str:
-    """Short name of a mail, the same for every version of its draft."""
+    """Short name of a mail, the same for every version of its card."""
     basis = str(v.get("mail") or "")
     if not re.fullmatch(r"[0-9a-f]{6,}", basis):
         basis = hashlib.sha256(str(v.get("id") or v.get("message_id") or "").encode()).hexdigest()
@@ -161,8 +161,13 @@ def _block(text: str) -> list[str]:
     return [z + "text", text, z]
 
 
-def inhalt(v: dict, mail) -> str:
-    """The Markdown file for the chat. `mail` is the parsed mail with its full text."""
+def inhalt(v: dict, mail, karte: str = "") -> str:
+    """The Markdown file for the chat. `mail` is the parsed mail with its full text.
+
+    `karte` is what the card says below the mail: verdict, bullet points, what
+    is to be checked (agents/mail_karte.py, fuss_text). It stands in a fence
+    because it quotes the sender.
+    """
     f = v.get("faden") or {}
     kopf = [("Von", email.utils.formataddr((mail.absender_name, mail.absender), charset="utf-8")
              if mail.absender_name else mail.absender),
@@ -187,18 +192,16 @@ def inhalt(v: dict, mail) -> str:
     out += _block(f.get("kopfzeile") or "nicht gelaufen")
     for fehler in f.get("fehler") or []:
         out.append(f"- Fehler: {_flach(fehler, 700)}")
-    out += ["", "## Entwurf des Mailagenten", ""]
-    out += _block(v["entwurf"]) if v.get("entwurf") else ["Kein Entwurf."]
-    out += ["", "## Pflichtscan", ""]
-    out += _block(v["scan"]) if v.get("scan") else ["Kein Entwurf, kein Scan."]
+    out += ["", "## Urteil und Stichpunkte", ""]
+    out += _block(karte or "Ohne Urteil.")
     return "\n".join(out) + "\n"
 
 
-def schreiben(v: dict, mail, jetzt: dt.datetime | None = None) -> str:
+def schreiben(v: dict, mail, jetzt: dt.datetime | None = None, *, karte: str = "") -> str:
     """Write the file of one proposal. Returns its name."""
     t = (jetzt or _jetzt()).astimezone(dt.timezone.utc)
     os.makedirs(_dir(), mode=0o700, exist_ok=True)
-    text = inhalt(v, mail)
+    text = inhalt(v, mail, karte)
     while True:         # two versions of one mail within a second: the next second is free
         name = f"{t:%Y%m%dT%H%M%SZ}-{kuerzel(v)}.md"
         if not os.path.exists(_pfad(name)):

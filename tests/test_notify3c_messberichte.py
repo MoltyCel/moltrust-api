@@ -135,7 +135,7 @@ BLEIBT = {
     ("agents/moltbook_drafts.py", "offer"): (
         1, "A reply draft with Send and Drop buttons; Lars decides."),
     ("agents/mail_agent.py", "anbieten"): (
-        1, "A mail with a reply draft and Senden/Aendern/Verwerfen/Spaeter; nothing is sent without Lars' press (ops MAIL-AGENT-1216)."),
+        1, "The card of one mail: verdict, thread check, the mail in full, bullet points; Lars decides what happens (ops MAIL-AGENT-KARTE-1230)."),
     ("agents/mail_agent.py", "sammeln"): (
         1, "The 08:00/20:00 mail digest: what came in without a reply; Lars decides whether one needs one after all."),
     ("agents/mail_agent.py", "rueckblick_melden"): (
@@ -145,7 +145,7 @@ BLEIBT = {
     ("agents/mail_agent.py", "_antwort"): (
         1, "The answer to Lars' button press: sent, refused and why, or filed."),
     ("agents/mail_agent.py", "aenderungen_konsumieren"): (
-        1, "Tells Lars that his change request produced no new version, so the old draft stands."),
+        1, "Tells Lars that his change request produced no new version, so the old card stands."),
     ("agents/reply_radar.py", "report_reads_paused"): (
         1, "Outage: the source breaker is closed and the radar reads nothing."),
     ("agents/reply_radar.py", "send_draft"): (

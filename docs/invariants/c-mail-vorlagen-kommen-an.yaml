@@ -1,5 +1,5 @@
 id: c-mail-vorlagen-kommen-an
-titel: With three or more drafted mails in seven days, at least one draft of the mail agent passed the scan and at least one card reached Lars
+titel: With three or more cards in seven days at least one reached Lars, and with three or more mails to answer at least one kept its bullet points
 kategorie: "C"
 tempo: hourly
 abfrage:
@@ -15,14 +15,15 @@ autofix: none
 deckel: 0
 herkunft: >
   27.12.2026 (ops MAIL-VORLAGEN-1227). Lars asked in the chat whether the mail
-  agent still works, because he no longer got any drafts. Since 22.12.2026 the
-  scan had blocked every draft, each by rule (u) (g_echo, live since 21.12.),
-  while the drafting prompt asked for the very sentence the rule refuses.
-  Drafts below "sofort" waited for the digest at 08:00 and 20:00 UTC, and some
-  were withdrawn before it because Lars had answered by hand. The agent ran
-  every 15 minutes with status ok the whole time. This check reads the stored
-  proposals of the last seven days, counted per mail over all versions of its
-  draft: from three mails on, one draft has to have passed the scan, and one
-  card has to carry a message id from Telegram. Fewer than three mails stay
-  silent, a quiet week is no fault. Exit 1 lists the finding. No autofix: a
-  draft is text under Lars' name.
+  agent still works, because he no longer got anything from it. Since
+  22.12.2026 the scan had blocked every draft, and cards below "sofort" waited
+  for the digest at 08:00 and 20:00 UTC, some until Lars had answered by hand.
+  The agent ran every 15 minutes with status ok the whole time. Since
+  30.12.2026 (ops MAIL-AGENT-KARTE-1230) there are no drafts; the guard over
+  the bullet points can go silent on Lars in the same way, by leaving no point
+  standing. This check reads the stored proposals of the last seven days,
+  counted per mail over all versions of its card: from three cards on, one has
+  to carry a message id from Telegram; from three mails to answer on, one has
+  to hold bullet points. Fewer than three stay silent, a quiet week is no
+  fault. Exit 1 lists the finding. No autofix: what a reply says is Lars'
+  decision.

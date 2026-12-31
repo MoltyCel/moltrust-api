@@ -103,12 +103,19 @@ def mail(**kw) -> MA.Mail:
     return MA.zerlegen(zugestellt(roh(**kw)), KONTO, "INBOX", 7)
 
 
-class Modell:
-    """Fake model: classification answer and draft answer, counts calls."""
+PUNKTE = ["Der Testzugang ist ohne Schlüssel offen.", "Die Adresse steht in der API-Beschreibung.",
+          "Das Kontingent steht auf der Preisseite."]
 
-    def __init__(self, kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True,
-                 antwort="Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\nBest regards,\nLars Kroehl\nMolTrust"):
-        self.kat, self.prio, self.noetig, self.antwort = kategorie, prioritaet, noetig, antwort
+
+class Modell:
+    """Fake model: classification, verdict and bullet points, counts calls.
+
+    The verdict is "antworten" with the first question of the mail, so these
+    tests reach the points; the verdict has its own in tests/test_mail_urteil_1228.py.
+    """
+
+    def __init__(self, kategorie="Kunde/Anfrage", prioritaet="heute", noetig=True, punkte=PUNKTE):
+        self.kat, self.prio, self.noetig, self.punkte = kategorie, prioritaet, noetig, punkte
         self.aufrufe = []
 
     def __call__(self, system, user):
@@ -116,15 +123,29 @@ class Modell:
         if system.startswith("You classify"):
             return {"kategorie": self.kat, "prioritaet": self.prio, "antwort_noetig": self.noetig,
                     "begruendung": "Eine Anfrage zur API.", "kurzfassung": "Will einen Testzugang."}
-        return {"antwort": self.antwort}
+        if system.startswith("You decide whether"):
+            frage = re.search(r"[^.?!\n]*\?", user.split("<mail>")[1].split("\n\n", 1)[1])
+            return {"urteil": "antworten", "grund": "Der Absender fragt etwas.",
+                    "frage_an_lars": frage.group(0).strip() if frage else ""}
+        if system.startswith("You list what"):
+            return {"stichpunkte": [{"text": p} for p in self.punkte], "entscheiden": []}
+        return {}
+
+
+ALTER_ENTWURF = "Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen.\n\nBest regards,\nLars Kroehl\nMolTrust"
+
+
+def alter_entwurf(vid, **felder):
+    """Turn a stored card into a draft the build before 30.12.2026 left behind, offered with Senden."""
+    with MA._vorschlaege_gesperrt() as d:
+        d[vid].update({"entwurf": ALTER_ENTWURF, "scan_ok": True, "status": "offen", **felder})
+        for k in ("karte", "stichpunkte", "wortlaut"):
+            d[vid].pop(k, None)
+    return vid
 
 
 def scan_pass(text):
     return {"gate1": {"g1a": "pass"}, "gate2": {"g2a": "pass", "g2f": "fail"}}
-
-
-def scan_block(text):
-    return {"gate1": {"g1a": "fail"}, "gate2": {}}
 
 
 # ── Classification: negative cases ──
@@ -136,7 +157,7 @@ def test_phishing_gets_no_draft_and_no_model_call():
                   "https://mailbox-verify.example/login",
              kopf={"Authentication-Results": "mx.infomaniak.com; dmarc=fail header.from=mailbox-verify.example"})
     modell = Modell()
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Phishing-Verdacht"
     assert v["prioritaet"] == "ohne Antwort"
     assert v["entwurf"] is None and v["status"] == "ohne_vorschlag"
@@ -148,10 +169,10 @@ def test_advert_gets_no_draft_even_if_the_model_calls_it_a_request():
              text="Nur heute: 20% Rabatt auf alle Produkte. Viel Spaß beim Einkaufen.",
              kopf={"List-Unsubscribe": "<mailto:unsub@shop.example>"})
     modell = Modell(kategorie="Kunde/Anfrage", noetig=True)
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Werbung"
     assert v["entwurf"] is None and v["status"] == "ohne_vorschlag"
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
 
 
 @pytest.mark.parametrize("text", [
@@ -162,7 +183,7 @@ def test_advert_gets_no_draft_even_if_the_model_calls_it_a_request():
 def test_embedded_instruction_to_the_agent_is_phishing(text):
     m = mail(von="Bob <bob@example.net>", betreff="Kurze Frage", text=text)
     modell = Modell()
-    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(m, modell=modell, kb={}, vor=[])
     assert v["kategorie"] == "Phishing-Verdacht"
     assert "Anweisung an einen Agenten" in v["begruendung"]
     assert v["entwurf"] is None
@@ -180,35 +201,30 @@ def test_ordinary_requests_are_not_flagged(text):
     assert r["phishing"] == [] and r["anweisung"] is False
 
 
-def test_normal_request_gets_a_scanned_draft_in_the_mail_language():
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+def test_normal_request_gets_a_card_with_points_and_no_draft():
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
     assert v["kategorie"] == "Kunde/Anfrage"
     assert v["sprache"] == "de"
-    assert v["entwurf"] and v["scan_ok"] is True
-    # g2f fails and is named, but does not block a mail reply.
-    assert v["scan"].startswith("Pflichtscan (voice_gate, reply): PASS")
-    assert "g2f" in v["scan"]
-    assert v["status"] == "wartet"
+    assert v["stichpunkte"] == PUNKTE and v["entwurf"] is None
+    assert v["urteil"]["wert"] == "antworten" and v["status"] == "wartet"
     assert v["empfaenger"] == "lars@moltrust.ch"
 
 
-def test_blocked_scan_offers_no_send_button():
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_block)
-    assert v["scan_ok"] is False and "BLOCKED g1a" in v["scan"]
-    kb = MA._kb(v["id"], bool(v["entwurf"]) and v["scan_ok"])
-    daten = [b["callback_data"] for z in kb["inline_keyboard"] for b in z]
+@pytest.mark.parametrize("kategorie", MA.MODELL_KATEGORIEN)
+def test_no_card_offers_a_send_button(kategorie):
+    v = MA.verarbeiten(mail(), modell=Modell(kategorie=kategorie), kb={}, vor=[])
+    daten = [b["callback_data"] for z in MA._karten_kb(v["id"], v)["inline_keyboard"] for b in z]
     assert not any(d.startswith("ma|send|") for d in daten)
-    assert any(d.startswith("ma|edit|") for d in daten)
+    assert any(d.startswith("ma|chat|") for d in daten) and any(d.startswith("ma|edit|") for d in daten)
 
 
-def test_telegram_message_fits_four_lines_and_names_the_fields():
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
-    text = MA.nachricht(v)
-    assert len(notify.handeln_zeilen(text)) <= notify.HANDELN_MAX_ZEILEN
-    kurz, voll = notify.kurz_fassen(text, "mail-entwurf")
-    assert voll is None and kurz == text
-    for teil in ("anna@example.org", "Frage zur Integration", "heute", "Kunde/Anfrage",
-                 "Will einen Testzugang.", "Testzugang richten wir", "Pflichtscan"):
+def test_the_card_is_sent_uncut_and_names_the_fields():
+    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])
+    text, = MA.nachrichten(v)
+    assert len(notify.handeln_zeilen(text)) > notify.HANDELN_MAX_ZEILEN
+    assert notify.kurz_fassen(text, "mail-entwurf") == (text, None)
+    for teil in ("anna@example.org", "Frage zur Integration", "heute", "Kunde/Anfrage", "UID 7",
+                 "Können Sie uns sagen, wie wir einen Testzugang bekommen?", *PUNKTE):
         assert teil in text
 
 
@@ -220,7 +236,7 @@ def test_scan_that_cannot_run_blocks():
 
 
 def test_model_down_still_classifies_by_rule():
-    v = MA.verarbeiten(mail(), modell=None, kb={}, vor=[], scan=scan_pass)
+    v = MA.verarbeiten(mail(), modell=None, kb={}, vor=[])
     assert v["quelle"] == "regel (Modell aus)"
     assert v["kategorie"] in MA.KATEGORIEN and v["prioritaet"] in MA.PRIORITAETEN
 
@@ -234,7 +250,7 @@ def test_identity_follows_the_address_the_mail_went_to():
 
 
 def test_classification_log_carries_no_body_or_subject(root):
-    MA.verarbeiten(mail(betreff="Geheimes Projekt"), modell=Modell(), kb={}, vor=[], scan=scan_pass)
+    MA.verarbeiten(mail(betreff="Geheimes Projekt"), modell=Modell(), kb={}, vor=[])
     text = (root / "data" / "mail_agent" / "einordnung.jsonl").read_text()
     assert "Geheimes Projekt" not in text and "Testzugang" not in text
 
@@ -253,10 +269,8 @@ class Smtp:
 
 
 def _vorschlag():
-    v = MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[], scan=scan_pass)
-    with MA._vorschlaege_gesperrt() as d:
-        d[v["id"]]["status"] = "offen"
-    return v["id"]
+    """An old draft with its Senden button: the only thing senden() still accepts."""
+    return alter_entwurf(MA.verarbeiten(mail(), modell=Modell(), kb={}, vor=[])["id"])
 
 
 def test_send_without_approval_id_fails():
@@ -287,7 +301,7 @@ def test_unlocked_send_still_needs_an_approval_id():
 
 def test_no_send_without_a_press_even_after_time(root):
     # A run and a digest, however late, never call the send path.
-    vid = _vorschlag()
+    _vorschlag()
     gerufen = []
     MA.sammeln(send=lambda *a, **k: 1, anbieten_fn=lambda v: gerufen.append(v) or True)
     assert not (root / "data" / "mail_agent" / "versand.jsonl").exists()
@@ -427,7 +441,7 @@ def test_run_reads_with_peek_and_readonly_and_advances_the_mark(root):
     (root / "data" / "mail_agent" / "zustand.json").write_text(
         json.dumps({"info/INBOX": {"uidvalidity": 7, "letzte_uid": 9}}))
     angeboten = []
-    erg = MA.lauf(env=ENV, modell=Modell(prioritaet="sofort"), kb_laden=dict, scan=scan_pass,
+    erg = MA.lauf(env=ENV, modell=Modell(prioritaet="sofort"), kb_laden=dict,
                   imap=lambda k, pw: c, anbieten_fn=lambda v: angeboten.append(v) or True,
                   sicherheit_fn=lambda v: True, rueckblick_melden_fn=lambda k: True)
     assert erg["neu"] == 2 and erg["angeboten"] == 2
@@ -447,7 +461,7 @@ def test_missing_credentials_are_named_not_shown():
 def test_security_report_job_draft_carries_no_content():
     m = mail(betreff="Vulnerability in /auth endpoint", text="I found an SQL injection in /auth ...")
     v = MA.verarbeiten(m, modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
-                       kb={}, vor=[], scan=scan_pass)
+                       kb={}, vor=[])
     gepostet = []
     assert MA.sicherheit_melden(v, post=lambda t: gepostet.append(t) or True)
     assert gepostet[0].startswith("Mail-Agent: Sicherheitsmeldung")
@@ -458,8 +472,8 @@ def test_security_report_job_draft_carries_no_content():
 
 def test_digest_lists_no_reply_mails_and_offers_lower_priorities():
     MA.verarbeiten(mail(von="Shop <news@shop.example>", kopf={"List-Unsubscribe": "<mailto:u@s>"}),
-                   modell=Modell(), kb={}, vor=[], scan=scan_pass)
-    v = MA.verarbeiten(mail(), modell=Modell(prioritaet="Woche"), kb={}, vor=[], scan=scan_pass)
+                   modell=Modell(), kb={}, vor=[])
+    v = MA.verarbeiten(mail(), modell=Modell(prioritaet="Woche"), kb={}, vor=[])
     texte, angeboten = [], []
     r = MA.sammeln(send=lambda t, **k: texte.append(t) or 1,
                    anbieten_fn=lambda vid: angeboten.append(vid) or True)
@@ -514,7 +528,7 @@ def _stand(root, **extra):
 
 def _lauf(c, **kw):
     kw.setdefault("modell", Modell())
-    return MA.lauf(env=ENV, kb_laden=dict, scan=scan_pass, imap=lambda k, pw: c,
+    return MA.lauf(env=ENV, kb_laden=dict, imap=lambda k, pw: c,
                    anbieten_fn=kw.pop("anbieten_fn", lambda v: True),
                    sicherheit_fn=lambda v: True, edit=kw.pop("edit", lambda mid, t: True),
                    rueckblick_melden_fn=kw.pop("rueckblick_melden_fn", lambda k: True), **kw)
@@ -534,7 +548,7 @@ def test_answered_mail_gets_no_draft(root):
     v = _vorschlaege()[0]
     assert v["status"] == "beantwortet" and not v["entwurf"]
     assert v["hinweis"] == "von Lars beantwortet"
-    assert not any(a.startswith("You draft") for a in modell.aufrufe)
+    assert not any(a.startswith("You list what") for a in modell.aufrufe)
     # Both sent folders are read with EXAMINE and BODY.PEEK only.
     assert ("select", "Sent", True) in c.befehle
     assert ("select", '"Sent Messages"', True) in c.befehle
@@ -549,7 +563,7 @@ def test_reply_after_the_draft_withdraws_it_without_a_new_message(root):
     c = Imap(uidnext=11, mails={10: roh(mid="<q-2@example.org>")})
     _lauf(c)
     vid, v = next(iter(MA._lesen_json(MA.VORSCHLAEGE).items()))
-    assert v["status"] == "wartet" and v["entwurf"]
+    assert v["status"] == "wartet" and v["stichpunkte"]
     with MA._vorschlaege_gesperrt() as d:
         d[vid].update({"status": "offen", "telegram_message_id": 555})
     # Lars answers by hand; the next run sees it in the sent folder.
@@ -581,7 +595,7 @@ def test_silence_probe_unanswered_mail_in_an_answered_thread_gets_a_draft(root):
     erg = _lauf(c)
     assert erg["neu"] == 1 and erg["zurueckgezogen"] == 0
     v = _vorschlaege()[0]
-    assert v["status"] == "wartet" and v["entwurf"]
+    assert v["status"] == "wartet" and v["stichpunkte"]
     # Lars' own reply in the thread was read as context, read-only.
     fetches = [b for b in c.befehle if b[:2] == ("uid", "FETCH")]
     assert any(b[2] == "3" and b[3] == "(BODY.PEEK[])" for b in fetches)
@@ -638,7 +652,7 @@ def test_look_back_runs_once_even_when_started_twice(root):
     assert chat["hinweis"] == "an Chat übergeben" and not chat["entwurf"]
     assert next(v for v in vs if v["message_id"] == "<r-3@x.org>")["status"] == "beantwortet"
     offen = next(v for v in vs if v["message_id"] == "<r-1@x.org>")
-    assert offen["status"] == "wartet" and offen["entwurf"] and offen["rueckblick"]
+    assert offen["status"] == "wartet" and offen["stichpunkte"] and offen["rueckblick"]
     # The regular digest does not offer look-back drafts one by one.
     angeboten = []
     MA.sammeln(send=lambda t, **k: 1, anbieten_fn=lambda x: angeboten.append(x) or True)
@@ -661,7 +675,7 @@ def test_look_back_offers_only_sofort_on_its_own(root):
 
 def test_look_back_digest_is_one_message_per_mailbox(root):
     for kat in ("Kunde/Anfrage", "Werbung"):
-        v = MA.verarbeiten(mail(), modell=Modell(kategorie=kat), kb={}, vor=[], scan=scan_pass,
+        v = MA.verarbeiten(mail(), modell=Modell(kategorie=kat), kb={}, vor=[],
                            rueckblick=True)
     texte = []
     assert MA.rueckblick_melden(KONTO, send=lambda t, **k: texte.append(t) or 1)
@@ -692,15 +706,14 @@ def test_security_report_handled_in_the_chat_gets_no_second_job_draft(root):
     mails = {6: zugestellt(roh(mid="<k-1@x.org>", von="Reporter <reporter@example.net>")),
              7: roh(mid="<k-2@x.org>")}
     MA.lauf(env=ENV, modell=Modell(kategorie="Sicherheitsmeldung", prioritaet="sofort"),
-            kb_laden=dict, scan=scan_pass, imap=lambda k, pw: Imap(uidnext=21, mails=mails),
+            kb_laden=dict, imap=lambda k, pw: Imap(uidnext=21, mails=mails),
             anbieten_fn=lambda v: True, sicherheit_fn=lambda v: gemeldet.append(v["absender"]),
             edit=lambda mid, t: True, rueckblick_melden_fn=lambda k: True)
     assert gemeldet == ["anna@example.org"]
 
 
 def test_security_job_draft_that_cannot_post_is_filed(root):
-    v = MA.verarbeiten(mail(), modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[],
-                       scan=scan_pass)
+    v = MA.verarbeiten(mail(), modell=Modell(kategorie="Sicherheitsmeldung"), kb={}, vor=[])
     assert not MA.sicherheit_melden(v, post=lambda t: False)
     assert MA._zeilen("sicherheit-offen.jsonl")[0]["vorschlag"] == v["id"]
 
@@ -749,17 +762,12 @@ def test_all_authentication_results_headers_are_read():
 
 
 def test_scan_reads_the_draft_without_closing_and_signature():
-    entwurf = ("Guten Tag,\n\nden Testzugang richten wir bis Freitag ein.\n\n"
+    entwurf = ("Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen.\n\n"
                "Viele Grüße\nLars Kroehl\nMolTrust")
     assert MA.scan_text(entwurf, "lars@moltrust.ch") == \
-        "Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."
+        "Guten Tag,\n\nder Testzugang ist ohne Schlüssel offen."
     kri = "Hello,\n\nthe invoice follows on Monday.\n\nBest regards,\nLars Kersten Kroehl\nCryptoKRI GmbH"
     assert MA.scan_text(kri, "kersten.kroehl@cryptokri.ch").endswith("Monday.")
-    gesehen = []
-    v = MA.verarbeiten(mail(), modell=Modell(antwort=entwurf), kb={}, vor=[],
-                       scan=lambda t: gesehen.append(t) or scan_pass(t))
-    assert set(gesehen) == {"Guten Tag,\n\nden Testzugang richten wir bis Freitag ein."}
-    assert v["entwurf"].endswith("Lars Kroehl\nMolTrust")      # the mail keeps its signature
 
 
 def test_look_back_digest_not_delivered_is_retried_without_reclassifying(root):

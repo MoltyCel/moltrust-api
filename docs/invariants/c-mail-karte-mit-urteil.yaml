@@ -1,0 +1,32 @@
+id: c-mail-karte-mit-urteil
+titel: Every open card of the mail agent names sender, mailbox, UID, verdict and thread check, carries the mail in full, holds no drafted reply, and its bullet points pass the guard
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python agents/mail_agent.py --pruefe-urteil
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  30.12.2026 (ops MAIL-AGENT-KARTE-1230, before it MAIL-AGENT-URTEIL-1228).
+  From 27.12. on Lars sent none of the replies the agent drafted. The drafts
+  offered a call, a fix or a credit nobody had decided, asked senders for
+  things we can look up, answered a stranger's account of a campaign of ours,
+  and one of our own test mails came up as a customer. The card did not show
+  the mail it was about. Since then a card carries a verdict
+  (docs/mail-urteil.md), the mail word for word, and bullet points only for the
+  verdict "antworten". This check renders every open card the way Telegram gets
+  it and reads it back: the order of its parts, the whole wording, no stored
+  draft, three to five points, what, where and who for "erst prüfen". It runs
+  the guard over the stored points and over its own two lists, sentences it has
+  to object to and sentences it has to leave alone, and it checks that a
+  released acknowledgement still matches its release. It counts from the first
+  proposal of the new kind, at the latest from 09.01.2027, so a build that
+  writes none is caught as well. Exit 1 lists the findings. No autofix: a card
+  is what Lars decides on.
