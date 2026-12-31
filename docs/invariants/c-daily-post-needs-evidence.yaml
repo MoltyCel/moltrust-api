@@ -30,3 +30,8 @@ herkunft: >
   (no suspicion and no traders next to a named market, no advice, no product next
   to a suspicion), checks that agents/moltguard.py asks them, and that a plain
   reading of a market passes.
+  Since ops TAGESPOST-SENSIBLE-MAERKTE-0101 (Lars 31.12.2026, draft BEITRAG-D4AAC9D768
+  on the invasion of Iran) it also checks that agents/moltguard.py asks which markets
+  are about war, attacks, deaths or health, that it looks for a dated report there,
+  and that a question to the readers and an open cause are refused next to them.
+  Tests: tests/test_moltguard_sensitive_markets.py.

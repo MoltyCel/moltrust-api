@@ -17,6 +17,7 @@ for p in (str(REPO), str(REPO / "agents")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from agents import event_report  # noqa: E402
 from agents import post_evidence as pe  # noqa: E402
 from app import social_drafts  # noqa: E402
 
@@ -24,6 +25,9 @@ pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")
 
 NOW = datetime.datetime(2026, 12, 27, 11, 20, tzinfo=datetime.timezone.utc)
 MARKET = json.loads((REPO / "tests/fixtures/polymarket/market_1107878.json").read_text())
+# The market is about war, so its post needs a report (ops TAGESPOST-SENSIBLE-MAERKTE-0101).
+REPORT = event_report.Report("US strikes Cuba in a major escalation", "AP News",
+                             datetime.datetime(2026, 12, 28, tzinfo=datetime.timezone.utc), "https://news.example/1")
 FACTS = {
     "score": pe.Fact("MolTrust withholds the trust score of an agent with fewer than 3 endorsers.",
                      "app/x.py:N", lambda: None, True),
@@ -53,6 +57,8 @@ def mg(monkeypatch, tmp_path):
     (tmp_path / "scan.json").write_text(json.dumps(scan))
     monkeypatch.setattr(moltguard, "SCAN_FILE", tmp_path / "scan.json")
     monkeypatch.setattr(moltguard, "read_market", lambda i: dict(MARKET))
+    monkeypatch.setattr(moltguard, "_report_for", lambda *a: REPORT)
+    monkeypatch.setattr(event_report, "problem", lambda *a: None)
     return moltguard
 
 

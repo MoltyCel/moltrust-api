@@ -18,12 +18,16 @@ for p in (str(REPO), str(REPO / "agents")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from agents import event_report  # noqa: E402
 from agents import post_evidence as pe  # noqa: E402
 from app import social_drafts  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")
 
 MARKET = json.loads((REPO / "tests/fixtures/polymarket/market_1107878.json").read_text())
+# The market is about war, so its post needs a report (ops TAGESPOST-SENSIBLE-MAERKTE-0101).
+REPORT = event_report.Report("US strikes Cuba in a major escalation", "AP News",
+                             datetime.datetime(2026, 12, 28, tzinfo=datetime.timezone.utc), "https://news.example/1")
 
 
 @pytest.fixture
@@ -45,6 +49,8 @@ def run(monkeypatch, tmp_path, caplog, offered):
     (tmp_path / "scan.json").write_text(json.dumps(scan))
     monkeypatch.setattr(mg, "SCAN_FILE", tmp_path / "scan.json")
     monkeypatch.setattr(mg, "read_market", lambda i: dict(MARKET))
+    monkeypatch.setattr(mg, "_report_for", lambda *a: REPORT)
+    monkeypatch.setattr(event_report, "problem", lambda *a: None)
     real = mg.market_post
 
     def with_sentence(sentence):

@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from agents import market_post_rules, post_evidence
+from agents import market_post_rules, post_evidence, sensitive_markets
 from scripts import check_post_evidence as check
 
 pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")
@@ -46,6 +46,19 @@ def test_market_rules_that_refuse_everything_are_a_finding(capsys, monkeypatch):
     monkeypatch.setattr(market_post_rules, "problems", lambda *a: ["rule 1", "rule 2", "rule 3"])
     assert check.main() == 1
     assert "FINDING a plain reading of a market is refused" in capsys.readouterr().out
+
+
+def test_a_sensitive_market_nobody_recognises_is_a_finding(capsys, monkeypatch):
+    monkeypatch.setattr(sensitive_markets, "by_words", lambda q: frozenset())
+    assert check.main() == 1
+    assert "FINDING the invasion of Iran is not a sensitive market" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pattern, rule", [("ASKS", "rule 4"), ("OPEN_CAUSE", "rule 5")])
+def test_the_dropped_draft_of_31_december_passing_is_a_finding(capsys, monkeypatch, pattern, rule):
+    monkeypatch.setattr(market_post_rules, pattern, re.compile(r"(?!)"))
+    assert check.main() == 1
+    assert f"FINDING the draft of 31 December 2026 passes {rule}" in capsys.readouterr().out
 
 
 def test_a_market_post_that_leaves_its_rules_is_a_finding(capsys, monkeypatch):

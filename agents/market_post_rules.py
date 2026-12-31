@@ -15,6 +15,13 @@ A denial counts like the claim: "neither screams manipulation yet" puts the word
 next to the market all the same. The market's own question is taken out before the
 search, because a market may ask about fraud or name a trader.
 
+Two more for a market about war, attacks, deaths or a person's health
+(agents/sensitive_markets.py, ops TAGESPOST-SENSIBLE-MAERKTE-0101, Lars 31.12.2026):
+
+  4. No question to the readers, above all not what moved the price.
+  5. No hint that a cause is open, that the situation is unclear or that the data
+     does not show who traded.
+
 What this cannot see: a suspicion in words that are not listed here, and a named
 third party that is neither a market, an address nor a handle. Lars reads for that.
 """
@@ -58,6 +65,25 @@ ADVICE = re.compile(rf"""
 
 PRODUCT = re.compile(r"\b(?:moltrust|moltguard|molcheck|moltproof|trustscout|sybil\s+shield)\w*", re.I)
 
+ASKS = re.compile(r"""
+    \? | \b(?:if\s+(?:you|anyone|anybody|somebody|someone)\s+(?:know|have|has|knows)
+      | (?:please|kindly)\s+(?:post|share|tell|reply|comment|send|add)
+      | (?:tell|let)\s+(?:me|us)
+      | (?:post|share|drop|reply|comment)\s+(?:(?:it|them|your\s+\w+)\s+)?(?:here|below)
+      | (?:your|any)\s+(?:views?|take|thoughts|theory|theories|explanations?|ideas?)
+      | what\s+(?:has\s+|have\s+)?(?:moved|caused|drove|driven|triggered|explains)
+      | (?:does|can|did)\s+(?:anyone|anybody|somebody|someone))\b
+""", re.I | re.X)
+
+OPEN_CAUSE = re.compile(r"""\b(?:
+    unclear | unexplained | unknown | unresolved | uncertain\w* | mysterious\w* | puzzl\w* | speculat\w* | rumou?r\w*
+  | (?:not|never|cannot|(?:does|do|did|is|are|was|were|has|have|can)n't)\s+(?:\w+\s+){0,2}
+      (?:known|clear|confirmed|explain\w*|show\w*|name\w*|say|tell|reveal\w*|identif\w*|account)
+  | (?:no|without)\s+(?:\w+\s+){0,2}(?:explanations?|reasons?|causes?|sources?|triggers?|catalysts?|news)
+  | nobody\s+knows | remains?\s+(?:open|to\s+be\s+seen) | (?:cause|reason|question)\s+(?:is\s+|stays\s+)?open
+  | explains?\s+(?:only\s+)?(?:\d|part|some) | moved\s+the\s+rest
+)\b""", re.I | re.X)
+
 # A running market named in the text itself, for a caller that says there is none.
 _NAMED_MARKET = re.compile(r"""
     polymarket\.com/(?:markets?|event)/[\w-]+
@@ -67,9 +93,10 @@ _NAMED_MARKET = re.compile(r"""
 _NAMED_PARTY = re.compile(r"\b0x[0-9a-f]{4,}|(?<![\w@])@\w{2,}", re.I)
 
 
-def problems(title: str, body: str, market: str | None) -> list[str]:
+def problems(title: str, body: str, market: str | None, sensitive: bool = False) -> list[str]:
     """Every rule the post breaks. `market` is the question of the market it is
-    about, None for a post about several markets or about a method."""
+    about, None for a post about several markets or about a method. `sensitive`
+    adds the rules for a market of agents/sensitive_markets.py."""
     text = f"{title}\n\n{body}"
     named_market = bool(market) or bool(_NAMED_MARKET.search(text))
     named_party = named_market or bool(_NAMED_PARTY.search(text))
@@ -86,4 +113,10 @@ def problems(title: str, body: str, market: str | None) -> list[str]:
         out.append(f"rule 2: advice to people who trade, “{' '.join(advice[0].split())}”")
     if named_party and suspicion and product:
         out.append(f"rule 3: “{product[0]}” in a post with a suspicion against a named party, “{suspicion[0]}”")
+    if sensitive:
+        asks, open_cause = ASKS.search(text), OPEN_CAUSE.search(text)
+        if asks:
+            out.append(f"rule 4: a question to the readers next to a sensitive market, “{asks[0]}”")
+        if open_cause:
+            out.append(f"rule 5: an open cause next to a sensitive market, “{open_cause[0]}”")
     return out
