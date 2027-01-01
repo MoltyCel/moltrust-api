@@ -1,4 +1,4 @@
-"""A dated public report on the event a market asks about (ops TAGESPOST-SENSIBLE-MAERKTE-0101).
+"""A dated public report on what a market asks about (ops TAGESPOST-SENSIBLE-MAERKTE-0101).
 
 `find()` searches Google News and returns the first headline that
 
@@ -7,7 +7,9 @@
   * is at most seven days old and not dated in the future,
   * names every party of the question (the U.S. may be missing next to another
     one) and is about the same kind of event. On "U.S. invade Iran" the first
-    hits of 31.12.2026 were reports about Cuba,
+    hits of 31.12.2026 were reports about Cuba. For a market that is not sensitive
+    there is no such kind. Its headline has to repeat more than two thirds of the
+    words of the question (ops MARKET-POST-MINDESTGEHALT-0101),
   * is a statement: no question, no opinion piece, no text about betting odds,
     which would take the price as its own source.
 
@@ -25,7 +27,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
-from agents import news_scout, sensitive_markets
+from agents import news_scout, post_evidence, sensitive_markets
 
 MAX_AGE = timedelta(days=7)
 
@@ -85,18 +87,33 @@ def _has(name: str, title: str) -> bool:
     return bool(re.search(rf"\b{re.escape(stem)}", title.lower()))
 
 
-def matches(title: str, question: str, kinds: frozenset[str]) -> bool:
-    """Whether a headline reports on the event of the question."""
-    parties, text = names(question), _plain(title)
-    return bool(parties) and not _NOT_A_REPORT.search(text) \
-        and all(_has(n, text) for n in parties) \
-        and bool(kinds & sensitive_markets.by_words(title))
-
-
 # "by December 31, 2026?", "before 2027?", "through January 8, 2027?"
 _DATE = re.compile(r"\s(?:by|before|through|in|on|after)\s+(?:the\s+)?(?:end\s+of\s+)?"
                    r"(?:(?:January|February|March|April|May|June|July|August|September|October|November"
                    r"|December)\b|\d{4}).*")
+# At two thirds "Trump raises tariffs on China" would be a report on "Will Trump visit China?".
+TOPIC_SHARE = 2 / 3
+# Pages made for every game, and tips. The first hits for the games of 01.01.2027 were these.
+_GAME_PAGE = re.compile(r"\b(?:box\s+score|game\s+summary|predictions?|picks?|previews?|spread|forecasts?)\b", re.I)
+
+
+def _on_topic(title: str, question: str) -> bool:
+    """Whether a headline says nearly the same words as the question, dates aside."""
+    if _GAME_PAGE.search(title):
+        return False
+    asked = {stem for stem, word in post_evidence._content(_DATE.sub("", _plain(question))).items()
+             if word not in _NO_NAME | {"x", "vs"} and not re.fullmatch(r"20\d\d", word)}
+    shared = asked & post_evidence._content(title).keys()
+    return len(shared) >= 2 and len(shared) > TOPIC_SHARE * len(asked)
+
+
+def matches(title: str, question: str, kinds: frozenset[str]) -> bool:
+    """Whether a headline reports on the event of the question. `kinds` is what makes
+    the market sensitive, empty for any other."""
+    parties, text = names(question), _plain(title)
+    return bool(parties) and not _NOT_A_REPORT.search(text) \
+        and all(_has(n, text) for n in parties) \
+        and (bool(kinds & sensitive_markets.by_words(title)) if kinds else _on_topic(text, question))
 
 
 def _query(question: str) -> str:

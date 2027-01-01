@@ -27,7 +27,7 @@ pytestmark = pytest.mark.usefixtures("voice_gate_fixture_rules")
 MARKET = json.loads((REPO / "tests/fixtures/polymarket/market_1107878.json").read_text())
 # The market is about war, so its post needs a report (ops TAGESPOST-SENSIBLE-MAERKTE-0101).
 REPORT = event_report.Report("US strikes Cuba in a major escalation", "AP News",
-                             datetime.datetime(2026, 12, 28, tzinfo=datetime.timezone.utc), "https://news.example/1")
+                             datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1), "https://news.example/1")
 
 
 @pytest.fixture

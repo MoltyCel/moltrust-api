@@ -22,7 +22,7 @@ def broken(body, market=QUESTION, title=TITLE):
 
 
 def test_the_draft_of_26_december_breaks_the_rules():
-    assert broken(CUBA["body"], title=CUBA["title"]) == {"rule 1", "rule 2", "rule 3", "rule 6"}
+    assert broken(CUBA["body"], title=CUBA["title"]) == {"rule 1", "rule 2", "rule 3", "rule 4", "rule 6"}
     # Without being told that it is about one market, too: the text names it.
     assert broken(CUBA["body"], None, CUBA["title"]) == {"rule 1", "rule 2", "rule 3", "rule 6"}
 
@@ -81,7 +81,6 @@ def test_rule_2_fires_without_a_named_market_too(body):
     "Trading volume over the last 24 hours was 563,863 shares.",
     "The scan checks 500 markets and monitors their prices.",
     "Short-dated markets lose value faster.",
-    "If you know a public source for what moved this price, please post it here.",
 ])
 def test_rule_2_is_silent_on_descriptions(body):
     assert broken(body) == set()
@@ -104,5 +103,6 @@ def test_rule_3_needs_the_product_the_suspicion_and_the_name():
 ])
 def test_the_question_of_the_market_itself_breaks_no_rule(question):
     body = f'Polymarket priced Yes at 4.5% in the market "{question}". MoltGuard reads the API.'
-    assert broken(body, question, f'A reading of the market "{question}"') == set()
-    assert broken(body + " The move looks like insider trading.", question) == {"rule 1", "rule 3"}
+    title = f'A reading of the market "{question}"'
+    assert broken(body, question, title) == set()
+    assert broken(body + " The move looks like insider trading.", question, title) == {"rule 1", "rule 3"}

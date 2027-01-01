@@ -75,7 +75,8 @@ def test_a_retold_specification_passing_is_a_finding(capsys, monkeypatch, functi
     assert check.main() == 1
     out = capsys.readouterr().out
     assert f"FINDING the retold specification of 31 December 2026 passes the rule on its {rule}" in out
-    assert "daily posts 2, findings 1" in out
+    # Without the rule on the subject the market post with the reading alone passes, too.
+    assert f"daily posts 2, findings {2 if rule == 'subject' else 1}" in out
 
 
 def test_a_market_post_that_leaves_its_rules_is_a_finding(capsys, monkeypatch):
@@ -106,3 +107,23 @@ def test_a_herald_that_takes_money_from_the_model_is_a_finding(capsys, monkeypat
     monkeypatch.setattr(herald_v3, "invented_money", lambda *a: [])
     assert check.main() == 1
     assert "FINDING the Herald takes the text: A market took a $598K swing" in capsys.readouterr().out
+
+
+def test_a_market_post_that_passes_with_the_reading_alone_is_a_finding(capsys, monkeypatch):
+    monkeypatch.setattr(post_evidence, "_subject_problems", lambda *a: [])
+    assert check.main() == 1
+    assert "FINDING the market post with the reading alone passes" in capsys.readouterr().out
+
+
+def test_a_market_post_that_never_passes_is_a_finding(capsys, monkeypatch):
+    monkeypatch.setattr(post_evidence, "_subject_problems", lambda *a: ["no subject"])
+    assert check.main() == 1
+    out = capsys.readouterr().out
+    for name in ("a dated report", "a second value"):
+        assert f"FINDING the market post with {name} is refused" in out
+
+
+def test_a_market_post_that_asks_the_readers_is_a_finding(capsys, monkeypatch):
+    monkeypatch.setattr(market_post_rules, "ASKS", re.compile("Polymarket"))
+    assert check.main() == 1
+    assert "FINDING the market post with a dated report asks the readers something" in capsys.readouterr().out
