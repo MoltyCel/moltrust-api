@@ -1,0 +1,28 @@
+id: c-listwatch-no-lost-index
+titel: Kein Monatsindex einer Liste kam leer zurueck, obwohl Beitraege daraus bekannt sind
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    /home/moltstack/moltstack/venv/bin/python -I /home/moltstack/moltstack/scripts/listwatch_skip_check.py --hours 26
+erwartung:
+  operator: contains
+  wert: "lost-index=0"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  01.01.2027 (ops FADEN-RADAR-0101). Das IETF-Archiv legt ein abgeschlossenes
+  Jahr kleiner Listen auf eine Seite. Die Monatsseiten 2026 von audit, dmsc,
+  icon und web-bot-auth antworteten ab Neujahr mit 200, einer Weiterleitung im
+  HTML und ohne Eintrag. scripts/w3c_listwatch.py las das als leeren Monat:
+  Beitraege nach dem letzten Lauf im Dezember waeren nie gelesen worden, und der
+  Abgleich der Wochenvorschlaege mit Lars' Beitraegen haette bei audit "keine"
+  ergeben, obwohl dort 29 stehen.
+
+  Seitdem folgt fetch_index() der Weiterleitung. Aendert das Archiv die Form
+  erneut, bleibt der Monat ungelesen und das Log nennt "index empty, messages
+  known" oder "year index not readable"; beides zaehlt diese Pruefung, auch wenn
+  der Lauf es gemeldet hat. Ohne beendeten Lauf im Fenster antwortet sie
+  UNREADABLE. Negativfaelle: tests/test_w3c_listwatch_skipped.py.

@@ -392,6 +392,38 @@ def fetch(url):
         return 0, ""
 
 
+# A finished year of a small list moves to one page: /static/audit/2026-12/ answers
+# 200 with a meta refresh to /static/audit/2026/ and no entry (measured 01.01.2027
+# on audit, dmsc, icon and web-bot-auth; oauth and wimse keep their months). The
+# year page carries every message below a heading like <strong>Dec 31 2026</strong>.
+_IETF_YEAR_RE = re.compile(r"""http-equiv="refresh"\s+content="0;URL='(/arch/browse/static/[^/']+/\d{4}/)'""")
+_IETF_DAY_RE = re.compile(r"<strong>\s*([A-Z][a-z]{2} \d{1,2} \d{4})\s*</strong>")
+_year_pages = {}                       # url -> (status, html), for this run
+YEAR_UNREADABLE = "year index not readable"
+INDEX_EMPTY = "index empty, messages known"
+
+
+def fetch_index(lst, source, mon):
+    """(status, html) of one month index; the html holds the entries of that month only.
+
+    The status is YEAR_UNREADABLE when the archive points to a year page that
+    does not answer or has no date headings, so the month never reads as empty.
+    """
+    status, text = fetch(SOURCES[source]["index"].format(lst=lst, mon=mon))
+    m = _IETF_YEAR_RE.search(text) if source == "ietf" and status == 200 else None
+    if not m:
+        return status, text
+    url = f"https://mailarchive.ietf.org{m.group(1)}"
+    if url not in _year_pages:
+        _year_pages[url] = fetch(url)
+    status, page = _year_pages[url]
+    days = _IETF_DAY_RE.split(page)    # [before, day, html, day, html, ...]
+    if status != 200 or len(days) < 3:
+        return YEAR_UNREADABLE, ""
+    return 200, "".join(html for day, html in zip(days[1::2], days[2::2])
+                        if datetime.strptime(day, "%b %d %Y").strftime("%Y-%m") == mon)
+
+
 def parse_index(html, source, lst, mon):
     """[(id, subject, author, msg_url)] from a month index, sorted by id.
 
@@ -410,7 +442,9 @@ def parse_index(html, source, lst, mon):
 
 def describe_status(status):
     """How a failed index fetch reads in the report. fetch() returns 0 when the
-    request never got an answer."""
+    request never got an answer, fetch_index() a text."""
+    if isinstance(status, str):
+        return status
     return "network error" if status == 0 else f"HTTP {status}"
 
 
@@ -741,8 +775,7 @@ def main():
         new_entries = []
 
         for mon in month_keys(source):
-            url = SOURCES[source]["index"].format(lst=lst, mon=mon)
-            status, text = fetch(url)
+            status, text = fetch_index(lst, source, mon)
 
             if status == 404:
                 log.info("%s %s: no month directory yet", lst, mon)
@@ -751,7 +784,8 @@ def main():
                     baseline_open[lst].remove(mon)
                 continue
             if status != 200:
-                log.warning("%s %s: HTTP %s, skipping this month", lst, mon, status)
+                log.warning("%s %s: %s, skipping this month", lst, mon,
+                            status if isinstance(status, str) else f"HTTP {status}")
                 skipped.append((lst, mon, status))
                 continue
 
@@ -760,6 +794,11 @@ def main():
             # thing and both are normal; parse_index simply returns nothing.
             entries = parse_index(text, source, lst, mon)
             known = set(seen_by_month.get(mon, []))
+            if known and not entries:
+                # Messages do not leave an archive all at once; the page changed.
+                log.warning("%s %s: %s, skipping this month", lst, mon, INDEX_EMPTY)
+                skipped.append((lst, mon, INDEX_EMPTY))
+                continue
             if first_run and lst in LIST_START:
                 base = {e[0] for e in entries if before_start(lst, source, mon, e[0])}
                 known |= base
@@ -964,7 +1003,7 @@ def half_year(now):
             first = [divmod(now.year * 12 + now.month - 1 - back, 12) for back in range(6)]
             keys = [SOURCES[source]["month"](datetime(y, m + 1, 1, tzinfo=timezone.utc)) for y, m in first]
         for mon in keys:
-            status, text = fetch(SOURCES[source]["index"].format(lst=lst, mon=mon))
+            status, text = fetch_index(lst, source, mon)
             time.sleep(0.5)
             if status not in (200, 404):
                 raise RuntimeError(f"Index {lst} {mon}: {describe_status(status)}")
