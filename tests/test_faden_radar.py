@@ -249,6 +249,9 @@ HF = "https://huggingface.co/datasets/acme/checkers/"
     (HF + "raw/563ca5d3d67272aa668b9318744e2c2c4a0b541d/matched/fixture.json",
      "huggingface.co/datasets/acme/checkers/matched", "563ca5d3d67272aa668b9318744e2c2c4a0b541d"),
     ("https://gist.github.com/acme/4ad558e1e577af12", "gist.github.com/acme/4ad558e1e577af12", ""),
+    # The id of a gist is hex like a commit; only the part behind it is a revision.
+    ("https://gist.github.com/acme/4ad558e1e577af12/77e69c22443c#file-a-py", "gist.github.com/acme/4ad558e1e577af12",
+     "77e69c22443c"),
     ("https://acme.example/studio/checker", "", ""),
 ])
 def test_a_set_outside_github(url, satz, pin):
@@ -330,6 +333,18 @@ def test_no_proposal_without_the_earlier_posts(con):
     m = Modell()
     r, g, _ = lauf(con, m, halbjahr=weg)
     assert "HTTP 503" in r["woche"] and m.anfragen == [] and g == []
+
+
+def test_a_week_without_proposals_says_so_in_the_report_of_the_day(con):
+    # 01.01.2027: the first report had no proposals and no word about it.
+    def weg():
+        raise RuntimeError("Index oauth 2026-09: HTTP 503")
+    L.aufnehmen(con, [post("1")], JETZT)
+    _, g, dateien = lauf(con, Modell(), halbjahr=weg)
+    satz = "Wochenvorschläge: keine, der nächste Tageslauf versucht es wieder (Index oauth 2026-09: HTTP 503)"
+    assert satz in g[0] and satz in dateien["ops/faden-radar/berichte/2026-12-30.md"]
+    _, g, _ = lauf(con, Modell(), JETZT + dt.timedelta(days=1))
+    assert "Wochenvorschläge: keine" not in " ".join(g)
 
 
 @pytest.mark.parametrize("v,befund", [
