@@ -117,14 +117,14 @@ def test_the_digest_passes_its_source_to_the_scan(run_digest_source):
 def test_figures_from_the_data_are_grounded():
     from agents import herald_v3 as h
     src = h.digest_source(PICKS, 50)
-    hook = "A Russian election market took a $6.2M swing while price held flat; an NFL game moved $755K."
+    hook = "A Russian election market traded 6.2M shares while price held flat; an NFL game traded 755K."
     assert voice_gate.ungrounded_numbers([hook], src) == []
 
 
 def test_a_figure_not_in_the_data_is_not_grounded():
     from agents import herald_v3 as h
     src = h.digest_source(PICKS, 50)
-    assert voice_gate.ungrounded_numbers(["A market took a $9.4M swing."], src) != []
+    assert voice_gate.ungrounded_numbers(["A market traded 9.4M shares."], src) != []
 
 
 def test_the_model_sees_the_same_data_the_gate_checks():

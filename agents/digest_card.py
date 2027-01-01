@@ -43,19 +43,20 @@ def tier_color(score: int) -> tuple:
     return GREEN
 
 
-def fmt_vol(v) -> str:
-    """Compact money. Mirrors herald_v3.fmt_vol so card and tweet agree."""
+def fmt_shares(v) -> str:
+    """Compact volume. Polymarket counts it in shares, and a share is not a dollar
+    (ops FIX-HERALD-VOLUMEN-DOLLAR-0101). The Herald uses it too, so card and tweet agree."""
     try:
         v = abs(float(v or 0))
     except (TypeError, ValueError):
-        return "$0"
+        return "0 shares"
     if v >= 1e9:
-        return f"${v / 1e9:.1f}B"
+        return f"{v / 1e9:.1f}B shares"
     if v >= 1e6:
-        return f"${v / 1e6:.1f}M"
+        return f"{v / 1e6:.1f}M shares"
     if v >= 1e3:
-        return f"${v / 1e3:.0f}K"
-    return f"${v:.0f}"
+        return f"{v / 1e3:.0f}K shares"
+    return f"{v:.0f} shares"
 
 
 def signal_labels(signals: dict) -> list[str]:
@@ -64,6 +65,12 @@ def signal_labels(signals: dict) -> list[str]:
              ("walletConcentration", "wallet concentration"),
              ("newWalletInflux", "new wallet influx")]
     return [label for key, label in names if signals.get(key)]
+
+
+def meta_line(signals: dict) -> str:
+    """The line under the question of a market: volume and signals."""
+    return (f"{fmt_shares(signals.get('volumeChange24h'))} in 24h  ·  "
+            + (", ".join(signal_labels(signals)) or "signals active"))
 
 
 def _wrap(draw, text: str, font, max_width: int, max_lines: int) -> list[str]:
@@ -128,10 +135,7 @@ def render(markets: list[dict], scanned: int, when: datetime.datetime | None = N
         for j, line in enumerate(_wrap(d, q, f_row, max_w, 2)):
             d.text((text_x, y + 22 + j * 32), line, font=f_row, fill=TEXT)
 
-        sigs = m.get("signals", {}) or {}
-        labels = signal_labels(sigs)
-        delta = fmt_vol(sigs.get("volumeChange24h"))
-        meta = f"{delta} 24h  ·  " + (", ".join(labels) if labels else "signals active")
+        meta = meta_line(m.get("signals", {}) or {})
         while d.textlength(meta, font=f_meta) > max_w and ", " in meta:
             meta = meta.rsplit(", ", 1)[0] + " …"
         d.text((text_x, y + 92), meta, font=f_meta, fill=MUTED)

@@ -170,12 +170,20 @@ def save_state(state: dict):
         pass
 
 
-def fmt_vol(v):
-    if not v:
-        return "$0"
-    if v >= 1e6:
-        return f"${v / 1e6:.1f}M"
-    return f"${v / 1e3:.0f}K"
+_MONEY = re.compile(r"\$\s?\d[\d,.]*[KMB]?|\b\d[\d,.]*[KMB]?\s?(?:dollars?|USDC?)\b", re.I)
+
+
+def invented_money(text: str, markets: list) -> list[str]:
+    """Amounts of money in a text about these markets.
+
+    The feed counts volume in shares and carries no amount of money, so one in the
+    text is invented, unless the question of a market names it (ops
+    FIX-HERALD-VOLUMEN-DOLLAR-0101).
+    """
+    questions = " ".join(str(m.get("marketQuestion") or "") for m in markets)
+    found = (a.rstrip(".,") for a in _MONEY.findall(text))
+    return [a for a in found
+            if not re.search(re.escape(a) + r"(?![\d.,]*\d|[KMB]\b)", questions, re.I)]
 
 
 def get_x_auth():
@@ -365,13 +373,17 @@ def generate_anomaly_tweet(markets: list, state: dict) -> tuple:
         f"Market: \"{top.get('marketQuestion', '')}\"\n"
         f"Anomaly Score: {top.get('anomalyScore', 0)}/100\n"
         f"Signals: {', '.join(active) if active else 'multiple signals active'}\n"
-        f"24h Volume Change: {fmt_vol(sigs.get('volumeChange24h', 0))}\n"
+        f"24h Volume: {digest_card.fmt_shares(sigs.get('volumeChange24h'))} (a count of shares, not money)\n"
         f"Assessment: {top.get('assessment', 'Unusual trading patterns detected')}\n\n"
         f"End the tweet with:\n{cta_lines}\n\n"
         f"Do NOT just describe the data. Find the sharp angle."
     )
 
     tweet = generate_with_claude(context)
+    money = invented_money(tweet or "", [top])
+    if money:
+        log.warning(f"Tweet names money the feed does not carry: {money}")
+        return None, None
     # If too long, trim API line first, then Polymarket link if still over
     if tweet and len(tweet) > 280 and api_cta and api_cta in tweet:
         tweet = tweet.replace(f"\nAPI: {api_cta}", "").replace(f" | API: {api_cta}", "")
@@ -488,7 +500,7 @@ DIGEST_SYSTEM_PROMPT = """You write the daily post for @moltrust on X.
 
 The post summarises the three highest-risk prediction markets MoltGuard flagged
 today. It goes out with an image that already lists all three markets, their
-anomaly scores, their 24h volume change and their signals — so do not itemise
+anomaly scores, their 24h volume in shares and their signals — so do not itemise
 them in the text. The text is the reason to look at the image.
 
 Rules:
@@ -496,6 +508,7 @@ Rules:
 - Open on the sharpest single fact of the day, not on a summary of the set.
 - Never open with "We", "Our", "MolTrust", "Today", "Introducing" or an emoji.
 - At least one concrete number, taken from the data given to you.
+- Volume is a count of shares. Call it shares, never an amount of money.
 - Dry and factual. No hype, no hashtags, no rhetorical questions.
 - Do not write "not X but Y", "it's not X — it's Y", or any other
   contrast-pair construction. State the thing directly.
@@ -529,8 +542,8 @@ def digest_data(picks: list, scanned: int) -> str:
 
     The same text is the source for gate rule g2g (2026-10-08): every figure of
     three digits or more in the hook has to be carried by it. The formatted
-    volume ("$1.2M") is in here as well as the raw value, because the rounding
-    in fmt_vol is wider than the gate's tolerance against the raw number.
+    volume ("1.2M shares") is in here as well as the raw value, because the rounding
+    in fmt_shares is wider than the gate's tolerance against the raw number.
     """
     lines = []
     for m in picks:
@@ -538,7 +551,7 @@ def digest_data(picks: list, scanned: int) -> str:
         labels = digest_card.signal_labels(sigs)
         lines.append(
             f"- \"{m.get('marketQuestion', '')}\" — score {m.get('anomalyScore', 0)}/100, "
-            f"{fmt_vol(sigs.get('volumeChange24h'))} 24h volume change, "
+            f"24h volume {digest_card.fmt_shares(sigs.get('volumeChange24h'))}, "
             f"signals: {', '.join(labels) if labels else 'multiple'}"
         )
     return (f"Today MoltGuard scanned {scanned} Polymarket markets and flagged these three "
@@ -556,18 +569,24 @@ def digest_source(picks: list, scanned: int) -> str:
 
 
 def generate_digest_text(picks: list, scanned: int) -> str | None:
-    """Claude writes the one-line lede. Returns text without the link."""
+    """Claude writes the one-line lede. Returns text without the link, None when
+    Claude is unavailable or names an amount of money."""
     context = (digest_data(picks, scanned) +
                "\n\nWrite the tweet text (max 210 characters, no link).")
-    return generate_with_claude(context, model=MODEL_DIGEST,
+    text = generate_with_claude(context, model=MODEL_DIGEST,
                                 system=DIGEST_SYSTEM_PROMPT)
+    money = invented_money(text or "", picks)
+    if money:
+        log.warning(f"Digest names money the feed does not carry: {money}")
+        return None
+    return text
 
 
 def digest_fallback_text(picks: list, scanned: int) -> str:
     """Deterministic text when Claude is unavailable — facts only, no voice."""
     top = picks[0]
     sigs = top.get("signals", {}) or {}
-    return (f"{fmt_vol(sigs.get('volumeChange24h'))} moved in 24h on the day's "
+    return (f"{digest_card.fmt_shares(sigs.get('volumeChange24h'))} changed hands in 24h on the day's "
             f"highest-scoring market ({top.get('anomalyScore', 0)}/100). "
             f"Three of {scanned} markets flagged.")
 
@@ -627,7 +646,7 @@ def run_digest(dry_run: bool = False):
 
     text = generate_digest_text(picks, len(markets))
     if not text:
-        log.warning("Claude unavailable — deterministic digest text")
+        log.warning("No usable text from Claude — deterministic digest text")
         text = digest_fallback_text(picks, len(markets))
     text = text.strip().strip('"')
 
