@@ -120,7 +120,7 @@ def test_rule_1_a_finding_or_a_recent_event_carries_a_post(offer, which):
 # ── rule 2: the title does not repeat the first sentence ──
 
 def test_rule_2_a_title_that_repeats_the_first_sentence(offer):
-    sent, log = offer(("Our check found 12 agents whose key was revoked", ["count"]), [cite("count")])
+    sent, log = offer(("PROBE-17 found 12 agents whose key was revoked", ["count"]), [cite("count")])
     assert sent == [] and "the title repeats the first sentence: " in log
 
 
@@ -268,3 +268,21 @@ def test_only_a_silence_by_rule_is_no_finding(end, hours, quiet):
     lines = [f"[{now - datetime.timedelta(hours=h):%Y-%m-%dT%H:%M:%S}] {text}" for h, text in (
         (hours + 24, "INFO: Run done: social_release_missing, offered as BEITRAG-3F9A0C71DE"), (hours, end))]
     assert bool(wd.deliberate_silence(writer, now, lines)) is quiet
+
+
+def test_the_watchdog_reports_a_day_without_a_subject_as_in_order(monkeypatch):
+    from agents import watchdog as wd
+    now = datetime.datetime(2027, 1, 5, 12, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(social_drafts, "last_offer", lambda source: None)
+
+    def get(path, params):
+        row = {"created_at": "2026-12-20T09:00:00Z", "author": {"name": params.get("author")}}
+        return {"posts": [row], "comments": [row]}
+
+    def verdict(reason):
+        line = f"[2027-01-05T09:00:03] INFO: Run done: no post, reason {reason}"
+        found = wd.check_moltbook_writers(now, get=get, read_log=lambda w: [line])
+        return next(r for r in found if r["surface"] == "Moltbook/Poster")
+
+    assert verdict("no_subject")["ok"] is True
+    assert verdict("discarded")["ok"] is False

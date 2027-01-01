@@ -732,15 +732,13 @@ def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> l
                 f"letzter Entwurf an Lars vor {(now - offered).total_seconds() / 3600:.1f} h "
                 f"({offered:%Y-%m-%d %H:%MZ})")})
             continue
-        silence = deliberate_silence(w, now, read_log(w)) if w.get("log") else None
-        if silence:
-            out.append({"surface": w["surface"], **silence})
-            continue
         try:
             last = last_moltbook_write(w, get)
             hours = (now - last).total_seconds() / 3600 if last else None
             if (hours is None or hours >= w["max_hours"]) and w.get("log"):
-                logged = logged_post_verdict(w, now, last, get, read_log(w))
+                lines = read_log(w)
+                logged = (deliberate_silence(w, now, lines)
+                          or logged_post_verdict(w, now, last, get, lines))
                 if logged:
                     out.append({"surface": w["surface"], **logged})
                     continue

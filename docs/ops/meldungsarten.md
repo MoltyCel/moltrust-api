@@ -59,6 +59,7 @@ go out. The rest waits for 08:00 (app/nachtruhe.py).
 | `social-entwurf` | HANDELN | sofort | Ein Beitrag ist nicht automatisch rausgegangen und liegt bei Lars zum Posten. |
 | `tagesbericht` | HANDELN | sofort | Nur wenn seine erste Zeile einen Handgriff nennt; sonst ist er ABLAGE. |
 | `tagespost-ohne-bericht` | HANDELN | buendel | Keine Tagespost von moltguard_v1, weil zu einem Markt ueber Krieg, Tote, Anschlaege oder Gesundheit kein datierter Bericht vorlag; Lars hat diese Meldung verlangt (ops TAGESPOST-SENSIBLE-MAERKTE-0101). |
+| `tagespost-ohne-gegenstand` | HANDELN | buendel | Keine Tagespost von moltrust-agent, weil weder ein Ereignis der letzten sieben Tage noch ein eigener Befund mit Kennung vorlag; Lars hat diese Meldung verlangt (ops TAGESPOST-MINDESTGEHALT-1231). |
 | `testwallet-tx` | HANDELN | sofort, Ausnahme geld, auch nachts | Pflicht aus CLAUDE.md: jede Transaktion der Testwallet mit Hash, Betrag und Zweck. |
 | `threadwatch-stillstand` | HANDELN | sofort | Der Moltbook-Botschafter steht; Lars bittet einen Console-Tab, ihn anzusehen. |
 | `usdc-poller-ausfall` | HANDELN | sofort, Ausnahme ausfall, auch nachts | Zahlungseingaenge werden nicht gutgeschrieben, solange der Poller steht. |
