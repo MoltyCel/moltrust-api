@@ -1,0 +1,24 @@
+id: c-mcp-market-names-shares
+titel: The hosted MCP tool names market volume in shares
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # Loads services/mcp_http.py with the installed package, a stand-in for
+  # MoltGuard behind it. Nothing is written and no running service is called.
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_mcp_market_unit.py 2>/dev/null | tail -1
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  01.01.2027 (ops FIX-HERALD-VOLUMEN-DOLLAR-0101). moltguard_market put a dollar
+  sign in front of volumeChange24h, which counts shares: "$597,854" for market
+  8139999, where 199,477 USDC had changed hands. The text stood in the
+  moltrust-mcp-server package and in services/moltguard_mcp_tools.py, and the
+  library serves whichever is registered first, so the check asks the assembled
+  server. Trigger and silence: tests/test_mcp_market_unit.py.
