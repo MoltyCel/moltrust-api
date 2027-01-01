@@ -9,9 +9,14 @@ sent", "nothing new", "seeded", or the send failure). The check counts runs in
 the window that contain a skip and close with "nothing new"; the expected count
 is zero.
 
+A second count, lost-index, is the month indexes that answered without an entry
+although messages of them were known, or pointed to a year page that could not be
+read (ops FADEN-RADAR-0101, 01.01.2027). Those count even when the run reported
+them: the archive changed, and the list stays unread until the reader follows.
+
     python3 scripts/listwatch_skip_check.py [--hours 48] [LOG ...]
 
-Prints "listwatch-silent-skip=<n> runs=<m>". When no log was readable or no run
+Prints "listwatch-silent-skip=<n> runs=<m> lost-index=<k>". When no log was readable or no run
 closed inside the window it prints UNREADABLE instead and exits 2, so a missing
 log never reads as a pass.
 """
@@ -24,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 LINE_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z\] (\w+): (.*)$")
 SKIP = "skipping this month"
+LOST = ("index empty, messages known", "year index not readable")     # texts of w3c_listwatch.py
 # "report filed, not sent" and "report not delivered" since ops MELD-LIST
 # (08.11.2026): a filed report names its skips as a sent one did.
 CLOSERS = ("report sent", "report filed", "report not sent", "report not delivered",
@@ -63,6 +69,15 @@ def silent_skips(lines, now, hours):
     return len(bad), len(window)
 
 
+def lost_indexes(lines, now, hours):
+    cut = now - timedelta(hours=hours)
+    n = 0
+    for m in filter(None, (LINE_RE.match(line.rstrip("\n")) for line in lines)):
+        when = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        n += when > cut and SKIP in m.group(3) and any(w in m.group(3) for w in LOST)
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=int, default=48)
@@ -88,8 +103,9 @@ def main(argv=None):
         # runner's own word for it and it books the finding at FAIL.
         print(f"UNREADABLE: kein abgeschlossener ListWatch-Lauf in {a.hours} h")
         return 2
-    print(f"listwatch-silent-skip={bad} runs={total}")
-    return 1 if bad else 0
+    lost = lost_indexes(lines, datetime.now(timezone.utc), a.hours)
+    print(f"listwatch-silent-skip={bad} runs={total} lost-index={lost}")
+    return 1 if bad or lost else 0
 
 
 if __name__ == "__main__":

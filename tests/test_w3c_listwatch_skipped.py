@@ -90,6 +90,81 @@ def test_404_month_is_not_a_skip(lw, monkeypatch, capsys, caplog):
     assert "not fetched" not in capsys.readouterr().out
 
 
+# --- the IETF archive files a finished year under one page (01.01.2027, ops FADEN-RADAR-0101) ---
+
+JAHR_WEITER = ("<title>Title</title><meta http-equiv=\"refresh\" content=\"0;URL='/arch/browse/static/audit/2026/'\" />")
+JAHR = """<ul class="static-index">
+ <strong>Dec 31 2026</strong>
+ <li> <a id="neu1" href="/arch/msg/audit/neu1/">[Audit] Late post</a>, <em>Ann B</em> </li>
+ <strong>Dec 19 2026</strong>
+ <li> <a id="alt1" href="/arch/msg/audit/alt1/">[Audit] Known post</a>, <em>Ann B</em> </li>
+ <strong>Nov 30 2026</strong>
+ <li> <a id="nov1" href="/arch/msg/audit/nov1/">[Audit] November post</a>, <em>Cy D</em> </li></ul>"""
+
+
+def _jahresarchiv(jahr=(200, JAHR), rufe=None):
+    def fetch(url):
+        if rufe is not None:
+            rufe.append(url)
+        if url.endswith("/static/audit/2026/"):
+            return jahr
+        if "/static/audit/2026-" in url:
+            return 200, JAHR_WEITER
+        if "/arch/msg/" in url:
+            return 200, "<pre>Plain text.</pre>"
+        return 200, ""
+    return fetch
+
+
+def _mit_bestand(lw, monkeypatch, fetch):
+    monkeypatch.setattr(lw, "fetch", fetch)
+    monkeypatch.setattr(lw, "month_keys", lambda source, now=None: (
+        ["2026-12", "2027-01"] if source == "ietf" else ["2026Dec", "2027Jan"]))
+    monkeypatch.setattr(lw, "load_state", lambda: {"lists": {
+        "audit": {"2026-12": ["alt1"], "2027-01": []}, "public-agentprotocol": {}}})
+
+
+def test_a_month_moved_to_the_year_page_is_read_there(lw, monkeypatch, capsys):
+    _mit_bestand(lw, monkeypatch, _jahresarchiv())
+    lw.main()
+    out = capsys.readouterr().out
+    assert "Late post" in out
+    assert "Known post" not in out and "November post" not in out
+
+
+def test_the_half_year_reads_the_year_page_once_and_by_month(lw, monkeypatch):
+    rufe = []
+    monkeypatch.setattr(lw, "LISTS", [("audit", "ietf")])
+    monkeypatch.setattr(lw, "fetch", _jahresarchiv(rufe=rufe))
+    h = lw.half_year(datetime(2027, 1, 4, 11, tzinfo=timezone.utc))["audit"]
+    assert {m: [e[0] for e in es] for m, es in h.items() if es} == {"2026-12": ["alt1", "neu1"], "2026-11": ["nov1"]}
+    assert len([u for u in rufe if u.endswith("/2026/")]) == 1
+
+
+@pytest.mark.parametrize("jahr", [(404, ""), (503, ""), (200, "<title>Another layout</title>")])
+def test_a_year_page_that_cannot_be_read_is_a_skip(lw, monkeypatch, capsys, jahr):
+    _mit_bestand(lw, monkeypatch, _jahresarchiv(jahr))
+    lw.main()
+    assert "[audit] 2026-12: year index not readable" in capsys.readouterr().out
+    monkeypatch.setattr(lw, "LISTS", [("audit", "ietf")])
+    with pytest.raises(RuntimeError, match="year index not readable"):
+        lw.half_year(datetime(2027, 1, 4, 11, tzinfo=timezone.utc))
+
+
+def test_an_index_that_lost_its_known_messages_is_a_skip(lw, monkeypatch, capsys, caplog):
+    _mit_bestand(lw, monkeypatch, _fetch(200))
+    lw.main()
+    assert "[audit] 2026-12: index empty, messages known" in capsys.readouterr().out
+    assert G.lost_indexes([f"[2026-10-18T11:00:02Z] WARNING: {r.getMessage()}\n" for r in caplog.records], NOW, 48) == 1
+
+
+def test_an_empty_month_without_known_messages_is_quiet(lw, monkeypatch, caplog):
+    # Schweigeprobe: the first days of a month.
+    monkeypatch.setattr(lw, "fetch", _fetch(200))
+    lw.main()
+    assert "nothing new" in caplog.text and "index empty" not in caplog.text
+
+
 # --- the log guard behind docs/invariants/c-listwatch-no-silent-skip.yaml -----------
 
 import listwatch_skip_check as G
@@ -168,7 +243,17 @@ def test_guard_with_runs_still_prints_the_expected_value(tmp_path, capsys):
         f"[{stamp(59)}] INFO: nothing new\n"
     )
     assert G.main(["--hours", "48", str(log)]) == 0
-    assert "listwatch-silent-skip=0 runs=2" in capsys.readouterr().out
+    assert "listwatch-silent-skip=0 runs=2 lost-index=0" in capsys.readouterr().out
+
+
+def test_guard_fires_on_a_lost_index_even_when_it_was_reported(tmp_path, capsys):
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    log = tmp_path / "runs.log"
+    log.write_text(f"[{now}] WARNING: audit 2026-12: index empty, messages known, skipping this month\n"
+                   f"[{now}] INFO: report filed, not sent (0 new, 1 not fetched)\n")
+    assert G.main([str(log)]) == 1
+    out = capsys.readouterr().out
+    assert "lost-index=1" in out and "lost-index=0" not in out
 
 
 ABORTED_THEN_QUIET = [

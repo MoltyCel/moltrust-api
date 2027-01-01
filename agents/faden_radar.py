@@ -146,7 +146,9 @@ def web_material(url: str) -> dict:
     pin = next((t for t in teile[:-1] if _SHA.fullmatch(t)), "")
     m = {"repo": "", "pfad": "", "pin": pin, "kopf": "", "lizenz": "nicht geprüft", "satz": ""}
     if p.netloc.lower() == "gist.github.com" and len(teile) > 1:
-        return dict(m, satz=f"{p.netloc}/{teile[0]}/{teile[1]}")
+        # The id of a gist is hex like a commit; only the part behind it is a revision.
+        revision = teile[2] if len(teile) > 2 and _SHA.fullmatch(teile[2]) else ""
+        return dict(m, satz=f"{p.netloc}/{teile[0]}/{teile[1]}", pin=revision)
     if teile and _DATEI.search(teile[-1]):
         stamm = teile[-1].split(".zip")[0].split(".t")[0] if re.search(r"(?i)\.(zip|tgz|tar|gz)$", teile[-1]) else ""
         rest = [t for t in teile[:-1] if t != pin and t not in ("raw", "resolve", "blob", "main", "master")]
@@ -791,6 +793,11 @@ def lauf(con, *, jetzt: dt.datetime, indexe: dict, seite, modell, senden, gh, ha
         except (L.ModellFehler, L.DeckelErreicht) as ex:
             woche = f"keine, der nächste Tageslauf versucht es wieder ({ex})"
             log.warning("faden_radar: no weekly proposals: %s", ex)
+            # Into the report that is already stored: a week without proposals names its reason.
+            satz = f"\n\nWochenvorschläge: {_sauber(woche, 600)}"
+            con.execute("UPDATE radar_versand SET text=text||?, datei=datei||? WHERE id=(SELECT MAX(id) FROM"
+                        " radar_versand WHERE zeit=?)", (satz, satz, jetzt.isoformat()))
+            con.commit()
     fertig = ausliefern(con, jetzt=jetzt, senden=senden, gh=gh)
     usd = L.tageskosten(con, jetzt) - vorher
     n = len(e["faeden"]) + e["ohne"]
