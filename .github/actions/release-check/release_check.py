@@ -234,6 +234,13 @@ def check(env):
             raise Refused("%s %s is already on %s; one approval publishes once" % (package, version, registry))
         check_tag(env["GITHUB_REPOSITORY"], tag, commit, env["GH_TOKEN"])
         check_environment(env["GITHUB_REPOSITORY"], env["ENVIRONMENT"], env["GH_TOKEN"])
+    else:
+        # A dry run says what a release would meet, and passes either way.
+        try:
+            check_environment(env["GITHUB_REPOSITORY"], env["ENVIRONMENT"], env["GH_TOKEN"])
+            print("environment %s holds the approval" % env["ENVIRONMENT"])
+        except (Refused, Unknown) as e:
+            print("::notice::a release would be refused now: %s" % e)
     print("%s %s at %s, tag %s, on %s: %s, publishes after approval: %s"
           % (package, version, commit, tag, registry, exists, publish))
     return {"name": package, "version": version, "commit": commit, "tag": tag,

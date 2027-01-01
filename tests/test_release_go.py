@@ -218,8 +218,18 @@ def test_no_answer_is_not_a_yes(world, field, capsys):
 @pytest.mark.parametrize("dry", ["true", "", None, "False"])
 def test_only_the_word_false_ends_the_dry_run(world, dry):
     world.env["DRY_RUN"] = dry
-    world.environment_status = 404  # a dry run needs no environment
     assert rc.check(world.env)["publish"] == "false"
+
+
+@pytest.mark.parametrize("status,says", [
+    (200, "environment npm-publish holds the approval"),
+    (404, "::notice::a release would be refused now: environment npm-publish does not exist"),
+    (403, "::notice::a release would be refused now: GitHub answered 403"),
+])
+def test_a_dry_run_tells_how_the_environment_stands(world, capsys, status, says):
+    world.env["DRY_RUN"], world.environment_status = "true", status
+    assert rc.check(world.env)["publish"] == "false"
+    assert says in capsys.readouterr().out
 
 
 def test_pull_request_never_publishes(world):
@@ -243,7 +253,7 @@ def test_pypi_reads_pyproject(world, monkeypatch):
     world.env.update(PACKAGE="demo", REGISTRY="pypi", PACKAGE_PATH="py", VERSION="", COMMIT="", GITHUB_SHA=sha,
                      DRY_RUN="true")
     assert rc.check(world.env)["version"] == "0.4.0"
-    assert asked == ["https://pypi.org/pypi/demo/0.4.0/json"]
+    assert asked[0] == "https://pypi.org/pypi/demo/0.4.0/json"
 
 
 # --- the tag ---------------------------------------------------------------------
