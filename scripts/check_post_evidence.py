@@ -3,9 +3,9 @@
 
     python3 scripts/check_post_evidence.py
 
-Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229, TAGESPOST-SENSIBLE-MAERKTE-0101
-and TAGESPOST-MINDESTGEHALT-1231. For the invariant c-daily-post-needs-evidence. Six
-things, each a finding of its own:
+Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229, TAGESPOST-SENSIBLE-MAERKTE-0101,
+TAGESPOST-MINDESTGEHALT-1231 and FIX-TAGESPOST-VOLUMEN-DOLLAR-0101. For the invariant
+c-daily-post-needs-evidence. Seven things, each a finding of its own:
 
   * a file that calls `social_drafts.offer` without standing in OFFERS, so a new
     program cannot put unchecked drafts before Lars unnoticed. The two daily
@@ -20,7 +20,9 @@ things, each a finding of its own:
     agents/event_report.py, the invasion of Iran is no sensitive market, a Bitcoin
     market is one, or the sentences Lars dropped on 31 December pass;
   * the specification retold on 31 December 2026 passes one of the three rules on
-    subject, title and source.
+    subject, title and source;
+  * a volume of Polymarket, which is a number of shares, passes with a dollar sign,
+    or the same sentence in shares is refused.
 
 The last line is `daily posts <n>, findings <m>`. Exit 0 when m is 0, else 1, and
 2 when a daily post is not found or the voice rules cannot be read.
@@ -122,6 +124,18 @@ def sensitive_findings() -> list[str]:
     return out
 
 
+def unit_findings() -> list[str]:
+    """The two sentences of the market post until 01.01.2027, and the same two in shares."""
+    out = []
+    for sentence in ("Trading volume on Polymarket over the last 24 hours was {}2,710,079{}.",
+                     "Over the last seven days it averaged {}630,658{} a day."):
+        if not any(b.startswith("rule 6") for b in market_post_rules.problems("", sentence.format("$", ""), None)):
+            out.append(f"a volume in shares passes as dollars: {sentence.format('$', '')}")
+        if market_post_rules.problems("", sentence.format("", " shares"), None):
+            out.append(f"a volume in shares is refused: {sentence.format('', ' shares')}")
+    return out
+
+
 def subject_findings() -> list[str]:
     """The retold specification, each sentence its own fact: only the three rules can stop it."""
     draft = json.loads(RETOLD.read_text(encoding="utf-8"))
@@ -155,7 +169,7 @@ def main() -> int:
                  if not refused(n)]
     if not passes():
         findings.append("a sentence that is its own fact is refused")
-    findings += market_rule_findings() + sensitive_findings() + subject_findings()
+    findings += market_rule_findings() + sensitive_findings() + subject_findings() + unit_findings()
     for f in findings:
         print(f"FINDING {f}")
     print(f"daily posts {len(DAILY)}, findings {len(findings)}")

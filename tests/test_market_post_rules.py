@@ -21,10 +21,10 @@ def broken(body, market=QUESTION, title=TITLE):
     return {p.split(":")[0] for p in rules.problems(title, body, market)}
 
 
-def test_the_draft_of_26_december_breaks_all_three_rules():
-    assert broken(CUBA["body"], title=CUBA["title"]) == {"rule 1", "rule 2", "rule 3"}
+def test_the_draft_of_26_december_breaks_the_rules():
+    assert broken(CUBA["body"], title=CUBA["title"]) == {"rule 1", "rule 2", "rule 3", "rule 6"}
     # Without being told that it is about one market, too: the text names it.
-    assert broken(CUBA["body"], None, CUBA["title"]) == {"rule 1", "rule 2", "rule 3"}
+    assert broken(CUBA["body"], None, CUBA["title"]) == {"rule 1", "rule 2", "rule 3", "rule 6"}
 
 
 @pytest.mark.parametrize("body", [
@@ -78,7 +78,7 @@ def test_rule_2_fires_without_a_named_market_too(body):
 
 @pytest.mark.parametrize("body", [
     "MoltGuard reads the public Gamma API of Polymarket every two hours.",
-    "Trading volume over the last 24 hours was $563,863.",
+    "Trading volume over the last 24 hours was 563,863 shares.",
     "The scan checks 500 markets and monitors their prices.",
     "Short-dated markets lose value faster.",
     "If you know a public source for what moved this price, please post it here.",

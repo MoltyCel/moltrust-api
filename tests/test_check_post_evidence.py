@@ -42,6 +42,13 @@ def test_a_market_rule_that_no_longer_fires_is_a_finding(capsys, monkeypatch, pa
     assert f"FINDING the market draft of December 2026 passes {rule}" in capsys.readouterr().out
 
 
+def test_a_volume_in_dollars_that_passes_is_a_finding(capsys, monkeypatch):
+    monkeypatch.setattr(market_post_rules, "SHARES_AS_MONEY", re.compile(r"(?!)"))
+    assert check.main() == 1
+    out = capsys.readouterr().out
+    assert "FINDING a volume in shares passes as dollars" in out and "findings 2" in out
+
+
 def test_market_rules_that_refuse_everything_are_a_finding(capsys, monkeypatch):
     monkeypatch.setattr(market_post_rules, "problems", lambda *a: ["rule 1", "rule 2", "rule 3"])
     assert check.main() == 1
