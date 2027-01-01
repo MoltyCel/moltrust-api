@@ -5,7 +5,7 @@
 
 Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229, TAGESPOST-SENSIBLE-MAERKTE-0101,
 TAGESPOST-MINDESTGEHALT-1231, FIX-TAGESPOST-VOLUMEN-DOLLAR-0101 and
-FIX-HERALD-VOLUMEN-DOLLAR-0101. For the invariant c-daily-post-needs-evidence. Eight things, each a finding of its own:
+FIX-HERALD-VOLUMEN-DOLLAR-0101. For the invariant c-daily-post-needs-evidence. Nine things, each a finding of its own:
 
   * a file that calls `social_drafts.offer` without standing in OFFERS, so a new
     program cannot put unchecked drafts before Lars unnoticed. The two daily
@@ -24,7 +24,10 @@ FIX-HERALD-VOLUMEN-DOLLAR-0101. For the invariant c-daily-post-needs-evidence. E
   * a volume of Polymarket, which is a number of shares, passes with a dollar sign,
     or the same sentence in shares is refused;
   * the Herald digest or its card names that volume as money, or the Herald takes
-    a text from the model that does.
+    a text from the model that does;
+  * the market post has a subject with the reading alone, has none with a dated
+    report or a second value, or asks the readers something (ops
+    MARKET-POST-MINDESTGEHALT-0101).
 
 The last line is `daily posts <n>, findings <m>`. Exit 0 when m is 0, else 1, and
 2 when a daily post is not found or the voice rules cannot be read.
@@ -33,13 +36,15 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from agents import market_post_rules, post_evidence, sensitive_markets, voice_gate  # noqa: E402
+from agents import event_report, market_post_rules, post_evidence, sensitive_markets, spot_price, voice_gate  # noqa: E402
 
 DAILY = {"agents/moltbook_poster.py", "agents/moltguard.py"}
 # Everybody else who puts drafts before Lars, and what checks the text there.
@@ -53,6 +58,7 @@ OFFERS = {
 }
 DRAFTS = REPO / "tests" / "fixtures" / "daily_post_drafts_20261227.json"
 RETOLD = REPO / "tests" / "fixtures" / "daily_post_draft_20261231.json"
+READING = REPO / "tests" / "fixtures" / "polymarket" / "market_1107878.json"
 
 
 def _calls(path: Path, module: str, name: str = "offer") -> bool:
@@ -121,6 +127,9 @@ def sensitive_findings() -> list[str]:
                        ("rule 5", "The market data does not show what moved the rest.")):
         if not any(b.startswith(rule) for b in market_post_rules.problems("", text, iran, True)):
             out.append(f"the draft of 31 December 2026 passes {rule}")
+    if not any(b.startswith("rule 4") for b in market_post_rules.problems(
+            "", "If you know a public source for what moved this price, please post it here.", "A market")):
+        out.append("the closing question of the market post passes rule 4")
     if market_post_rules.problems(f'A reading of the market "{iran}"', "Polymarket priced Yes at 0.4%.", iran, True):
         out.append("a plain reading of a sensitive market is refused")
     return out
@@ -177,6 +186,30 @@ def subject_findings() -> list[str]:
                                ("source", "does not name its source")) if not any(sign in f for f in found)]
 
 
+def reading_findings() -> list[str]:
+    """The template with the reading alone, with a report and with a second value. Nothing is fetched."""
+    handler = logging.FileHandler
+    logging.FileHandler = lambda *a, **k: logging.NullHandler()      # moltguard opens its log when imported
+    try:
+        from agents import moltguard
+    finally:
+        logging.FileHandler = handler
+    now = datetime.now(timezone.utc)
+    market = json.loads(READING.read_text(encoding="utf-8")) | {"question": "Will Bitcoin reach $55,000 in December?"}
+    report = event_report.Report("Bitcoin reaches $55,000", "Reuters", now, "https://news.example/1")
+    spot = spot_price.Spot("Bitcoin", 48719.78, 55000.0, spot_price.URL.format(pair="BTC-USD"))
+    out = []
+    for name, more, carries in (("the reading alone", (), False), ("a dated report", (report,), True),
+                                ("a second value", (None, spot), True)):
+        _, paragraphs, facts = moltguard.market_post(market, {"timestamp": now.isoformat()}, now, *more)
+        if bool(post_evidence._subject_problems(paragraphs, facts)) is carries:
+            out.append(f"the market post with {name} {'is refused' if carries else 'passes'}")
+        text = post_evidence.body(paragraphs)
+        if any(p.startswith("rule 4") for p in market_post_rules.problems("", text, market["question"])):
+            out.append(f"the market post with {name} asks the readers something")
+    return out
+
+
 def main() -> int:
     try:
         voice_gate.load_rules(refresh=False)
@@ -194,7 +227,7 @@ def main() -> int:
     if not passes():
         findings.append("a sentence that is its own fact is refused")
     findings += market_rule_findings() + sensitive_findings() + subject_findings() + unit_findings()
-    findings += herald_findings()
+    findings += herald_findings() + reading_findings()
     for f in findings:
         print(f"FINDING {f}")
     print(f"daily posts {len(DAILY)}, findings {len(findings)}")

@@ -160,8 +160,9 @@ def test_find_asks_the_caller_about_the_headline(monkeypatch):
 ])
 def test_the_rules_for_a_sensitive_market_fire(text, rule):
     assert any(p.startswith(rule) for p in rules.problems("", text, IRAN, True)), text
-    # They hold for sensitive markets only.
-    assert not any(p.startswith(("rule 4", "rule 5")) for p in rules.problems("", text, IRAN))
+    # Rule 5 holds for sensitive markets only, rule 4 for every named market.
+    assert any(p.startswith("rule 4") for p in rules.problems("", text, IRAN)) or rule == "rule 5"
+    assert not any(p.startswith("rule 5") for p in rules.problems("", text, IRAN))
 
 
 @pytest.mark.parametrize("text", [

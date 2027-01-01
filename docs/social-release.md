@@ -56,14 +56,23 @@ needs the `name` of its source in its text. Three kinds of entry need more:
 A topic gets its turn only when it has an event of the last seven days or a finding
 that no draft has used yet. Without one there is no post that day: the log says
 `reason no_subject`, Lars gets a message (`tagespost-ohne-gegenstand`), and the
-watchdog does not count the day as an outage. For the market post the reading itself
-is the measurement, its id is the market number in the address. The market post
+watchdog does not count the day as an outage. For the market post the reading alone
+is no subject (Lars 01.01.2027, ops MARKET-POST-MINDESTGEHALT-0101). It needs one of two:
+
+- a report of the last seven days on the topic, found by `agents/event_report.py`. The
+  headline names every name of the question and more than two thirds of its words,
+- a value from a second source: for a question on the price of a coin the spot price
+  at Coinbase (`agents/spot_price.py`).
+
+With neither there is no post that day, also not about another market: the log says
+`reason no_report_on_the_event`, and Lars gets a message (`tagespost-ohne-bericht`).
+The market post
 is written by the program from one answer of the Gamma API. Lars gets the sources
 above the text. A day without a draft is normal: `Run done: no post, reason
 evidence_missing`. `scripts/check_post_evidence.py` watches this (invariant
 `c-daily-post-needs-evidence`, hourly).
 
-The market post of moltguard_v1 also keeps three rules (ops
+The market post of moltguard_v1 also keeps four rules (ops
 MOLTGUARD-POST-REGEL-1229, `agents/market_post_rules.py`). A draft that breaks one
 is refused with `reason market_post_rule`, and the program tries the next market:
 
@@ -73,21 +82,20 @@ is refused with `reason market_post_rule`, and the program tries the next market
    a name, and texts about a method, may use these words.
 2. No advice to people who trade: what to watch, check, buy or avoid.
 3. No MolTrust product in a post with a suspicion against a named third party.
+4. No question to the readers, above all not what moved the price (for every market
+   since 01.01.2027).
 
 A market about war, attacks, deaths or a person's health gets a post of its own
 kind (Lars 31.12.2026, ops TAGESPOST-SENSIBLE-MAERKTE-0101). It belongs to the group
 when its question uses one of the words or it has one of the Polymarket tags in
-`agents/sensitive_markets.py`. For these markets two more rules hold, and a report
-is needed:
+`agents/sensitive_markets.py`. For these markets one more rule holds, and only a
+report counts:
 
-4. No question to the readers.
 5. No hint that a cause is open, that the situation is unclear or that the data does
    not show who traded.
 
-The post cites a report of the last seven days with publisher, date and headline,
-found by `agents/event_report.py`. Without one there is no post that day, also not
-about another market: the log says `reason no_report_on_the_event`, and Lars gets a
-message (`tagespost-ohne-bericht`). A market whose tags cannot be read is skipped.
+The headline names every party and the same kind of event. The post cites publisher,
+date and headline. A market whose tags cannot be read is skipped.
 
 The rules read words. A suspicion in other words, or a third party named only by its
 plain name, passes them.

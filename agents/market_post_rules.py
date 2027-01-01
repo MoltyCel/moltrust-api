@@ -15,10 +15,14 @@ A denial counts like the claim: "neither screams manipulation yet" puts the word
 next to the market all the same. The market's own question is taken out before the
 search, because a market may ask about fraud or name a trader.
 
-Two more for a market about war, attacks, deaths or a person's health
-(agents/sensitive_markets.py, ops TAGESPOST-SENSIBLE-MAERKTE-0101, Lars 31.12.2026):
+One more for every post about a named market (ops TAGESPOST-SENSIBLE-MAERKTE-0101,
+Lars 31.12.2026, for all markets since ops MARKET-POST-MINDESTGEHALT-0101, Lars 01.01.2027):
 
   4. No question to the readers, above all not what moved the price.
+
+One for a market about war, attacks, deaths or a person's health
+(agents/sensitive_markets.py):
+
   5. No hint that a cause is open, that the situation is unclear or that the data
      does not show who traded.
 
@@ -109,7 +113,7 @@ _NAMED_PARTY = re.compile(r"\b0x[0-9a-f]{4,}|(?<![\w@])@\w{2,}", re.I)
 def problems(title: str, body: str, market: str | None, sensitive: bool = False) -> list[str]:
     """Every rule the post breaks. `market` is the question of the market it is
     about, None for a post about several markets or about a method. `sensitive`
-    adds the rules for a market of agents/sensitive_markets.py."""
+    adds the rule for a market of agents/sensitive_markets.py."""
     text = f"{title}\n\n{body}"
     named_market = bool(market) or bool(_NAMED_MARKET.search(text))
     named_party = named_market or bool(_NAMED_PARTY.search(text))
@@ -129,10 +133,11 @@ def problems(title: str, body: str, market: str | None, sensitive: bool = False)
     money = SHARES_AS_MONEY.search(text)
     if money:
         out.append(f"rule 6: a volume in shares with a dollar sign, “{' '.join(money[0].split())}”")
+    asks = ASKS.search(text) if market else None
+    if asks:
+        out.append(f"rule 4: a question to the readers, “{asks[0]}”")
     if sensitive:
-        asks, open_cause = ASKS.search(text), OPEN_CAUSE.search(text)
-        if asks:
-            out.append(f"rule 4: a question to the readers next to a sensitive market, “{asks[0]}”")
+        open_cause = OPEN_CAUSE.search(text)
         if open_cause:
             out.append(f"rule 5: an open cause next to a sensitive market, “{open_cause[0]}”")
     return out

@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-from agents import event_report, market_post_rules, market_volume, post_evidence, sensitive_markets
+from agents import event_report, market_post_rules, market_volume, post_evidence, sensitive_markets, spot_price
 from app import notify, social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # LLM multi-step verify solver
 
@@ -666,15 +666,19 @@ def _scan_problem(scan: dict) -> str | None:
     return f"the last scan is {age} old" if age > SCAN_MAX_AGE else None
 
 
-def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report | None = None):
+def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report | None = None,
+                spot: spot_price.Spot | None = None):
     """(title, paragraphs, facts) for one market, or None when the reading is too thin.
 
     Each sentence is its own fact: it repeats fields of the Gamma API answer or
     what follows from them. The post does not say that our scan flagged the
     market: next to its name that reads as a suspicion (agents/market_post_rules.py).
 
-    With `report` it is the post for a sensitive market: it cites the report, asks
-    the readers nothing and does not say that a part of the move is unexplained.
+    The reading alone carries no post (ops MARKET-POST-MINDESTGEHALT-0101): only
+    `report`, a dated public report, or `spot`, a value from a second source, gives
+    it the subject that agents/post_evidence.py asks for. No post asks the readers
+    anything, and next to a report it does not say that a part of the move is
+    unexplained.
     """
     price = _yes_price(m)
     change, week = m.get("oneDayPriceChange"), m.get("volume1wk")
@@ -693,8 +697,7 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
 
     title = say(f'A reading of the market "{m["question"]}"', f"{api} question")
     first = [say(f'At {now:%H:%M} UTC on {_day(now)}, Polymarket priced Yes at {_pct(price)} in the '
-                 f'market "{m["question"]}".', f"{api} outcomePrices",
-                 finding=f"markets/{m['id']}")]      # our own reading, its id is in the address below
+                 f'market "{m["question"]}".', f"{api} outcomePrices")]
     earlier = f"A day earlier it was {_pct(before)}"
     if m.get("oneWeekPriceChange"):
         earlier += f", and a week earlier {_pct(price - m['oneWeekPriceChange'])}"
@@ -705,6 +708,11 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
                                f"{report.publisher}, {report.published:%Y-%m-%d %H:%M} UTC, {report.link}",
                                functools.cache(lambda: event_report.problem(m["question"], report)),
                                name=report.publisher, event=report.published.date())])
+    if spot:
+        # Two sources side by side are a measurement of our own, its id is in the address below.
+        paragraphs.append([say(spot_price.sentence(spot), spot.link,
+                               functools.cache(lambda: spot_price.problem(spot)),
+                               name="Coinbase", finding=f"markets/{m['id']}")])
     paragraphs.append([
         say(f"Trading volume on Polymarket over the last 24 hours was {volume:,.0f} shares.", "volume24hr"),
         say(f"Over the last seven days it averaged {average:,.0f} shares a day, so the last day ran at "
@@ -724,17 +732,14 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
             third.append(say(
                 f"The deadline explains {_points(before) - _points(expected):.1f} of the "
                 f"{_points(before) - _points(price):.1f} percentage points by which the price fell. The market "
-                f"data does not show what moved the rest.", "computed from the two prices"))
+                f"data does not show the cause of the rest.", "computed from the two prices"))
         paragraphs.append(third)
 
-    last = [
+    paragraphs.append([
         say("MoltGuard, a MolTrust program, reads the public Gamma API of Polymarket every two hours.",
             "agents/moltguard.py:analyze_markets, ops/crontab.txt", in_scan, ours=True),
-        say(f"The figures above stand at {api} in the fields outcomePrices, oneDayPriceChange, "
-            f"volume24hr and volume1wk.", api)]
-    if not report:
-        last.append(say("If you know a public source for what moved this price, please post it here.", api))
-    paragraphs.append(last)
+        say(f"The Polymarket figures above stand at {api} in the fields outcomePrices, oneDayPriceChange, "
+            f"volume24hr and volume1wk.", api)])
     return title, paragraphs, facts
 
 
@@ -747,13 +752,26 @@ def _report_for(question: str, kinds: frozenset[str], now: datetime) -> event_re
                              lambda title: not market_post_rules.problems("", title, question, True))
 
 
-def _tell_no_report(m: dict) -> None:
-    """There is no market post today, and Lars learns why (Lars 31.12.2026)."""
+def _spot_for(question: str) -> tuple[spot_price.Spot | None, str]:
+    """(the value from the second source, "") or (None, why there is none, for Lars)."""
+    try:
+        spot = spot_price.find(question)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        log.warning(f"no second value, Coinbase not readable: {type(e).__name__}: {e}")
+        return None, "Der Kurs von Coinbase war nicht lesbar."
+    return spot, "" if spot else "Für diese Frage gibt es keinen Vergleichskurs."
+
+
+def _tell_no_report(m: dict, no_spot: str = "") -> None:
+    """There is no market post today, and Lars learns why (Lars 31.12.2026 and 01.01.2027).
+    `no_spot` says why there is no second value, empty when only a report would do."""
+    missing = "kein datierter Bericht zum Thema und kein Vergleichswert aus einer zweiten Quelle" if no_spot \
+        else "kein datierter Bericht zum Ereignis"
     why = ("Die Nachrichtensuche war nicht lesbar." if event_report.search_failed()
            else "Die Nachrichtensuche nennt keinen passenden Bericht der letzten sieben Tage.")
     if not notify.send_telegram(
-            f"Keine Tagespost von moltguard_v1: kein datierter Bericht zum Ereignis.\n"
-            f"Markt {m['id']}: {m['question']}\n{why}",
+            f"Keine Tagespost von moltguard_v1: {missing}.\n"
+            f"Markt {m['id']}: {m['question']}\n{why} {no_spot}".strip(),
             channel=notify.STATS, art="tagespost-ohne-bericht"):
         log.warning("the message about the missing report was not delivered")
 
@@ -792,15 +810,15 @@ def cmd_post_deep(market_id: str | None = None) -> str | None:
         if post[0][0] in offered:
             log.info(f"market {i} skipped: offered within the last seven days")
             continue
-        if kinds:
-            report = _report_for(m["question"], kinds, now)
-            if not report:
-                # Not the next market: without a report there is no post today.
-                log.info(f"Run done: no post, reason {NO_REPORT}, market {i} ({', '.join(sorted(kinds))})")
-                _tell_no_report(m)
-                return None
-            post = market_post(m, scan, now, report)
-        title, paragraphs, facts = post
+        report, spot, no_spot = _report_for(m["question"], kinds, now), None, ""
+        if not report and not kinds:      # next to a sensitive market only a report counts
+            spot, no_spot = _spot_for(m["question"])
+        if not report and not spot:
+            # Not the next market: with neither of the two there is no post today.
+            log.info(f"Run done: no post, reason {NO_REPORT}, market {i} ({', '.join(sorted(kinds)) or 'no second value'})")
+            _tell_no_report(m, no_spot)
+            return None
+        title, paragraphs, facts = market_post(m, scan, now, report, spot)
         log.info(f"Market: {m['question'][:80]} ({i})")
         draft_id, why = put_before_lars(title, paragraphs, facts, _pick_submolt(),
                                         market=m["question"], sensitive=bool(kinds))

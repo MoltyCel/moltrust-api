@@ -173,10 +173,12 @@ def test_a_report_that_is_gone_on_the_second_look_stops_the_draft(world, monkeyp
 
 # ── every other market ──
 
-def test_a_market_outside_the_group_keeps_its_post_and_needs_no_report(world):
+def test_a_market_outside_the_group_may_rest_on_a_second_value(world, monkeypatch):
+    from agents import spot_price
+    monkeypatch.setattr(spot_price, "_read", lambda url: 48719.78)
     drafts, messages, _ = world([falling(BITCOIN)], [])
     text = text_of(drafts)
-    assert "please post it here" in text and "moved the rest" in text
+    assert "the cause of the rest" in text and "Coinbase quoted" in text
     assert "reported on" not in text and messages == []
 
 

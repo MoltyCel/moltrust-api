@@ -47,3 +47,8 @@ herkunft: >
   and its card, which wrote "$598K" for 597,854 shares of market 8139999, about three
   times the money. Both name shares, and a text of the model that names an amount of
   money is dropped for the fixed one. Tests: tests/test_herald_volume_unit.py.
+  Since ops MARKET-POST-MINDESTGEHALT-0101 (Lars 01.01.2027, drafts BEITRAG-15B262B5F6,
+  BEITRAG-70B1BB2927 and BEITRAG-C56B055BAF, a price reading with a closing question) it
+  also builds the market post: with the reading alone it has no subject, with a dated
+  report or a value from a second source it has one, and it asks the readers nothing.
+  Tests: tests/test_market_post_content.py.
