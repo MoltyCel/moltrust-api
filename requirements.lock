@@ -1587,9 +1587,9 @@ mcp-types==2.4.1 \
     --hash=sha256:330e190ecf6bf41386cf101fd275545f68479887c2c44d622658d749b367295a \
     --hash=sha256:7de6ba58ee5448a5609e7b78781c84bea90d6dbf624eaee0f62ff1adc8be8f3a
     # via mcp
-moltrust-mcp-server==1.4.0 \
-    --hash=sha256:5a2f3e9c7a9ad4f0210cce9882330843f6c1b641479059fb03334e9a8250d538 \
-    --hash=sha256:acde7c2a37363590f4d4728cf56c7bdc3c2cd31e9ead7eee94f472ad06282f8b
+moltrust-mcp-server==1.4.2 \
+    --hash=sha256:1abe8462efac434fc34c0e12abcc931717fa252946cca11973d82d0e3d3c757b \
+    --hash=sha256:7b187c691206642919cc43407be816fc4cf47ba13b86d02e1ed9f4ece18a8798
     # via -r requirements.txt
 msgpack==1.2.4 \
     --hash=sha256:0221748c30ace75fde0dec8c470abe65fb5374cd4f37adb9db6aca7a3c362c0a \
