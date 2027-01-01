@@ -84,6 +84,13 @@ def test_the_agents1000_rule_is_unchanged():
     assert A.auswertung([e], {did(1): f}, ausgeschlossen=set())[0]["entscheidung"] == "reject"
 
 
+def test_two_entries_with_one_payout_address_are_paid_once():
+    zwei = dict(entry(2), payout=adr(1))
+    e = W.ergebnis(R1, [entry(1), zwei], {did(1): reg(1), did(2): reg(2)}, ausgeschlossen=set())
+    assert [z["klasse"] for z in e["zeilen"]] == [None, "auszahlung_doppelt"]
+    assert (e["gueltig"], e["absagen_je_klasse"]) == (1, {"auszahlung_doppelt": 1})
+
+
 def test_counts_add_up_to_the_entries():
     reg_ = {did(1): reg(1), did(2): reg(2, call_days=1),
             did(3): reg(3, call_days=1, window_closed=True)}
@@ -287,6 +294,41 @@ def test_a_redirect_is_not_followed(monkeypatch):
     with pytest.raises(W.MarketUnreadable, match="HTTP 302"):
         W.holen(W.MARKET + TASK)
     assert W._NoRedirect().redirect_request(None, None, 302, "", {}, "https://127.0.0.1/") is None
+
+
+# --- the standing check on what was paid ------------------------------------------------------
+
+def bezahlte(*paare):
+    """A market that answers with (payout, state) entries."""
+    return lambda task: ({"phase": "open"}, [{"worker": adr(i), "payout": p, "state": s}
+                                             for i, (p, s) in enumerate(paare, 1)])
+
+
+def test_an_address_paid_twice_in_a_round_is_found_without_naming_it():
+    m = bezahlte((adr(7), "paid"), (adr(7), "paid"), (adr(8), "paid"))
+    assert W.doppelt_bezahlt(buch("2026-12-30"), m) == ["agents-w01: 1 of 3 paid entries share a payout address"]
+
+
+def test_the_normal_round_is_quiet():
+    """One payout per address; a shared one that is open or rejected cost nothing."""
+    m = bezahlte((adr(7), "paid"), (adr(7), "rejected"), (adr(7), "entered"), (adr(8), "paid"))
+    assert W.doppelt_bezahlt(buch("2026-12-30"), m) == []
+    assert W.doppelt_bezahlt([], m) == []
+    # the same agent may be paid in two different rounds
+    assert W.doppelt_bezahlt(buch("2026-12-30", "2027-01-06"), bezahlte((adr(7), "paid"))) == []
+
+
+def test_the_check_prints_the_count_last_and_unreadable_without_a_market(monkeypatch, capsys):
+    monkeypatch.setattr(G, "psql_rows", run_buch(buch("2026-12-30")))
+    monkeypatch.setattr(W, "eintraege_lesen", bezahlte((adr(7), "paid"), (adr(7), "paid")))
+    assert W.main(["payouts"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "1"
+
+    def stumm(task):
+        raise W.MarketUnreadable("no answer")
+    monkeypatch.setattr(W, "eintraege_lesen", stumm)
+    assert W.main(["payouts"]) == 2
+    assert capsys.readouterr().out.startswith("UNREADABLE")
 
 
 # --- one definition of window and source ------------------------------------------------------
