@@ -1,0 +1,68 @@
+name: release-check
+description: Checks package, version, commit and the approval environment before a release. See release_check.py.
+
+inputs:
+  mode:
+    description: "check (default) or tag"
+    default: check
+  package:
+    description: Package name on the registry
+    required: true
+  registry:
+    description: npm or pypi
+    default: npm
+  path:
+    description: Directory of the package in the repository
+    default: "."
+  tag-prefix:
+    description: Release tag without the version
+    default: v
+  environment:
+    description: Environment of the publish job, mode check only
+    default: ""
+  version:
+    default: ""
+  commit:
+    default: ""
+  dry-run:
+    description: Anything but "false" publishes nothing
+    default: "true"
+  tag:
+    description: Full tag name, mode tag only
+    default: ""
+  token:
+    default: ${{ github.token }}
+
+outputs:
+  name:
+    value: ${{ steps.run.outputs.name }}
+  version:
+    value: ${{ steps.run.outputs.version }}
+  commit:
+    value: ${{ steps.run.outputs.commit }}
+  tag:
+    value: ${{ steps.run.outputs.tag }}
+  exists:
+    value: ${{ steps.run.outputs.exists }}
+  publish:
+    value: ${{ steps.run.outputs.publish }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        PACKAGE: ${{ inputs.package }}
+        REGISTRY: ${{ inputs.registry }}
+        PACKAGE_PATH: ${{ inputs.path }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        VERSION: ${{ inputs.version }}
+        COMMIT: ${{ inputs.commit }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TAG: ${{ inputs.tag }}
+        GH_TOKEN: ${{ inputs.token }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: python3 -I "$ACTION_DIR/release_check.py" "$MODE"

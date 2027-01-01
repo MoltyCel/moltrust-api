@@ -1,0 +1,170 @@
+name: pypi publish moltrust-enforce
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run
+  && format('Publish moltrust-enforce {0} from commit {1}', inputs.version, inputs.commit)
+  || 'Dry run moltrust-enforce' }}
+
+# Publishes moltrust-enforce to PyPI through Trusted Publishing (OIDC). No token is
+# stored anywhere: PyPI trusts this file in this repository, in the environment
+# pypi-publish, and nothing else.
+#
+# Started on main with version and commit. The release-check action refuses
+# unless the commit is on main and holds that version, the version is new, and
+# the environment asks Lars. Then the run waits for him: its title names
+# package, version and commit, and he approves it once in the GitHub app.
+# After that it publishes, sets the tag sdk-v<version>, and installs the
+# package from the registry.
+#
+#   gh workflow run pypi-publish-enforce.yml --ref main -f version=<x.y.z> \
+#     -f commit=<40-hex> -f dry_run=false
+#
+# Without dry_run=false, and on a pull request, it builds and tests only.
+# A tag publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, as in the package file
+        type: string
+        required: false
+      commit:
+        description: Full SHA of the approved commit on main
+        type: string
+        required: false
+      dry_run:
+        description: "true = build and test only. false = publish."
+        type: boolean
+        required: false
+        default: true
+  pull_request:
+    paths:
+      - "sdk/python/**"
+      - ".github/actions/release-*/**"
+      - ".github/workflows/pypi-publish-enforce.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: checks and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # the rules of the environment
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: package, version, commit, approval
+        id: release
+        uses: ./.github/actions/release-check
+        with:
+          package: "moltrust-enforce"
+          registry: pypi
+          path: sdk/python
+          tag-prefix: sdk-v
+          version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
+          environment: pypi-publish
+          dry-run: ${{ inputs.dry_run }}
+
+      - name: no tool signature in the README
+        # A signature in a published README cannot be removed afterwards.
+        run: |
+          if grep -niE "generated with|claude code|co-authored-by" "sdk/python/README.md"; then
+            echo "::error::README carries a tool signature"; exit 1
+          fi
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: build, check, test
+        # The publish job uploads dist/. It builds nothing itself, so no
+        # dependency runs next to the token that may publish.
+        run: |
+          python -m pip install -q build twine
+          python -m build -o dist "sdk/python"
+          twine check --strict dist/*
+          pip install -q -e "./sdk/python[test]"
+          cd sdk/python
+          pytest -q
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    name: publish (trusted publishing)
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1, v1.14.3
+
+  tag:
+    name: set the tag
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/release-check
+        with:
+          mode: tag
+          package: "moltrust-enforce"
+          version: ${{ needs.check.outputs.version }}
+          commit: ${{ needs.check.outputs.commit }}
+          tag: ${{ needs.check.outputs.tag }}
+
+  verify:
+    name: install from the registry, provenance
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/release-verify
+        with:
+          registry: pypi
+          name: "moltrust-enforce"
+          version: ${{ needs.check.outputs.version }}
+          entry: "moltrust_enforce"

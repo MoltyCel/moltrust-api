@@ -1,0 +1,72 @@
+name: release-verify
+description: Waits until the registry serves a version, installs it without any token, loads it, and reads its provenance.
+
+inputs:
+  registry:
+    description: npm or pypi
+    default: npm
+  name:
+    required: true
+  version:
+    required: true
+  entry:
+    description: npm import specifier or Python module to load
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.registry == 'npm'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        VERSION: ${{ inputs.version }}
+        ENTRY: ${{ inputs.entry }}
+        ACTION_DIR: ${{ github.action_path }}
+        NPM_CONFIG_USERCONFIG: /dev/null
+      run: |
+        set -euo pipefail
+        bash "$ACTION_DIR/../../../scripts/npm_warte_auf_version.sh" "$NAME" "$VERSION"
+        cd "$(mktemp -d)"
+        npm init -y >/dev/null
+        npm install --ignore-scripts --no-audit --no-fund --prefer-online "$NAME@$VERSION"
+        node --input-type=module -e '
+          import { readFileSync } from "node:fs";
+          const got = JSON.parse(readFileSync(`node_modules/${process.env.NAME}/package.json`, "utf8")).version;
+          if (got !== process.env.VERSION) { console.error("installed", got); process.exit(1); }
+          const m = Object.keys(await import(process.env.ENTRY));
+          if (!m.length) { console.error("empty module"); process.exit(1); }
+          console.log("installed", got, "- exports:", m.slice(0, 8).join(", "));
+          process.exit(0);'
+        npm view "$NAME@$VERSION" dist.attestations --json --prefer-online | python3 -I -c '
+        import json, sys
+        t = sys.stdin.read().strip()
+        p = ((json.loads(t) if t else {}) or {}).get("provenance") or {}
+        if "slsa.dev/provenance" not in p.get("predicateType", ""):
+            sys.exit("no SLSA provenance on the registry")
+        print("provenance:", p["predicateType"])'
+
+    - if: inputs.registry == 'pypi'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        VERSION: ${{ inputs.version }}
+        ENTRY: ${{ inputs.entry }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        python3 -I "$ACTION_DIR/pypi_wait.py" "$NAME" "$VERSION"
+        cd "$(mktemp -d)"
+        python3 -m venv venv
+        # The simple index can lag behind the JSON API for a minute or two.
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+          venv/bin/pip install -q --no-cache-dir "$NAME==$VERSION" && break
+          [ "$i" = 10 ] && { echo "::error::$NAME $VERSION does not install"; exit 1; }
+          sleep 20
+        done
+        venv/bin/python -c '
+        import importlib, importlib.metadata, os
+        got = importlib.metadata.version(os.environ["NAME"])
+        assert got == os.environ["VERSION"], got
+        importlib.import_module(os.environ["ENTRY"])
+        print("installed", got, "and loaded", os.environ["ENTRY"])'

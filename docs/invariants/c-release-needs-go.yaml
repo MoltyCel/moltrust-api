@@ -1,0 +1,25 @@
+id: c-release-needs-go
+titel: 'Jeder Workflow, der ein Paket veroeffentlichen kann, prueft vorher das Go von Lars'
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  wert: |
+    cd /home/moltstack/moltstack && python3 scripts/check_release_needs_go.py
+erwartung:
+  operator: eq
+  wert: 0
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  01.01.2027, ops RELEASE-OHNE-HANDGRIFF-0101. Lars gab eine Version frei und
+  musste danach Tag, npm-Anmeldung und 2FA trotzdem selbst am Mac ausfuehren.
+  Seitdem veroeffentlicht der Workflow. Damit faellt der Handgriff als
+  Schranke weg: Ein Tag haette bei mpp, x402 und ledger schon gereicht, ohne
+  dass der Lauf ein Go sah. Jetzt wartet jeder Lauf in einer Umgebung, in der
+  Lars als einziger Pruefer bestaetigt, und die Aktion release-check
+  verweigert, wenn die Umgebung das nicht verlangt. Gezaehlt werden
+  Workflows, die veroeffentlichen koennen und das umgehen, von einem Tag
+  starten oder einen Registry-Token lesen; 0 haelt. Befund- und Schweigeprobe stehen in
+  tests/test_release_go.py.
