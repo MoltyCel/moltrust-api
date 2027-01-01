@@ -50,8 +50,9 @@ LOG_FILE = Path.home() / "moltstack" / "logs" / "moltguard.log"
 
 # Anomaly thresholds. The one for volume is in agents/market_volume.py.
 PRICE_MOVE_THRESHOLD = 0.15  # 15%
-LOW_LIQUIDITY_THRESHOLD = 10_000  # $10k
-EVENTS_VOLUME_THRESHOLD = 100_000  # $100k — skip events below this
+# Every volume of the Gamma API is a number of shares. A share costs its price, not one dollar.
+LOW_LIQUIDITY_THRESHOLD = 10_000  # shares
+EVENTS_VOLUME_THRESHOLD = 100_000  # shares — skip events below this
 
 # Submolts to rotate through
 SUBMOLTS = ["general", "crypto", "technology", "business"]
@@ -705,8 +706,8 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
                                functools.cache(lambda: event_report.problem(m["question"], report)),
                                name=report.publisher, event=report.published.date())])
     paragraphs.append([
-        say(f"Trading volume on Polymarket over the last 24 hours was ${volume:,.0f}.", "volume24hr"),
-        say(f"Over the last seven days it averaged ${average:,.0f} a day, so the last day ran at "
+        say(f"Trading volume on Polymarket over the last 24 hours was {volume:,.0f} shares.", "volume24hr"),
+        say(f"Over the last seven days it averaged {average:,.0f} shares a day, so the last day ran at "
             f"{volume / average:.1f} times that average.", "volume24hr, volume1wk")])
 
     deadline = _deadline(m, now)
@@ -919,7 +920,7 @@ def cmd_scan_events():
                     log.info(
                         f"ANOMALY: event:{slug} "
                         f"[{', '.join(anomalies)}] "
-                        f"volume=${volume:,.0f} "
+                        f"volume={volume:,.0f} shares "
                         f"markets={len(child_markets)} "
                         f"title=\"{title}\""
                     )
@@ -941,7 +942,7 @@ def cmd_scan_events():
                     log.info(
                         f"event:{slug} "
                         f"[multi_outcome] "
-                        f"volume=${volume:,.0f} "
+                        f"volume={volume:,.0f} shares "
                         f"markets={len(child_markets)} "
                         f"title=\"{title}\""
                     )

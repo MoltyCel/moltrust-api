@@ -39,3 +39,7 @@ herkunft: >
   which held in every sentence and only retold a W3C specification) it also runs that
   draft through the three rules on subject, title and source, each on its own.
   Tests: tests/test_daily_post_subject.py.
+  Since ops FIX-TAGESPOST-VOLUMEN-DOLLAR-0101 (01.01.2027) it also checks that a volume
+  with a dollar sign is refused and the same volume in shares passes. Polymarket counts
+  volume in shares; the market post wrote the number of shares as dollars, about four
+  times the money on market 7488575. Tests: tests/test_daily_post_volume_unit.py.

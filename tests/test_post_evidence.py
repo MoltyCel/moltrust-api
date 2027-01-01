@@ -199,7 +199,7 @@ def test_the_numbers_are_those_of_the_market(mg):
     # outcomePrices 0.045, oneDayPriceChange -0.0375, volume24hr 563,863, volume1wk 1,687,319
     assert "At 11:20 UTC on 27 December 2026, Polymarket priced Yes at 4.5%" in text
     assert "A day earlier it was 8.2%, and a week earlier 5.3%." in text
-    assert "$563,863" in text and "$241,046 a day" in text and "2.3 times that average" in text
+    assert "was 563,863 shares." in text and "241,046 shares a day" in text and "2.3 times that average" in text
     # 1 - (1 - 0.0825) ^ (4.735 / 5.735) = 0.0686
     assert "by the end of 31 December 2026, Eastern Time, and 4.7 days are left" in text
     assert "from 8.2% to 6.9%" in text

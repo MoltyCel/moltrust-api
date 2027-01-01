@@ -22,6 +22,12 @@ Two more for a market about war, attacks, deaths or a person's health
   5. No hint that a cause is open, that the situation is unclear or that the data
      does not show who traded.
 
+And one on the unit, for every post (ops FIX-TAGESPOST-VOLUMEN-DOLLAR-0101):
+
+  6. No volume with a dollar sign. Polymarket counts volume in shares, and a share
+     costs its price: on 01.01.2027 a market had 2,703,180 shares in 24 hours, for
+     671,030 USDC. An amount of money is size times price of each trade, in USDC.
+
 What this cannot see: a suspicion in words that are not listed here, and a named
 third party that is neither a market, an address nor a handle. Lars reads for that.
 """
@@ -84,6 +90,13 @@ OPEN_CAUSE = re.compile(r"""\b(?:
   | explains?\s+(?:only\s+)?(?:\d|part|some) | moved\s+the\s+rest
 )\b""", re.I | re.X)
 
+# Within one sentence; a point between digits does not end it.
+_SAME = r"(?:[^.!?\n]|\.(?=\d))*?"
+SHARES_AS_MONEY = re.compile(rf"""
+    \b(?:volume|traded|averaged|changed\s+hands|turnover){_SAME}\$\s?\d[\d,.]*
+  | \$\s?\d[\d,.]*[KMB]?\b{_SAME}\b(?:volume|traded|changed\s+hands|shares)\b
+""", re.I | re.X)
+
 # A running market named in the text itself, for a caller that says there is none.
 _NAMED_MARKET = re.compile(r"""
     polymarket\.com/(?:markets?|event)/[\w-]+
@@ -113,6 +126,9 @@ def problems(title: str, body: str, market: str | None, sensitive: bool = False)
         out.append(f"rule 2: advice to people who trade, “{' '.join(advice[0].split())}”")
     if named_party and suspicion and product:
         out.append(f"rule 3: “{product[0]}” in a post with a suspicion against a named party, “{suspicion[0]}”")
+    money = SHARES_AS_MONEY.search(text)
+    if money:
+        out.append(f"rule 6: a volume in shares with a dollar sign, “{' '.join(money[0].split())}”")
     if sensitive:
         asks, open_cause = ASKS.search(text), OPEN_CAUSE.search(text)
         if asks:
