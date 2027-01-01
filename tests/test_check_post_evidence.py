@@ -90,3 +90,19 @@ def test_a_daily_post_that_leaves_the_check_is_unreadable(capsys, monkeypatch):
     monkeypatch.setattr(check, "callers", lambda module, root=None: set())
     assert check.main() == 2
     assert "UNREADABLE" in capsys.readouterr().out
+
+
+def test_a_herald_digest_or_card_in_dollars_is_a_finding(capsys, monkeypatch):
+    from agents import digest_card
+    monkeypatch.setattr(digest_card, "fmt_shares", lambda v: "$598K")
+    assert check.main() == 1
+    out = capsys.readouterr().out
+    assert "FINDING the card of the Herald digest does not name the volume in shares" in out
+    assert "findings 3" in out
+
+
+def test_a_herald_that_takes_money_from_the_model_is_a_finding(capsys, monkeypatch):
+    from agents import herald_v3
+    monkeypatch.setattr(herald_v3, "invented_money", lambda *a: [])
+    assert check.main() == 1
+    assert "FINDING the Herald takes the text: A market took a $598K swing" in capsys.readouterr().out

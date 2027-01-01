@@ -4,8 +4,8 @@
     python3 scripts/check_post_evidence.py
 
 Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229, TAGESPOST-SENSIBLE-MAERKTE-0101,
-TAGESPOST-MINDESTGEHALT-1231 and FIX-TAGESPOST-VOLUMEN-DOLLAR-0101. For the invariant
-c-daily-post-needs-evidence. Seven things, each a finding of its own:
+TAGESPOST-MINDESTGEHALT-1231, FIX-TAGESPOST-VOLUMEN-DOLLAR-0101 and
+FIX-HERALD-VOLUMEN-DOLLAR-0101. For the invariant c-daily-post-needs-evidence. Eight things, each a finding of its own:
 
   * a file that calls `social_drafts.offer` without standing in OFFERS, so a new
     program cannot put unchecked drafts before Lars unnoticed. The two daily
@@ -22,7 +22,9 @@ c-daily-post-needs-evidence. Seven things, each a finding of its own:
   * the specification retold on 31 December 2026 passes one of the three rules on
     subject, title and source;
   * a volume of Polymarket, which is a number of shares, passes with a dollar sign,
-    or the same sentence in shares is refused.
+    or the same sentence in shares is refused;
+  * the Herald digest or its card names that volume as money, or the Herald takes
+    a text from the model that does.
 
 The last line is `daily posts <n>, findings <m>`. Exit 0 when m is 0, else 1, and
 2 when a daily post is not found or the voice rules cannot be read.
@@ -136,6 +138,28 @@ def unit_findings() -> list[str]:
     return out
 
 
+def herald_findings() -> list[str]:
+    """Market 8139999 on 01.01.2027: 597,854 shares, traded for about 199,000 USDC."""
+    from agents import digest_card, herald_v3
+    pick = {"marketId": "8139999", "marketQuestion": "A market", "anomalyScore": 70,
+            "signals": {"volumeChange24h": 597854, "volumeSpike": True}}
+    texts = {"data of the Herald digest": herald_v3.digest_data([pick], 20),
+             "fallback text of the Herald digest": herald_v3.digest_fallback_text([pick], 20),
+             "card of the Herald digest": digest_card.meta_line(pick["signals"])}
+    out = [f"the {name} does not name the volume in shares" for name, text in texts.items()
+           if "598K shares" not in text or "$" in text]
+    ask = herald_v3.generate_with_claude
+    try:
+        for text, kept in (("A market took a $598K swing in 24h.", False),
+                           ("598K shares changed hands in 24h.", True)):
+            herald_v3.generate_with_claude = lambda *a, _text=text, **k: _text
+            if (herald_v3.generate_digest_text([pick], 20) == text) is not kept:
+                out.append(f"the Herald {'refuses' if kept else 'takes'} the text: {text}")
+    finally:
+        herald_v3.generate_with_claude = ask
+    return out
+
+
 def subject_findings() -> list[str]:
     """The retold specification, each sentence its own fact: only the three rules can stop it."""
     draft = json.loads(RETOLD.read_text(encoding="utf-8"))
@@ -170,6 +194,7 @@ def main() -> int:
     if not passes():
         findings.append("a sentence that is its own fact is refused")
     findings += market_rule_findings() + sensitive_findings() + subject_findings() + unit_findings()
+    findings += herald_findings()
     for f in findings:
         print(f"FINDING {f}")
     print(f"daily posts {len(DAILY)}, findings {len(findings)}")
