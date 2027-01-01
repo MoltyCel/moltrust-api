@@ -31,10 +31,33 @@ facts it rests on. The draft is refused, and the log says why, when
 - a sentence about MolTrust cites no fact about MolTrust,
 - a fact does not hold right now: the code or the live route is missing, the quote
   is not at its source, the market reads differently on a second look,
-- `agents/voice_gate.py` finds something.
+- `agents/voice_gate.py` finds something,
+- it has no subject: no sentence rests on an event of the last seven days whose day
+  the text names, or on a measurement or finding of our own whose id it names,
+- more than half of the words of the title stand in the first sentence,
+- a paragraph uses a source without naming it, or a position of our own is not
+  written as one or stands next to somebody else's source.
+
+The last three came with ops TAGESPOST-MINDESTGEHALT-1231 (Lars 31.12.2026). Lars
+reads behind each source which sentences rest on it.
 
 The facts of the MolTrust post stand in `config/post_facts.json`. A new one about
-MolTrust needs its place in the code and a live route or answer. The market post
+MolTrust needs its place in the code and a live route or answer, one with a `quote`
+needs the `name` of its source in its text. Three kinds of entry need more:
+
+- an event: `"event": {"date": "2026-12-30", "quote": "…"}` next to `quote`. The
+  event quote contains the date and stands on the same page, the text says
+  "30 December 2026",
+- a finding: `"finding": {"id": "…", "path": "docs/…", "says": "…"}` with
+  `"ours": true`. The file in this repo contains the id and the words in `says`,
+- a position: `"position": "who decided it, when and where"` with `"ours": true`, no
+  other source, and a text that says "we think" or "our view".
+
+A topic gets its turn only when it has an event of the last seven days or a finding
+that no draft has used yet. Without one there is no post that day: the log says
+`reason no_subject`, Lars gets a message (`tagespost-ohne-gegenstand`), and the
+watchdog does not count the day as an outage. For the market post the reading itself
+is the measurement, its id is the market number in the address. The market post
 is written by the program from one answer of the Gamma API. Lars gets the sources
 above the text. A day without a draft is normal: `Run done: no post, reason
 evidence_missing`. `scripts/check_post_evidence.py` watches this (invariant

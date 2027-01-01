@@ -695,14 +695,15 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
     in_scan = functools.cache(lambda: _scan_problem(scan))
     facts: dict[str, post_evidence.Fact] = {}
 
-    def say(text: str, source: str, check=in_market, ours: bool = False):
+    def say(text: str, source: str, check=in_market, ours: bool = False, **more):
         key = f"f{len(facts)}"
-        facts[key] = post_evidence.Fact(text, source, check, ours)
+        facts[key] = post_evidence.Fact(text, source, check, ours, **({"name": "Polymarket"} | more))
         return text, [key]
 
     title = say(f'A reading of the market "{m["question"]}"', f"{api} question")
     first = [say(f'At {now:%H:%M} UTC on {_day(now)}, Polymarket priced Yes at {_pct(price)} in the '
-                 f'market "{m["question"]}".', f"{api} outcomePrices")]
+                 f'market "{m["question"]}".', f"{api} outcomePrices",
+                 finding=f"markets/{m['id']}")]      # our own reading, its id is in the address below
     earlier = f"A day earlier it was {_pct(before)}"
     if m.get("oneWeekPriceChange"):
         earlier += f", and a week earlier {_pct(price - m['oneWeekPriceChange'])}"
@@ -711,9 +712,10 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
     if report:
         paragraphs.append([say(f'{report.publisher} reported on {_day(report.published)}: "{report.title}".',
                                f"{report.publisher}, {report.published:%Y-%m-%d %H:%M} UTC, {report.link}",
-                               functools.cache(lambda: event_report.problem(m["question"], report)))])
+                               functools.cache(lambda: event_report.problem(m["question"], report)),
+                               name=report.publisher, event=report.published.date())])
     paragraphs.append([
-        say(f"Trading volume over the last 24 hours was ${volume:,.0f}.", "volume24hr"),
+        say(f"Trading volume on Polymarket over the last 24 hours was ${volume:,.0f}.", "volume24hr"),
         say(f"Over the last seven days it averaged ${average:,.0f} a day, so the last day ran at "
             f"{volume / average:.1f} times that average.", "volume24hr, volume1wk")])
 
@@ -722,8 +724,8 @@ def market_post(m: dict, scan: dict, now: datetime, report: event_report.Report 
         last_day, left = deadline
         expected = deadline_price(before, left)
         third = [
-            say(f"Yes needs the event to happen by the end of {last_day}, Eastern Time, and "
-                f"{left:.1f} days are left.", "endDate, description"),
+            say(f"By the rules on Polymarket, Yes needs the event to happen by the end of {last_day}, "
+                f"Eastern Time, and {left:.1f} days are left.", "endDate, description"),
             say(f"Such a price falls by itself as the time runs out. With an unchanged chance per "
                 f"day, one day less would have moved it from {_pct(before)} to {_pct(expected)}.",
                 "1 - (1 - p) ^ (days left / (days left + 1))")]

@@ -532,6 +532,9 @@ MOLTBOOK_WRITERS = [
         "max_hours": 36,  # once a day at 09:00, so 24 h x 1.5
         "cron": "agents/moltbook_poster.py",
         "source": "moltbook_poster",
+        "log": "moltbook.log",
+        # The run ended without a post on purpose and told Lars, see deliberate_silence().
+        "no_post_on_purpose": "no_subject",
     },
     {
         "surface": "Moltbook/MoltGuard",
@@ -540,6 +543,7 @@ MOLTBOOK_WRITERS = [
         "max_hours": 36,  # post-deep once a day at 13:00, so 24 h x 1.5
         "cron": "agents/moltguard.py post-deep",
         "source": "moltguard",
+        "no_post_on_purpose": "no_report_on_the_event",
         # Where the run writes the id Moltbook gave it (ops MB-1107). Read only
         # when the listing looks silent, see logged_post_verdict().
         "log": "moltguard.log",
@@ -691,6 +695,28 @@ def logged_post_verdict(writer: dict, now: datetime.datetime, listed,
     return None
 
 
+RUN_DONE_RE = r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\] \w+: Run done: (.+)"
+
+
+def deliberate_silence(writer: dict, now: datetime.datetime, lines: list) -> "dict | None":
+    """The newest run found nothing it may write about and told Lars.
+
+    Ops TAGESPOST-SENSIBLE-MAERKTE-0101 and TAGESPOST-MINDESTGEHALT-1231: such a day
+    has no post by rule. Any other end of the newest run, and a run older than
+    max_hours, leaves the silence what it is.
+    """
+    runs = _log_stamps(lines, RUN_DONE_RE)
+    if not writer.get("no_post_on_purpose") or not runs:
+        return None
+    when, end = runs[0]
+    hours = (now - when).total_seconds() / 3600
+    if not 0 <= hours < writer["max_hours"] \
+            or not end.startswith(f"no post, reason {writer['no_post_on_purpose']}"):
+        return None
+    return {"ok": True, "detail": (f"letzter Lauf vor {hours:.1f} h ohne Tagespost, wie geregelt "
+                                   f"({writer['no_post_on_purpose']}), Lars hat die Meldung")}
+
+
 def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> list:
     """One verdict per scheduled Moltbook writer: has it written within max_hours."""
     get = get or _moltbook_get
@@ -710,7 +736,9 @@ def check_moltbook_writers(now: datetime.datetime, get=None, read_log=None) -> l
             last = last_moltbook_write(w, get)
             hours = (now - last).total_seconds() / 3600 if last else None
             if (hours is None or hours >= w["max_hours"]) and w.get("log"):
-                logged = logged_post_verdict(w, now, last, get, read_log(w))
+                lines = read_log(w)
+                logged = (deliberate_silence(w, now, lines)
+                          or logged_post_verdict(w, now, last, get, lines))
                 if logged:
                     out.append({"surface": w["surface"], **logged})
                     continue

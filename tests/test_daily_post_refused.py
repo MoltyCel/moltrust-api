@@ -16,7 +16,7 @@ for p in (str(REPO), str(REPO / "agents")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from app import social_drafts  # noqa: E402
+from app import notify, social_drafts  # noqa: E402
 
 DRAFTS = json.loads((REPO / "tests/fixtures/daily_post_drafts_20261227.json").read_text())
 MARKET = json.loads((REPO / "tests/fixtures/polymarket/market_1107878.json").read_text())
@@ -39,6 +39,7 @@ def test_the_auditor_draft_is_refused(offered, monkeypatch, tmp_path):
     monkeypatch.setattr(mp, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mp, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(mp, "load_anthropic_key", lambda: "k")
+    monkeypatch.setattr(notify, "send_telegram", lambda *a, **k: True)
     monkeypatch.setattr(mp, "_ask_model", lambda key, messages: _model_text("moltbook_poster"))
     mp.main()
     assert offered == []

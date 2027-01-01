@@ -3,14 +3,15 @@
 Cron: 09:00 UTC. A model writes the post from the facts of one topic in
 config/post_facts.json. agents/post_evidence.py checks every sentence against
 them and puts the draft before Lars, or refuses it and logs why (ops
-TAGESPOST-QUALITAET-1227).
+TAGESPOST-QUALITAET-1227). Without a topic that has a recent event or a finding of
+our own there is no post, and Lars is told (ops TAGESPOST-MINDESTGEHALT-1231).
 """
 
 import os, sys, json, logging, random, datetime, hashlib, re
 import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from agents import post_evidence
-from app import social_drafts, social_release
+from app import notify, social_drafts, social_release
 from lib.moltbook_verify import solve_challenge  # shared LLM solver: garbled-operator safe
 
 AGENT_NAME = "moltrust-agent"
@@ -54,6 +55,18 @@ draft when one check fails:
   the cited facts do not contain.
 - A sentence has a "not" or "no" exactly when a fact it cites has one.
 - A sentence about MolTrust or "we" cites a fact that names MolTrust.
+- The post is about the fact marked SUBJECT: a dated event of the last seven days,
+  or a measurement or finding of our own. One sentence cites it and repeats its day
+  or its id exactly as the mark shows it. The other facts explain it. A post that
+  only retells a specification is discarded.
+- The title does not repeat the first sentence. At most half of the title's words
+  may stand in the first sentence too, so start the text with something else.
+- The reader sees where each statement comes from. In every paragraph the first
+  sentence on a source names it: the name in brackets behind the fact, or MolTrust
+  or "we" for a fact about MolTrust. The source of the title is named in the text.
+- A fact marked OUR POSITION is an opinion. Its sentence says so ("we think", "in
+  our view") and cites no other fact. No other sentence uses such words, and what a
+  specification says is never written as what we think.
 
 Form:
 - Plain text only. No asterisks, underscores, bold, headings, bulleted or numbered lists,
@@ -127,6 +140,14 @@ def _parse_draft(text: str) -> tuple[tuple, list] | None:
         return None
 
 
+def _mark(fact) -> str:
+    """What the prompt says about a fact besides its text."""
+    shown = post_evidence.subject(fact)
+    return "".join((f" (source: {fact.name})" if fact.name else "",
+                    " (OUR POSITION)" if fact.position else "",
+                    f" (SUBJECT, shown as: {shown})" if shown else ""))
+
+
 def generate_post(topic, facts, previous_titles):
     """A draft from the model whose every sentence holds, and why there is none.
 
@@ -142,7 +163,7 @@ def generate_post(topic, facts, previous_titles):
 
     submolt = random.choice(SUBMOLTS)  # noqa: S311 — non-security content selection
     prev_list = "\n".join(f"- {t}" for t in previous_titles[-15:]) if previous_titles else "None yet"
-    fact_list = "\n".join(f"[{i}] {f.text}" for i, f in facts.items())
+    fact_list = "\n".join(f"[{i}] {f.text}{_mark(f)}" for i, f in facts.items())
     messages = [{"role": "user", "content": (
         f"Subject: {topic}\n\nFacts:\n{fact_list}\n\n"
         f"Earlier titles, do not repeat them:\n{prev_list}")}]
@@ -533,13 +554,20 @@ def content_violations(title: str, body: str) -> list[str]:
 def pick_post(state, now):
     """A draft, the facts it may cite, and why there is none if there is none.
 
-    The topics take turns by date. Nothing canned fills a day without a draft:
-    the old fallback pool stated figures nobody could check any more.
+    The topics with a subject take turns by date, and a subject carries one post.
+    Nothing canned fills a day without a draft: the old fallback pool stated
+    figures nobody could check any more.
     """
     facts, topics = post_evidence.register()
-    topic = list(topics)[now.toordinal() % len(topics)]
+    used = state.get("posted_subjects", [])
+    ready = [t for t, ids in topics.items() if any(
+        post_evidence.subject(facts[i], now.date()) and i not in used for i in ids)]
+    if not ready:
+        return None, {}, post_evidence.NO_SUBJECT
+    topic = ready[now.toordinal() % len(ready)]
     log.info(f"Topic: {topic}")
-    chosen = {i: facts[i] for i in topics[topic]}
+    # A used subject leaves the topic, or the model could write the same post again.
+    chosen = {i: facts[i] for i in topics[topic] if i not in used}
     broken = {i: reason for i, reason in ((i, f.check()) for i, f in chosen.items()) if reason}
     for i, reason in broken.items():
         log.error(f"fact {i} does not hold: {reason}")
@@ -547,6 +575,16 @@ def pick_post(state, now):
         return None, chosen, post_evidence.REFUSED
     post, why = generate_post(topic, chosen, state.get("posted_titles", []))
     return post, chosen, why
+
+
+def _tell_no_subject() -> None:
+    """There is no post today, and Lars learns why (Lars 31.12.2026)."""
+    if not notify.send_telegram(
+            f"Keine Tagespost von {AGENT_NAME}: kein Gegenstand.\n"
+            f"config/post_facts.json nennt kein unverbrauchtes Ereignis der letzten sieben Tage und "
+            f"keinen unverbrauchten eigenen Befund mit Kennung.",
+            channel=notify.STATS, art="tagespost-ohne-gegenstand"):
+        log.warning("the message about the missing subject was not delivered")
 
 
 def main():
@@ -578,6 +616,8 @@ def main():
     picked, facts, why = pick_post(state, now)
     if picked is None:
         log.info(f"Run done: no post, reason {why}")
+        if why == post_evidence.NO_SUBJECT:
+            _tell_no_subject()
         return
     submolt, title, paragraphs = picked
     log.info(f"Selected: m/{submolt} — {title[0][:60]}")
@@ -594,6 +634,9 @@ def main():
             state["posted_titles"] = []
         state["posted_titles"].append(title[0])
         state["posted_titles"] = state["posted_titles"][-30:]  # keep last 30
+        state["posted_subjects"] = state.get("posted_subjects", []) + [
+            i for i in dict.fromkeys(i for p in paragraphs for _, ids in p for i in ids)
+            if post_evidence.subject(facts[i], now.date())]
         state["last_post_time"] = now.isoformat()
         save_state(state)
         log.info(f"Run done: {social_release.SILENCE}, offered as {social_drafts.PREFIX}{draft_id}")

@@ -124,6 +124,7 @@ ARTEN: dict[str, Art] = {
     "entwurfsweg-aus": _b("Der Radar-Entwurfsschritt ist nach CQ1/CQ2 Kriterium 7 abgeschaltet; Lars hat die Meldung verlangt, wieder einschalten entscheidet er."),
     "linkedin-keine-quelle": _b("Kein LinkedIn-Entwurf, weil keine Quelle aus den letzten 7 Tagen vorlag; Lars hat diese Meldung einmal je Tag verlangt (ops CO5)."),
     "tagespost-ohne-bericht": _b("Keine Tagespost von moltguard_v1, weil zu einem Markt ueber Krieg, Tote, Anschlaege oder Gesundheit kein datierter Bericht vorlag; Lars hat diese Meldung verlangt (ops TAGESPOST-SENSIBLE-MAERKTE-0101)."),
+    "tagespost-ohne-gegenstand": _b("Keine Tagespost von moltrust-agent, weil weder ein Ereignis der letzten sieben Tage noch ein eigener Befund mit Kennung vorlag; Lars hat diese Meldung verlangt (ops TAGESPOST-MINDESTGEHALT-1231)."),
     "reseller-antrag": _b("Ein Reseller-Antrag wartet auf Annahme oder Ablehnung."),
     "ambassador-ablesung": _b("Die Ablesung ist die Grundlage fuer Lars' Entscheidung ueber den Botschafter."),
     # -- ABLAGE -------------------------------------------------------------------

@@ -90,12 +90,12 @@ def test_rule_3_no_product_next_to_a_suspicion(run, offered):
 
 
 def test_a_sentence_that_breaks_no_rule_reaches_lars(run, offered):
-    run("The market closes at the end of the year.")
+    run("We read this market until the end of the year.")
     assert len(offered) == 1
 
 
 def test_the_template_names_no_trader_and_no_flag(run, offered):
-    run("The market closes at the end of the year.")
+    run("We read this market until the end of the year.")
     text = offered[0][0][2][0]
     for word in ("trader", "flag", "unusual", "compare"):
         assert word not in text, word
