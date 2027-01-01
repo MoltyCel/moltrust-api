@@ -6,11 +6,11 @@ abfrage:
   art: shell
   wert: |
     cd /home/moltstack/moltstack || exit 2
-    wf=.github/workflows/npm-publish-x402.yml
+    wf=.github/actions/release-verify/action.yml
     sh=scripts/npm_warte_auf_version.sh
     n=0
     [ -f "$sh" ] || n=$((n+1))
-    grep -q 'bash scripts/npm_warte_auf_version.sh' "$wf" || n=$((n+1))
+    grep -q 'scripts/npm_warte_auf_version.sh" "$NAME"' "$wf" || n=$((n+1))
     grep -q -- '--prefer-online' "$sh" 2>/dev/null || n=$((n+1))
     grep -q 'NPM_WARTE_VERSUCHE:-' "$sh" 2>/dev/null || n=$((n+1))
     echo "$n"
@@ -30,3 +30,5 @@ herkunft: >
   einer Obergrenze (40 Versuche, 15 s), und der Workflow installiert erst
   danach. Die Pruefung zaehlt die fehlenden Teile davon; 0 haelt. Schweige-
   und Befundprobe stehen in tests/test_npm_publish_x402_workflow.py.
+  Seit 01.01.2027 (ops RELEASE-OHNE-HANDGRIFF-0101) liegt die Probe in der
+  Aktion release-verify, die alle Veroeffentlichungs-Workflows benutzen.

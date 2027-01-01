@@ -286,7 +286,8 @@ def test_an_existing_tag_is_left_alone(world):
 # --- the workflows -------------------------------------------------------------
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-NEW = ["npm-publish-openclaw-plugin.yml", "pypi-publish-enforce.yml", "pypi-publish-x402.yml"]
+NEW = ["npm-publish-openclaw-plugin.yml", "pypi-publish-enforce.yml", "pypi-publish-x402.yml",
+       "npm-publish-mpp.yml", "npm-publish-x402.yml", "npm-publish-ledger.yml"]
 
 
 def test_every_publishing_workflow_asks_for_the_approval():

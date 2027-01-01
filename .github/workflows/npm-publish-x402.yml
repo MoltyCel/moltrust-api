@@ -1,163 +1,149 @@
 name: npm publish @moltrust/x402
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run
+  && format('Publish @moltrust/x402 {0} from commit {1}', inputs.version, inputs.commit)
+  || 'Dry run @moltrust/x402' }}
 
-# Publishes packages/x402 to npm through Trusted Publishing (OIDC): no token is
-# stored anywhere, npm trusts this workflow file in this repo and nothing else,
-# and every version it publishes carries a provenance statement pointing back
-# at the commit and the run.
+# Publishes @moltrust/x402 to npm through Trusted Publishing (OIDC). No token is
+# stored anywhere: npm trusts this file in this repository, in the environment
+# npm-publish, and nothing else.
 #
-# Triggers
-#   - tag x402-v<version> on a commit that is on main: checks, then publishes.
-#     The tag has to match the version in packages/x402/package.json.
-#   - workflow_dispatch on main: checks, and publishes only with dry_run=false.
-#   - pull_request touching the package or this file: checks only, so a change
-#     that would make the publish fail shows up before it is merged.
+# Started on main with version and commit. The release-check action refuses
+# unless the commit is on main and holds that version, the version is new, and
+# the environment asks Lars. Then the run waits for him: its title names
+# package, version and commit, and he approves it once in the GitHub app.
+# After that it publishes, sets the tag x402-v<version>, and installs the
+# package from the registry.
 #
-# The checks are the ones the retired scripts/publish_npm_x402.sh ran (removed
-# 16.11.2026, ops NPM-TP; no npm token is stored anywhere since): version not
-# yet on npm, no tool signature in the README, parity vectors green; after the
-# publish an install from an empty directory without any token, once the
-# registry serves the version (scripts/npm_warte_auf_version.sh).
+#   gh workflow run npm-publish-x402.yml --ref main -f version=<x.y.z> \
+#     -f commit=<40-hex> -f dry_run=false
 #
-# npm side (once per package, by the account owner, 2FA): Trusted Publisher
-# with owner MoltyCel, repository moltrust-api, workflow npm-publish-x402.yml,
-# environment npm-publish.
+# Without dry_run=false, and on a pull request, it builds and tests only.
+# A tag publishes nothing.
 
 on:
-  push:
-    tags:
-      - "x402-v*"
   workflow_dispatch:
     inputs:
+      version:
+        description: Version to publish, as in the package file
+        type: string
+        required: false
+      commit:
+        description: Full SHA of the approved commit on main
+        type: string
+        required: false
       dry_run:
-        description: "true = run the checks and npm publish --dry-run only. false = publish."
+        description: "true = build and test only. false = publish."
         type: boolean
         required: false
         default: true
   pull_request:
     paths:
       - "packages/x402/**"
+      - ".github/actions/release-*/**"
       - ".github/workflows/npm-publish-x402.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: npm-publish-x402-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  PKG: packages/x402
-  # Never register a DID from CI (ops X402-SELFREG, 09.11.2026). CI is set by
-  # the runner as well, which autoregister.js also honours.
   MOLTRUST_NO_AUTO_REGISTER: "1"
 
 jobs:
   check:
-    name: checks
+    name: checks and build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # the rules of the environment
     outputs:
-      name: ${{ steps.meta.outputs.name }}
-      version: ${{ steps.meta.outputs.version }}
-      publish: ${{ steps.meta.outputs.publish }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: package, version, commit, approval
+        id: release
+        uses: ./.github/actions/release-check
         with:
-          node-version: "26"
-
-      - name: name, version, and whether this run publishes
-        id: meta
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          NAME=$(node -p "require('./$PKG/package.json').name")
-          VERSION=$(node -p "require('./$PKG/package.json').version")
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "$NAME@$VERSION ($EVENT, $REF)"
-
-          PUBLISH=false
-          case "$EVENT" in
-            push)
-              [ "$REF_NAME" = "x402-v$VERSION" ] || {
-                echo "::error::tag $REF_NAME does not match package.json version $VERSION (expected x402-v$VERSION)"; exit 1; }
-              git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-              git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
-                echo "::error::tagged commit $GITHUB_SHA is not on main"; exit 1; }
-              PUBLISH=true ;;
-            workflow_dispatch)
-              [ "$REF" = "refs/heads/main" ] || {
-                echo "::error::dispatch only from main, not $REF"; exit 1; }
-              [ "$DRY_RUN" = "false" ] && PUBLISH=true ;;
-          esac
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "publishes: $PUBLISH"
-
-      - name: version not yet on npm
-        id: onnpm
-        env:
-          NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          PUBLISH: ${{ steps.meta.outputs.publish }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          if npm view "$NAME@$VERSION" version --userconfig /dev/null >/dev/null 2>&1; then
-            if [ "$EVENT" = "pull_request" ]; then
-              echo "::notice::$NAME@$VERSION is already on npm; bump the version before tagging."
-              echo "exists=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$NAME@$VERSION is already on npm"; exit 1
-            fi
-          else
-            echo "$NAME@$VERSION is not on npm yet"
-          fi
+          package: "@moltrust/x402"
+          registry: npm
+          path: packages/x402
+          tag-prefix: x402-v
+          version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
+          environment: npm-publish
+          dry-run: ${{ inputs.dry_run }}
 
       - name: no tool signature in the README
         # A signature in a published README cannot be removed afterwards.
         run: |
-          if grep -niE "generated with|claude code|co-authored-by" "$PKG/README.md"; then
+          if grep -niE "generated with|claude code|co-authored-by" "packages/x402/README.md"; then
             echo "::error::README carries a tool signature"; exit 1
           fi
-          echo "README clean"
 
-      - name: repository field matches this repo
-        # npm refuses a provenance publish whose package.json names another repo.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: repository field names this repository
+        # npm refuses a provenance publish whose package.json names another one.
         run: |
-          URL=$(node -p "const r=require('./$PKG/package.json').repository; (r && (r.url||r)) || ''")
-          echo "repository: $URL"
+          URL=$(node -p "const r=require('./packages/x402/package.json').repository; (r && (r.url||r)) || ''")
           case "$URL" in
             *github.com/${GITHUB_REPOSITORY}|*github.com/${GITHUB_REPOSITORY}.git) ;;
-            *) echo "::error::package.json repository must point at github.com/${GITHUB_REPOSITORY}"; exit 1 ;;
+            *) echo "::error::package.json names $URL"; exit 1 ;;
           esac
 
-      - name: parity vectors, all test files
-        # Only the *.test.js files: make-fixtures.js in the same directory
-        # would build a gate of its own (ops X402-SELFREG).
-        run: node --test packages/x402/test/*.test.js
-
-      - name: examples, Express and Hono with the x402 gate
-        # In one process on 127.0.0.1, against the package in this checkout;
-        # the dependencies are pinned by examples/package-lock.json.
-        working-directory: packages/x402/examples
+      - name: build and test
+        working-directory: packages/x402
         run: |
+          # Only the *.test.js files: make-fixtures.js in the same directory
+          # would build a gate of its own (ops X402-SELFREG).
+          node --test test/*.test.js
+          # Express and Hono with the x402 gate, in one process on 127.0.0.1.
+          cd examples
           npm ci --ignore-scripts --no-audit --no-fund
           node express.mjs
           node hono.mjs
 
+      - name: pack, and install from the tarball
+        # The publish job uploads this file. It builds nothing itself, so no
+        # dependency runs next to the token that may publish.
+        env:
+          ENTRY: "@moltrust/x402"
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          (cd "packages/x402" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/dist")
+          cd "$(mktemp -d)"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/dist/*.tgz
+          node --input-type=module -e '
+            const m = Object.keys(await import(process.env.ENTRY));
+            if (!m.length) { console.error("empty module"); process.exit(1); }
+            console.log("loaded:", m.slice(0, 8).join(", "));
+            process.exit(0);'
+
       - name: npm publish --dry-run
-        # npm refuses even a dry run over a published version; a pull request
-        # that does not bump the version has nothing to dry-run (16.11.2026).
-        if: steps.onnpm.outputs.exists != 'true'
-        working-directory: packages/x402
-        run: npm publish --dry-run --access public --userconfig /dev/null
+        # npm refuses even a dry run over a published version.
+        if: steps.release.outputs.exists != 'true'
+        run: npm publish "$RUNNER_TEMP"/dist/*.tgz --dry-run --ignore-scripts --access public --userconfig /dev/null
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
 
   publish:
     name: publish (trusted publishing)
@@ -170,9 +156,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          persist-credentials: false
+          name: dist
+          path: dist
 
       # No registry-url here: that would write an .npmrc expecting
       # NODE_AUTH_TOKEN, and this job has no token by design.
@@ -187,11 +174,30 @@ jobs:
             echo "::error::npm $V is older than 11.5.1 and cannot publish over OIDC"; exit 1; }
 
       - name: publish with provenance
-        working-directory: packages/x402
-        run: npm publish --access public --provenance
+        run: npm publish ./dist/*.tgz --ignore-scripts --access public --provenance
+
+  tag:
+    name: set the tag
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/release-check
+        with:
+          mode: tag
+          package: "@moltrust/x402"
+          version: ${{ needs.check.outputs.version }}
+          commit: ${{ needs.check.outputs.commit }}
+          tag: ${{ needs.check.outputs.tag }}
 
   verify:
-    name: install from an empty directory, provenance on npm
+    name: install from the registry, provenance
     needs: [check, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -199,50 +205,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/npm_warte_auf_version.sh
-          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
 
-      - name: wait until the registry serves the version
-        # Run 43832080931: a fixed wait was too short (ETARGET after ~3.5 min).
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: bash scripts/npm_warte_auf_version.sh "$NAME" "$VERSION"
-
-      - name: install without any token
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: |
-          TMP=$(mktemp -d); cd "$TMP"; npm init -y >/dev/null
-          npm install --no-audit --no-fund --prefer-online "$NAME@$VERSION"
-          node -e "
-            const m = require(process.env.NAME);
-            const have = Object.keys(m);
-            console.log('loaded, exports:', have.slice(0, 8).join(', '));
-            if (!have.length) { console.error('empty module'); process.exit(1); }
-          "
-          node -p "'installed ' + require('$NAME/package.json').version"
-
-      - name: provenance attestation on the registry
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: |
-          ATT=$(npm view "$NAME@$VERSION" dist.attestations --json)
-          echo "$ATT"
-          echo "$ATT" | node -e "
-            let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
-              const a = s.trim() ? JSON.parse(s) : null;
-              const ok = a && a.provenance && /slsa\.dev\/provenance/.test(a.provenance.predicateType || '');
-              if (!ok) { console.error('no SLSA provenance on the registry'); process.exit(1); }
-              console.log('provenance:', a.provenance.predicateType, '-', a.url);
-            });"
-          echo "https://www.npmjs.com/package/$NAME/v/$VERSION#provenance"
+      - uses: ./.github/actions/release-verify
+        with:
+          registry: npm
+          name: "@moltrust/x402"
+          version: ${{ needs.check.outputs.version }}
+          entry: "@moltrust/x402"
