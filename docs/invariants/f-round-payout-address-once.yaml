@@ -1,0 +1,27 @@
+id: f-round-payout-address-once
+titel: No weekly registration round pays one address twice
+kategorie: "F"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of rounds with a finding, the lines before name
+  # them, without the address. Reads the book and the market, writes nothing.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    ./venv/bin/python scripts/agents_woche.py payouts
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  01.01.2027 (ops AGENTS-LAUFEND-1229). The task text asks for an own payout
+  address per entry. The rule refused a repeated key and a repeated DID and did
+  not look at the address, because the market takes one entry per worker
+  address. The market binds the payout apart from the worker: 24 of the 50
+  entries of agents-w01 name another address, all 50 different, so nobody was
+  paid twice. Found while checking a hint from outside. The rule now refuses a
+  repeated address (tests/test_agents1000_runde.py); this check asks the market
+  what was paid, because settling is a command by hand with a list of workers.

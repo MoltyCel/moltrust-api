@@ -19,9 +19,10 @@ The rule:
   `Q_ROUND_COHORT` in scripts/wm3_growth.py; a test checks the two agree.
 - Not test: platform test, a system agent, or the agent_counts.sql name
   heuristic (test, probe, ambassador).
-- Independence as in round 5: own payout address (the market takes one entry
-  per worker address), own public key, own DID. A key or DID already used by
-  an earlier entry is refused. At most `MAX_PAID_PER_OPERATOR` paid entries
+- Independence as in round 5: own payout address, own public key, own DID. One
+  already used by an earlier entry is refused. The market takes one entry per
+  worker address and lets each name any payout address, so it does not see a
+  shared one. At most `MAX_PAID_PER_OPERATOR` paid entries
   per declared operator_did, in entry order. The same /24 is noted, never
   refused.
 - An operator_did on config/ausgeschlossene-betreiber.json is refused, and so
@@ -100,6 +101,10 @@ KLASSEN = {
     "did_doppelt": {
         "text": "The DID was used by an earlier entry",
         "im_text": [r"own DID"],
+    },
+    "auszahlung_doppelt": {
+        "text": "The payout address was used by an earlier entry",
+        "im_text": [r"own payout address"],
     },
     "betreiber_voll": {
         "text": f"{MAX_PAID_PER_OPERATOR} paid entries already share the operator_did",
@@ -181,7 +186,7 @@ def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
     if ausgeschlossen is None:
         ausgeschlossen = G.ausgeschlossene()
     ausgeschlossen = {str(x).strip().lower() for x in ausgeschlossen}
-    schluessel, dids, netze = set(), set(), {}
+    schluessel, dids, auszahlungen, netze = set(), set(), set(), {}
     je_betreiber: dict[str, int] = {}
     bezahlt = 0
     raus = []
@@ -196,12 +201,17 @@ def auswertung(eintraege, register: dict, *, ausgeschlossen=None,
             klasse = "did_doppelt"
         if klasse is None and a["public_key"] in schluessel:
             klasse = "schluessel_doppelt"
+        payout = (e.get("payout") or "").lower()
+        if klasse is None and payout in auszahlungen:
+            klasse = "auszahlung_doppelt"
         op = a["operator_did"] if a else None
         if klasse is None and op and je_betreiber.get(op, 0) >= MAX_PAID_PER_OPERATOR:
             klasse = "betreiber_voll"
         if a:
             schluessel.add(a["public_key"])
             dids.add(a["did"])
+        if payout:
+            auszahlungen.add(payout)
         if klasse is None:
             entscheidung = "settle" if bezahlt < einheiten else "wartet"
             if entscheidung == "settle":
