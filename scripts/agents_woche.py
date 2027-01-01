@@ -3,6 +3,7 @@
 
     python3 scripts/agents_woche.py lines                 # digest lines, read only
     python3 scripts/agents_woche.py report agents-w01     # JSON per entry, read only
+    python3 scripts/agents_woche.py payouts               # addresses paid twice, read only
     python3 scripts/agents_woche.py create agents-w01     # checks and command, pays nothing
     python3 scripts/agents_woche.py create agents-w01 --pay
 
@@ -99,6 +100,7 @@ LABEL = {
     "test": "test",
     "schluessel_doppelt": "key used twice",
     "did_doppelt": "DID used twice",
+    "auszahlung_doppelt": "payout address used twice",
     "betreiber_voll": "operator full",
     "betreiber_ausgeschlossen": "excluded",
     "eigene_adresse": "own address",
@@ -293,8 +295,8 @@ def artefakt_lesen(task: str, worker: str, holen_fn=holen):
     return None
 
 
-def markt_lesen(task: str, holen_fn=holen) -> tuple[dict, list[dict]]:
-    """(campaign, entries). Raises unless every entry was seen."""
+def eintraege_lesen(task: str, holen_fn=holen) -> tuple[dict, list[dict]]:
+    """(campaign, entries as the market lists them). Raises unless every entry was seen."""
     kampagne = holen_fn(MARKET + task)["campaign"]
     roh, cursor = [], None
     for _ in range(MAX_PAGES):
@@ -308,6 +310,12 @@ def markt_lesen(task: str, holen_fn=holen) -> tuple[dict, list[dict]]:
         raise MarketUnreadable("page limit reached")
     if len(roh) < int(kampagne["enteredCount"]):
         raise MarketUnreadable(f"{len(roh)} of {kampagne['enteredCount']} entries")
+    return kampagne, roh
+
+
+def markt_lesen(task: str, holen_fn=holen) -> tuple[dict, list[dict]]:
+    """(campaign, entries with their artifact)."""
+    kampagne, roh = eintraege_lesen(task, holen_fn)
     # Two requests per entry: one after the other took 61 s for 50 entries.
     with ThreadPoolExecutor(max_workers=4) as pool:
         artefakte = list(pool.map(lambda e: artefakt_lesen(task, e["worker"], holen_fn), roh))
@@ -362,6 +370,25 @@ def digest_lines(run, markt=markt_lesen) -> list[str]:
             raus.append(zeile(lesen(runde, zeilen, register, markt)))
         except lesefehler as e:
             raus.append(f"Round {runde}: not available ({type(e).__name__})")
+    return raus
+
+
+# --- what was paid ---------------------------------------------------------------------
+
+def doppelt_bezahlt(buch: list[dict], eintraege=None) -> list[str]:
+    """One line per round that paid an address more than once. Settling is a
+    command by hand with a list of workers, so this asks the market what was
+    paid and does not repeat our own decision."""
+    raus = []
+    for runde, zeilen in buch_je_runde(buch).items():
+        task = aufgabe(zeilen)
+        if not task:
+            raise MarketUnreadable(f"{runde}: no task id in the book")
+        _, roh = (eintraege or eintraege_lesen)(task)
+        bezahlt = [e["payout"].lower() for e in roh if e["state"] == "paid"]
+        mehr = len(bezahlt) - len(set(bezahlt))
+        if mehr:
+            raus.append(f"{runde}: {mehr} of {len(bezahlt)} paid entries share a payout address")
     return raus
 
 
@@ -432,6 +459,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="was", required=True)
     sub.add_parser("lines")
+    sub.add_parser("payouts")
     sub.add_parser("report").add_argument("runde", choices=ROUNDS)
     neu = sub.add_parser("create")
     neu.add_argument("runde", choices=ROUNDS)
@@ -441,6 +469,14 @@ def main(argv=None) -> int:
         return anlegen(a.runde, a.pay, psql_rows)
     if a.was == "lines":
         print("\n".join(digest_lines(psql_rows)))
+        return 0
+    if a.was == "payouts":
+        try:
+            befunde = doppelt_bezahlt(dokumente(psql_rows, Q_BUCH))
+        except (subprocess.CalledProcessError, MarketUnreadable, KeyError, TypeError, ValueError) as e:
+            print(f"UNREADABLE: {type(e).__name__}")
+            return 2
+        print("\n".join([*befunde, str(len(befunde))]))
         return 0
     buch = buch_je_runde(dokumente(psql_rows, Q_BUCH)).get(a.runde)
     if not buch:

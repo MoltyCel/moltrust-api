@@ -92,6 +92,27 @@ def test_reused_key_and_did_are_rejected_after_the_first():
     assert [r["klasse"] for r in rows] == [None, "did_doppelt", "schluessel_doppelt"]
 
 
+def test_a_shared_payout_address_is_rejected_after_the_first():
+    """The text asks for an own payout address per entry. The market binds the
+    payout apart from the worker address, so two wallets can name one. Without
+    regard to case: the market writes addresses in mixed case."""
+    pay = "0x" + "ab" * 20
+    es = [entry(14, payout=pay), entry(15, payout="0x" + "AB" * 20), entry(16, payout="0x" + "cd" * 20)]
+    rows = R.auswertung(es, {did(n): reg(n) for n in (14, 15, 16)}, ausgeschlossen=set())
+    assert [(r["entscheidung"], r["klasse"]) for r in rows] == [
+        ("settle", None), ("reject", "auszahlung_doppelt"), ("settle", None)]
+
+
+def test_a_payout_address_apart_from_the_worker_is_checked_against_both_lists():
+    """24 of 50 entries of agents-w01 name one (01.01.2027). On its own it is no
+    reason to refuse; on the exclusion list or among ours it is."""
+    pay = "0x" + "Ef" * 20
+    z = one(entry(17, payout=pay), reg(17))
+    assert (z["entscheidung"], z["worker"], z["payout"]) == ("settle", entry(17)["worker"], pay)
+    assert one(entry(17, payout=pay), reg(17), aus={pay.lower()})["klasse"] == "betreiber_ausgeschlossen"
+    assert one(entry(17, payout=OWN), reg(17))["klasse"] == "eigene_adresse"
+
+
 def test_at_most_three_paid_per_operator():
     op = did(500)
     es = [entry(20 + i, op=op) for i in range(4)]
@@ -137,7 +158,7 @@ SAMPLE = """Register with register-pop and send source agents1000-1. One JSON ar
 with did and public_key. The DID is not revoked. A credential was issued to that DID.
 Within 7 days of registering, make one authenticated call. platform is not "test",
 and display_name does not contain "test", "probe" or "ambassador". Each entry has
-its own public key and its own DID. At most three paid entries share one operator_did.
+its own payout address, its own public key and its own DID. At most three paid entries share one operator_did.
 Not on our exclusion list, and the payout address is not one of our own.
 Each valid entry is paid 0.05 USDC."""
 
