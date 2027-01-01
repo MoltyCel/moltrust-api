@@ -17,10 +17,6 @@ import pathlib
 import re
 import sys
 
-# These published from a tag before the approval existed. They move to
-# release-check in the follow-up (RELEASE-OHNE-HANDGRIFF-0101); then this set is empty.
-OPEN = {"npm-publish-mpp.yml", "npm-publish-x402.yml", "npm-publish-ledger.yml"}
-
 PUBLISHES = re.compile(r"(?m)^(?!.*--dry-run).*\bnpm (?:stage )?publish\b|gh-action-pypi-publish|\btwine upload\b|\buv publish\b")
 TOKEN = re.compile(r"secrets\.\w*(?:NPM|PYPI|TWINE)\w*|_authToken|^\s*(?:NODE_AUTH_TOKEN|TWINE_PASSWORD):", re.I | re.M)
 
@@ -48,11 +44,11 @@ def findings(text):
     return found
 
 
-def check(folder, skip=OPEN):
+def check(folder):
     files = sorted(p for p in pathlib.Path(folder).iterdir() if p.suffix in (".yml", ".yaml"))
     if not files:
         raise SystemExit("no workflows in %s" % folder)
-    return [(p.name, f) for p in files if p.name not in skip for f in findings(p.read_text(encoding="utf-8"))]
+    return [(p.name, f) for p in files for f in findings(p.read_text(encoding="utf-8"))]
 
 
 if __name__ == "__main__":

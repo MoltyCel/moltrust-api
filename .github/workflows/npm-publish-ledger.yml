@@ -1,149 +1,149 @@
 name: npm publish @moltrust/ledger
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run
+  && format('Publish @moltrust/ledger {0} from commit {1}', inputs.version, inputs.commit)
+  || 'Dry run @moltrust/ledger' }}
 
-# Publishes packages/ledger to npm through Trusted Publishing (OIDC), built
-# after npm-publish-x402.yml: no token is stored anywhere, npm trusts this
-# workflow file in this repo and nothing else, and every version it publishes
-# carries a provenance statement.
+# Publishes @moltrust/ledger to npm through Trusted Publishing (OIDC). No token is
+# stored anywhere: npm trusts this file in this repository, in the environment
+# npm-publish, and nothing else.
 #
-# The first version is not published from here: npm lets a Trusted Publisher be
-# set up only for a package that already exists, so the account owner publishes
-# 0.1.0 by hand with 2FA (LEDGER-START-1222).
+# Started on main with version and commit. The release-check action refuses
+# unless the commit is on main and holds that version, the version is new, and
+# the environment asks Lars. Then the run waits for him: its title names
+# package, version and commit, and he approves it once in the GitHub app.
+# After that it publishes, sets the tag ledger-v<version>, and installs the
+# package from the registry.
 #
-# Triggers
-#   - tag ledger-v<version> on a commit that is on main: checks, then publishes.
-#     The tag has to match the version in packages/ledger/package.json.
-#   - workflow_dispatch on main: checks, and publishes only with dry_run=false.
-#   - pull_request touching the package or this file: checks only.
+#   gh workflow run npm-publish-ledger.yml --ref main -f version=<x.y.z> \
+#     -f commit=<40-hex> -f dry_run=false
 #
-# npm side (once, by the account owner, 2FA): Trusted Publisher with owner
-# MoltyCel, repository moltrust-api, workflow npm-publish-ledger.yml,
-# environment npm-publish.
+# Without dry_run=false, and on a pull request, it builds and tests only.
+# A tag publishes nothing.
+#
+# The first version is not published from here: npm lets a Trusted Publisher
+# be set up only for a package that exists (LEDGER-START-1222).
 
 on:
-  push:
-    tags:
-      - "ledger-v*"
   workflow_dispatch:
     inputs:
+      version:
+        description: Version to publish, as in the package file
+        type: string
+        required: false
+      commit:
+        description: Full SHA of the approved commit on main
+        type: string
+        required: false
       dry_run:
-        description: "true = run the checks and npm publish --dry-run only. false = publish."
+        description: "true = build and test only. false = publish."
         type: boolean
         required: false
         default: true
   pull_request:
     paths:
       - "packages/ledger/**"
+      - ".github/actions/release-*/**"
       - ".github/workflows/npm-publish-ledger.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: npm-publish-ledger-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  PKG: packages/ledger
-  # Never register a DID from CI (ops X402-SELFREG, 09.11.2026).
   MOLTRUST_NO_AUTO_REGISTER: "1"
 
 jobs:
   check:
-    name: checks
+    name: checks and build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # the rules of the environment
     outputs:
-      name: ${{ steps.meta.outputs.name }}
-      version: ${{ steps.meta.outputs.version }}
-      publish: ${{ steps.meta.outputs.publish }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: package, version, commit, approval
+        id: release
+        uses: ./.github/actions/release-check
+        with:
+          package: "@moltrust/ledger"
+          registry: npm
+          path: packages/ledger
+          tag-prefix: ledger-v
+          version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
+          environment: npm-publish
+          dry-run: ${{ inputs.dry_run }}
+
+      - name: no tool signature in the README
+        # A signature in a published README cannot be removed afterwards.
+        run: |
+          if grep -niE "generated with|claude code|co-authored-by" "packages/ledger/README.md"; then
+            echo "::error::README carries a tool signature"; exit 1
+          fi
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
 
-      - name: name, version, and whether this run publishes
-        id: meta
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          DRY_RUN: ${{ inputs.dry_run }}
+      - name: repository field names this repository
+        # npm refuses a provenance publish whose package.json names another one.
         run: |
-          NAME=$(node -p "require('./$PKG/package.json').name")
-          VERSION=$(node -p "require('./$PKG/package.json').version")
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "$NAME@$VERSION ($EVENT, $REF)"
-
-          PUBLISH=false
-          case "$EVENT" in
-            push)
-              [ "$REF_NAME" = "ledger-v$VERSION" ] || {
-                echo "::error::tag $REF_NAME does not match package.json version $VERSION (expected ledger-v$VERSION)"; exit 1; }
-              git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-              git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
-                echo "::error::tagged commit $GITHUB_SHA is not on main"; exit 1; }
-              PUBLISH=true ;;
-            workflow_dispatch)
-              [ "$REF" = "refs/heads/main" ] || {
-                echo "::error::dispatch only from main, not $REF"; exit 1; }
-              [ "$DRY_RUN" = "false" ] && PUBLISH=true ;;
-          esac
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "publishes: $PUBLISH"
-
-      - name: version not yet on npm
-        id: onnpm
-        env:
-          NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          if npm view "$NAME@$VERSION" version --userconfig /dev/null >/dev/null 2>&1; then
-            if [ "$EVENT" = "pull_request" ]; then
-              echo "::notice::$NAME@$VERSION is already on npm; bump the version before tagging."
-              echo "exists=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$NAME@$VERSION is already on npm"; exit 1
-            fi
-          else
-            echo "$NAME@$VERSION is not on npm yet"
-          fi
-
-      - name: no tool signature in README and docs
-        # A signature in a published package cannot be removed afterwards.
-        run: |
-          if grep -rniE "generated with|claude code|co-authored-by" "$PKG/README.md" "$PKG/docs"; then
-            echo "::error::published text carries a tool signature"; exit 1
-          fi
-          echo "clean"
-
-      - name: repository field matches this repo
-        # npm refuses a provenance publish whose package.json names another repo.
-        run: |
-          URL=$(node -p "const r=require('./$PKG/package.json').repository; (r && (r.url||r)) || ''")
-          echo "repository: $URL"
+          URL=$(node -p "const r=require('./packages/ledger/package.json').repository; (r && (r.url||r)) || ''")
           case "$URL" in
             *github.com/${GITHUB_REPOSITORY}|*github.com/${GITHUB_REPOSITORY}.git) ;;
-            *) echo "::error::package.json repository must point at github.com/${GITHUB_REPOSITORY}"; exit 1 ;;
+            *) echo "::error::package.json names $URL"; exit 1 ;;
           esac
 
-      - name: tests, and an install from the packed tarball
+      - name: build and test
         working-directory: packages/ledger
         run: |
+          # A signature in a published package cannot be removed afterwards.
+          if grep -rniE "generated with|claude code|co-authored-by" docs; then exit 1; fi
           npm ci --ignore-scripts --no-audit --no-fund
           node --test test/*.test.js
           node test/integration/pack-install.js
 
+      - name: pack, and install from the tarball
+        # The publish job uploads this file. It builds nothing itself, so no
+        # dependency runs next to the token that may publish.
+        env:
+          ENTRY: "@moltrust/ledger"
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          (cd "packages/ledger" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/dist")
+          cd "$(mktemp -d)"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/dist/*.tgz
+          node --input-type=module -e '
+            const m = Object.keys(await import(process.env.ENTRY));
+            if (!m.length) { console.error("empty module"); process.exit(1); }
+            console.log("loaded:", m.slice(0, 8).join(", "));
+            process.exit(0);'
+
       - name: npm publish --dry-run
-        if: steps.onnpm.outputs.exists != 'true'
-        working-directory: packages/ledger
-        run: npm publish --dry-run --access public --userconfig /dev/null
+        # npm refuses even a dry run over a published version.
+        if: steps.release.outputs.exists != 'true'
+        run: npm publish "$RUNNER_TEMP"/dist/*.tgz --dry-run --ignore-scripts --access public --userconfig /dev/null
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
 
   publish:
     name: publish (trusted publishing)
@@ -156,9 +156,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          persist-credentials: false
+          name: dist
+          path: dist
 
       # No registry-url here: that would write an .npmrc expecting
       # NODE_AUTH_TOKEN, and this job has no token by design.
@@ -166,12 +167,37 @@ jobs:
         with:
           node-version: "26"
 
+      - name: npm supports trusted publishing
+        run: |
+          V=$(npm --version); echo "npm $V"
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$V" || {
+            echo "::error::npm $V is older than 11.5.1 and cannot publish over OIDC"; exit 1; }
+
       - name: publish with provenance
-        working-directory: packages/ledger
-        run: npm publish --access public --provenance
+        run: npm publish ./dist/*.tgz --ignore-scripts --access public --provenance
+
+  tag:
+    name: set the tag
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/release-check
+        with:
+          mode: tag
+          package: "@moltrust/ledger"
+          version: ${{ needs.check.outputs.version }}
+          commit: ${{ needs.check.outputs.commit }}
+          tag: ${{ needs.check.outputs.tag }}
 
   verify:
-    name: install from an empty directory
+    name: install from the registry, provenance
     needs: [check, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -179,27 +205,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/npm_warte_auf_version.sh
-          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
 
-      - name: wait until the registry serves the version
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: bash scripts/npm_warte_auf_version.sh "$NAME" "$VERSION"
-
-      - name: install without any token
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: |
-          TMP=$(mktemp -d); cd "$TMP"; npm init -y >/dev/null
-          npm install --no-audit --no-fund --prefer-online "$NAME@$VERSION"
-          node -e "require(process.env.NAME); console.log('loaded')"
-          npx moltrust-ledger --help | head -3
+      - uses: ./.github/actions/release-verify
+        with:
+          registry: npm
+          name: "@moltrust/ledger"
+          version: ${{ needs.check.outputs.version }}
+          entry: "@moltrust/ledger"

@@ -22,17 +22,17 @@ def wf():
 
 def test_workflow_file_name_is_the_one_npm_trusts():
     assert WF.is_file()
-    assert "workflow npm-publish-mpp.yml" in wf()
+    assert "gh workflow run npm-publish-mpp.yml" in wf()
 
 
 def test_only_the_publish_job_gets_an_oidc_token():
     src = wf()
     assert src.count("id-token: write") == 1
-    publish = src.split("\n  publish:\n", 1)[1].split("\n  verify:\n", 1)[0]
+    publish = src.split("\n  publish:\n", 1)[1].split("\n  tag:\n", 1)[0]
     assert "id-token: write" in publish
     assert "environment: npm-publish" in publish
     assert "--provenance" in publish
-    assert "working-directory: packages/mpp" in publish
+    assert "npm publish ./dist/*.tgz" in publish
 
 
 def test_no_stored_token_is_read():
@@ -45,32 +45,24 @@ def test_no_stored_token_is_read():
 
 def test_checks():
     src = wf()
-    assert "  PKG: packages/mpp\n" in src
-    assert 'npm view "$NAME@$VERSION" version' in src
+    assert "path: packages/mpp\n" in src
     assert 'grep -niE "generated with|claude code|co-authored-by"' in src
-    assert "node --test packages/mpp/test/*.test.js" in src
-    assert "NPM_CONFIG_USERCONFIG: /dev/null" in src
+    assert "node --test test/*.test.js" in src
+    assert "uses: ./.github/actions/release-verify" in src
 
 
-def test_tag_must_match_version_and_be_on_main():
-    src = wf()
-    assert '"mpp-v*"' in src
-    assert '"mpp-v$VERSION"' in src
-    assert "merge-base --is-ancestor" in src
-    assert "refs/heads/main" in src
-
-
-def test_verify_waits_for_the_registry_before_installing():
-    verify = wf().split("\n  verify:\n", 1)[1]
-    warten = verify.index('bash scripts/npm_warte_auf_version.sh "$NAME" "$VERSION"')
-    install = verify.index("npm install --no-audit --no-fund --prefer-online")
-    assert warten < install
+def test_a_tag_publishes_nothing():
+    # Until 01.01.2027 the tag mpp-v<version> published without an approval.
+    head = wf().split("\njobs:", 1)[0]
+    assert "push:" not in head
+    assert "uses: ./.github/actions/release-check" in wf()
+    assert "tag-prefix: mpp-v" in wf()
 
 
 def test_actions_pinned_by_full_sha():
     for line in wf().splitlines():
         m = re.search(r"uses:\s*(\S+)", line)
-        if m:
+        if m and not m.group(1).startswith("./"):
             assert re.search(r"@[0-9a-f]{40}$", m.group(1)), line
 
 

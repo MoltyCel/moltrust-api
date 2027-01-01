@@ -286,19 +286,33 @@ def test_an_existing_tag_is_left_alone(world):
 # --- the workflows -------------------------------------------------------------
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-NEW = ["npm-publish-openclaw-plugin.yml", "pypi-publish-enforce.yml", "pypi-publish-x402.yml"]
+NEW = ["npm-publish-openclaw-plugin.yml", "pypi-publish-enforce.yml", "pypi-publish-x402.yml",
+       "npm-publish-mpp.yml", "npm-publish-x402.yml", "npm-publish-ledger.yml"]
 
 
 def test_every_publishing_workflow_asks_for_the_approval():
     assert guard.check(WORKFLOWS) == []
 
 
-def test_the_guard_finds_the_workflows_that_do_not():
-    # Finding probe: the three that published from a tag.
-    for name in guard.OPEN:
-        found = guard.findings((WORKFLOWS / name).read_text(encoding="utf-8"))
-        assert "publishes without the release-check action" in found
-        assert "starts from something other than workflow_dispatch" in found
+FROM_A_TAG = """
+on:
+  push:
+    tags: ["x402-v*"]
+jobs:
+  publish:
+    environment: npm-publish
+    permissions:
+      id-token: write
+    steps:
+      - run: npm publish --access public --provenance
+"""
+
+
+def test_the_guard_finds_a_workflow_that_publishes_from_a_tag():
+    # Finding probe: how mpp, x402 and ledger published until 01.01.2027.
+    found = guard.findings(FROM_A_TAG)
+    assert "publishes without the release-check action" in found
+    assert "starts from something other than workflow_dispatch" in found
 
 
 @pytest.mark.parametrize("name", NEW)
