@@ -3,8 +3,9 @@
 
     python3 scripts/check_post_evidence.py
 
-Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229 and TAGESPOST-SENSIBLE-MAERKTE-0101.
-For the invariant c-daily-post-needs-evidence. Five things, each a finding of its own:
+Ops TAGESPOST-QUALITAET-1227, MOLTGUARD-POST-REGEL-1229, TAGESPOST-SENSIBLE-MAERKTE-0101
+and TAGESPOST-MINDESTGEHALT-1231. For the invariant c-daily-post-needs-evidence. Six
+things, each a finding of its own:
 
   * a file that calls `social_drafts.offer` without standing in OFFERS, so a new
     program cannot put unchecked drafts before Lars unnoticed. The two daily
@@ -17,7 +18,9 @@ For the invariant c-daily-post-needs-evidence. Five things, each a finding of it
     plain reading of a market;
   * agents/moltguard.py does not ask agents/sensitive_markets.py or
     agents/event_report.py, the invasion of Iran is no sensitive market, a Bitcoin
-    market is one, or the sentences Lars dropped on 31 December pass.
+    market is one, or the sentences Lars dropped on 31 December pass;
+  * the specification retold on 31 December 2026 passes one of the three rules on
+    subject, title and source.
 
 The last line is `daily posts <n>, findings <m>`. Exit 0 when m is 0, else 1, and
 2 when a daily post is not found or the voice rules cannot be read.
@@ -45,6 +48,7 @@ OFFERS = {
     "agents/board_digest.py": "repeats the board, content_violations",
 }
 DRAFTS = REPO / "tests" / "fixtures" / "daily_post_drafts_20261227.json"
+RETOLD = REPO / "tests" / "fixtures" / "daily_post_draft_20261231.json"
 
 
 def _calls(path: Path, module: str, name: str = "offer") -> bool:
@@ -78,8 +82,8 @@ def passes(refresh: bool = False) -> bool:
     text = "MolTrust withholds the trust score of an agent with fewer than 3 endorsers."
     fact = {"f": post_evidence.Fact(text, "probe", lambda: None, True)}
     title = ("The trust score of an agent with fewer than 3 endorsers", ["f"])
-    lead = "The score of an agent needs 3 endorsers before it is shown to anybody who asks."
-    fact["g"] = post_evidence.Fact(lead, "probe", lambda: None)
+    lead = "Our check PROBE-17 found 12 agents that nobody had vouched for when it ran."
+    fact["g"] = post_evidence.Fact(lead, "probe", lambda: None, True, finding="PROBE-17")
     return not post_evidence.problems(title, [[(lead, ["g"]), (text, ["f"])]], fact, refresh=refresh)
 
 
@@ -118,6 +122,23 @@ def sensitive_findings() -> list[str]:
     return out
 
 
+def subject_findings() -> list[str]:
+    """The retold specification, each sentence its own fact: only the three rules can stop it."""
+    draft = json.loads(RETOLD.read_text(encoding="utf-8"))
+    facts: dict[str, post_evidence.Fact] = {}
+    text = []
+    for paragraph in draft["body"].split("\n\n"):
+        text.append([])
+        for s in voice_gate.sentences(paragraph):
+            key = f"s{len(facts)}"
+            facts[key] = post_evidence.Fact(s, draft["sources"][0], lambda: None, name="W3C data model")
+            text[-1].append((s, [key]))
+    found = post_evidence.problems((draft["title"], list(facts)), text, facts, refresh=False)
+    return [f"the retold specification of 31 December 2026 passes the rule on its {rule}"
+            for rule, sign in (("subject", "no subject"), ("title", "the title repeats"),
+                               ("source", "does not name its source")) if not any(sign in f for f in found)]
+
+
 def main() -> int:
     try:
         voice_gate.load_rules(refresh=False)
@@ -134,7 +155,7 @@ def main() -> int:
                  if not refused(n)]
     if not passes():
         findings.append("a sentence that is its own fact is refused")
-    findings += market_rule_findings() + sensitive_findings()
+    findings += market_rule_findings() + sensitive_findings() + subject_findings()
     for f in findings:
         print(f"FINDING {f}")
     print(f"daily posts {len(DAILY)}, findings {len(findings)}")

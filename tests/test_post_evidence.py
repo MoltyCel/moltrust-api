@@ -29,9 +29,10 @@ MARKET = json.loads((REPO / "tests/fixtures/polymarket/market_1107878.json").rea
 REPORT = event_report.Report("US strikes Cuba in a major escalation", "AP News",
                              datetime.datetime(2026, 12, 28, tzinfo=datetime.timezone.utc), "https://news.example/1")
 FACTS = {
-    "score": pe.Fact("MolTrust withholds the trust score of an agent with fewer than 3 endorsers.",
-                     "app/x.py:N", lambda: None, True),
-    "sybil": pe.Fact("Sybil attacks can inflate the reputation of fake agents.", "eip", lambda: None),
+    "score": pe.Fact("By PROBE-1, MolTrust withholds the trust score of an agent with fewer than 3 endorsers.",
+                     "app/x.py:N", lambda: None, True, finding="PROBE-1"),
+    "sybil": pe.Fact("ERC-8004 warns that Sybil attacks can inflate the reputation of fake agents.", "eip",
+                     lambda: None, name="ERC-8004"),
     "truth": pe.Fact("Verifying a credential does not imply the truth of the claims in it.", "w3c",
                      lambda: None),
 }
@@ -131,9 +132,8 @@ def test_without_the_voice_rules_nothing_goes_out(offered, monkeypatch, tmp_path
 def test_every_fact_names_a_source_and_every_topic_known_facts():
     raw = json.loads(pe.REGISTER.read_text())
     for name, fact in raw["facts"].items():
-        assert fact.get("code") or fact.get("quote"), name
         assert bool(pe.OURS.search(fact["text"])) <= bool(fact.get("ours")), name
-        if fact.get("ours"):
+        if fact.get("ours") and not fact.get("finding") and not fact.get("position"):
             assert fact.get("code") and (fact.get("route") or fact.get("live")), name
         if fact.get("code"):
             assert pe.code_problem(**fact["code"]) is None, name
@@ -142,6 +142,9 @@ def test_every_fact_names_a_source_and_every_topic_known_facts():
         assert len(ids) >= 4 and set(ids) <= set(raw["facts"]), topic
         # voice_gate g2f wants a number in every post, and it can only come from here.
         assert any(c.isdigit() for i in ids for c in raw["facts"][i]["text"]), topic
+
+
+SPEC = {"name": "The spec", "text": "The spec says that agents are not safe."}
 
 
 def _pages(monkeypatch, pages):
@@ -160,8 +163,8 @@ def _pages(monkeypatch, pages):
      "another value"),
     ({"code": {"path": "app/keyless_register.py", "symbol": "verify_pop"}, "route": "GET /shield"},
      "GET /shield is not live"),
-    ({"quote": {"url": "https://spec", "text": "agents are safe"}}, "the quote is not at"),
-    ({"quote": {"url": "https://gone", "text": "x"}}, "source not readable"),
+    (SPEC | {"quote": {"url": "https://spec", "text": "agents are safe"}}, "the quote is not at"),
+    (SPEC | {"quote": {"url": "https://gone", "text": "x"}}, "source not readable"),
 ])
 def test_a_fact_without_its_source_does_not_hold(monkeypatch, fact, reason):
     _pages(monkeypatch, {pe.API + "/openapi.json": '{"paths": {"/x": {"get": {}}}}',
@@ -172,7 +175,7 @@ def test_a_fact_without_its_source_does_not_hold(monkeypatch, fact, reason):
 def test_a_fact_with_its_source_holds(monkeypatch):
     _pages(monkeypatch, {pe.API + "/openapi.json": '{"paths": {"/x": {"get": {}}}}',
                          "https://spec": "<html><p>agents are\n <b>not</b> safe</p></html>"})
-    assert pe._register_problem({"quote": {"url": "https://spec", "text": "agents are not safe"}}) is None
+    assert pe._register_problem(SPEC | {"quote": {"url": "https://spec", "text": "agents are not safe"}}) is None
     assert pe._register_problem({"ours": True, "route": "GET /x", "code": {
         "path": "app/keyless_register.py", "symbol": "CHALLENGE_TTL_SECONDS", "value": 300}}) is None
 

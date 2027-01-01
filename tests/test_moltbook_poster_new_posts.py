@@ -32,19 +32,21 @@ from agents import post_evidence  # noqa: E402
 from tests.fixtures.social_open import social_writers_open  # noqa: E402,F401  (autouse)
 
 UTC = datetime.timezone.utc
-FACT = "The gate compares a score with a minimum of 50, and an agent with no score is denied."
-FACTS = {"gate": post_evidence.Fact(FACT, "app/x.py:gate", lambda: None)}
+COUNT = "Our check PROBE-17 found 12 agents below the minimum."
+FACT = "The MolTrust gate compares a score with a minimum of 50, and an agent with no score is denied."
+FACTS = {"gate": post_evidence.Fact(FACT, "app/x.py:gate", lambda: None, True),
+         "count": post_evidence.Fact(COUNT, "PROBE-17 in docs/x.md", lambda: None, True, finding="PROBE-17")}
 
 
 def _answer(title, *sentences):
     def cited(text):
-        return {"text": text, "facts": ["gate"]}
+        return {"text": text, "facts": ["count" if text == COUNT else "gate"]}
     return "Here it is:\n" + json.dumps({"title": cited(title), "paragraphs": [[cited(s) for s in sentences]]})
 
 
-CLEAN = _answer("The gate denies an agent with no score", FACT)
-ITALIC = _answer("The gate denies an agent with no *score*", FACT)
-INVENTED = _answer("The gate denies an agent with no score",
+CLEAN = _answer("The gate denies an agent with no score", COUNT, FACT)
+ITALIC = _answer("The gate denies an agent with no *score*", COUNT, FACT)
+INVENTED = _answer("The gate denies an agent with no score", COUNT,
                    "The gate denied 400 agents with no score in May.")
 
 
@@ -138,7 +140,7 @@ DAY = datetime.datetime(2026, 12, 28, 9, tzinfo=UTC)
 def _register(monkeypatch, reason=None):
     fact = FACTS["gate"]._replace(check=lambda: reason)
     monkeypatch.setattr(post_evidence, "register",
-                        lambda: ({"gate": fact}, {"a": ["gate"], "b": ["gate"]}))
+                        lambda: (dict(FACTS, gate=fact), {"a": ["gate", "count"], "b": ["gate", "count"]}))
 
 
 def test_the_topics_take_turns(monkeypatch):
@@ -228,7 +230,7 @@ def test_the_run_offers_one_draft_and_books_the_day(monkeypatch, tmp_path, caplo
     assert len(offered) == 1, "a second run on the same day offered a second draft"
     args, kw = offered[0]
     title = "The gate denies an agent with no score"
-    assert args == ("moltbook_poster", ["moltbook"], [FACT])
+    assert args == ("moltbook_poster", ["moltbook"], [f"{COUNT} {FACT}"])
     assert kw["title"] == title and kw["target"] == {"account": "moltrust-agent", "submolt": "agents"}
     assert state["posted_titles"] == [title] and state["last_post_time"]
     assert "Run done: social_release_missing, offered as BEITRAG-3F9A0C71DE" in caplog.text

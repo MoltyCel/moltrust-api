@@ -61,6 +61,16 @@ def test_the_dropped_draft_of_31_december_passing_is_a_finding(capsys, monkeypat
     assert f"FINDING the draft of 31 December 2026 passes {rule}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("function, rule", [
+    ("_subject_problems", "subject"), ("_title_problems", "title"), ("_source_problems", "source")])
+def test_a_retold_specification_passing_is_a_finding(capsys, monkeypatch, function, rule):
+    monkeypatch.setattr(post_evidence, function, lambda *a: [])
+    assert check.main() == 1
+    out = capsys.readouterr().out
+    assert f"FINDING the retold specification of 31 December 2026 passes the rule on its {rule}" in out
+    assert "daily posts 2, findings 1" in out
+
+
 def test_a_market_post_that_leaves_its_rules_is_a_finding(capsys, monkeypatch):
     real = check._calls
     monkeypatch.setattr(check, "_calls", lambda path, module, name="offer":

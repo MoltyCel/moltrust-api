@@ -2,10 +2,12 @@
   "facts": {
     "did-control": {
       "text": "The W3C DID specification says that a DID document can carry verification methods, and that a DID controller uses them to prove control of the DID.",
+      "name": "W3C DID specification",
       "quote": {"url": "https://www.w3.org/TR/did-core/", "text": "Each DID document can express cryptographic material, verification methods, or services, which provide a set of mechanisms enabling a DID controller to prove control of the DID."}
     },
     "did-parts": {
-      "text": "A DID is a text string of three parts: the did scheme, the name of the method and an identifier that belongs to the method.",
+      "text": "The W3C DID specification describes a DID as a text string of three parts: the did scheme, the name of the method and an identifier that belongs to the method.",
+      "name": "W3C DID specification",
       "quote": {"url": "https://www.w3.org/TR/did-core/", "text": "A DID is a simple text string consisting of three parts: 1) the did URI scheme identifier, 2) the identifier for the DID method, and 3) the DID method-specific identifier."}
     },
     "register-challenge": {
@@ -34,26 +36,32 @@
     },
     "vc-truth": {
       "text": "The W3C data model for verifiable credentials says that verifying a credential does not imply the truth of the claims in it.",
+      "name": "W3C data model",
       "quote": {"url": "https://www.w3.org/TR/vc-data-model-2.0/", "text": "Verifiability of a credential does not imply the truth of claims encoded therein."}
     },
     "vc-tamper": {
-      "text": "A verifiable credential is tamper-evident, and its authorship can be verified with cryptography.",
+      "text": "The W3C data model for verifiable credentials describes a credential that is tamper-evident, and its authorship can be verified with cryptography.",
+      "name": "W3C data model",
       "quote": {"url": "https://www.w3.org/TR/vc-data-model-2.0/", "text": "A tamper-evident credential whose authorship can be cryptographically verified."}
     },
     "vc-direct-trust": {
-      "text": "In this data model a verifier decides directly whether it trusts an issuer, and trust does not pass on from one issuer to the next.",
+      "text": "In the W3C data model for verifiable credentials a verifier decides directly whether it trusts an issuer, and trust does not pass on from one issuer to the next.",
+      "name": "W3C data model",
       "quote": {"url": "https://www.w3.org/TR/vc-data-model-2.0/", "text": "The data model detailed in this specification does not imply a transitive trust model, such as that provided by more traditional Certificate Authority trust models. In the Verifiable Credentials Data Model, a verifier either directly trusts or does not trust an issuer."}
     },
     "sybil-8004": {
       "text": "The ERC-8004 specification warns that Sybil attacks can inflate the reputation of fake agents.",
+      "name": "ERC-8004",
       "quote": {"url": "https://eips.ethereum.org/EIPS/eip-8004", "text": "Sybil attacks are possible, inflating the reputation of fake agents."}
     },
     "registration-8004": {
       "text": "ERC-8004 ensures with cryptography that a registration file corresponds to the agent on the chain.",
+      "name": "ERC-8004",
       "quote": {"url": "https://eips.ethereum.org/EIPS/eip-8004", "text": "While this ERC cryptographically ensures the registration file corresponds to the on-chain agent, it cannot cryptographically guarantee that advertised capabilities are functional and non-malicious."}
     },
     "capabilities-8004": {
       "text": "ERC-8004 cannot guarantee that the advertised capabilities of an agent are functional and non-malicious.",
+      "name": "ERC-8004",
       "quote": {"url": "https://eips.ethereum.org/EIPS/eip-8004", "text": "While this ERC cryptographically ensures the registration file corresponds to the on-chain agent, it cannot cryptographically guarantee that advertised capabilities are functional and non-malicious."}
     },
     "score-withheld": {
@@ -69,7 +77,7 @@
       "route": "GET /trust/gate/{did}"
     },
     "gate-minimum": {
-      "text": "The gate compares a score with a minimum of 50 out of 100, and the caller can set another minimum.",
+      "text": "The MolTrust gate compares a score with a minimum of 50 out of 100, and the caller can set another minimum.",
       "ours": true,
       "code": {"path": "app/main.py", "symbol": "trust_gate"},
       "route": "GET /trust/gate/{did}"
@@ -99,15 +107,18 @@
       "route": "POST /vc/ipr/verify"
     },
     "log-append": {
-      "text": "Certificate Transparency uses Merkle trees to prove that a log contains everything an earlier state of it contained.",
+      "text": "RFC 9162 says that Certificate Transparency uses Merkle trees to prove that a log contains everything an earlier state of it contained.",
+      "name": "RFC 9162",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "Merkle Trees, which can be used to efficiently prove that any particular instance of the log is a superset of any particular previous instance"}
     },
     "log-limit": {
-      "text": "The logs of Certificate Transparency do not prevent a wrongly issued certificate by themselves.",
+      "text": "RFC 9162 says that the logs of Certificate Transparency do not prevent a wrongly issued certificate by themselves.",
+      "name": "RFC 9162",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "The logs do not themselves prevent misissuance, but they ensure that interested parties (particularly those named in certificates) can detect such misissuance."}
     },
     "log-detect": {
-      "text": "The logs of Certificate Transparency let the parties named in a certificate detect that it was wrongly issued.",
+      "text": "RFC 9162 says that the logs of Certificate Transparency let the parties named in a certificate detect that it was wrongly issued.",
+      "name": "RFC 9162",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc9162.txt", "text": "The logs do not themselves prevent misissuance, but they ensure that interested parties (particularly those named in certificates) can detect such misissuance."}
     },
     "chain-links": {
@@ -141,11 +152,13 @@
       "route": "POST /credentials/verify-chain"
     },
     "eddsa-size": {
-      "text": "An Ed25519 public key has 32 bytes and an Ed25519 signature has 64 bytes.",
+      "text": "RFC 8032 gives an Ed25519 public key 32 bytes and an Ed25519 signature 64 bytes.",
+      "name": "RFC 8032",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc8032.txt", "text": "EdDSA uses small public keys (32 or 57 bytes) and signatures (64 or 114 bytes) for Ed25519 and Ed448, respectively;"}
     },
     "eddsa-deterministic": {
       "text": "EdDSA signatures are deterministic, and RFC 8032 says that this protects against attacks that arise from signing with bad randomness.",
+      "name": "RFC 8032",
       "quote": {"url": "https://www.rfc-editor.org/rfc/rfc8032.txt", "text": "EdDSA signatures are deterministic. This protects against attacks arising from signing with bad randomness;"}
     }
   },

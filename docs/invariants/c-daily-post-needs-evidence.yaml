@@ -35,3 +35,7 @@ herkunft: >
   are about war, attacks, deaths or health, that it looks for a dated report there,
   and that a question to the readers and an open cause are refused next to them.
   Tests: tests/test_moltguard_sensitive_markets.py.
+  Since ops TAGESPOST-MINDESTGEHALT-1231 (Lars 31.12.2026, draft BEITRAG-EAB0C82B36,
+  which held in every sentence and only retold a W3C specification) it also runs that
+  draft through the three rules on subject, title and source, each on its own.
+  Tests: tests/test_daily_post_subject.py.
