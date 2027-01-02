@@ -69,7 +69,7 @@ def ask(stage: str) -> str:
     answer = _post(f"http://{where[1]}:{where[2]}/v1/messages",
                    {"content-type": "application/json", "anthropic-version": "2023-06-01",
                     "x-litellm-api-key": _secret(GATEWAY / ".env", "LITELLM_MASTER_KEY")},
-                   {"model": stage, "max_tokens": 600,
+                   {"model": stage, "max_tokens": 2000,
                     "messages": [{"role": "user", "content": "Antworte nur mit dem Wort bereit."}]}, 240)
     if not any(part.get("text", "").strip() for part in answer.get("content") or []):
         raise LookupError("answer without text")
