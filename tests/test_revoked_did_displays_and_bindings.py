@@ -145,7 +145,7 @@ async def _provider(agents, settled=20):
                   "VALUES ($1, $2, $3::jsonb, now(), $4, '2026-01-01T00:00:00Z', $5::jsonb, true, now())",
                   did, f"test:{i}-{uuid.uuid4().hex[:8]}",
                   json.dumps({"outcome": "home_win", "confidence": 0.9}), secrets.token_hex(32),
-                  json.dumps({"source": "api-football", "kickoff": "2026-01-02T00:00:00Z"}))
+                  json.dumps({"source": "api-football", "kickoff": "2026-01-02T00:00:00Z", "fixture_id": i}))
     return did, pid
 
 

@@ -6,7 +6,15 @@ the public signal track record and leaderboard only if
   1. the result oracle settled it (source "api-football", ops TRUST-RING-1207,
      kta1kri 07.12.2026), and
   2. it was committed before the kickoff of the game the oracle settled it
-     against (ops PRED-DATE-1216, kta1kri 16.12.2026).
+     against (ops PRED-DATE-1216, kta1kri 16.12.2026), and
+  3. it is the first one the agent committed for that game (ops
+     DEFEKT-API-0102, kta1kri 02.01.2027). One game has several event_ids:
+     epl and premier-league name the same league, 20261224 and 2026-12-24 the
+     same day. Whoever commits all three outcomes is always right once.
+
+An owner cannot take a prediction out of this count either: PATCH
+/sports/predictions/settle/{hash} refuses an event the oracle settles
+(app/settlement.py oracle_event).
 
 Before 16.12.2026 the commit route checked only that event_start lay in the
 future. The oracle never reads event_start: it reads the date out of event_id,
@@ -21,12 +29,13 @@ Three guards, each on its own path:
   settlement  kickoff_verdict: the kickoff of the settled game must lie after
               created_at; otherwise the row is closed with "invalid" in the
               outcome and no correct value.
-  queries     COUNTED_SQL: oracle source, not invalid, and a stored kickoff
-              after created_at. The bonus and every public signal query use it.
+  queries     COUNTED_SQL: oracle source, not invalid, a stored kickoff after
+              created_at, and no earlier row of the agent for the same
+              fixture_id. The bonus and every public signal query use it.
 
-A row without a stored kickoff does not count. That covers the rows the oracle
-settled before the kickoff was recorded; on 16.12.2026 there were none in
-production (15 rows, 5 settled, all through the manual route).
+A row without a stored kickoff or fixture_id does not count. That covers the
+rows the oracle settled before the kickoff was recorded; on 16.12.2026 there
+were none in production (15 rows, 5 settled, all through the manual route).
 """
 from __future__ import annotations
 
@@ -34,22 +43,33 @@ import datetime
 import re
 
 # The result oracle that run_settlement_cycle reads. PATCH
-# /sports/predictions/settle/{hash} lets the owner settle with a result from
-# the request body (source "manual"); such a row stays in the owner's history
-# and counts for nothing.
+# /sports/predictions/settle/{hash} lets the owner settle an event the oracle
+# does not settle, with a result from the request body (source "manual"); such a
+# row stays in the owner's history and counts for nothing.
 ORACLE_SETTLEMENT_SOURCES = ("api-football",)
 
 _SOURCES_SQL = ", ".join("'" + s.replace("'", "''") + "'" for s in ORACLE_SETTLEMENT_SOURCES)
 
 
 def counted_sql(alias: str = "") -> str:
-    """SQL predicate: this sports_predictions row counts. ``alias`` is the table alias, if any."""
-    p = f"{alias}." if alias else ""
+    """SQL predicate: this sports_predictions row counts. ``alias`` is the table alias, if any.
+
+    Every column is qualified: inside the subquery a bare name would mean the
+    earlier row.
+    """
+    p = alias or "sports_predictions"
     return (
-        f"({p}settled_at IS NOT NULL"
-        f" AND {p}outcome->>'source' IN ({_SOURCES_SQL})"
-        f" AND NOT ({p}outcome ? 'invalid')"
-        f" AND ({p}outcome->>'kickoff')::timestamptz > {p}created_at)"
+        f"({p}.settled_at IS NOT NULL"
+        f" AND {p}.outcome->>'source' IN ({_SOURCES_SQL})"
+        f" AND NOT ({p}.outcome ? 'invalid')"
+        f" AND ({p}.outcome->>'kickoff')::timestamptz > {p}.created_at"
+        f" AND {p}.outcome->>'fixture_id' IS NOT NULL"
+        f" AND NOT EXISTS (SELECT 1 FROM sports_predictions earlier"
+        f" WHERE earlier.agent_did = {p}.agent_did"
+        f" AND earlier.outcome->>'source' IN ({_SOURCES_SQL})"
+        f" AND earlier.outcome->>'fixture_id' = {p}.outcome->>'fixture_id'"
+        # alias is a literal at every call site, the sources are a module constant
+        f" AND (earlier.created_at, earlier.id) < ({p}.created_at, {p}.id)))"  # nosec B608
     )
 
 

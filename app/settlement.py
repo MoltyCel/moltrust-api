@@ -77,6 +77,29 @@ def _parse_event_id(event_id: str) -> dict | None:
     }
 
 
+# The oracle knows football only. "world-cup" or "euro" also name competitions of
+# other sports, and those events are settled by hand.
+ORACLE_SPORTS = ("football", "soccer")
+
+
+def oracle_event(event_id: str) -> dict | None:
+    """The parsed event if the oracle settles it, else None.
+
+    One answer for both sides (ops DEFEKT-API-0102, kta1kri 02.01.2027):
+    fetch_result asks API-Football for these events only, and PATCH
+    /sports/predictions/settle/{hash} refuses them. Were the two to differ, an
+    owner could close a lost prediction before the oracle counts it.
+    """
+    parsed = _parse_event_id(event_id)
+    if not parsed or parsed["sport"] not in ORACLE_SPORTS or not parsed["league_id"]:
+        return None
+    try:
+        datetime.date.fromisoformat(parsed["date"])
+    except ValueError:
+        return None
+    return parsed
+
+
 def _fuzzy_match(name: str, candidates: list[str], threshold: float = 0.55) -> str | None:
     """Fuzzy match a team name against candidates."""
     name_lower = name.lower().replace("-", " ").replace("_", " ")
@@ -108,41 +131,36 @@ def _fixture_kickoff(fixture: dict) -> str | None:
 
 async def fetch_result(event_id: str) -> dict | None:
     """Fetch match result from API-Football for a given event_id."""
-    # Check for polymarket prefix — no auto-settlement
-    if event_id.startswith("polymarket:"):
+    parsed = oracle_event(event_id)
+    if not parsed:
+        logger.info(f"Not an event the oracle settles: {event_id}")
         return None
 
     if not APIFOOTBALL_KEY:
         logger.warning("APIFOOTBALL_KEY not set, skipping fetch_result")
         return None
 
-    parsed = _parse_event_id(event_id)
-    if not parsed:
-        logger.warning(f"Cannot parse event_id: {event_id}")
-        return None
-
-    if not parsed["league_id"]:
-        logger.warning(f"Unknown league: {parsed['competition']}")
-        return None
-
+    # A season is named after the year it starts in: a league game of January
+    # 2020 is season 2019 (example in the API-Football documentation), a
+    # calendar-year league or a tournament carries the year itself.
+    year = int(parsed["date"][:4])
+    fixtures = []
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{APIFOOTBALL_BASE}/fixtures",
-                headers={"x-apisports-key": APIFOOTBALL_KEY},
-                params={
-                    "league": parsed["league_id"],
-                    "date": parsed["date"],
-                    "season": int(parsed["date"][:4]),
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
+            for season in (year, year - 1):
+                resp = await client.get(
+                    f"{APIFOOTBALL_BASE}/fixtures",
+                    headers={"x-apisports-key": APIFOOTBALL_KEY},
+                    params={"league": parsed["league_id"], "date": parsed["date"], "season": season},
+                )
+                resp.raise_for_status()
+                fixtures = resp.json().get("response", [])
+                if fixtures:
+                    break
     except Exception as e:
         logger.error(f"API-Football request failed: {e}")
         return None
 
-    fixtures = data.get("response", [])
     if not fixtures:
         logger.info(f"No fixtures found for {event_id}")
         return None
