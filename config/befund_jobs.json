@@ -8,6 +8,9 @@
     {"muster": "c-webroot-write-watch-runs", "job": "WRW-2",
      "seit": "2026-10-21", "notiz": "Lebenszeichen der Web-Root-Wache"},
     {"muster": "c-radar-reading-list-only", "job": "RADAR-LOG",
-     "seit": "2026-10-24", "notiz": "Die Pruefung liest nur das aktuelle Log; nach einer Rotation fehlt ihr der Morgenlauf"}
+     "seit": "2026-10-24", "notiz": "Die Pruefung liest nur das aktuelle Log; nach einer Rotation fehlt ihr der Morgenlauf"},
+    {"muster": "c-failover-credit", "job": "CLAUDE-ERSATZ-0102",
+     "seit": "2027-01-02", "notiz": "Ohne Guthaben antwortet das externe Ersatzmodell nicht",
+     "lars": "Guthaben bei Kimi aufladen: https://platform.kimi.ai/console/recharge"}
   ]
 }

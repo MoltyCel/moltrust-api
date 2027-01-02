@@ -1,0 +1,23 @@
+id: c-failover-credit
+titel: Das Guthaben für das externe Ersatzmodell reicht
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  timeout: 60
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_failover.py credit
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  02.01.2027 (ops CLAUDE-ERSATZ-0102). The provider of the first replacement model
+  refuses every request once the prepaid balance is used up. Only Lars can top it
+  up, so this finding is the one of the two failover checks that names a step for
+  him (config/befund_jobs.json). Below 2 USD it reports. Trigger and silence:
+  tests/test_check_failover.py.

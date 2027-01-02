@@ -1,0 +1,26 @@
+id: c-failover-answers
+titel: Fällt Claude aus, antwortet ein Ersatzmodell, geprobt in den letzten 24 Stunden
+kategorie: "C"
+tempo: hourly
+abfrage:
+  art: shell
+  # Two requests of up to 240 s each, and only when a stage is due.
+  timeout: 540
+  wert: |
+    cd /home/moltstack/moltstack || exit 2
+    ./venv/bin/python scripts/check_failover.py stages
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: warn
+autofix: none
+deckel: 0
+herkunft: >
+  02.01.2027 (ops CLAUDE-ERSATZ-0102). The gateway that replaces Claude during an
+  outage was set up on 01.11.2026 and its job closed on 12.12.2026 without a proof
+  that a replacement ever answers. In between the list of Claude models it accepts
+  went out of date, and nothing said so. A chain nobody rehearses is found broken
+  on the day it is needed. This check rehearses each stage twice a day, for its own
+  request only, and reports a stage that has not answered for more than 24 hours.
+  Trigger and silence: tests/test_check_failover.py.
