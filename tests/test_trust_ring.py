@@ -207,9 +207,10 @@ async def test_oracle_settled_agent_keeps_bonus(async_client, ring_env, monkeypa
         if event_id not in events:
             return None  # leave every other row alone
         # The game kicks off after the commit (ops PRED-DATE-1216): only then
-        # does an oracle-settled row count.
+        # does an oracle-settled row count. Each event is a game of its own: of
+        # several picks for one game only the first counts (ops DEFEKT-API-0102).
         return {"result": "home_win", "score": "2:1", "finished": True,
-                "fixture_id": 4711, "status": "FT",
+                "fixture_id": 4711 + sorted(events).index(event_id), "status": "FT",
                 "kickoff": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     monkeypatch.setattr(settlement, "fetch_result", _fake_fetch)
     summary = await settlement.run_settlement_cycle(db_pool)

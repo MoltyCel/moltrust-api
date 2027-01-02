@@ -67,7 +67,7 @@ from app.revocation import (
 )
 # Every CAEP event goes through app/caep.py, which sets expires_at.
 from app.caep import emit_caep_event_logged, ensure_event_types as _ensure_event_types
-from app.settlement import run_settlement_cycle, settle_prediction as _settle_prediction_fn
+from app.settlement import oracle_event, run_settlement_cycle, settle_prediction as _settle_prediction_fn
 from app.signals import (
     ensure_signal_table, generate_provider_id, compute_credential_hash,
     insert_provider, get_provider_by_id, get_provider_by_did,
@@ -8946,9 +8946,11 @@ async def sports_predict_settle_admin(request: Request,
                                        commitment_hash: str = Path(max_length=64),
                                        body: ManualSettleRequest = None,
                                        x_api_key: str = Depends(verify_api_key)):
-    """Owner endpoint: settle the caller's own prediction by hand (polymarket or
-    manual events; run_settlement_cycle skips polymarket). Despite the
-    function name this is not admin-only: the caller must own the prediction.
+    """Owner endpoint: settle the caller's own prediction by hand, for events the
+    result oracle does not settle (Polymarket, other sports). Football events
+    with a date and a supported league are settled by the oracle only and
+    answer 409 here. Despite the function name this is not admin-only: the
+    caller must own the prediction.
     The result comes from the request and is stored with source "manual". It
     shows in the owner's history and does not count toward the trust score:
     compute_prediction_accuracy_bonus counts oracle-settled rows only
@@ -8969,7 +8971,7 @@ async def sports_predict_settle_admin(request: Request,
 
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT agent_did, settled_at FROM sports_predictions WHERE commitment_hash = $1",
+            "SELECT agent_did, event_id, settled_at FROM sports_predictions WHERE commitment_hash = $1",
             commitment_hash,
         )
         if not row:
@@ -8980,6 +8982,11 @@ async def sports_predict_settle_admin(request: Request,
             raise HTTPException(403, "Not authorized to settle this prediction")
         if row["settled_at"] is not None:
             raise HTTPException(409, "Already settled")
+        # A row closed by hand does not count. If the owner could close one the
+        # oracle will settle, a lost prediction would vanish from the record
+        # (ops DEFEKT-API-0102, kta1kri 02.01.2027).
+        if oracle_event(row["event_id"]):
+            raise HTTPException(409, "This event is settled by the result oracle and cannot be settled by hand")
 
         ok = await _settle_prediction_fn(conn, commitment_hash, result_data)
 

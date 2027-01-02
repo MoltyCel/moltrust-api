@@ -1,0 +1,32 @@
+id: c-prediction-record-complete
+titel: No agent chooses which of its football predictions count
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: shell
+  # The last line is the number of findings, the lines before name them by row
+  # id. Reads only.
+  wert: |
+    cd /home/moltstack/moltstack && \
+    ./venv/bin/python scripts/check_prediction_record.py
+erwartung:
+  operator: eq
+  wert: 0
+detail_aus_wert: true
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  02.01.2027, reported by kta1kri (ops DEFEKT-API-0102), checked against
+  b9768a10. Since 7.12.2026 only predictions settled by the result oracle count
+  toward the prediction bonus and the public track record. PATCH
+  /sports/predictions/settle/{hash} still closed any open prediction of the
+  caller, football included, and a row closed by hand does not count: whoever
+  closed the lost ones before the oracle came by had a 100 % record. Second way:
+  one game has several event_ids (epl and premier-league, 20261224 and
+  2026-12-24), so an agent could commit all three outcomes. Since then the route
+  answers 409 for every event the oracle settles (app/settlement.py
+  oracle_event, the same function decides what the oracle asks for), and of
+  several predictions of one agent for one fixture_id only the first committed
+  counts (app/prediction_count.COUNTED_SQL). Behaviour per route:
+  tests/test_prediction_record_complete.py, in the whole-suite CI job.
