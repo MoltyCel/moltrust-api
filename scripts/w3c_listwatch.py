@@ -982,10 +982,11 @@ def finish(state, old_ids, handover, indexes):
         return 1
     save_state(state)
     entries = {lst: {mon: v[0] for mon, v in months.items()} for lst, months in indexes.items()}
-    rc = read_new(con, now, entries)
-    # After the reader and whatever its outcome: the radar judges threads from
-    # the stored posts and has a pending list of its own.
-    return max(rc, thread_radar(con, now, entries)) if now.hour < 18 else rc
+    # The radar first: both share the cap of the day. On 02.01.2027 the drafts had
+    # used it up, and eight threads and the weekly proposals fell out. A thread
+    # costs under a cent, and a draft that no longer fits stays a candidate.
+    rc = thread_radar(con, now, entries) if now.hour < 18 else 0
+    return max(rc, read_new(con, now, entries))
 
 
 def half_year(now):
