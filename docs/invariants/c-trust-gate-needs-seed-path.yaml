@@ -1,0 +1,48 @@
+id: c-trust-gate-needs-seed-path
+titel: No agent at score 50 or above lacks an endorsement path from a seed
+kategorie: "C"
+tempo: daily
+abfrage:
+  art: sql
+  # An agent counts when it holds a cached score in force of at least 50 (the
+  # gate default), is no seed, and cannot be reached from any seed along
+  # endorsement edges that were valid when the score was computed. Whatever
+  # shape its endorsements have (ring, layers, both), the trust in them started
+  # nowhere. The walk has no hop limit.
+  # Without a seed the endorsements give 6 points (weight 0.1 for an endorser
+  # without a score), and an agent can earn at most 50 on its own: records 12,
+  # wallet 20, predictions 10, class 5, credentials 3. An agent with nearly all
+  # of them would be a hit without a defect.
+  # The count ends in ';', so "=0;" cannot match "=05;".
+  wert: |
+    SELECT 'gate-score-without-seed-path=' || count(*) || ';'
+      FROM trust_score_cache c
+     WHERE c.score >= 50
+       AND c.cache_valid_until > now()
+       AND NOT EXISTS (SELECT 1 FROM swarm_seeds s WHERE s.did = c.did)
+       AND c.did NOT IN (
+             WITH RECURSIVE down(did) AS (
+                 SELECT e.endorsed_did FROM endorsements e
+                   JOIN swarm_seeds s ON s.did = e.endorser_did
+                  WHERE e.expires_at > now() - interval '1 hour'
+                 UNION
+                 SELECT e.endorsed_did FROM endorsements e
+                   JOIN down ON e.endorser_did = down.did
+                  WHERE e.expires_at > now() - interval '1 hour')
+             SELECT did FROM down);
+erwartung:
+  operator: contains
+  wert: "gate-score-without-seed-path=0;"
+schweregrad: fail
+autofix: none
+deckel: 0
+herkunft: >
+  02.01.2027, reported by kta1kri (ops DEFEKT-TRUST-0102, against 9f4af5b) and
+  reproduced on a test database: test agents that endorse each other in layers,
+  without a cycle and without an endorsement from anybody else, passed
+  /trust/gate at min_score=50. An endorser counted with
+  its whole score, the points it had earned on its own included, so every layer
+  added a part of them again. c-trust-ring-any-length looks at components with a
+  cycle and returned 0. Fixed by letting an endorser pass on only the trust it
+  received (endorsing_score in app/swarm/trust_score.py). The layers are the
+  standing test tests/test_trust_layers.py in the whole-suite CI job.

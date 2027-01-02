@@ -287,7 +287,7 @@ async def get_methodology():
             "clamped": "[0, 100]",
             "parameters": {
                 "alpha": {"value": 0.6, "meaning": "Weight on direct endorsements from verified agents"},
-                "beta": {"value": 0.3, "meaning": "Weight on propagated trust through endorsement graph (endorser scores)"},
+                "beta": {"value": 0.3, "meaning": "Weight on propagated trust through endorsement graph (endorser scores without the points an endorser earned on its own: interaction, prediction, wallet, credential and agent class)"},
                 "gamma": {"value": 0.1, "meaning": "Bonus for endorsements spanning multiple verticals (max 30 points from min(unique_verticals * 10, 30))"},
             },
             "bonus_components": {

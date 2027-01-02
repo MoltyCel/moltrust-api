@@ -40,10 +40,12 @@ Limits, stated so nobody reads more into this:
 - An attacker holding all keys of a ring can record the mutual proofs. The
   proof shows that both keys took part, not that two independent operators
   did. What stops a ring at the gate is item 1, not the proof.
-- An endorser outside the component counts with its full score. A tree of
-  attacker identities without a cycle is not a ring and not caught here; its
-  leaves need three endorsers each and get the bootstrap weight from the
-  bottom up.
+- Agents that endorse each other in layers, without a cycle, are not a ring and
+  not caught here. An endorser used to pass on the points it had earned on its
+  own, and every layer added to them (ops DEFEKT-TRUST-0102, kta1kri
+  02.01.2027). trust_score.endorsing_score leaves those points out, so layers
+  without a seed below them stay at the bootstrap weight
+  (tests/test_trust_layers.py).
 - Not resistant against a well-funded attacker with diverse, long-lived
   identities that are endorsed by agents outside the attacker's control.
 """
