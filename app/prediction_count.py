@@ -68,8 +68,9 @@ def counted_sql(alias: str = "") -> str:
         f" WHERE earlier.agent_did = {p}.agent_did"
         f" AND earlier.outcome->>'source' IN ({_SOURCES_SQL})"
         f" AND earlier.outcome->>'fixture_id' = {p}.outcome->>'fixture_id'"
-        f" AND (earlier.created_at, earlier.id) < ({p}.created_at, {p}.id)))"
-    )  # nosec B608 - alias is a literal at every call site, the sources are a module constant
+        # alias is a literal at every call site, the sources are a module constant
+        f" AND (earlier.created_at, earlier.id) < ({p}.created_at, {p}.id)))"  # nosec B608
+    )
 
 
 COUNTED_SQL = counted_sql()
