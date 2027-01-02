@@ -165,10 +165,10 @@ async def endorsing_score(
     its score is withheld, or at MAX_RECURSION_DEPTH.
 
     Why (ops DEFEKT-TRUST-0102, kta1kri 02.01.2027): with those points in it,
-    every layer of agents added a part of them again, and 13 agents without a
-    cycle and without one endorsement from anybody else reached 55.9. Without
-    them a layer passes on at most ALPHA + BETA = 0.9 of what it received, so
-    a high score needs trust that starts at a seed.
+    every layer of agents added a part of them again, without a cycle and
+    without an endorsement from anybody else (tests/test_trust_layers.py).
+    Without them a layer passes on at most ALPHA + BETA = 0.9 of what it
+    received, so a high score needs trust that starts at a seed.
     """
     if depth >= MAX_RECURSION_DEPTH:
         return None

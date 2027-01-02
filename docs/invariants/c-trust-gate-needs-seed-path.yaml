@@ -37,10 +37,10 @@ schweregrad: fail
 autofix: none
 deckel: 0
 herkunft: >
-  02.01.2027, reported by kta1kri (ops DEFEKT-TRUST-0102, against 9f4af5b). 13
-  agents endorsed each other in layers of three, without a cycle and without an
-  endorsement from anybody else, and the top one passed /trust/gate at
-  min_score=50 (withheld / 21.0 / 33.9 / 45.5 / 55.9). An endorser counted with
+  02.01.2027, reported by kta1kri (ops DEFEKT-TRUST-0102, against 9f4af5b) and
+  reproduced on a test database: test agents that endorse each other in layers,
+  without a cycle and without an endorsement from anybody else, passed
+  /trust/gate at min_score=50. An endorser counted with
   its whole score, the points it had earned on its own included, so every layer
   added a part of them again. c-trust-ring-any-length looks at components with a
   cycle and returned 0. Fixed by letting an endorser pass on only the trust it

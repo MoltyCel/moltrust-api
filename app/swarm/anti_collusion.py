@@ -41,11 +41,11 @@ Limits, stated so nobody reads more into this:
   proof shows that both keys took part, not that two independent operators
   did. What stops a ring at the gate is item 1, not the proof.
 - Agents that endorse each other in layers, without a cycle, are not a ring and
-  not caught here. Until ops DEFEKT-TRUST-0102 (kta1kri 02.01.2027) 13 of them
-  passed the gate at 50, because an endorser passed on the points it had earned
-  on its own and every layer added to them. trust_score.endorsing_score leaves
-  those points out, so layers without a seed below them stay at the bootstrap
-  weight (tests/test_trust_layers.py).
+  not caught here. An endorser used to pass on the points it had earned on its
+  own, and every layer added to them (ops DEFEKT-TRUST-0102, kta1kri
+  02.01.2027). trust_score.endorsing_score leaves those points out, so layers
+  without a seed below them stay at the bootstrap weight
+  (tests/test_trust_layers.py).
 - Not resistant against a well-funded attacker with diverse, long-lived
   identities that are endorsed by agents outside the attacker's control.
 """
