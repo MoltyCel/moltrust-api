@@ -34,6 +34,8 @@ def _offline(monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         day = datetime.date.fromisoformat(request.url.params["date"])
+        if day.month < 7 and request.url.params["season"] != str(day.year - 1):
+            return httpx.Response(200, json={"response": []})  # a spring game belongs to last year's season
         ko = datetime.datetime(day.year, day.month, day.day, 15, tzinfo=UTC)
         return httpx.Response(200, json={"response": [{
             "fixture": {"id": int(day.strftime("%Y%m%d")), "date": ko.isoformat(),

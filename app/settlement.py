@@ -140,24 +140,27 @@ async def fetch_result(event_id: str) -> dict | None:
         logger.warning("APIFOOTBALL_KEY not set, skipping fetch_result")
         return None
 
+    # A season is named after the year it starts in: a league game of January
+    # 2020 is season 2019 (example in the API-Football documentation), a
+    # calendar-year league or a tournament carries the year itself.
+    year = int(parsed["date"][:4])
+    fixtures = []
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{APIFOOTBALL_BASE}/fixtures",
-                headers={"x-apisports-key": APIFOOTBALL_KEY},
-                params={
-                    "league": parsed["league_id"],
-                    "date": parsed["date"],
-                    "season": int(parsed["date"][:4]),
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
+            for season in (year, year - 1):
+                resp = await client.get(
+                    f"{APIFOOTBALL_BASE}/fixtures",
+                    headers={"x-apisports-key": APIFOOTBALL_KEY},
+                    params={"league": parsed["league_id"], "date": parsed["date"], "season": season},
+                )
+                resp.raise_for_status()
+                fixtures = resp.json().get("response", [])
+                if fixtures:
+                    break
     except Exception as e:
         logger.error(f"API-Football request failed: {e}")
         return None
 
-    fixtures = data.get("response", [])
     if not fixtures:
         logger.info(f"No fixtures found for {event_id}")
         return None
