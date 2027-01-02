@@ -31,7 +31,8 @@ API facts: GitHub REST, read 31.12.2026: GET /repos/{owner}/{repo} (license,
 private), /repos/{owner}/{repo}/tags (per_page at most 100) in
 docs.github.com/en/rest/repos/repos, /repos/{owner}/{repo}/commits/{ref} with a
 SHA, branch or tag in docs.github.com/en/rest/commits/commits, both
-?apiVersion=2022-11-28.
+?apiVersion=2022-11-28. Read 02.01.2027: GET /repos/{owner}/{repo}/contents/{path}
+in docs.github.com/en/rest/repos/contents, a list for a directory.
 """
 from __future__ import annotations
 
@@ -59,10 +60,13 @@ LAUFEN, VEKTOREN, TEXT, BEOBACHTEN = EMPFEHLUNGEN = (
     "Textvorschlag", "nur beobachten")
 LINK_ARTEN = {"faelle": "Fälle", "pruefprogramm": "Prüfprogramm", "code": "Code", "text": "Text"}
 
+OHNE_KENNUNG = "Lizenzdatei ohne Standardkennung"
+
 LINKS_MAX = 30
 VORSCHLAEGE_MAX = 3
 WOCHE_LARS_ZEICHEN = 60_000
 WOCHE_FADEN_TAGE = 28
+WOCHE_STUNDEN = 156         # six and a half days: the run of the same weekday, even some minutes early
 AKTUELL_STUNDEN = 26        # older than this, the mail digest names list mail itself again
 ABLAGE_REPO = "MoltyCel/moltrust-security"
 ABLAGE_WURZEL = "ops/faden-radar/berichte/"
@@ -178,7 +182,14 @@ def material_lesen(ziel: tuple[str, str, str], texte: list[str], gh) -> dict:
             m["pin"] = ref
         return m
     spdx = (d.get("license") or {}).get("spdx_id")
-    m["lizenz"] = "keine erkannt" if not spdx else "Lizenzdatei ohne Standardkennung" if spdx == "NOASSERTION" else spdx
+    if not spdx:
+        # GitHub knows LICENSE, not LICENSES.md: the author of two sets had named his terms there (02.01.2027).
+        st, wurzel = gh.anfrage("GET", f"/repos/{repo}/contents/")
+        if st == 200 and isinstance(wurzel, list):
+            m["lizenz"] = (OHNE_KENNUNG if any(re.match(r"(?i)(licen[sc]es?|copying)\b", x.get("name") or "")
+                                               for x in wurzel) else "keine erkannt")
+    else:
+        m["lizenz"] = OHNE_KENNUNG if spdx == "NOASSERTION" else spdx
     if re.fullmatch(r"[0-9a-f]{7,40}", ref):
         m["pin"] = commit(ref)
     if not m["pin"]:
@@ -409,6 +420,14 @@ def _faden(liste, kern, neu, alle, urls, d, gh) -> dict:
 
 # ── Job drafts ───────────────────────────────────────────────────────────────
 
+def lizenz_klaeren(lizenz: str) -> str:
+    """What comes before a run when GitHub names no licence; empty when it names one."""
+    if lizenz == "keine erkannt":
+        return "erst Autor fragen"
+    return "erst Lizenz prüfen" if lizenz in (
+        "nicht lesbar", "nicht geprüft", OHNE_KENNUNG) else ""
+
+
 def job_entwurf(f: dict, m: dict, jetzt: dt.datetime) -> tuple[str, str]:
     """(job code, text) of a job draft on the pattern of KONFORMANZ-FREMDLAUF-0101."""
     # A link to a README or a single file names its directory or itself without the ending.
@@ -420,12 +439,14 @@ def job_entwurf(f: dict, m: dict, jetzt: dt.datetime) -> tuple[str, str]:
     pin = (f"Commit `{m['pin']}`" if m["pin"] else
            "der Faden nennt keinen Commit, beim Abruf Hash der Datei festhalten" if not m["repo"] else
            f"der Faden nennt keinen Commit, Kopf am {jetzt:%d.%m.%Y}: `{m['kopf'] or 'nicht lesbar'}`")
-    lizenz = m["lizenz"]
-    if lizenz in ("keine erkannt", "nicht lesbar", "nicht geprüft"):
+    lizenz, status = m["lizenz"], ""
+    if (klaeren := lizenz_klaeren(lizenz)):
         lizenz += "; vor der Übernahme von Fällen klären"
+        status = f"\n\n**Nicht laufbereit, {klaeren}:** Lizenz {m['lizenz']}." + (
+            "" if klaeren == "erst Autor fragen" else " Fehlt sie, den Autor fragen.")
     return kuerzel, f"""### Entwurf {kuerzel}
 
-ENTWURF des Faden-Radars nach dem Muster {MUSTER_JOB}. Kein Auftrag, startet erst nach Freigabe durch Lars.
+ENTWURF des Faden-Radars nach dem Muster {MUSTER_JOB}. Kein Auftrag, startet erst nach Freigabe durch Lars.{status}
 
 **Ziel:** Die Fälle aus dem Faden „{f['betreff']}“ laufen gegen unsere Referenz, und Lars bekommt das Ergebnis mit einem Entwurf für einen Kommentar.
 
@@ -478,7 +499,8 @@ def entwuerfe(con, faeden: list[dict], jetzt: dt.datetime, auftrag: str | None) 
                 notizen.append(f"{ziel}: steht schon im Masterauftrag, kein Entwurf.")
             else:
                 texte.append(text)
-                f.setdefault("entwuerfe", []).append(kuerzel)
+                klaeren = lizenz_klaeren(m["lizenz"])
+                f.setdefault("entwuerfe", []).append(kuerzel + (f" ({klaeren})" if klaeren else ""))
                 if auftrag is None:
                     notizen.append(f"{kuerzel}: Masterauftrag nicht lesbar, auf doppelten Job nicht geprüft.")
             con.execute("INSERT INTO radar_entwuerfe VALUES (?,?,?,?)", (ziel, jetzt.isoformat(), kuerzel, faden))
@@ -771,7 +793,7 @@ def _auftrag_lesen(gh) -> str | None:
 
 def lauf(con, *, jetzt: dt.datetime, indexe: dict, seite, modell, senden, gh, halbjahr,
          gruppen: dict | None = None) -> dict:
-    """The run of the day, after listen_leser.lauf(). `senden(text)` returns whether it was taken."""
+    """The run of the day, before listen_leser.lauf(). `senden(text)` returns whether it was taken."""
     con.executescript(SCHEMA)
     gruppen = gruppen or L.gruppen_laden()
     vorher = L.tageskosten(con, jetzt)
@@ -785,7 +807,8 @@ def lauf(con, *, jetzt: dt.datetime, indexe: dict, seite, modell, senden, gh, ha
         datei = "\n\n".join([text, *texte])
         _vormerken(con, jetzt, text, (vorige["datei"].removeprefix(KOPF_DATEI) + "\n\n---\n\n" if vorige else "") + datei, tag)
     woche = "schon vorgelegt"
-    if not con.execute("SELECT 1 FROM radar_wochen WHERE woche=?", (_woche(jetzt),)).fetchone():
+    if not con.execute("SELECT 1 FROM radar_wochen WHERE zeit>?",
+                       ((jetzt - dt.timedelta(hours=WOCHE_STUNDEN)).isoformat(),)).fetchone():
         try:
             w = wochenvorschlaege(con, jetzt=jetzt, halbjahr=halbjahr, seite=seite, modell=modell, gruppen=gruppen, gh=gh)
             _vormerken(con, jetzt, w, w, f"{ABLAGE_WURZEL}{jetzt:%Y-%m-%d}-woche.md")

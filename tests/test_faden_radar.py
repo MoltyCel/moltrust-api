@@ -74,8 +74,8 @@ class Modell:
 class GitHub:
     """The parts of GitHub the radar reads. Filing is replaced in lauf()."""
 
-    def __init__(self, lizenz="MIT", commits=(SHA,), auftrag="", weg=()):
-        self.lizenz, self.commits, self.auftrag, self.weg = lizenz, commits, auftrag, weg
+    def __init__(self, lizenz="MIT", commits=(SHA,), auftrag="", weg=(), wurzel=("README.md",)):
+        self.lizenz, self.commits, self.auftrag, self.weg, self.wurzel = lizenz, commits, auftrag, weg, wurzel
 
     def anfrage(self, methode, pfad, params=None, json_body=None, roh=False):
         assert methode == "GET"
@@ -88,6 +88,8 @@ class GitHub:
             ref = rest.removeprefix("commits/")
             t = [c for c in self.commits if c.startswith(ref)] or (["f" * 40] if ref == "main" else [])
             return (200, {"sha": t[0]}) if t else (422, None)
+        if rest == "contents/":
+            return (200, [{"name": n} for n in self.wurzel]) if self.wurzel is not None else (502, None)
         if rest == "tags":
             return 200, [{"name": "v1.9.0"}, {"name": "v1.12.0"}]
         return 200, {"private": False, "default_branch": "main", "license": {"spdx_id": self.lizenz} if self.lizenz else None}
@@ -191,6 +193,10 @@ def test_an_ordinary_recommendation_stays():
     ("", "at commit abcdef123", GitHub(), "", "f" * 40, "MIT"),     # not a commit of this repository
     ("", "", GitHub(lizenz=None), "", "f" * 40, "keine erkannt"),
     (SHA, "", GitHub(weg=("cases",)), SHA, "", "nicht lesbar"),
+    # GitHub reports no licence for LICENSES.md; a list that does not load is not "none".
+    (SHA, "", GitHub(lizenz=None, wurzel=("LICENSES.md",)), SHA, "", "Lizenzdatei ohne Standardkennung"),
+    (SHA, "", GitHub(lizenz=None, wurzel=("licensed-data.csv",)), SHA, "", "keine erkannt"),
+    (SHA, "", GitHub(lizenz=None, wurzel=None), SHA, "", "nicht lesbar"),
 ])
 def test_a_pin_is_a_commit_the_repository_has(ref, text, gh, pin, kopf, lizenz):
     m = R.material_lesen(("acme/cases", ref, ""), [text], gh)
@@ -239,6 +245,17 @@ def test_published_cases_bring_one_job_draft(con):
 def test_a_job_code_names_the_case_set(pfad, kuerzel):
     m = {"repo": "acme/cases", "pfad": pfad, "pin": SHA, "kopf": "", "lizenz": "MIT", "satz": ""}
     assert R.job_entwurf({"betreff": AB, "liste": "wimse", "url": "u"}, m, JETZT)[0] == kuerzel
+
+
+@pytest.mark.parametrize("lizenz,hinweis", [
+    (None, "erst Autor fragen"), ("NOASSERTION", "erst Lizenz prüfen"), ("MIT", "")])
+def test_a_draft_without_a_known_licence_is_not_ready_to_run(con, lizenz, hinweis):
+    # Chat, 01.01.2027: drafts looked ready although their repositories carry no licence.
+    _, g, dateien = lauf(con, _mit_faellen(con), gh=GitHub(lizenz=lizenz))
+    d = "".join(dateien.values())
+    zeile = "Job-Entwurf liegt bei: KONFORMANZ-AB-1230"
+    assert (f"{zeile} ({hinweis})" if hinweis else zeile + "\n") in g[0]
+    assert ("Nicht laufbereit, " + hinweis in d) if hinweis else "Nicht laufbereit" not in d
 
 
 HF = "https://huggingface.co/datasets/acme/checkers/"
@@ -313,7 +330,9 @@ def test_one_set_of_proposals_a_week_with_both_checks(con):
     assert "aae-conformance-vectors (v1.12.0, MIT)" in t          # the newest version, not the last in the alphabet
     assert "Nutzen für die Gruppe:" in t and "Abgleich mit Lars' Beiträgen" in t and "Abgleich mit laufenden Fäden" in t
     assert lauf(con, m, JETZT + dt.timedelta(days=1))[0]["woche"] == "schon vorgelegt"
-    assert lauf(con, m, JETZT + dt.timedelta(days=5))[0]["woche"] == "vorgelegt"
+    # A new calendar week is not enough: proposals of a Sunday are not followed by others on Monday.
+    assert lauf(con, m, JETZT + dt.timedelta(days=5))[0]["woche"] == "schon vorgelegt"
+    assert lauf(con, m, JETZT + dt.timedelta(days=7))[0]["woche"] == "vorgelegt"
 
 
 def test_lars_posts_of_six_months_are_compared(con):
@@ -531,6 +550,22 @@ def test_the_radar_runs_in_the_day_run_and_says_when_it_breaks(lw, monkeypatch):
     assert lw.finish({}, set(), [], {}) == 0 and len(gerufen) == 1
 
 
+@pytest.mark.parametrize("stunde,folge", [(11, ["radar", "reader"]), (23, ["reader"])])
+def test_the_radar_spends_before_the_drafts_do(lw, monkeypatch, stunde, folge):
+    # 02.01.2027: the drafts used up the shared cap, eight threads and the weekly proposals fell out.
+    gerufen = []
+    monkeypatch.setattr(lw, "save_state", lambda s: None)
+    monkeypatch.setattr(lw, "read_new", lambda *a: gerufen.append("reader") or 0)
+    monkeypatch.setattr(lw, "thread_radar", lambda *a: gerufen.append("radar") or 1)
+
+    class Uhr(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 3, stunde, tzinfo=tz)
+    monkeypatch.setattr(lw, "datetime", Uhr)
+    assert lw.finish({}, set(), [], {}) == (1 if stunde == 11 else 0) and gerufen == folge
+
+
 # --- the invariant, with its negative cases -----------------------------------------------------------------------
 
 @pytest.fixture
@@ -549,7 +584,7 @@ def test_the_guard_is_quiet_in_normal_operation(wache):
     pruefen, con, jetzt = wache
     # a post of last night, not judged before the run of 11:00
     L.aufnehmen(con, [post("2")], jetzt - dt.timedelta(hours=12))
-    assert pruefen() == (0, "faden-radar-stuck=0 pending=0 undelivered=0 week=0\n")
+    assert pruefen() == (0, "faden-radar-stuck=0 pending=0 undelivered=0 week=0 capped=0\n")
 
 
 def test_the_guard_finds_what_got_stuck(wache):
@@ -560,6 +595,21 @@ def test_the_guard_finds_what_got_stuck(wache):
     con.execute("UPDATE radar_wochen SET zeit=?", (alt,))
     rc, out = pruefen()
     assert rc == 1 and "pending=1 undelivered=2 week=1" in out and "stuck=0 " not in out
+
+
+@pytest.mark.parametrize("mit_faden", [True, False])
+def test_the_guard_finds_a_run_the_cap_cut_short(wache, monkeypatch, mit_faden):
+    pruefen, con, jetzt = wache
+    con.execute("DELETE FROM radar_wochen")
+    if mit_faden:
+        L.aufnehmen(con, [post("2")], jetzt)
+    with monkeypatch.context() as m:
+        m.setattr(L, "ENTWURF_DECKEL_USD", 0.0)
+        lauf(con, Modell(), jetzt + dt.timedelta(seconds=1))
+    rc, out = pruefen()
+    assert rc == 1 and "capped=1" in out
+    lauf(con, Modell(), jetzt + dt.timedelta(seconds=2))
+    assert "capped=0" in pruefen()[1]
 
 
 def test_the_guard_never_passes_on_a_missing_run(wache, tmp_path):

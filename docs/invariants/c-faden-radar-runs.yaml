@@ -22,5 +22,9 @@ herkunft: >
   Die Pruefung zaehlt Beitraege, die laenger als 48 Stunden nicht bewertet sind
   (pending), Berichte, die so lange nicht gesendet oder nicht abgelegt sind
   (undelivered), und meldet Wochenvorschlaege, die aelter als neun Tage sind
-  (week). Ohne Lauf in den letzten 26 Stunden antwortet sie UNREADABLE, das der
+  (week). Seit 02.01.2027 zaehlt sie auch einen letzten Lauf, den der Tagesdeckel
+  beschnitten hat (capped): an diesem Tag hatten die Antwortentwuerfe den
+  gemeinsamen Deckel vor dem Radar verbraucht, acht Faeden und die
+  Wochenvorschlaege fielen aus. Seither laeuft der Radar vor den Entwuerfen.
+  Ohne Lauf in den letzten 26 Stunden antwortet sie UNREADABLE, das der
   Runner als FAIL bucht. Negativfaelle: tests/test_faden_radar.py.

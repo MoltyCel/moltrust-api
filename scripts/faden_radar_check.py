@@ -9,6 +9,8 @@ list posts out of Lars' sight. It counts in data/listen_inhalt.sqlite:
   pending    posts the radar has not judged for more than 48 hours
   undelivered reports not sent, or not filed in the repository, after 48 hours
   week       1 when the last weekly proposals are older than 9 days
+  capped     1 when the last run left a thread or the proposals out because the
+             cap of the day was used up (02.01.2027: the drafts ran first)
 
     python3 scripts/faden_radar_check.py [--store FILE] [--hours 48]
 
@@ -23,7 +25,8 @@ from datetime import datetime, timedelta, timezone
 
 STORE = os.path.join(os.path.expanduser("~/moltstack"), "data", "listen_inhalt.sqlite")
 RUN_HOURS = 26
-WEEK_DAYS = 9       # one per ISO week on its first day run, plus two failed days
+WEEK_DAYS = 9       # one every seven days, plus two failed days
+CAP = "Tagesdeckel erreicht"
 
 
 def findings(con, now, hours):
@@ -39,6 +42,10 @@ def findings(con, now, hours):
                                    " (gesendet IS NULL OR abgelegt IS NULL)", (limit,)).fetchone()[0],
         # A radar younger than that may still owe its first proposals.
         "week": int((last_week or first) < week),
+        "capped": con.execute(
+            "SELECT EXISTS (SELECT 1 FROM radar_laeufe l LEFT JOIN radar_versand v ON v.zeit=l.zeit"
+            " WHERE l.zeit=(SELECT MAX(zeit) FROM radar_laeufe)"
+            " AND (instr(l.bericht, ?) OR instr(COALESCE(v.text, ''), ?)))", (CAP, CAP)).fetchone()[0],
     }
 
 
