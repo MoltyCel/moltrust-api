@@ -31,7 +31,8 @@ API facts: GitHub REST, read 31.12.2026: GET /repos/{owner}/{repo} (license,
 private), /repos/{owner}/{repo}/tags (per_page at most 100) in
 docs.github.com/en/rest/repos/repos, /repos/{owner}/{repo}/commits/{ref} with a
 SHA, branch or tag in docs.github.com/en/rest/commits/commits, both
-?apiVersion=2022-11-28.
+?apiVersion=2022-11-28. Read 02.01.2027: GET /repos/{owner}/{repo}/contents/{path}
+in docs.github.com/en/rest/repos/contents, a list for a directory.
 """
 from __future__ import annotations
 
@@ -58,6 +59,8 @@ LAUFEN, VEKTOREN, TEXT, BEOBACHTEN = EMPFEHLUNGEN = (
     "Fälle gegen unsere Referenz laufen lassen", "eigene Vektoren als Vergleich anbieten",
     "Textvorschlag", "nur beobachten")
 LINK_ARTEN = {"faelle": "Fälle", "pruefprogramm": "Prüfprogramm", "code": "Code", "text": "Text"}
+
+OHNE_KENNUNG = "Lizenzdatei ohne Standardkennung"
 
 LINKS_MAX = 30
 VORSCHLAEGE_MAX = 3
@@ -179,7 +182,14 @@ def material_lesen(ziel: tuple[str, str, str], texte: list[str], gh) -> dict:
             m["pin"] = ref
         return m
     spdx = (d.get("license") or {}).get("spdx_id")
-    m["lizenz"] = "keine erkannt" if not spdx else "Lizenzdatei ohne Standardkennung" if spdx == "NOASSERTION" else spdx
+    if not spdx:
+        # GitHub knows LICENSE, not LICENSES.md: the author of two sets had named his terms there (02.01.2027).
+        st, wurzel = gh.anfrage("GET", f"/repos/{repo}/contents/")
+        if st == 200 and isinstance(wurzel, list):
+            m["lizenz"] = (OHNE_KENNUNG if any(re.match(r"(?i)(licen[sc]es?|copying)\b", x.get("name") or "")
+                                               for x in wurzel) else "keine erkannt")
+    else:
+        m["lizenz"] = OHNE_KENNUNG if spdx == "NOASSERTION" else spdx
     if re.fullmatch(r"[0-9a-f]{7,40}", ref):
         m["pin"] = commit(ref)
     if not m["pin"]:
@@ -415,7 +425,7 @@ def lizenz_klaeren(lizenz: str) -> str:
     if lizenz == "keine erkannt":
         return "erst Autor fragen"
     return "erst Lizenz prüfen" if lizenz in (
-        "nicht lesbar", "nicht geprüft", "Lizenzdatei ohne Standardkennung") else ""
+        "nicht lesbar", "nicht geprüft", OHNE_KENNUNG) else ""
 
 
 def job_entwurf(f: dict, m: dict, jetzt: dt.datetime) -> tuple[str, str]:

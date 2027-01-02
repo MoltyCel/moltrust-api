@@ -74,8 +74,8 @@ class Modell:
 class GitHub:
     """The parts of GitHub the radar reads. Filing is replaced in lauf()."""
 
-    def __init__(self, lizenz="MIT", commits=(SHA,), auftrag="", weg=()):
-        self.lizenz, self.commits, self.auftrag, self.weg = lizenz, commits, auftrag, weg
+    def __init__(self, lizenz="MIT", commits=(SHA,), auftrag="", weg=(), wurzel=("README.md",)):
+        self.lizenz, self.commits, self.auftrag, self.weg, self.wurzel = lizenz, commits, auftrag, weg, wurzel
 
     def anfrage(self, methode, pfad, params=None, json_body=None, roh=False):
         assert methode == "GET"
@@ -88,6 +88,8 @@ class GitHub:
             ref = rest.removeprefix("commits/")
             t = [c for c in self.commits if c.startswith(ref)] or (["f" * 40] if ref == "main" else [])
             return (200, {"sha": t[0]}) if t else (422, None)
+        if rest == "contents/":
+            return (200, [{"name": n} for n in self.wurzel]) if self.wurzel is not None else (502, None)
         if rest == "tags":
             return 200, [{"name": "v1.9.0"}, {"name": "v1.12.0"}]
         return 200, {"private": False, "default_branch": "main", "license": {"spdx_id": self.lizenz} if self.lizenz else None}
@@ -191,6 +193,10 @@ def test_an_ordinary_recommendation_stays():
     ("", "at commit abcdef123", GitHub(), "", "f" * 40, "MIT"),     # not a commit of this repository
     ("", "", GitHub(lizenz=None), "", "f" * 40, "keine erkannt"),
     (SHA, "", GitHub(weg=("cases",)), SHA, "", "nicht lesbar"),
+    # GitHub reports no licence for LICENSES.md; a list that does not load is not "none".
+    (SHA, "", GitHub(lizenz=None, wurzel=("LICENSES.md",)), SHA, "", "Lizenzdatei ohne Standardkennung"),
+    (SHA, "", GitHub(lizenz=None, wurzel=("licensed-data.csv",)), SHA, "", "keine erkannt"),
+    (SHA, "", GitHub(lizenz=None, wurzel=None), SHA, "", "nicht lesbar"),
 ])
 def test_a_pin_is_a_commit_the_repository_has(ref, text, gh, pin, kopf, lizenz):
     m = R.material_lesen(("acme/cases", ref, ""), [text], gh)
