@@ -12,6 +12,10 @@ Clamped to [0, 100].
 
 Seed agents get base_score directly when no endorsements exist.
 
+An endorser passes on the trust it received, not the points it earned on its
+own (endorsing_score, ops DEFEKT-TRUST-0102): direct_score and propagated_score
+both read that value, and neither reads trust_score_cache.
+
 The penalty for confirmed violations is taken off in every branch, seeds
 included (app/swarm/violation_penalty.py). When it cannot be read, the score
 is withheld.
@@ -148,23 +152,44 @@ def compute_time_decay(issued_at: datetime) -> float:
     return math.pow(2, -delta_days / DECAY_HALF_LIFE_DAYS)
 
 
+async def endorsing_score(
+    endorser_did: str,
+    conn: asyncpg.Connection,
+    depth: int = 0
+) -> Optional[float]:
+    """The score an endorser passes on to the agents it endorses.
+
+    Its own score without what it earned on its own: interaction, prediction,
+    wallet, credential and agent-class points stay with the agent that has
+    them. Where its deductions outweigh them, the difference is kept. None when
+    its score is withheld, or at MAX_RECURSION_DEPTH.
+
+    Why (ops DEFEKT-TRUST-0102, kta1kri 02.01.2027): with those points in it,
+    every layer of agents added a part of them again, and 13 agents without a
+    cycle and without one endorsement from anybody else reached 55.9. Without
+    them a layer passes on at most ALPHA + BETA = 0.9 of what it received, so
+    a high score needs trust that starts at a seed.
+    """
+    if depth >= MAX_RECURSION_DEPTH:
+        return None
+    result = await compute_phase2_score(endorser_did, conn, depth=depth + 1)
+    return result["endorsing_score"]
+
+
+def endorser_weight(passed_on: Optional[float]) -> float:
+    """w_i of an endorser; DEFAULT_ENDORSER_WEIGHT (bootstrap) without a score."""
+    if passed_on is None:
+        return DEFAULT_ENDORSER_WEIGHT
+    return min(passed_on / MAX_SCORE, 1.0)
+
+
 async def get_endorser_weight(
     endorser_did: str,
     conn: asyncpg.Connection,
     depth: int = 0
 ) -> float:
-    """
-    w_i rekursiv, max depth=3.
-    Default 0.1 für Agents ohne Score (bootstrapping).
-    """
-    if depth >= MAX_RECURSION_DEPTH:
-        return DEFAULT_ENDORSER_WEIGHT
-    score = await compute_trust_score(
-        endorser_did, conn, depth=depth + 1
-    )
-    if score is None:
-        return DEFAULT_ENDORSER_WEIGHT
-    return min(score / MAX_SCORE, 1.0)
+    """w_i of one endorser, from what it passes on."""
+    return endorser_weight(await endorsing_score(endorser_did, conn, depth))
 
 
 async def compute_trust_score(
@@ -213,7 +238,7 @@ async def compute_phase2_score(
                      did, exc, type(exc.__cause__).__name__, exc.__cause__)
     return {
         **dict.fromkeys((
-            "score", "direct_score", "propagated_score", "cross_vertical_bonus",
+            "score", "endorsing_score", "direct_score", "propagated_score", "cross_vertical_bonus",
             "interaction_bonus", "sybil_penalty", "violation_penalty",
             "prediction_bonus", "wallet_bonus", "inactivity_penalty",
             "agent_class_modifier", "endorser_count")),
@@ -310,6 +335,7 @@ async def _phase2_score(
         score = round(max(0.0, seed_row["base_score"] - violation_penalty), 1)
         result = {
             "score": score,
+            "endorsing_score": score,
             "direct_score": 0.0,
             "propagated_score": 0.0,
             "cross_vertical_bonus": 0,
@@ -332,6 +358,7 @@ async def _phase2_score(
             and violation_penalty < MAX_SCORE):
         result = {
             "score": None,
+            "endorsing_score": None,
             "direct_score": 0.0,
             "propagated_score": 0.0,
             "cross_vertical_bonus": 0,
@@ -363,14 +390,22 @@ async def _phase2_score(
     circular = await circular_endorsers(did, unique_endorsers, conn)
     endorser_seeds = await _penalized_seeds(conn, unique_endorsers)
 
+    # What each endorser passes on, asked once and used for both terms below.
+    # Computed, never read from trust_score_cache: the cached score carries the
+    # endorser's own points, and a mean over the endorsers that happen to have a
+    # live cache row changes with the order of the calls. A seed beyond the
+    # recursion limit counts with its base_score.
+    passed_on = {}
+    for endorser_did in unique_endorsers:
+        value = None
+        if endorser_did not in circular:
+            value = await endorsing_score(endorser_did, conn, depth)
+        passed_on[endorser_did] = (endorser_seeds.get(endorser_did)
+                                   if value is None else value)
+
     direct_score = 0.0
     for e in endorsements:
-        if e["endorser_did"] in circular:
-            seed_base = endorser_seeds.get(e["endorser_did"])
-            w_i = (min(seed_base / MAX_SCORE, 1.0) if seed_base is not None
-                   else DEFAULT_ENDORSER_WEIGHT)
-        else:
-            w_i = await get_endorser_weight(e["endorser_did"], conn, depth)
+        w_i = endorser_weight(passed_on[e["endorser_did"]])
         e_i = 1.0  # Phase 1: direct interactions only
         issued_at = e["issued_at"]
         if issued_at.tzinfo is None:
@@ -381,30 +416,11 @@ async def _phase2_score(
     if endorsements:
         direct_score = min(direct_score / len(endorsements) * 100, 100)
 
-    # 2. Propagated score from endorsers
-    propagated_score = 0.0
-    endorser_dids = list(unique_endorsers)
-
-    if endorser_dids:
-        endorser_scores = []
-        for endorser_did in endorser_dids:
-            if endorser_did in circular:
-                if endorser_did in endorser_seeds:
-                    endorser_scores.append(endorser_seeds[endorser_did])
-                continue
-            # Check cache first
-            cached_e = await conn.fetchrow(
-                "SELECT score FROM trust_score_cache "
-                "WHERE did = $1 AND cache_valid_until > $2",
-                endorser_did, now
-            )
-            if cached_e and cached_e["score"] is not None and cached_e["score"] >= 0:
-                endorser_scores.append(cached_e["score"])
-            elif endorser_did in endorser_seeds:
-                endorser_scores.append(endorser_seeds[endorser_did])
-
-        if endorser_scores:
-            propagated_score = sum(endorser_scores) / len(endorser_scores)
+    # 2. Propagated score: the mean of what the endorsers pass on. Endorsers
+    # without a score (withheld, or circular and no seed) stay out of the mean.
+    endorser_scores = [v for v in passed_on.values() if v is not None]
+    propagated_score = (sum(endorser_scores) / len(endorser_scores)
+                        if endorser_scores else 0.0)
 
     # 3. Cross-vertical bonus: only verticals with a valid credential of the
     # DID (VERTICAL_CREDENTIALS). The endorsement's own vertical is the
@@ -478,15 +494,18 @@ async def _phase2_score(
         pass
 
     # 9. Final score
-    raw = (ALPHA * direct_score
-           + BETA * propagated_score
-           + GAMMA * cross_vertical_bonus
+    received = ALPHA * direct_score + BETA * propagated_score
+    own = (GAMMA * cross_vertical_bonus
            + interaction_bonus
            + prediction_bonus
            + wallet_bonus
-           + agent_class_modifier)
+           + agent_class_modifier
+           + inactivity_penalty)
     # sybil_penalty is now bounded [0,6] (v0.10, VD1) — no legacy `* 20` here.
-    comp = min(100, max(0, raw - sybil_penalty + inactivity_penalty))
+    comp = min(100, max(0, received + own - sybil_penalty))
+    # What the agent passes on when it endorses (endorsing_score): without its
+    # own points, and never more than its own score.
+    passes_on = min(100, max(0, received + min(own, 0.0) - sybil_penalty))
 
     # CRITICAL: Seed floor guard — DO NOT REMOVE
     # Seed agents must never fall below their base_score.
@@ -496,6 +515,7 @@ async def _phase2_score(
     floored = comp
     if seed_row:
         floored = max(seed_row["base_score"], floored)
+        passes_on = max(seed_row["base_score"], passes_on)
 
     # G2: violation_penalty applies AFTER the floor — the floor protects against
     # endorsement-thinness, NOT against confirmed violations. (bootstrap_weight
@@ -504,6 +524,7 @@ async def _phase2_score(
 
     result = {
         "score": final_score,
+        "endorsing_score": min(100.0, max(0.0, passes_on - violation_penalty)),
         "direct_score": round(direct_score, 1),
         "propagated_score": round(propagated_score, 1),
         "cross_vertical_bonus": cross_vertical_bonus,
